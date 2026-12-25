@@ -462,16 +462,16 @@ def _refresh_mesh_users(read=None, kept=()) -> None:
         keep = _MESH_OWNER.get(ptr)
         uid = us[0][1] if len(us) == 1 else owner(ptr, us, keep)
         ob = next(o for _n, u, o in us if u == uid)
-        base = rt._STATES.get(uid)
-        if uid in kept or (ob.mode == "EDIT" and uid not in _MESH_OF and keep in (None, uid) and base is not None
-                           and base.counts):
+        mine, h = rt._STATES.get(uid), rt.reg().history_for(uid)
+        # a state of another mesh waits until Edit Mode is left: the switch (#157) is a step of the operation then
+        waits = ob.mode == "EDIT" and (uid in _MESH_OF or h is not None and _of_another_mesh(h))
+        if uid in kept or (ob.mode == "EDIT" and not waits and keep in (None, uid) and mine is not None
+                           and mine.counts):
             _MESH_OF[uid] = ptr     # #643: in Edit Mode a baseline isn't read over: what changed since has no step yet
-        elif _MESH_OF.get(uid) != ptr and (ob.mode != "EDIT" or uid not in _MESH_OF):
+        elif _MESH_OF.get(uid) != ptr and not waits:
             # #643: in Edit Mode too: the operator that leaves it may change the mesh before it is looked at again
-            live = read is None and ob.mode != "EDIT"
-            mine, h = rt._STATES.get(uid), rt.reg().history_for(uid)
-            ahead = next_switch(h, uid, h.cursor) if h is not None and live else None
-            if ahead is None and live and mine is not None and mine.counts and h is not None \
+            ahead = next_switch(h, uid, h.cursor) if h is not None and read is None else None
+            if ahead is None and read is None and mine is not None and mine.counts and h is not None \
                     and (_of_another_mesh(h) or _left_now(h, mine, ob)):
                 # #157: its history holds another mesh's steps (before a change of mesh): the switch of its mesh state
                 # is a step of this operation (_commit), so going back past it plays them on that mesh's state

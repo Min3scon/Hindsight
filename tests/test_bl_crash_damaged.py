@@ -1,6 +1,7 @@
 """#643: one of the unsaved steps that come back after a crash is damaged, or in an encoding this build doesn't know. What
 the person does next on that object is recorded after it, nothing is cut, and it is said once."""
 import os, sys; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+import itertools
 import shutil
 import struct
 from unittest import mock
@@ -583,6 +584,86 @@ def test_an_edit_right_after_the_object_got_another_mesh_is_a_step():
         same(a, was, "back")
         runtime._goto_history(h, len(h.entries), True)
         same(a, now, "forward")
+
+
+def test_a_mesh_taken_over_in_edit_mode_from_a_deleted_object():
+    """B uses A's mesh (as a linked duplicate, or by Link Object Data over a mesh with a step of its own) and A is
+    deleted while B is in Edit Mode: B's edit is a step, and every step can be shown."""
+    ops = bpy.ops
+
+    def lifted(z):
+        ops.mesh.select_all(action="SELECT")
+        ops.transform.translate(value=(0, 0, z))
+        looked()
+
+    def mode(to):
+        ops.object.mode_set(mode=to)
+        looked()
+
+    def pick(*obs):
+        ops.object.select_all(action="DESELECT")
+        for o in obs:
+            o.select_set(True)
+        bpy.context.view_layer.objects.active = obs[-1]
+
+    def ended(label):
+        runtime.check_mode_transition()
+        datarec.finish_operation(label)
+        looked()
+    for own, off, before in itertools.product((True, False), repeat=3):
+        why = f"own mesh {own}, switched off {off}, edited before the delete {before}"
+        H.fresh()
+        with mock.patch.dict(prefs.FORCE, record_scope="EVERYTHING"):
+            ops.hindsight.record_file(on=True)
+            looked()
+            a = H.make_mesh(300, name="A")
+            ended("Add A")
+            if own:
+                b = H.make_mesh(400, name="B")
+                ended("Add B")
+                shapes = [look(b)]
+                pick(b)
+                mode("EDIT")
+                lifted(0.2)
+                mode("OBJECT")
+                shapes.append(look(b))
+                pick(b, a)
+                ops.object.make_links_data(type="OBDATA")
+                ended("Link Object Data")
+            else:
+                pick(a)
+                ops.object.duplicate(linked=True)
+                b, shapes = bpy.context.object, []
+                ended("Duplicate Linked")
+            assert b.data == a.data, why
+            pick(b)
+            taken = look(b)
+            if off:
+                runtime.turn_off(bpy.context, b)
+            mode("EDIT")
+            if before:
+                lifted(0.3)
+            bpy.data.objects.remove(a)
+            ended("Delete")
+            lifted(0.5)
+            mode("OBJECT")
+            if off:
+                runtime.turn_on(bpy.context, b)
+                looked()
+            end, h = look(b), runtime.history_of(b)
+            assert h is not None and h.entries, (why, "no step")
+            count = len(h.entries)
+            seen = {}
+            for at in range(count, -1, -1):
+                runtime._goto_history(h, at, True)
+                assert h.cursor == at, (why, at, h.cursor)
+                seen[at] = look(b)
+            for at, want in enumerate(shapes or [taken]):
+                H.assert_same(seen[at][0], want[0], f"{why}: back at {at}")
+            if own and not off and not before:
+                H.assert_same(seen[count - 1][0], taken[0], why + ": before the edit")
+            runtime._goto_history(h, count, True)
+            same(b, end, why + ": forward")
 
 
 def test_a_step_found_damaged_on_the_way_to_the_end():
