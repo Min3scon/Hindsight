@@ -478,7 +478,7 @@ def _tied(uid) -> list:
     """What ties a history's objects to others now: the top one of their parents, and data with other users (#646)."""
     out, h = set(), runtime.reg().histories.get(uid)
     for m in h.members if h is not None else ():
-        ob = datarec.idmap.find(m)
+        ob = idmap.find(m)
         if not isinstance(ob, bpy.types.Object):
             continue
         if ob.data is not None and ob.data.users > 1:
