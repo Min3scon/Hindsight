@@ -19,7 +19,7 @@ def test_pass_and_fail_lines():
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             R.run(passes)
             R.run(fails)
-        assert out.getvalue().splitlines() == ["PASS passes", "FAIL fails"], out.getvalue()
+        assert out.getvalue().splitlines() == ["start passes", "PASS passes", "start fails", "FAIL fails"], out.getvalue()
         assert "ValueError: boom" in err.getvalue()
         assert R.failures == before + ["fails"]
     finally:
@@ -34,7 +34,7 @@ def test_skipped_test_prints_skip_not_pass():
     before = list(R.failures)
     with contextlib.redirect_stdout(out):
         R.run(skips)
-    assert out.getvalue().splitlines() == ["SKIP skips: no hypothesis"], out.getvalue()
+    assert out.getvalue().splitlines() == ["start skips", "SKIP skips: no hypothesis"], out.getvalue()
     assert R.failures == before
 
 
@@ -48,7 +48,7 @@ def test_hypothesis_tests_skip_without_hypothesis():
             out = io.StringIO()
             with contextlib.redirect_stdout(out):
                 R.run(getattr(importlib.import_module(name), fn))
-            assert "PASS" not in out.getvalue() and out.getvalue().startswith("SKIP " + fn + ":"), (name, out.getvalue())
+            assert "PASS" not in out.getvalue() and out.getvalue().startswith("start " + fn + "\nSKIP " + fn + ":"), (name, out.getvalue())
     finally:
         if saved is None:
             del sys.modules["hypothesis"]
