@@ -328,6 +328,7 @@ class History:
         self.entries = []
         self.cursor = 0
         self.morph_target = None
+        self.waits, self.stuck, self._span, self.unknown = False, None, None, 0     # they were about the steps that are gone
 
     def positions_of(self, target: str) -> list:
         return [i for i, e in enumerate(self.entries) if e.target == target]
