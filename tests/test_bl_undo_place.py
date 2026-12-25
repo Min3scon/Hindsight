@@ -145,7 +145,7 @@ def later_steps_that_cannot_be_crossed(in_sculpt):
             ends.append(d.look(NAME))
         n = len(h.entries)
         after = n - 1 - [runtime.is_wall(e._bc[0]) for e in h.entries].index(True)
-        assert after == 3, f"three strokes after the wall are {after} steps: {[e.label for e in h.entries]}"
+        assert after == 3, f"three strokes after the wall are {after} steps: {[h.step(i).label for i in range(n)]}"
         for p, look in ((n - 1, ends[2]), (n - 2, ends[1]), (n - 3, ends[0]), (n - 2, ends[1]), (n, ends[3])):
             runtime.goto(C, p, True)
             assert h.cursor == p and d.look(NAME) == look, f"slider at {h.cursor} of {n}, asked {p}: not what it looked like"
@@ -159,6 +159,34 @@ def test_later_steps_that_cannot_be_crossed():
 
 def test_later_steps_that_cannot_be_crossed_in_sculpt_mode():
     later_steps_that_cannot_be_crossed(True)
+
+
+def test_undone_with_everything_off():
+    """Record everything is off: Ctrl+Z over a change of mesh takes the history to the mesh that is back, and the next
+    stroke is one step there"""
+    d = Desk((NAME, "Cube"), everywhere=False)
+    try:
+        another(d, 70)
+        stroke(d, 1)
+        another(d, 100)
+        datarec.set_file_tracked(False)
+        stroke(d, 2)
+        h = d.hist(NAME)
+        for _ in range(4):
+            bpy.ops.ed.undo()
+            C.view_layer.update()
+            runtime._tick_once()
+            datarec.tick()
+        at, n = h.cursor, len(h.entries)
+        assert d.truth.get((NAME, _id(h, at))) == d.look(NAME), f"after Ctrl+Z the history is at {at} of {n}, that isn't on screen"
+        stroke(d, 3)
+        assert len(h.entries) == at + 1, f"one stroke at {at} of {n} made it {len(h.entries)} steps: {[h.step(i).label for i in range(n)]}"
+        for p in (*range(at, -1, -1), *range(1, at + 2)):
+            runtime.goto(C, p, True)
+            seen = d.truth.get((NAME, _id(h, h.cursor)))
+            assert h.cursor == p and (seen is None or d.look(NAME) == seen), f"slider at {h.cursor}, asked {p}: not what it looked like"
+    finally:
+        d.close()
 
 
 for _w, _e in (("own", False), ("global", True)):
