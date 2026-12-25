@@ -1567,9 +1567,37 @@ def split_keys(keys) -> tuple:
 NOT_SHOWN_TEXT = "Could not show this step on '{}': it stays as it was. No step is lost."
 
 
+def _refs_in(v):
+    """The ids a recorded value points at, however deep."""
+    if isinstance(v, dict):
+        for k in ("ref", adapters.REF_KEY):
+            if isinstance(v.get(k), str):
+                yield v[k]
+        v = v.values()
+    elif not isinstance(v, (list, tuple)):
+        return
+    for x in v:
+        if isinstance(x, (dict, list, tuple)):
+            yield from _refs_in(x)
+
+
+def _note_absent(ou, aid: str, path: str, absent: set) -> None:
+    """#462: what a value just written points at and wasn't in the file (the same jump can bring it back a moment
+    later): resolve_missing_refs writes the value again then. Without the note the empty pointer counted as the
+    user's change: a step at the slider's place, which throws every later step away."""
+    d = adapters.MISSING_REFS.setdefault(ou, {})
+    for k in [k for k, (ref, a, ap) in d.items() if (a, ap) == (aid, path) and k == f"{path}: {ref}"]:
+        del d[k]
+    absent = absent - {ref for ref, a, ap in d.values() if (a, ap) == (aid, path)}      # the adapter noted it
+    d.update({f"{path}: {ref}": (ref, aid, path) for ref in absent})
+    if not d:
+        del adapters.MISSING_REFS[ou]
+
+
 def write(idb, st: MeshState, data_keys: dict) -> None:
     """Write the recorded values of the given paths back to the datablock."""
     rt = _rt()
+    me = idmap.uid_of(idb)
     want = st.values.get(("scene", "objects"), MISSING) if "objects" in data_keys.get("scene", ()) else MISSING
     away = [u for u in want if idmap.find(u) is None] if want is not MISSING else ()
     items = list(data_keys.items())
@@ -1581,8 +1609,11 @@ def write(idb, st: MeshState, data_keys: dict) -> None:
             if a is None or not adapter_ok(aid):
                 continue
             try:
+                absent = {p: {r for r in _refs_in(st.values.get((aid, p))) if idmap.find(r) is None} for p in paths}
                 a.write(idb, {p: st.values.get((aid, p), MISSING) for p in paths},
                         lambda path, aid=aid: _recorded(st, aid, path))
+                for p in paths if me is not None else ():
+                    _note_absent(me, aid, p, absent[p])
             except Exception as e:
                 _adapter_failed(aid, e, "apply")
                 rt.tell(NOT_SHOWN_TEXT.format(idb.name))
