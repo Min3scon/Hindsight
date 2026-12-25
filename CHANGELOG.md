@@ -16,6 +16,10 @@ A join (Ctrl+J) that Blender refuses no longer removes the later steps of the se
 
 Going back over 10 or more steps and then sculpting, painting or changing the mesh in Edit Mode no longer takes the change away: it is recorded after the later steps, and all of them stay. With Global history on, Ctrl+Z after it stays in the same mode with the same object, and redo brings the change back.
 
+Moving a slider, an object's or the scene's, no longer cuts the steps after it when the jump leaves something behind that isn't in the step itself: an object in another collection, hidden or shown in another scene, a material, text or node group that nothing uses any more, a value a driver sets. Hindsight reads what a jump touched before and after it; what only the jump changed is no step, and what you changed right before the jump is still recorded (#793). The same goes for a file made in an older Blender version, whose settings have other names there (#538). A jump takes longer for it, most in big scenes.
+
+After going back and forward over a new scene, a copied scene or a new view layer in Blender 5.3, new and deleted objects are still recorded (#823).
+
 A file recorded with Record everything in beta 2 keeps its later steps when a slider, an object's or the scene's, goes back to a step from beta 2: before, the next update or save cut them. With a second scene in such a file, the scene's slider at its start took the scene out of the file: it stays now. An object's custom properties, which beta 2 didn't record, stay as they are at those steps.
 
 Two different changes made quickly after each other (Location X then Y, two settings of a constraint or modifier, two shape keys) are two steps, with the value in between on the slider; a drag is still one step, also one that moves several settings (#719).
