@@ -15,6 +15,10 @@ if mode == "eve":
     for w in T: shutil.copytree(HERE + "/m", f"{HERE}/m{w}")
     ps = {w: go(w, f"{w}_{tl}_back{s0}", E, "back", f"{HERE}/m{w}", tl, str(s0), n, HS_ROWS=f"{O}/{w}_{tl}_{s0}.rows") for w in T}
     for w, p in ps.items(): print(w, "exit", p.wait()); show(f"{w}_{tl}_back{s0}", "RESULT|Traceback")
+elif mode == "price":
+    for r in range(2):
+        for w in T:
+            for n in a: go(w, f"{w}_price{n}_{r}", HERE + "/ev12_price.py", n, wait=True); show(f"{w}_price{n}_{r}", "RESULT|\\w*Error")
 elif mode == "silent":
     ps = {w: go(w, f"{w}_silent", HERE + "/ev12_silent.py", *a) for w in T}
     for w, p in ps.items(): print(w, "exit", p.wait()); show(f"{w}_silent", "RESULT|Traceback|SUM")
