@@ -519,7 +519,8 @@ def set_curve_values(cv, want: dict) -> None:
     cv.id_data.update_tag()     # (a point's own values tell the depsgraph nothing)
 
 
-_FIELD_SAME = (("strength", "linear_drag", "guide_minimum"), ("harmonic_damping", "quadratic_drag"), ("size", "rest_length"))
+_SAME_VALUE = {"FieldSettings": (("strength", "linear_drag", "guide_minimum"), ("harmonic_damping", "quadratic_drag"), ("flow", "inflow"), ("size", "rest_length")),
+               "ClothSettings": (("goal_spring", "pin_stiffness"),)}
 
 
 def struct_values(st, skip=_UI_PROPS, skip_prefix: tuple = (), anim=None, at=None) -> dict:
@@ -545,7 +546,7 @@ def struct_values(st, skip=_UI_PROPS, skip_prefix: tuple = (), anim=None, at=Non
                 out[ident] = {"type": "NONE"}
             elif v is not None:
                 out[ident] = struct_values(v, _DEEP_SKIP, (), anim, None if base is None else f"{base}{ident}.")
-                for names in _FIELD_SAME if is_flag and anim else ():       # one value under more names: keyed as one, keyed as all
+                for names in _SAME_VALUE.get(v.bl_rna.identifier, ()) if anim else ():       # one value under more names: keyed as one, keyed as all
                     if any(out[ident].get(n) == ANIMATED for n in names):
                         out[ident].update(dict.fromkeys(names, ANIMATED))
             continue

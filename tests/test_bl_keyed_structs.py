@@ -54,6 +54,8 @@ STRUCTS = [("field", ops(lambda: bpy.ops.object.forcefield_toggle(), "field"), "
            ("drag", ops(lambda: bpy.ops.object.forcefield_toggle(), "field"), "linear_drag", 1.0, 9.0),
            ("harmonic", ops(lambda: bpy.ops.object.forcefield_toggle(), "field"), "quadratic_drag", 1.0, 9.0),
            ("rest length", ops(lambda: bpy.ops.object.forcefield_toggle(), "field"), "rest_length", 1.0, 9.0),
+           ("flow", ops(lambda: bpy.ops.object.forcefield_toggle(), "field"), "flow", 1.0, 9.0),
+           ("pinned cloth", of("CLOTH", "settings"), "pin_stiffness", 1.0, 9.0),
            ("collision", of("COLLISION", "settings"), "damping", 0.1, 0.9), ("rigid body", body, "friction", 0.2, 0.9),
            ("cloth", of("CLOTH", "settings"), "mass", 0.3, 3.0), ("cloth collision", of("CLOTH", "collision_settings"), "distance_min", 0.015, 0.1),
            ("effector weights", of("CLOTH", "settings", "effector_weights"), "gravity", 1.0, 0.2), ("soft body", of("SOFT_BODY", "settings"), "friction", 0.5, 5.0),
