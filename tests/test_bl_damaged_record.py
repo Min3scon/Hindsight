@@ -394,14 +394,26 @@ def tie_ends(kind, old, bad):
         seen.append(places())
 
     def places():
-        return {o.name: [round(x, 3) + 0.0 for x in o.matrix_world.translation] for o in bpy.context.scene.objects}
+        return {o.name: [round(x, 3) + 0.0 for v in (o.matrix_world.translation, *(v.co for v in o.data.vertices)) for x in v]
+                for o in bpy.context.scene.objects}
 
     def move(name):
         pick(name)
         bpy.ops.transform.translate(value=(.1, .5, 0))
+        if kind == "mesh":
+            done()
+            H.enter(ob[name], "SCULPT")
+            R.stroke(ob[name], 50, {})
+            H.enter(ob[name], "OBJECT")
         done()
+
+    def other_mesh():
+        ob["B"].data = ob["A"].data
+        bpy.ops.object.shade_smooth()
+    if kind == "mesh":
+        ob["B"].data = ob["G"].data
     done()
-    for child, parent in ("AG", "BA"):
+    for child, parent in ("AG", "BA") if kind != "mesh" else ():
         pick(child, parent)
         bpy.ops.object.parent_set(type="OBJECT", keep_transform=True)
         done()
@@ -412,9 +424,9 @@ def tie_ends(kind, old, bad):
     pick(*{"other": "BC", "gone": "A", "join": "BA"}.get(kind, "B"))
     {"keep": lambda: bpy.ops.object.parent_clear(type="CLEAR_KEEP_TRANSFORM"), "clear": lambda: bpy.ops.object.parent_clear(type="CLEAR"),
      "other": lambda: bpy.ops.object.parent_set(type="OBJECT", keep_transform=True), "gone": bpy.ops.object.delete,
-     "join": bpy.ops.object.join}[kind]()
+     "join": bpy.ops.object.join, "mesh": other_mesh}[kind]()
     done()
-    for name in "AG" if "A" in ob else "G":
+    for name in "AG" if "A" in ob and kind != "mesh" else "G":
         move(name)
     persistence.drain_journal_writer()
     persistence.current_journal().flush()
@@ -434,7 +446,7 @@ def tie_ends(kind, old, bad):
 
 def test_a_tie_that_a_damaged_step_ended_stops_both_sides():
     wrong = []
-    for kind in ("keep", "clear", "other", "gone", "join"):
+    for kind in ("keep", "clear", "other", "gone", "join", *["mesh"] * 3):  # its two steps come in either order
         for old in (False, True):
             for bad in range(9):
                 if (names := tie_ends(kind, old, bad)) is None:

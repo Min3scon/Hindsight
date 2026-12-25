@@ -934,6 +934,7 @@ def replay(reg, records: list) -> int:
     uids = {*reg.histories, *(h["hist"] for _t, h, _p in records if h and h.get("hist"))}
 
     ties = {}         # uid -> what its last step said ties it to others: the top parent's history, shared data
+    was = {}          # (uid, operation) -> what its steps there tied it to before: it is again when they are taken back
     cut = set()       # the same of all histories that lost steps
     knows = [start and (records[start - 1][1] or {}).get("ties")]     # older records don't say it: all stop, as before
     last = [None]     # the operation of the last step played
@@ -954,16 +955,17 @@ def replay(reg, records: list) -> int:
             everything[0] = True
         names, more = set(), {uid, *ties.get(uid, ()), *([f"op {last[0]}"] if said is None else _names(said))}
         said = said or {}
+        op = said.get("op", last[0])
         while more - names:                         # also through others
             names |= more
-            more = {n for u, t in ties.items() if not names.isdisjoint((u, *t)) for n in (u, *t)}
+            more = {n for u, t in ties.items() if not names.isdisjoint((u, *t)) for n in (u, *t, *was.get((u, op), ()))}
         cut.update(names)
         for u in {uid, *(names & uids), *(took.get(uid, ()) if halfway else ()), *(a[0] for a in absorbed)}:
             if u in damaged:
                 continue
             damaged[u] = 0
             if u != uid and u in names:
-                half(u, said.get("op", last[0]))
+                half(u, op)
             stopped.pop(u, None)
             resets.pop(u, None)
             if halfway and u in before:
@@ -1057,6 +1059,7 @@ def replay(reg, records: list) -> int:
                 applied += 1
                 continue
             ties[uid] = header.get("tied", ())
+            was.setdefault((uid, header.get("op")), []).extend(header.get("was", ()))
             if not cut.issuperset(_names(header)) if uid in damaged else not cut.isdisjoint((uid, entry.target, *_names(header))):
                 hurt(uid, header)
             last[0] = _group(entry)
