@@ -522,6 +522,54 @@ def test_a_step_is_written_when_its_ties_cannot_be_told():
     assert len([t for t in said if "ties error: planted" in t]) == 1, said
 
 
+def test_an_object_removed_inside_a_frame_is_not_found():
+    H.fresh()
+    R.setup()
+    obs = [H.make_mesh(8, name="O%d" % i) for i in range(2)]
+    uids = [persistence.idmap.claim(ob) for ob in obs]
+    with persistence.idmap.frame():
+        for _ in range(persistence.idmap._IDX_AFTER + 1):          # the frame's index is made
+            assert [persistence.idmap.find(u) for u in uids] == obs
+        bpy.data.objects.remove(obs[0])
+        assert [persistence.idmap.find(u) for u in uids] == [None, obs[1]]
+
+
+def test_a_deletion_of_many_tied_objects_is_recorded_whole():
+    """While it is recorded, an object made for a moment has the name of a deleted one and is in the frame's index."""
+    H.fresh()
+    R.setup()
+    obs = [H.make_mesh(60, name="O%d" % i) for i in range(12)]
+    for ob in obs:
+        ob.data.name = ob.name
+    L.track_all()
+
+    def done():
+        L.tick_like("change")
+        for _ in range(3):
+            bpy.context.view_layer.update()
+            runtime._tick_once()
+            datarec.tick()
+    done()
+    for ob in obs[1:]:
+        ob.parent = obs[0]
+    done()
+    said, real = [], persistence.log.error_once
+    persistence.log.error_once = lambda _key, text, *_a: said.append(text)
+    try:
+        for i, ob in enumerate(obs):
+            ob.select_set(i not in (1, 11))
+        bpy.ops.object.delete()
+        done()
+    finally:
+        persistence.log.error_once = real
+    persistence.drain_journal_writer()
+    steps = [x for t, x, *_p in headers(persistence.current_journal().path) if t == "STEP"]
+    last = [x for x in steps if x.get("op") == steps[-1].get("op")]
+    print("RESULT", said, len(steps), [(len(x.get("tied", ())), len(x.get("was", ()))) for x in steps[-4:]])
+    assert not said, said
+    assert last and all(x.get("tied") and x.get("was") for x in last), last
+
+
 def test_the_steps_of_an_operation_that_changed_the_scene_are_tied():
     """A join or a separate: its step of the scene comes first, the ones of its objects have the same number."""
     two_objects("apart")
