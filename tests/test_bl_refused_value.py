@@ -132,6 +132,17 @@ def test_the_parts_of_an_object_too():
     })
 
 
+def test_a_refused_number_stays_as_it_was():
+    """The message says so: not the most that Blender would take instead."""
+    def half(ob):
+        parts(ob)
+        ob.constraints[0].influence = .5
+    a = made("object", "constraints", lambda v: [{**v[0], "values": {**v[0]["values"], "influence": 5.0}}], half)
+    runtime.goto(bpy.context, 2)
+    assert a.constraints[0].influence == .5, a.constraints[0].influence
+    slide(a, PART, "influence")
+
+
 def test_values_that_limit_each_other_are_both_put_back():
     a = made("rna", "location", lambda v: v, strip, frames)
     for pos in 1, 3, 0, 2, 1, 3:

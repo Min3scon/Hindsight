@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include: [{"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 0, "args": "0"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 1, "args": "1"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 2, "args": "2"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 3, "args": "3"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 4, "args": "4"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 5, "args": "5"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 6, "args": "6"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 7, "args": "7"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 8, "args": "8"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 9, "args": "9"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 10, "args": "10"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 11, "args": "11"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 12, "args": "12"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 13, "args": "13"}]
+        include: [{"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 0, "args": "0 10"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 1, "args": "1 10"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 2, "args": "2 10"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 3, "args": "3 10"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 4, "args": "4 10"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 5, "args": "5 10"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 6, "args": "6 10"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 7, "args": "7 10"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 8, "args": "8 10"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 9, "args": "9 10"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 0, "args": "0 10"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 1, "args": "1 10"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 2, "args": "2 10"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 3, "args": "3 10"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 4, "args": "4 10"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 5, "args": "5 10"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 6, "args": "6 10"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 7, "args": "7 10"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 8, "args": "8 10"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 9, "args": "9 10"}]
     env:
       PIP_DISABLE_PIP_VERSION_CHECK: "1"
       PYTHONHASHSEED: "0"
@@ -26,9 +26,9 @@ jobs:
       - uses: actions/checkout@v4
         with: {sparse-checkout: lab, persist-credentials: false}
       - uses: actions/checkout@v4
-        with: {ref: "786623ea3e981787fb9c3b5bec755fd03161b16a", path: product, persist-credentials: false}
+        with: {ref: "e242b36fcc04509db1ebb07921ea3c56ff30d328", path: product, persist-credentials: false}
       - uses: actions/checkout@v4
-        with: {ref: "786623ea3e981787fb9c3b5bec755fd03161b16a", path: base, persist-credentials: false}
+        with: {ref: "e242b36fcc04509db1ebb07921ea3c56ff30d328", path: base, persist-credentials: false}
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.py }}
@@ -43,7 +43,7 @@ jobs:
           unzip -q base/hindsight/wheels/*manylinux*x86_64.whl -d base-eng
       - name: The part
         env:
-          SCRIPT: "plant.py"
+          SCRIPT: "wholefolder.py"
           ARGS: ${{ matrix.args }}
           PYTHONPATH: ${{ github.workspace }}/product:${{ github.workspace }}/eng
         run: |
