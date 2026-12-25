@@ -1725,8 +1725,17 @@ namespace Hindsight.Editor
             // A managed reference that changes type (#743) gets a new object with its type's own values: made before any size in
             // it is set, and written whole.
             bool IsType(string path) => values[path]?.StartsWith("type:", StringComparison.Ordinal) == true;
-            foreach (string type in paths.FindAll(IsType))
-                foreach (string path in values.Keys) if (path.StartsWith(type + ".", StringComparison.Ordinal)) paths.Add(path);
+            var made = new HashSet<string>(paths.FindAll(IsType), StringComparer.Ordinal);
+            bool InMade(string path)
+            {
+                for (int dot = path.IndexOf('.'); dot >= 0; dot = path.IndexOf('.', dot + 1)) if (made.Contains(path.Substring(0, dot))) return true;
+                return false;
+            }
+            if (made.Count > 0)
+            {
+                var changed = new HashSet<string>(paths, StringComparer.Ordinal);
+                paths = new List<string>(values.Keys).FindAll(path => changed.Contains(path) || InMade(path));
+            }
             paths.Sort((a, b) =>
             {
                 bool sa = IsType(a) || a.EndsWith(".Array.size", StringComparison.Ordinal), sb = IsType(b) || b.EndsWith(".Array.size", StringComparison.Ordinal);
@@ -1735,7 +1744,8 @@ namespace Hindsight.Editor
             using (var serialized = new SerializedObject(target))
             {
                 foreach (string path in paths)
-                    if (HindsightPropertyValues.TryWrite(serialized, path, values[path], Find, out bool structural) && structural)
+                    if (HindsightPropertyValues.TryWrite(serialized, path, values[path], Find, out bool structural) && structural
+                        && !path.EndsWith(".Array.size", StringComparison.Ordinal)) // a size shows in this SerializedObject at once
                     {
                         Apply(serialized);
                         serialized.Update();
