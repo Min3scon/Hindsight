@@ -296,9 +296,9 @@ class History:
         return None
 
     def held(self) -> bool:
-        """Is a step this build can't read after the cursor? Recording would cut it, so the history is held: kept
-        as it is and not recorded into. Not so before a step that couldn't be shown after a crash: a change goes after
-        it, behind a wall (runtime.commit_paused)."""
+        """Is a step this build can't read after the cursor? Recording would cut it, so a change goes after all of
+        them, behind a wall (runtime.keep_ahead, #643). Not so before a step that couldn't be shown after a crash
+        (runtime.commit_paused)."""
         return self.stuck is None and self.reach()[1] < len(self.entries)
 
     # ----------------------------------------------------------- editing list
@@ -405,7 +405,7 @@ class History:
     def find(self, target: str, st) -> int | None:
         """The position nearest the cursor whose recorded data st holds, or None."""
         order = sorted(range(len(self.entries) + 1), key=lambda p: abs(p - self.cursor))
-        return next((p for p in order if self.fits(target, p, st)), None)
+        return next((p for p in order if st.at == (self.uid, self._id(p)) or self.fits(target, p, st)), None)
 
     def check(self, target: str, st) -> None:
         """The one check before differences are applied: is st the data of the cursor's position? If it isn't, that

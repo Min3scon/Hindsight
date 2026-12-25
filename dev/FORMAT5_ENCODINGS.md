@@ -103,7 +103,8 @@ kept untouched and saved back as it was, the user is told, and it is never misre
   and says why; a morph target beyond one can't be set.
 - **Recording**: goes on as usual while no unknown step lies after the cursor (new steps go after the cursor and
   nothing is cut). If one does (the file was saved with the cursor before it), recording would cut it, so that history
-  is **held**: all of it is kept and saved back as it was, it is not recorded into, and its note says so.
+  is **held**: all of it is kept and saved back as it was, and a change is recorded after all of its steps, behind a
+  wall (`runtime.keep_ahead`, #643). Hindsight says so at the first such change, and the note at opening says it too.
 - **The packer**: never re-packs an unknown step.
 - **Saving**: the step's bytes go back into a step part unchanged, with the CRC-32 they came with; a full step part
   holding it is handed over as it is (#41).
@@ -112,10 +113,11 @@ kept untouched and saved back as it was, the user is told, and it is never misre
 **Built in #66** (engine 0.13.0, API 12): `step_encoding` reads the encoding from the step prefix, decoding a step
 in an encoding this build doesn't know raises `UnknownEncoding` (not `CorruptStep`), and `recompress` leaves it.
 At open its history counts it (`History.unknown`, the load report's `unknown`), the cursor stays within
-`History.reach()`, and a history with one after the cursor is `held()`: strokes, `commit` and data steps don't
-record into it. Not yet: Movie Mode, a time lapse and a morph target beyond an unknown step rely on the jump
-stopping, without a message of their own; a join still cuts a held history's steps after the cursor
-(`bl/joinsep.py`), and the crash journal's replay doesn't look for unknown steps.
+`History.reach()`, and a history with one after the cursor is `held()`: strokes, data
+steps and a join go after its last step, behind a wall (#643; until then nothing was recorded there, and a join cut the
+steps after the cursor). Not yet: Movie Mode, a time lapse and a morph target beyond an unknown step rely on the jump
+stopping, without a message of their own. A crash record with a step in an unknown encoding is not replayed at all: it
+stays on the disk, and the note says to update Hindsight.
 
 **Before #66** the engine read both cases as damage. Measured on this branch (bpy 5.3.0, a throwaway script, not merged):
 a format 3 step with byte 10 set to 5 or 255 and its prefix CRC fixed gives `CorruptStep: step blob: bad header` from
