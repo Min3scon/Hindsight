@@ -40,7 +40,8 @@ def run(d):
     yield from keys("Z", ctrl=True, shift=True)
     yield from keys("G", "=x0.4", "RET")
     was = steps()
-    d.check("four steps", sum(map(len, was.values())) == 4 and C.info(d)["len"] == 4, was)
+    # five steps on four positions: the scene's way back over the undone Delete stands with the last change (#532)
+    d.check("four positions", sum(map(len, was.values())) == 5 and C.info(d)["len"] == 4, was)
     for p in (4, 3, 2, 1, 0, 4):
         yield from C.drag_slider_to(d, p)
         yield 0.6

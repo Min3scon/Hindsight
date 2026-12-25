@@ -324,6 +324,24 @@ def test_the_clicks_with_a_lamp():
             last_is_the_screen(d)
 
 
+def test_the_clicks_on_a_copy_the_slider_brought_back():
+    """#573: a copy made and deleted, back by the slider, then Shade Smooth: the smooth copy is the last position"""
+    with desk(*HEAD) as d:
+        operator(d, ("Ball",), bpy.ops.object.duplicate, "Duplicate Objects")
+        deleted(d, "Ball.001")
+        go(1, True)
+        was = steps()
+        operator(d, ("Ball.001",), bpy.ops.object.shade_smooth, "Shade Smooth")
+        nothing_lost(was)
+        last_is_the_screen(d)
+        smooth = []
+        for p in range(size() + 1):
+            go(p, True)
+            ob = C.scene.objects.get("Ball.001")
+            smooth.append(ob and all(f.use_smooth for f in ob.data.polygons))
+        assert smooth == [None, False, None, True], smooth
+
+
 def test_redo_instead_of_a_change_cuts_nothing():
     with desk() as d:
         d.change("location")
