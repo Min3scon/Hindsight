@@ -1,8 +1,12 @@
 """Data adapters: ID properties (see ADAPTERS.md)."""
 from __future__ import annotations
 
+import base64
 import bpy
 import contextlib
+import numpy as np
+import sys
+import zlib
 from ...core.types import MISSING
 from .. import idmap
 from . import core
@@ -356,8 +360,20 @@ _MOD_STRUCTS = {"CLOTH": ("settings", "collision_settings"), "SOFT_BODY": ("sett
                 "FLUID": ("domain_settings", "flow_settings", "effector_settings")}
 
 
+def hook_mesh(d) -> list:
+    """#773: what a Hook's points count in: how many points it has and, for a mesh, the order they are numbered in."""
+    if isinstance(d, bpy.types.Mesh):       # shortcut: a renumbered mesh without edges looks the same, until one is reported
+        from ..meshio import _edge_verts
+        return [len(d.vertices), zlib.crc32(np.ascontiguousarray(_edge_verts(d, len(d.edges))))]
+    return [len(d.points) if isinstance(d, bpy.types.Lattice) else sum(len(s.points) + 3 * len(s.bezier_points) for s in d.splines)]
+
+
 def _nested_values(m) -> dict:
     out = {}
+    if m.type == "HOOK":        # #773: its points, which RNA only shows, and the rest position
+        i = np.sort(np.array(m.vertex_indices[:], np.int32))
+        out["hook"] = {"points": sys.intern(base64.b64encode(np.diff(i, prepend=np.int32(0)).tobytes()).decode("ascii")),
+                       "of": hook_mesh(m.id_data.data), "matrix_inverse": core.normalise(m.matrix_inverse)}
     for name in _MOD_STRUCTS.get(m.type, ()):
         st = getattr(m, name, None)
         if st is not None:

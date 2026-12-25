@@ -1,9 +1,11 @@
 """Data adapters: particles and physics (see ADAPTERS.md)."""
 from __future__ import annotations
 
+import base64
 import bpy
+import numpy as np
 from .. import idmap, log
-from . import settings
+from . import idprops, settings
 from .core import _UI_PROPS, set_struct_values, struct_values
 from .keys import PART_PREFIX
 from .settings import _ID_SKIP
@@ -84,7 +86,11 @@ def _physics(ob) -> dict:
 def _set_physics_modifier(ob, m, w) -> None:
     for name, vals in (w.get("nested") or {}).items():
         st = getattr(m, name, None)
-        if st is not None:
+        if name == "hook":      # #773. The object and the bone, set before, reset the rest position
+            if vals["of"][0] == idprops.hook_mesh(ob.data)[0]:      # else they are of another mesh: it keeps those it has
+                m.vertex_indices_set(np.frombuffer(base64.b64decode(vals["points"]), np.int32).cumsum().tolist())
+            set_struct_values(m, {"matrix_inverse": vals["matrix_inverse"]})
+        elif st is not None:
             set_struct_values(st, vals, ob, f'modifiers["{m.name}"].{name}.')
     pr = w.get("particles")
     ps = getattr(m, "particle_system", None)

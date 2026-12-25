@@ -353,6 +353,25 @@ def take_uvmaps(obj, st, step) -> None:
         st.values[UVMAPS] = new
 
 
+def take_hooks(ob, st, step=None) -> None:
+    """#773: a Hook's points as Blender renumbered them go with the step of the mesh. No step: as a jump left them."""
+    for m in getattr(ob, "modifiers", ()):
+        old = st.values.get(k := ("object", adapters.MOD_PREFIX + m.name)) if m.type == "HOOK" else None
+        if old and (new := {**old, "nested": adapters._nested_values(m)}) != old and (step is None or _renumbered(old, new)):
+            st.values[k] = new
+            if step is not None:
+                step.records.append(DataChange(k[0], step.target, {k[1]: (old, new)}))
+
+
+def _renumbered(o, n) -> bool:
+    a, b = hook_of(o), hook_of(n)
+    return bool(a and b) and a["of"] != b["of"]
+
+
+def hook_of(v):
+    return (v.get("nested") or {}).get("hook") if isinstance(v, dict) else None
+
+
 # adapter -> path -> the (adapter, path) key: every object's recorded values share the same key
 # tuples instead of each holding its own (about a quarter of what an object's values take)
 _KEYS: dict = {}
@@ -1188,6 +1207,15 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
         else:
             new = capture(idb)
             changes = {} if fast and _same_values(st.values, new) else _diff(st.values, new)
+        if changes and mesh_step is None and (getattr(idb, "type", None) == "MESH" or all(k[1].startswith(adapters.MOD_PREFIX) for k in changes)):
+            for k, (o, n) in [c for c in changes.items() if _renumbered(*c[1])]:    # #773: by Blender, no step of its own
+                if (uid in _MESH_DIRTY or _mesh_busy(idb)) and not mesh_owned_elsewhere(idb):
+                    changes[k] = o, {**n, "nested": o["nested"]}        # the step of the mesh is still to come: it takes them
+                else:
+                    changes[k] = {**o, "nested": n["nested"]}, n
+                    st.values[k] = changes[k][0]
+                if changes[k][0] == changes[k][1]:
+                    del changes[k]
         if changes and not (made or gone):
             _owner_moves(st, changes)         # (made or deleted: everything comes or goes with it)
         if changes:
@@ -1552,6 +1580,7 @@ def write(idb, st: MeshState, data_keys: dict, shape: bool = False) -> None:
                 _adapter_failed("rna", e, "apply")
     with contextlib.suppress(Exception):
         idb.update_tag()
+    take_hooks(idb, st)
     sync_taken_names()
     sync_missing_refs(idb, st, data_keys)
     if failed:
@@ -1917,6 +1946,8 @@ def _on_undo(direction: str):
     for uid in tracked_uids():
         idb = idmap.find(uid)
         if idb is not None:
+            if getattr(idb, "mode", None) == "EDIT" and any(m.type == "HOOK" for m in idb.modifiers):
+                idb.update_from_editmode()      # #773: Blender renumbers a Hook's points only now
             seen[uid] = capture(idb)
         elif is_scene_state(uid):
             seen[uid] = {}        # #110: Blender's undo took a scene away (its making, or a jump's)

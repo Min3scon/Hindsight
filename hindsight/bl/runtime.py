@@ -1192,6 +1192,8 @@ def commit(obj, label: str | None = None, mode: str | None = None, full: bool = 
     if visit:
         datarec.take_uvmaps(obj, st, step)
         _DYN_NATIVE.discard(uid)
+    if step.kind != DELTA or step.mode == "EDIT":
+        datarec.take_hooks(obj, st, step)
     _number(step)
     at = h.cursor
     removed = h.push(step)
@@ -1905,6 +1907,7 @@ def _jump(h, pos: int, final: bool, acc: dict | None, at: dict) -> dict:
                 if ob.mode == "EDIT":       # Blender doesn't change the mesh of an object in Edit Mode
                     with suspended(), bpy.context.temp_override(object=ob, active_object=ob):
                         bpy.ops.object.mode_set(mode="OBJECT")
+            hooks = {k: st.values[k] for p in data_keys.get("object", ()) if datarec.hook_of(st.values.get(k := ("object", p)))}
             if data_keys and not relink_last:
                 datarec.write(ob, st, data_keys, bool(mesh_keys))
                 wrote_data = True
@@ -1930,6 +1933,9 @@ def _jump(h, pos: int, final: bool, acc: dict | None, at: dict) -> dict:
             elif final:
                 log.warn(OWNER_EDITED_TEXT.format(obj=ob.name, owner=datarec.mesh_owner_name(ob)))
             _after_mesh_write(ob)
+            if hooks and not relink_last:       # #773: their points count in the mesh written just now
+                st.values.update(hooks)
+                datarec.write(ob, st, {"object": {k[1] for k in hooks}})
             if fp:
                 meshes[target][1] = mesh_fingerprint(ob)
             if editor is not None:
