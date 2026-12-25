@@ -716,6 +716,132 @@ def test_a_history_without_members_does_not_stop_a_far_stroke():
     assert len(runtime.history_of(a).entries) == n + 1
 
 
+def after_a_crash(names, act):
+    """Save, act(), and the file is opened again without a save: every history has the steps it had. Returns the objects."""
+    path = os.path.join(tempfile.mkdtemp(prefix="hs_cut_"), "cut.blend")
+    bpy.ops.wm.save_as_mainfile(filepath=path)
+    act()
+    want = {n: [e.seq for e in runtime.history_of(bpy.data.objects[n]).entries] for n in names}
+    bpy.ops.wm.open_mainfile(filepath=path)
+    timer(2)
+    got = {n: [e.seq for e in runtime.history_of(bpy.data.objects[n]).entries] for n in names}
+    assert got == want, (got, want)
+    return [bpy.data.objects[n] for n in names]
+
+
+def test_a_crash_after_a_far_stroke_was_put_back():
+    """B's "Back" was written to the journal before A couldn't be played: it is taken out there too, and nothing waits."""
+    a, b, _ = far_back_with_b(lambda b, k: H.fake_stroke(b, 60 + k, n=40))
+    again = short_of_memory(runtime.history_of(a))
+    assert runtime.commit(a, label="Sculpt") is None
+
+    def act():
+        H.fake_stroke(a, 901, n=40)
+        assert runtime.commit(a, label="Sculpt") is None
+        again()
+        assert not [x for x in runtime._REG.all() if x.waits], "a history still waits"
+    after_a_crash("AB", act)
+
+
+def test_a_crash_after_back_went_with_its_stroke():
+    a, b, _ = far_back_with_b(lambda b, k: H.fake_stroke(b, 60 + k, n=40))
+    runtime.goto(C, 1)                      # what far_back_with_b changed is recorded: a save while it is not would do that
+    runtime.commit(a)
+    runtime.goto(C, 1)
+
+    def act():
+        for ob, at in ((a, 1), (a, runtime.scrub_info(C)["len"])):
+            runtime.goto(C, at)
+            H.enter(ob, "SCULPT")
+            H.fake_stroke(ob, 910 + at, n=40)
+            assert runtime.commit(ob, label="Sculpt") is not None
+        assert runtime.history_of(b).entries[-1].meta["label"] == runtime.BACK_LABEL, "no Back: proves nothing"
+        while runtime.history_of(b).entries[-1].meta["label"] == runtime.BACK_LABEL and runtime.history_of(b).future_count() == 0:
+            runtime.step(C, -1)
+        H.enter(a, "SCULPT")
+        H.fake_stroke(a, 990, n=40)
+        assert runtime.commit(a, label="Sculpt") is not None
+        assert runtime.history_of(b).entries[-1].meta["label"] != runtime.BACK_LABEL
+    after_a_crash("AB", act)
+
+
+def test_a_crash_after_a_stroke_behind_an_applied_modifier():
+    """The step that holds the mesh and the values is written after the two it replaces are cut."""
+    H.fresh()
+    ob = H.make_mesh(400, name="A")
+    datarec.set_tracked(ob, True)
+    datarec.commit()
+    for i in range(13):
+        H.enter(ob, "SCULPT")
+        H.fake_stroke(ob, i, n=40)
+        runtime.commit(ob, label="Stroke")
+        if i == 5:
+            H.enter(ob, "OBJECT")
+            m = ob.modifiers.new("R", "REMESH")
+            m.mode, m.octree_depth = "SMOOTH", 4
+            bpy.ops.object.modifier_apply(modifier="R")
+            assert datarec.commit("Apply"), "nothing recorded: proves nothing"
+    n = len(runtime.history_of(ob).entries)
+    runtime.goto(C, 1)
+    now = []
+
+    def act():
+        H.fake_stroke(ob, 90, n=40)
+        now.append(H.snapshot(ob))
+        runtime.commit(ob, label="Stroke")
+        assert len(runtime.history_of(ob).entries) == n + 1
+    ob, = after_a_crash("A", act)
+    H.enter(ob, "SCULPT")
+    runtime.goto(C, n + 1)
+    H.assert_same(H.snapshot(ob), now[0], "the stroke, after the crash")
+
+
+def test_another_object_that_was_played_already_is_as_on_screen():
+    """B is at its end in memory when recording it fails: its shape and values are read again, and B's next stroke is right."""
+    def edit_b(b, k):
+        if k:
+            c = H.make_mesh(300, name="C")          # played after B: it only waits when B fails
+            H.enter(c, "SCULPT")
+            H.fake_stroke(c, 70, n=40)
+            assert runtime.commit(c, label="Sculpt") is not None
+            H.enter(b, "SCULPT")
+            b.location.x += 2
+            assert datarec.commit("Move"), "nothing recorded: proves nothing"
+        else:
+            datarec.set_tracked(b, True)
+            datarec.commit()
+        H.fake_stroke(b, 60 + k, n=40)
+    a, b, _ = far_back_with_b(edit_b)
+    ha, hb = runtime.history_of(a), runtime.history_of(b)
+    n, shape, place, real = (len(ha.entries), len(hb.entries)), H.snapshot(b), tuple(b.location), datarec.catch_up
+    failed = []
+
+    def catch_up(ob, *x, **k):
+        if ob == b:
+            failed.append(hb.cursor)
+            raise MemoryError("planted")
+        return real(ob, *x, **k)
+    datarec.catch_up = catch_up
+    try:
+        assert runtime.commit(a, label="Sculpt") is None
+    finally:
+        datarec.catch_up = real
+    assert failed and failed[0] == n[1], "B was not at its end: proves nothing"
+    assert not [x for x in runtime._REG.all() if x.waits], "a history still waits"
+    timer(3)
+    assert (len(ha.entries), len(hb.entries)) == n, ("a step nobody made", len(ha.entries), len(hb.entries), n)
+    H.assert_same(H.snapshot(b), shape, "B on screen")
+    H.enter(b, "SCULPT")
+    H.fake_stroke(b, 902, n=40)
+    want = H.snapshot(b)
+    assert runtime.commit(b, label="Sculpt") is not None
+    end = runtime.scrub_info(C)["len"]
+    for i, w in ((1, shape), (end, want)):
+        runtime.goto(C, i)
+        H.assert_same(H.snapshot(b), w, f"B, place {i} of {end}")
+        assert tuple(b.location) == place, (tuple(b.location), place)
+
+
 if __name__ == "__main__":
     for t in (test_resume_with_many_later_steps, test_resume_with_a_few_later_steps, test_resume_after_ctrl_z_while_paused,
               test_resume_with_nothing_changed, test_save_while_paused, test_clear_history_asks,
@@ -733,6 +859,10 @@ if __name__ == "__main__":
               test_a_stroke_after_an_applied_modifier_is_one_step,
               test_back_goes_when_a_join_replaces_the_stroke,
               test_a_history_without_members_does_not_stop_a_far_stroke, test_far_stroke_is_put_back_by_the_timer,
-              test_far_stroke_is_put_back_for_every_caller, test_far_edit_of_two_meshes_is_put_back_on_both):
+              test_far_stroke_is_put_back_for_every_caller, test_far_edit_of_two_meshes_is_put_back_on_both,
+              test_a_crash_after_a_far_stroke_was_put_back,
+              test_a_crash_after_back_went_with_its_stroke,
+              test_a_crash_after_a_stroke_behind_an_applied_modifier,
+              test_another_object_that_was_played_already_is_as_on_screen):
         H.run(t)
     H.finish()
