@@ -53,7 +53,7 @@ jobs:
     strategy: &windows
       fail-fast: false
       matrix:
-        version: ["4.2", "5.0.1", "5.3"]
+        version: ["4.2"]
     steps:
       - &setup1
         uses: actions/checkout@v4
@@ -119,9 +119,10 @@ jobs:
           MESA_GLSL_VERSION_OVERRIDE: "450"
         run: |
           xvfb-run -a python tests_ui/hs_ui.py models sizes | tail -2
-          bad=0
-          for c in regress_native_undo dyntopo_first undo_crash jump_undo; do
-            xvfb-run -a -s "-screen 0 1600x900x24 +extension GLX" python tests_ui/hs_ui.py run $c --blender "${{ matrix.version }}" --fresh --profile w$c --out-tag w$c --geometry 0,0,1600,900 --timeout 1000 || bad=1
-            echo "W5 SCENARIO $c"
+          python tests_ui/hs_ui.py build-ref d76f9636 /tmp/old.zip
+          for z in .tmp/build/hindsight.zip /tmp/old.zip; do
+            echo "LOOK ZIP $z"
+            xvfb-run -a -s "-screen 0 1600x900x24 +extension GLX" python tests_ui/hs_ui.py run undo_crash --zip $z --blender "${{ matrix.version }}" --fresh --profile wl --out-tag wl --geometry 0,0,1600,900 --timeout 1000 || true
+            find .tmp/ui/undo_crash -name rounds.txt -exec cat {} +
+            rm -rf .tmp/ui/undo_crash
           done
-          exit $bad

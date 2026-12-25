@@ -18,6 +18,32 @@ def _reader(*_a):
         ob.name, ob.mode, ob.type
 
 
+def _look(d, say, tag, undone):
+    rt, dr = C.mod("runtime"), C.mod("datarec")
+    a = bpy.context.view_layer.objects.active
+    h = rt.history_of(a) if a is not None else None
+    hs = []
+    for g in rt.reg().histories.values():
+        obs = [rt.find_object(m) for m in g.members]
+        hs.append(f"{g.uid[:4]}:{'+'.join(o.name if o else 'GONE' for o in obs) or '-'}:{g.cursor}/{len(g.entries)}:{','.join(e.meta.get('label', '?')[:12] for e in g.entries)}")
+    i = C.info(d) or {}
+    say(f"LOOK {tag} info={i.get('pos')}/{i.get('len')} native={undone} active={a and a.name} mode={a and a.mode} own={h and h.uid[:4]} "
+        f"at={h and h.cursor}/{h and len(h.entries)} scene={sorted(u[:8] for u in dr.tracked_uids() if dr._is_scene_uid(u))} "
+        f"jumps={[int(j['undone']) for j in dr._JUMPS]} hists={hs}")
+
+
+def _watch(say):
+    core = C.mod("ops_core")
+    for name in ("_step", "_fallback"):
+        old = getattr(core, name)
+
+        def new(op, context, *a, _old=old, _name=name):
+            r = _old(op, context, *a)
+            say(f"LOOK   {op.bl_idname} {_name} -> {r}")
+            return r
+        setattr(core, name, new)
+
+
 def run(d):
     f = open(os.path.join(d.out, "stack.txt"), "w")
     faulthandler.enable(f, all_threads=True)
@@ -42,6 +68,7 @@ def run(d):
     yield 0.3
     tmp = tempfile.mkdtemp(prefix="hs_undo_")
     yield from C.warm_up(d)
+    _watch(say)
     rounds = int(d.args.get("rounds", "5"))
     for t in range(rounds):
         C.fresh_sphere(d, segments=48, rings=24)
@@ -71,10 +98,12 @@ def run(d):
             yield from d.drag(reg, C.stroke_pts(reg, k, n=9), step_wait=0.012)
             yield 0.02
         before, places = undone[0], []
+        _look(d, say, f'r{t} before', undone[0])
         for n in range(int(d.args.get("presses", "10"))):
             d.key("Z", ctrl=True, x=x, y=y)
             yield 0.03 if t % 2 else 0.15
             places.append(hasattr(bpy.context.scene, "hindsight") and C.info(d) or {})
+            _look(d, say, f'r{t} key{n}', undone[0])
             if walk:
                 say(f"round {t} undo {n}")
                 gc.collect()
@@ -89,6 +118,7 @@ def run(d):
             table = [(i.get("pos", 0), i.get("len", 0)) for i in places]
             d.check(f"round {t}: no Ctrl+Z goes forward", all(b[0] <= a[0] or b[1] > a[1] for a, b in zip(table, table[1:])),
                     (table, "Blender's own undos", keyed))
+        _look(d, say, f'r{t} end', undone[0])
         d.check(f"round {t}: the object was added", added == 4, added)
         if t % 3 != 2:
             d.check(f"round {t}: Blender's own undo ran", undone[0] > before, undone[0] - before)
