@@ -205,6 +205,7 @@ class Driver:
         yield 0.1
 
     def key(self, key, ctrl=False, shift=False, alt=False, x=None, y=None):
+        self.log("key", "Ctrl+" * ctrl + "Shift+" * shift + "Alt+" * alt + key)
         self.ev(key, "PRESS", x=x, y=y, ctrl=ctrl, shift=shift, alt=alt)
         self.ev(key, "RELEASE", ctrl=ctrl, shift=shift, alt=alt)
 
