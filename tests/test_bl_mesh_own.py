@@ -62,9 +62,9 @@ def everything():
 def only_recorded(was, now):
     """Every mesh and shape as it was, and each cursor where it was, or behind new steps after it: what the person had
     changed themselves and nobody had recorded yet."""
-    return was[0] == now[0] and was[1].keys() == now[1].keys() and all(
-        now[1][u] == (at, steps) or at == len(steps) and now[1][u][1][:at] == steps and now[1][u][0] == len(now[1][u][1])
-        for u, (at, steps) in was[1].items())
+    return was[0] == now[0] and was[1].keys() <= now[1].keys() and all(
+        (cursor, steps) == was[1].get(u) or steps[:len(old)] == old and at == len(old) and cursor == len(steps)
+        for u, (cursor, steps) in now[1].items() for at, old in [was[1].get(u, (0, []))])
 
 
 def slide(to):
