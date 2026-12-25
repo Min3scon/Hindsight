@@ -985,6 +985,34 @@ def _leave_shared(obj, uid) -> None:
     ensure_state(obj, refresh=obj.mode != "EDIT")
 
 
+def _first_look(obj, uid, stroke: str | None = None) -> bool:
+    """#655: obj has another mesh than its state is of. Its change is a step of its own, with the mesh as it came,
+    before any stroke on it. stroke: the label of the one made before this look; the mesh as it came is then only known
+    from another object's state of it. If nobody has one, one step holds both. False: nothing is left to compare."""
+    st, mesh, key = _STATES[uid], obj.data.session_uid, ("rna", "data")
+    if stroke is None:
+        came = read_mesh_snapshot(obj)
+    else:
+        came = next((s.to_snapshot() for u, s in _STATES.items() if u != uid and s.counts and s.mesh == mesh), None)
+    if uid in datarec.tracked_uids():
+        if OP_GROUP[0] is not None or idmap.find(st.values.get(key)) == obj.data:
+            return False
+        datarec.record_new_mesh(obj, uid, came or read_mesh_snapshot(obj), "Change" if came else f"Change, {stroke}")
+        if came is not None:
+            _STATES[uid] = MeshState(came.counts, came.arrays, _STATES[uid].values, mesh)
+        return came is not None
+    h = _REG.history_for(uid)
+    if key in st.values or h is None or not any(e.target == uid for e in h.entries):
+        return False
+    left = next((m for m in bpy.data.meshes if m.session_uid == st.mesh), None)
+    if left is not None:      # its history learns which mesh its steps are of: the change goes before its next stroke
+        st.values = {**datarec.capture(obj), key: idmap.uid_of(left, create=True)}
+        datarec._MESH_OF[uid] = obj.data.as_pointer()     # one step, not a second one for its mesh state (#157)
+        if came is not None:
+            _CAME[uid] = obj.data.as_pointer(), came
+    return False
+
+
 def commit(obj, label: str | None = None, mode: str | None = None, full: bool = False, _edit: bool = False,
            _mr_step=None, _deep: bool = True, _pause_end: bool = False, _from: tuple = (),
            _undo: bool = False):
@@ -1028,12 +1056,12 @@ def commit(obj, label: str | None = None, mode: str | None = None, full: bool = 
         st = ensure_state(obj, refresh=True)      # the state held a Multires snapshot: read the mesh again
     if st is not None and st.counts and st.mesh not in (None, obj.data.session_uid) and not is_paused(uid):
         # #655: a state of another mesh is never compared with this one (that was a step of the whole mesh, and the
-        # undone ones dropped): the change of mesh is recorded first if no step holds it yet, else the mesh is read
-        if uid in datarec.tracked_uids() and OP_GROUP[0] is None and idmap.find(st.values.get(("rna", "data"))) != obj.data:
-            datarec.finish_operation(label or "Change")
-        if _STATES[uid].mesh != obj.data.session_uid:
+        # undone ones dropped): the change of mesh is recorded first, then what was changed since is compared
+        known = _first_look(obj, uid, label or _shared("Sculpt"))
+        st = _STATES[uid]
+        if not known and not is_paused(uid):
             ensure_state(obj, refresh=True, force=True)
-        return None
+            return None
     if st is None or not st.counts:          # no mesh baseline yet (or data values only)
         ensure_state(obj, refresh=True)
         return None
@@ -1160,6 +1188,9 @@ def commit(obj, label: str | None = None, mode: str | None = None, full: bool = 
         if not datarec.record_new_mesh(obj, uid, came[1]):
             return None
         st = _STATES[uid]
+        if st.mesh not in (None, obj.data.session_uid):
+            st = _STATES[uid] = MeshState(came[1].counts, came[1].arrays, st.values, obj.data.session_uid)
+            h.note(uid, st)
         step = _mr_step or _observe(obj, st, full, label, mode, deep=_deep)
         if step is None:
             return None
@@ -1337,6 +1368,9 @@ def _enter(obj) -> None:
         multires.begin_visit(obj)
     h = _REG.history_for(uid)
     st = _STATES.get(uid)
+    if st is not None and st.counts and st.mesh not in (None, obj.data.session_uid) and obj.mode != "EDIT" and not is_paused(uid):
+        _first_look(obj, uid)
+        h, st = _REG.history_for(uid), _STATES[uid]
     if _mesh_owned_elsewhere(obj):
         # D39: a linked duplicate's mesh is recorded by its owner; this object starts from the mesh
         # as it is (nothing done through the owner becomes a step here)

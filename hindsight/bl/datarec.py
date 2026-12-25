@@ -279,20 +279,22 @@ def one_step(ob) -> bool:
 _AS_IT_CAME: dict = {}       # uid -> Snapshot of its new mesh before the stroke that is recorded next (record_new_mesh)
 
 
-def record_new_mesh(ob, uid: str, came) -> bool:
-    """Record everything is off and the first stroke on another mesh is to be recorded: the change of mesh is a step of
+def record_new_mesh(ob, uid: str, came, label: str | None = None) -> bool:
+    """Record everything is off, or nobody looked yet (#655), and the first stroke on another mesh is to be recorded: the change of mesh is a step of
     its own before it, with the mesh as it came."""
     reg = _rt().reg()
     _AS_IT_CAME[uid] = came
+    was_on = uid in reg.everything
     reg.everything.add(uid)
     try:
         if ob.mode == "EDIT":       # a save in Edit Mode
             return bool(catch_up(ob))
         refresh_mesh_users()
         _MESH_DIRTY.discard(uid)
-        return bool(commit(label=CHANGES_WHILE_OFF, uids={uid}, mesh=False))
+        return bool(commit(label=label or CHANGES_WHILE_OFF, uids={uid}, mesh=False))
     finally:
-        reg.everything.discard(uid)
+        if not was_on:
+            reg.everything.discard(uid)
         del _AS_IT_CAME[uid]
 
 
