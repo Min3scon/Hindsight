@@ -511,14 +511,14 @@ def test_the_mesh_a_step_is_of_outlives_a_save_and_a_crash():
 
 
 def test_values_of_a_damaged_file_are_checked():
-    """#500: the mesh ids of a history's header and of the journal, and a step's number"""
+    """#500: the mesh ids of a history's header and of the journal, a step's number and its extra"""
     from hindsight.core.persist import _entry, _hist_doc, _put_history, replay
     from hindsight.core.registry import Registry
     from hindsight.core.step import step_to_bytes
     rng = np.random.default_rng(3)
     blobs = [step_to_bytes(_delta_step(i + 1, "objA", rng)) for i in range(3)]
 
-    def read(change, seq=None, blob=None):
+    def read(change, seq=None, blob=None, key="seq"):
         reg, r2, report = Registry(), Registry(), {"damaged": []}
         assert replay(reg, [("STEP", {"hist": "H1", "at": i, "on": "m1"}, b) for i, b in enumerate(blobs)]) == 3
         h = reg.histories["H1"]
@@ -527,7 +527,7 @@ def test_values_of_a_damaged_file_are_checked():
         for m in metas:
             del m["on"]
         if seq is not None:
-            metas[1]["seq"] = seq
+            metas[1][key] = seq
         slots = [_entry(blob if blob and i == 1 else b, metas[i], None, {}, [0]) for i, b in enumerate(blobs)]
         _put_history(r2, type(h)("H1", ["objA"]), {**_hist_doc(h), **change}, slots, report)
         es = r2.histories["H1"].entries
@@ -538,6 +538,9 @@ def test_values_of_a_damaged_file_are_checked():
         assert read({"on": bad}) == ([1, 2, 3], [None] * 3, 0), bad
     for bad in ([1], "x", 1.5, True, {}):
         assert read({}, bad) == ([1, 2, 3], ["m1"] * 3, 0), bad         # the step's own bytes have its number
+    for bad in (5, [1], "abc"):
+        assert read({}, bad, key="extra") == ([1, 2, 3], ["m1"] * 3, 0), bad
+        assert read({}, bad, b"no step", "extra") == ([1], ["m1"], 1), bad
     assert read({}, [1], b"no step") == ([1], ["m1"], 1)                # they can't be read either: said, as any damaged step
     for bad in (5, [1], {"a": 1}):
         reg = Registry()

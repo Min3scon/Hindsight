@@ -598,9 +598,9 @@ def _settings_from_doc(reg, doc, found) -> dict:
 
 
 def _entry(blob, meta, crc, strings: dict, max_seq: list, lost=None):
-    """A saved step as an Entry, or None when it has no meta with a number and its own bytes can't give one; a step in an
+    """A saved step as an Entry, or None when it has no meta of the right kinds and its own bytes can't give one; a step in an
     unknown encoding gets the meta `lost()` gives instead, when there is a `lost`."""
-    if type(meta) is not dict or type(meta.get("seq")) is not int:
+    if type(meta) is not dict or type(meta.get("seq")) is not int or type(meta.get("extra") or {}) is not dict:
         from .step import UnknownEncoding, step_from_bytes
         try:
             meta = step_from_bytes(blob[:]).meta()      # a Slice gives a copy
