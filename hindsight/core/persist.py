@@ -949,7 +949,7 @@ def replay(reg, records: list, follow: bool = True) -> int:
         if rtype == "META" and not uid and header.get("resync"):
             owner, number, known = header.get("s", owner), 0, False       # a recovered session took the journal over
         elif owner is not None and header.get("s", owner) != owner:
-            if header.get("on") != [owner, getattr(reg, "save_id", None)]:
+            if header.get("from") != [owner, getattr(reg, "save_id", None)]:
                 continue                            # written by another Blender with the file open
             owner, number, known = header["s"], 0, False          # it did, and the record that says so is missing
             resync()

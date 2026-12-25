@@ -864,7 +864,7 @@ def test_a_session_takes_over_a_record_only_at_the_same_save():
     """#637: two Blenders, one record. The other one's steps count when it went on from this session at this save, not at another."""
     mine = _numbered(6, 5, 1, 5)
     for save, want in ("X", [1, 2, 3, 4, 5, 6, 7]), ("Y", [1, 2, 3, 4, 5, 6]):
-        got = _replayed(mine, _numbered(7, 6, 1, 6, s="s2", on=["s1", save]))
+        got = _replayed(mine, _numbered(7, 6, 1, 6, s="s2", **{"from": ["s1", save]}))
         assert got == want, (save, got)
 
 
