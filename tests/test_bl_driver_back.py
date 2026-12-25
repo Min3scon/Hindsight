@@ -293,8 +293,8 @@ def test_a_step_from_before_681_is_not_cut():
 
 
 if __name__ == "__main__":
-    if len(sys.argv) > 1:
-        for label, wrong in rows(sys.argv[1:]):
+    if sys.argv[1:2] == ["rows"]:       # in the Blender binary argv holds its own arguments
+        for label, wrong in rows(sys.argv[2:]):
             print("RESULT", "WRONG" if wrong else "right", label, *[w[:260] for w in wrong[:4]], sep=" | ", flush=True)
         sys.stdout.flush()
         os._exit(0)
