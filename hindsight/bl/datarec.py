@@ -353,6 +353,16 @@ def take_uvmaps(obj, st, step) -> None:
         st.values[UVMAPS] = new
 
 
+def take_hooks(obj, st, step) -> None:
+    """#773: a mesh written back from Edit Mode renumbers the points of its Hooks, after the values were read: that goes with its step."""
+    for m in obj.modifiers:
+        k = "object", adapters.MOD_PREFIX + m.name
+        old, new = st.values.get(k), m.type == "HOOK" and {"nested": adapters._nested_values(m)}
+        if new and old and old.get("nested") != new["nested"]:
+            step.records.append(DataChange(k[0], step.target, {k[1]: (old, {**old, **new})}))
+            st.values[k] = {**old, **new}
+
+
 # adapter -> path -> the (adapter, path) key: every object's recorded values share the same key
 # tuples instead of each holding its own (about a quarter of what an object's values take)
 _KEYS: dict = {}
@@ -1550,10 +1560,10 @@ def write(idb, st: MeshState, data_keys: dict, shape: bool = False) -> None:
                 _adapter_failed("rna", e, "apply")
     with contextlib.suppress(Exception):
         idb.update_tag()
-    for p in data_keys.get("object", ()):
-        v, m = st.values.get(("object", p)), p.startswith(adapters.MOD_PREFIX) and idb.modifiers.get(p[len(adapters.MOD_PREFIX):])
-        if m and m.type == "HOOK" and isinstance(v, dict) and "hook" not in v:
-            st.values["object", p] = {**v, "hook": adapters.hook_points(m)}      # recorded before #773: the points it kept
+    for m in getattr(idb, "modifiers", ()):
+        k = "object", adapters.MOD_PREFIX + m.name
+        if m.type == "HOOK" and k[1] in data_keys.get(k[0], ()) and "nested" not in (st.values.get(k) or {"nested": 0}):
+            st.values[k] = {**st.values[k], "nested": adapters._nested_values(m)}   # recorded before #773: the points it kept
     sync_taken_names()
     sync_missing_refs(idb, st, data_keys)
     if failed:

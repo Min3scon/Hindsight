@@ -1,8 +1,11 @@
 """Data adapters: ID properties (see ADAPTERS.md)."""
 from __future__ import annotations
 
+import base64
 import bpy
 import contextlib
+import numpy as np
+import sys
 from ...core.types import MISSING
 from .. import idmap
 from . import core
@@ -360,6 +363,11 @@ _MOD_STRUCTS = {"CLOTH": ("settings", "collision_settings"), "SOFT_BODY": ("sett
 
 def _nested_values(m) -> dict:
     out = {}
+    if m.type == "HOOK":        # #773: its points, which RNA only shows, and the rest position. _set_physics_modifier writes them last
+        i = np.empty(len(m.vertex_indices), np.int32)
+        m.vertex_indices.foreach_get(i)
+        out["hook"] = {"points": sys.intern(base64.b64encode(np.diff(i, prepend=np.int32(0)).tobytes()).decode("ascii")),
+                       "matrix_inverse": core.normalise(m.matrix_inverse)}
     for name in _MOD_STRUCTS.get(m.type, ()):
         st = getattr(m, name, None)
         if st is not None:

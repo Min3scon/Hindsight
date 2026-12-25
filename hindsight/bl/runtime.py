@@ -1192,6 +1192,8 @@ def commit(obj, label: str | None = None, mode: str | None = None, full: bool = 
     if visit:
         datarec.take_uvmaps(obj, st, step)
         _DYN_NATIVE.discard(uid)
+    if _edit:
+        datarec.take_hooks(obj, st, step)
     _number(step)
     at = h.cursor
     removed = h.push(step)
