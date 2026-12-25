@@ -12,13 +12,13 @@ ROOT = Path(ROOT)
 NOT_RUN = {
     "round_e": "by hand: it opens the owner's own files, which are never on GitHub",
     "soak": "by hand on Windows, for half an hour: it reads memory through ctypes.windll",
-    "t1_gate": "#494: red, 44 of 48 checks on 4.2",
-    "round_b": "#494: red, Blender 4.2 ends with a segmentation fault",
-    "round_d": "#494: red, the old history folder it builds has no history to move",
-    "corpus": "#494: red, no history after its strokes",
-    "round_f_make": "#494: started by tests_ui/round_f.py, which is red: beta 1 shows no history in new files",
+    "t1_gate": "#494: red on 4.2 and 5.3, a constraint's influence set after adding it makes no step",
+    "round_b": "#494: red on 4.2, Blender ends with a segmentation fault at a million vertices; green on 5.3",
+    "round_d": "#494: red on 4.2 and 5.3, the .blend it saves holds no history to move into an old folder",
+    "corpus": "#494: red on 4.2, no history after its strokes; green on 5.3",
+    "round_f_make": "#494: green, but tests_ui/round_f.py starts it together with round_f_downgrade",
     "round_f_check": "#494: as round_f_make",
-    "round_f_downgrade": "#494: as round_f_make",
+    "round_f_downgrade": "#494: red on 4.2 and 5.3, beta 1 shows no history in files of this build",
 }
 
 
