@@ -10,6 +10,7 @@ import json
 import pickle
 import shutil
 import tempfile
+import time
 import types
 
 import numpy as np
@@ -923,7 +924,7 @@ def test_replay_stops_where_the_saved_state_is_left_behind():
     assert h.branch[0] == 3 and [e.seq for e in h.branch[1]] == [1, 2, 3, 6], h.branch
     # the person left without saving: not followed, and counted
     reg, h = _saved_history(5, 4)
-    replay(reg, [_step_rec(6, 3)], follow=False)
+    replay(reg, [_step_rec(6, 3), ("META", {"left": True}, b"")])
     assert _seqs(h) == [1, 2, 3, 4, 5] and h.branch is None and reg.replay_report == {"stopped": {"H1": 1}}
     # a cut that is all the person did counts, one whose step never came doesn't
     for alone, want in ((True, [1, 2, 3, 4]), (False, [1, 2, 3, 4, 5])):
@@ -1039,6 +1040,35 @@ def test_embed_base64():
     _assert_reg_matches(reg2, originals, reg)
 
 
+def slow_records(kind, n=100_000, steps=300):
+    """A crash record of n small records nobody's session makes, on a file of `steps` steps."""
+    reg, h = _saved_history(steps, steps)
+    _t, head, step = _step_rec(steps + 1, steps // 2)
+    if kind == "branches":          # a branch, steps dropped, opened again, over and over
+        new = ("STEP", head, step), ("DROP", {"hist": "H1", "n": 0}, b""), ("META", {"resync": True}, b"")
+        return reg, h, [new[i % 3] for i in range(n)]
+    if kind == "stands on nothing":
+        return reg, h, [("TRUNC", {"hist": "H1", "keep": steps, "after": 10**6 + i}, b"") for i in range(n)]
+    if kind == "numbers left out":
+        own = [("META", {"hist": f"X{i}", "members": [f"o{i}"]}, b"") for i in range(n // 4)]
+        return reg, h, own + [("DROP", {"hist": "H1", "n": 0, "no": 2 * i + 2}, b"") for i in range(n - len(own))]
+    if kind == "left":              # by a script that went on with a crash's branch
+        crash = [("STEP", head, step), ("META", {"resync": True}, b"")]
+        new = ("META", {"hist": "H1", "branch": True}, b""), ("META", {"left": True, "script": True}, b""), ("META", {"resync": True}, b"")
+        return reg, h, crash + [new[i % 3] for i in range(n - 2)]
+
+
+def test_records_nobody_makes_dont_hold_the_opening_up():
+    from hindsight.core.persist import replay
+    for kind in ("branches", "stands on nothing", "numbers left out", "left"):
+        reg, h, recs = slow_records(kind)
+        t = time.perf_counter()
+        replay(reg, recs)
+        t = time.perf_counter() - t
+        assert t < 10.0, f"{kind}: {len(recs)} records took {t:.1f} s"
+        assert len(h.entries) == h.cursor == 300 and (h.branch is not None) == (kind in ("branches", "left")), (kind, h, h.branch)
+
+
 TESTS = [
     test_append_read_roundtrip,
     test_crash_tolerance,
@@ -1059,6 +1089,7 @@ TESTS = [
     test_embed_base64,
     test_sidecar_streamed_both_ways,
     test_open_keeping_records,
+    test_records_nobody_makes_dont_hold_the_opening_up,
 ]
 
 

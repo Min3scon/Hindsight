@@ -55,8 +55,8 @@ DAMAGED_ALL_TEXT = ("The history of '{obj}' is damaged before the step it was sa
 UNKNOWN_TEXT = ("{n} step{s} of '{obj}' {were} saved by a newer Hindsight, so {they} kept untouched. Update "
                 "Hindsight to go back past {them}")
 HELD_TEXT = ". Until then '{obj}' isn't recorded, as recording would cut {them}"
-LEFT_OUT_TEXT = ("{n} step{s} of '{obj}' from the interrupted session could not be brought back. "
-                 "They were made after going back past the last save. '{obj}' is as you saved it")
+LEFT_OUT_TEXT = ("{n} unsaved step{s} of '{obj}' could not be brought back. "
+                 "The file on the disk is as it was last saved")
 UNREADABLE_PROP = "hindsight_data_unreadable"
 SAVED_IN_PROP = "saved_in"       # the Blender (5, 4) that wrote the history: see _may_be_older_copy
 SAVE_ID_PROP = "save_id"         # which save of the history this .blend goes with (older builds ignore it)
@@ -489,6 +489,8 @@ def _on_journal(rtype, header, payload_fn=None) -> None:
         header["from"] = _J["from"]             # the session this one went on from, if its "resync" is missing
     if "branch" in header:
         header["members"] = persist.NEWER
+    if rtype in ("STEP", "DROP", "RESET", "TRUNC"):
+        _J["left"] = True                       # the end of a script that made something is told (_left)
     if rtype in ("STEP", "DROP", "RESET"):
         _J["no"] += 1
         header["no"] = _J["no"]                 # a number left out: that record is missing
@@ -1048,11 +1050,12 @@ def _folder_message(path) -> None:
 
 def _left() -> None:
     """#496: the person leaves this file (another one, Revert, Blender closes): not saving was their choice, no crash.
-    A script in the background that only read a crashed file says nothing: its steps wait for the next window (#637)."""
+    A script in the background that only read a crashed file says nothing: its steps wait for the next window; and what
+    one made ends with it, not what that crash left (core.persist.replay, #637)."""
     if bpy.app.background and not _J["left"] and any(h.waits for h in runtime._REG.all()):
         return
     if _J["journal"] is not None and not _J["journal"].closed:
-        runtime._journal("META", {"left": True})
+        runtime._journal("META", {"left": True, "script": True} if bpy.app.background else {"left": True})
 
 
 @bpy.app.handlers.persistent
@@ -1411,6 +1414,7 @@ def on_load_post(*args) -> None:
         _close_journal(remove_untitled=True)
 
     back = set()          # steps brought back from the journal (#496)
+    branch, on_it = False, set()      # a crash left a branch, however scripts ended after it (#637); its steps among `back`
     crashed = None        # False: the person left the file without saving; None: nobody can say (journal.hold)
     kept = False          # the journal goes on (recovered from it); otherwise it starts again here
     elsewhere = 0         # unsaved steps in another Blender that has the file open
@@ -1430,8 +1434,10 @@ def on_load_post(*args) -> None:
                     _ids_from(recs)
                     had = {e.seq for h in reg.all() for e in h.entries}
                     crashed = False if _was_left(recs) else True if _J["sure"] else None
-                    persist.replay(reg, recs, follow=crashed is not False or bpy.app.background)
-                    back = {e.seq for h in reg.all() for e in (*h.entries, *(h.branch or ((), ()))[1])} - had
+                    persist.replay(reg, recs)
+                    branch = any(h.branch for h in reg.all())
+                    on_it = {e.seq for h in reg.all() if h.branch for e in h.branch[1]} - had
+                    back = {e.seq for h in reg.all() for e in h.entries} - had | on_it
                     # This session goes on from the recovered state and owns the journal from here:
                     # a second recovery starts again at this record.
                     _J["from"] = [getattr(reg, "journal_owner", None), getattr(reg, "save_id", None)]     # not after another save
@@ -1516,7 +1522,11 @@ def on_load_post(*args) -> None:
         elif back and crashed:
             runtime.show_recovered(back)
         elif back:
-            runtime.say_left(back, crashed is None)
+            if crashed is False and on_it & back:       # what the script made itself stays ahead
+                runtime.show_recovered(on_it & back)
+                back -= on_it
+            if back:
+                runtime.say_left(back, crashed is None)
         lost = [t for sev, t in runtime.load_notes[seen:] if sev == "WARNING"]      # steps out of reach from now on
         if not bpy.app.timers.is_registered(_offer_idle_work):
             # not here: up to Blender 5.0 (Python 3.11) a thread woken while a script's operator still opens the
@@ -1528,7 +1538,7 @@ def on_load_post(*args) -> None:
             datarec.record_file_default()
     except Exception as e:
         guard.fail("loading", e, "could not switch on Everything in this file")
-    if crashed is False:        # opening the file doesn't change how it was left, however this Blender ends (#637)
+    if crashed is False and (bpy.app.background or not branch):        # opening the file doesn't change how it was left, however this Blender ends (#637)
         _J["left"] = True
         _left()
 
