@@ -3,7 +3,8 @@ from __future__ import annotations
 
 import bpy
 from .. import idmap
-from .core import DRIVERS_WRITTEN, refused, _UI_PROPS, _fcurves, set_struct_values, struct_values
+from .core import DRIVERS_WRITTEN, refused, _UI_PROPS, set_struct_values, struct_values
+from .drivers import _fcurves
 from .keys import ACT_PREFIX, _ACT_CACHE
 
 

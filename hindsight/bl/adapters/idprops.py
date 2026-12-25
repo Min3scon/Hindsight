@@ -8,6 +8,7 @@ from .. import idmap
 from . import core
 from .animation import action_record, anim_values, write_action, write_anim
 from .core import refused, struct_values, to_rna
+from .drivers import with_current
 from .keys import (
     ACT_PREFIX, ANIMATED, ANIM_KEY, COMP_TREE, DATA_PREFIX, IDPROPS_KEY, INV_GROUPS, INV_LOOSE, MATA_PREFIX,
     MATP_PREFIX, MAT_PREFIX, NGA_PREFIX, NG_PREFIX, PART_PREFIX, REF_KEY, SK_PREFIX, SYSPROPS_KEY,
@@ -303,7 +304,7 @@ def _set_gn_inputs(m, recs) -> None:
             if isinstance(v, dict) and "ref" in v:
                 v = idmap.find(v["ref"]) if v["ref"] else None
             try:
-                v = core.with_current(v, getattr(x, a))
+                v = with_current(v, getattr(x, a))
                 setattr(x, a, to_rna(v) if not isinstance(v, bpy.types.ID) else v)
             except Exception as e:
                 refused(("gn_input", ident, a, str(e)), f"could not restore input {ident}.{a}: {e}", e)
@@ -317,7 +318,7 @@ def _set_id_props(owner, props: dict) -> None:
                 continue                              # deleted now: left unset, like other references
         try:
             # shortcut: a driven one that is gone comes back as 0.0; record its type if a whole number or a list needs it
-            owner[k] = core.with_current(v, owner.get(k, [0.0] * len(v) if isinstance(v, list) else 0.0))
+            owner[k] = with_current(v, owner.get(k, [0.0] * len(v) if isinstance(v, list) else 0.0))
         except Exception:
             refused()
 

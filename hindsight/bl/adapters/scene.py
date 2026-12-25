@@ -6,7 +6,8 @@ from ...core.types import MISSING
 from .. import idmap, rigmark
 from . import materials
 from .colls import _write_collection_tree, collection_settings, collection_tree, write_collection_settings
-from .core import refused, Adapter, _UI_PROPS, animated_paths, kind_on, set_struct_values, struct_values, to_rna, without_driven
+from .core import refused, Adapter, _UI_PROPS, kind_on, set_struct_values, struct_values, to_rna
+from .drivers import animated_paths, without_driven
 from .extparts import _upd
 from .idprops import anim_of, id_props, write_anim_of, write_id_props
 from .keys import (

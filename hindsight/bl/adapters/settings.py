@@ -4,7 +4,8 @@ from __future__ import annotations
 import bpy
 import contextlib
 from .. import idmap
-from .core import refused, ALLOWLIST, _UI_PROPS, animated_paths, kept, set_struct_values, struct_values, without_driven
+from .core import refused, ALLOWLIST, _UI_PROPS, set_struct_values, struct_values
+from .drivers import animated_paths, kept, without_driven
 from .keys import (
     REF_KEY, SETTINGS_KEY, _ACT_CACHE, _BONES_CACHE, _EXT_CACHE, _EXT_DEPS, _GEOM_CACHE, _MAT_CACHE,
     _OBMAT_CACHE, _VAL_CACHE)

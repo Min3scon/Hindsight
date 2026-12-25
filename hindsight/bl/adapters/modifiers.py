@@ -4,7 +4,8 @@ from __future__ import annotations
 import bpy
 from ...core.types import MISSING
 from .. import idmap
-from .core import ANIMATED, refused, _UI_PROPS, animated_paths, driven_slots, set_struct_values, struct_values, without_driven
+from .core import ANIMATED, refused, _UI_PROPS, set_struct_values, struct_values
+from .drivers import animated_paths, driven_slots, without_driven
 from .idprops import _gn_inputs, _nested_values, _set_gn_inputs, _set_id_props
 from .particles import _particles, _set_physics_modifier
 from .settings import _id_props

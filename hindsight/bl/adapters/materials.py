@@ -4,7 +4,8 @@ from __future__ import annotations
 import bpy
 from .. import idmap
 from . import core
-from .core import refused, _UI_PROPS, _note_ref, animated_paths, driven_sockets, set_struct_values, struct_values, to_rna
+from .core import refused, _UI_PROPS, _note_ref, set_struct_values, struct_values, to_rna
+from .drivers import animated_paths, driven_sockets, kept, with_current, without_driven
 from .idprops import anim_of, id_props
 from .keys import (
     ANIMATED, ANIM_KEY, MATA_PREFIX, MATP_PREFIX, MAT_PREFIX, NGA_PREFIX, NG_PREFIX, _ACT_CACHE,
@@ -133,7 +134,7 @@ def group_record(ng, owner=None) -> dict:
     k = ng.session_uid
     if owner is not None:
         _MAT_OWNER_OF[k] = owner
-    rec = core.kept(_MAT_CACHE, k, ng)
+    rec = kept(_MAT_CACHE, k, ng)
     if rec is None:
         rec = _MAT_CACHE[k] = {"tree": capture_tree(ng), "iface": interface_items(ng)}
     return rec
@@ -293,13 +294,13 @@ def material_record(m, owner=None) -> dict:
     if owner is not None:
         _MAT_OWNER_OF[k] = owner
     nt = getattr(m, "node_tree", None)
-    rec = core.kept(_MAT_CACHE, k, nt)
+    rec = kept(_MAT_CACHE, k, nt)
     if rec is not None:
         return rec
     vals = struct_values(m, _MAT_SKIP)
     for p, idx in animated_paths(m).items():     # (a Material has no path_from_id: struct_values can't mark them)
         if p in vals:
-            vals[p] = core.without_driven(vals[p], idx)
+            vals[p] = without_driven(vals[p], idx)
     rec = {"values": vals}
     if nt is not None:
         rec["tree"] = capture_tree(nt)
@@ -334,7 +335,7 @@ def capture_tree(nt) -> dict:
         ins = []
         for i, sock in enumerate(n.inputs):
             idx = driven and driven.get(sock.as_pointer())
-            v = core.without_driven(_socket_value(sock), idx)
+            v = without_driven(_socket_value(sock), idx)
             if anim and (not idx or v == ANIMATED) and f"{pre}inputs[{i}].default_value" in anim:
                 continue                        # (left out in the steps of older files too)
             if v is not None:
@@ -345,7 +346,7 @@ def capture_tree(nt) -> dict:
         if n.outputs and n.bl_idname in ("ShaderNodeValue", "ShaderNodeRGB", "ShaderNodeNormal", "CompositorNodeNormal"):
             idx = (anim.get(f"{pre}outputs[0].default_value") if n.bl_idname.endswith("NodeNormal")
                    else driven.get(n.outputs[0].as_pointer()))
-            ov = core.without_driven(_socket_value(n.outputs[0]), idx)
+            ov = without_driven(_socket_value(n.outputs[0]), idx)
             if ov is not None:
                 rec["out"] = ov
         items = _node_items(n)                  # D130: zone and switch items (their sockets)
@@ -455,7 +456,7 @@ def _set_socket(sock, v) -> None:
     if isinstance(v, dict) and "ref" in v:
         v = idmap.find(v["ref"]) if v["ref"] else None
     cur = _socket_value(sock)
-    v = core.with_current(v, cur)
+    v = with_current(v, cur)
     if cur == v or (isinstance(v, bpy.types.ID) and sock.default_value == v):
         return
     sock.default_value = to_rna(v) if not isinstance(v, bpy.types.ID) else v
