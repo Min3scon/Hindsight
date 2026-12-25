@@ -10,6 +10,8 @@ Still to come in this section as their tickets land: the history always inside t
 
 Going back over 10 or more steps and then sculpting, painting or changing the mesh in Edit Mode no longer takes the change away: it is recorded after the later steps, and all of them stay. With Global history on, Ctrl+Z after it stays in the same mode with the same object, and redo brings the change back.
 
+A Grease Pencil object comes back, drawings and all, when the slider goes before the step that added it and forward again, and the steps that added other objects after it stay: before, they were cut (#809). A force field comes back with its object (#466).
+
 A file recorded with Record everything in beta 2 keeps its later steps when a slider, an object's or the scene's, goes back to a step from beta 2: before, the next update or save cut them. With a second scene in such a file, the scene's slider at its start took the scene out of the file: it stays now. An object's custom properties, which beta 2 didn't record, stay as they are at those steps.
 
 Two different changes made quickly after each other (Location X then Y, two settings of a constraint or modifier, two shape keys) are two steps, with the value in between on the slider; a drag is still one step, also one that moves several settings (#719).
