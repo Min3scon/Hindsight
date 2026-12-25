@@ -23,8 +23,19 @@ BRUSHES = ["Draw", "Clay Strips", "Smooth", "Inflate/Deflate", "Grab", "Crease S
            "Flatten/Contrast", "Scrape/Fill", "Pinch/Magnify", "Draw Sharp", "Blob", "Clay Thumb",
            "Snake Hook", "Elastic Grab", "Mask", "Face Set Paint", "Paint Hard", "Paint Soft"]
 
+# before 4.3 there are no brush assets: each is a tool in the toolbar, some under another name
+BEFORE_43 = {"Inflate/Deflate": "Inflate", "Crease Sharp": "Crease", "Flatten/Contrast": "Flatten",
+             "Scrape/Fill": "Scrape", "Pinch/Magnify": "Pinch", "Elastic Grab": "Elastic Deform",
+             "Face Set Paint": "Draw Face Sets", "Paint Hard": "Paint", "Paint Soft": "Paint"}
+
 
 def set_brush(name):
+    if bpy.app.version < (4, 3, 0):
+        try:
+            return bpy.ops.wm.tool_set_by_id(name="builtin_brush." + BEFORE_43.get(name, name)) == {'FINISHED'}
+        except Exception as e:
+            print("brush", name, "failed:", str(e)[:200])
+            return False
     for lib in ("brushes/essentials_brushes-mesh_sculpt.blend/Brush/",):
         try:
             r = bpy.ops.brush.asset_activate(asset_library_type='ESSENTIALS', asset_library_identifier="",
@@ -175,6 +186,7 @@ def run(d):
     with d.override():
         set_brush("Draw")
     d.note("brushes_failed", sorted(failed))
+    d.check("every brush could be chosen", not failed, sorted(failed))
     n = dump(d, ob, base, tag)
     d.note("steps", n)
     d.check("corpus written", n >= 30, n)

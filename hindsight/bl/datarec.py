@@ -1400,6 +1400,29 @@ def _same_value(a, b) -> bool:
         return False
 
 
+def _settings(old, new, at: tuple, out: set) -> None:
+    """#719: adds to `out` the settings that differ, looked for inside a value that holds several (a constraint stack,
+    a material). Three numbers are three axes. A colour, a curve's point and a custom property are one setting: a drag
+    on a colour wheel moves now one channel, now another. shortcut: other pairs and fours of numbers are one setting
+    too; tell them apart by RNA subtype if two of them typed at once must be two steps."""
+    if _same_value(old, new):
+        return
+    custom = "idprops" in at or "sysprops" in at
+    if custom:       # an add-on's group is stored by the first move of one of its sliders
+        old, new = ({} if v is MISSING and isinstance(w, dict) else v for v, w in ((old, new), (new, old)))
+    if isinstance(old, dict) and isinstance(new, dict):
+        for k in old.keys() | new.keys():
+            _settings(old.get(k, MISSING), new.get(k, MISSING), (*at, k), out)
+    elif isinstance(old, (list, tuple)) and isinstance(new, (list, tuple)) and len(old) == len(new) and not (
+            all(type(x) is float for x in new)
+            and (len(new) != 3 and "rotation" not in str(at[-1]) or "color" in str(at[-1]) or custom)):
+        for i, (o, n) in enumerate(zip(old, new)):
+            if type(o) is not int or o != n:     # (a million whole numbers, one of them changed)
+                _settings(o, n, (*at, i), out)
+    else:
+        out.add(at)
+
+
 def _continue(h, uid, records, began=None):
     """D147: the step this change continues, merged with it: a "Change" step committed by the settle
     timer less than CONTINUE seconds ago, still the newest step of the history (a UI drag whose redraws
@@ -1419,6 +1442,15 @@ def _continue(h, uid, records, began=None):
         by.setdefault(r.adapter, {}).update(r.changes)
     if any(path not in by.get(r.adapter, ()) for r in records for path in r.changes):
         return None          # it changes something the step before did not: a separate edit, a step of its own
+    now, was = set(), set()
+    for r in records:
+        for path, (old, new) in r.changes.items():
+            _settings(old, new, (r.adapter, path), now)
+    for a, d in by.items():
+        for path, (old, new) in d.items():
+            _settings(old, new, (a, path), was)
+    if not now & was:        # (one in common is enough: a sun's ball moves x and z, then y and z)
+        return None          # #719: another setting of the same list or vector
     for r in records:
         d = by.setdefault(r.adapter, {})
         for path, (old, new) in r.changes.items():
