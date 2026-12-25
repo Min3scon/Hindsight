@@ -383,6 +383,27 @@ def test_more_points_than_a_curve_can_have():
         core.set_curve_values(bevel, record)
 
 
+def test_the_settings_of_a_ramp_and_a_curve():
+    """What is read of a ramp, a curve, a profile and their points is what is written back, and nothing else."""
+    fresh()
+    b = D.objects["B"]
+    names = lambda: [x.name for x in (b, b.data, D.materials["M"], D.materials["M"].node_tree)]
+    other, first = {"set": {"name": "Other"}, "points": []}, names()
+    for cv in (b.modifiers["Bevel"].custom_profile, node("Ramp").color_ramp, node("Curve").mapping):
+        for st in (cv, core._curve_lists(cv)[0][0]):
+            read_of = {row[0] for row in core._props(st, core._CURVE_SKIP, ())}
+            was = core.struct_values(st, core._CURVE_SKIP)
+            core.REFUSED.clear()
+            core.set_struct_values(st, {**was, "id_data": other})
+            assert len(core.REFUSED) == 1 and core.struct_values(st, core._CURVE_SKIP) == was, (st, core.REFUSED)
+            assert names() == first, (st, names())
+            assert read_of == core._CURVE_NAMES[st.bl_rna.identifier], (st, read_of)
+    for st, name in ((b, "data"), (b.modifiers["Bevel"], "id_data"), (node("Ramp"), "id_data")):
+        core.set_struct_values(st, {name: other})
+        assert names() == first, (st, names())
+    core.REFUSED.clear()
+
+
 def test_as_many_points_as_a_curve_can_have():
     """A full ramp, a long curve and a long profile are recorded, and the slider brings them back."""
     fresh()
@@ -669,7 +690,8 @@ if __name__ == "__main__":
                  test_a_curve_in_geometry_nodes, test_a_keyed_handle_and_normal, test_the_views_curve_in_a_new_scene,
                  test_a_damaged_record, test_a_ramp_changed_in_an_older_version,
                  test_a_ramp_changed_in_an_older_version_with_the_position_back,
-                 test_only_what_older_versions_lacked_is_filled_in, test_more_points_than_a_curve_can_have, test_as_many_points_as_a_curve_can_have,
+                 test_only_what_older_versions_lacked_is_filled_in, test_more_points_than_a_curve_can_have, test_the_settings_of_a_ramp_and_a_curve,
+                 test_as_many_points_as_a_curve_can_have,
                  test_a_node_of_another_type_in_a_file_from_before_727,
                  test_a_file_from_before_727_saved_with_the_position_back, test_a_persons_own_names):
         H.run(test)

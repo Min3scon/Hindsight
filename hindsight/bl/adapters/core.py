@@ -468,6 +468,9 @@ def _anim_base(st, anim):
 
 
 _CURVE_TYPES = {"ColorRamp": 32, "CurveMapping": 32767, "CurveProfile": 511}      # (and the most points Blender takes in one)
+_CURVE_NAMES = {"ColorRamp": {"color_mode", "hue_interpolation", "interpolation"}, "ColorRampElement": {"color", "position"},      # (all that is ever written)
+                "CurveMapping": {"black_level", "clip_max_x", "clip_max_y", "clip_min_x", "clip_min_y", "extend", "tone", "use_clip", "white_level"}, "CurveMapPoint": {"handle_type", "location"},
+                "CurveProfile": {"preset", "use_clip", "use_sample_even_lengths", "use_sample_straight_edges"}, "CurveProfilePoint": {"handle_type_1", "handle_type_2", "location"}}
 _CURVE_SKIP = frozenset(_UI_PROPS | {"select", "alpha"})      # (alpha is the colour's fourth number)
 
 
@@ -485,7 +488,8 @@ def curve_values(cv, anim=None) -> dict:
 
 
 def set_curve_values(cv, want: dict) -> None:
-    if any(len(rows) > _CURVE_TYPES[cv.bl_rna.identifier] for rows in want["points"]):      # (before anything is written)
+    most = _CURVE_TYPES[cv.bl_rna.identifier]      # (a KeyError for all but a ramp, a curve and a profile)
+    if any(len(rows) > most for rows in want["points"]):      # (before anything is written)
         raise ValueError("more points than a curve can have")
     set_struct_values(cv, want["set"])
     for i, rows in enumerate(want["points"]):
@@ -542,6 +546,8 @@ def set_struct_values(st, values: dict, owner=None, prefix: str = "", apath: str
 
     def put(item):
         ident, v = item
+        if ident not in _CURVE_NAMES.get(st.bl_rna.identifier, (ident,)):
+            raise KeyError(ident)
         if v == ANIMATED:
             return
         cur = getattr(st, ident)
