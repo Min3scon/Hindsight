@@ -108,9 +108,73 @@ def test_two_scenes_global():
     rounds("two_scenes", "global")
 
 
+KINDS = {"texts": (), "materials": (), "worlds": (), "node_groups": ("GeometryNodeTree",), "actions": ()}
+
+
+def unused(name, timeline):
+    """Data nothing uses is made, O moves, the resolution changes: the slider at any place cuts none of the steps."""
+    for kind, args in KINDS.items():
+        H.fresh()
+        prefs.FORCE["record_scope"] = "EVERYTHING"
+        if name:
+            bpy.ops.wm.open_mainfile(filepath=shutil.copy(os.path.join(FIX, name + ".blend"), os.path.join(TMP, f"{name}_{timeline}_{kind}.blend")))
+        else:
+            H.make_mesh(8, name="O")
+            for x in (*bpy.data.objects, *bpy.data.scenes):
+                datarec.set_tracked(x, True)
+            datarec.finish_operation("set up")
+        look()
+        bpy.context.scene.hindsight.use_global = timeline == "global"
+        coll = getattr(bpy.data, kind)
+        change(lambda: setattr(coll.new("Mine", *args), "use_fake_user", True))
+        change(lambda: setattr(bpy.data.objects["O"], "location", (1, 2, 3)))
+        want = change(lambda: setattr(bpy.context.scene.render, "resolution_x", 640))
+        h = None if timeline == "global" else hist("Scene")
+        n = len(runtime._groups(runtime._visible_uids())) if h is None else len(h.entries)
+        for p in (0, n, *range(n, -1, -1), n):
+            runtime.global_goto(bpy.context, p) if h is None else runtime._goto_history(h, p, True)
+            look()
+            what = (name, timeline, kind, p)
+            assert steps() == want, (*what, {u: len(v) for u, v in want.items()}, {u: len(v) for u, v in steps().items()})
+            if p == n or not name and p == 0:
+                assert ("Mine" in coll) == (p == n), what
+
+
+def test_unused_data_in_a_new_file():
+    unused(None, "own")
+    unused(None, "global")
+
+
+def test_unused_data_in_a_beta2_file():
+    for name in ("one_scene", "two_scenes"):
+        for timeline in ("own", "global"):
+            unused(name, timeline)
+
+
+def test_add_on_data_stays():
+    """What an add-on keeps on an object (Blender 5: not among the custom properties), which beta 2 didn't note."""
+    bpy.types.Object.addon_value = bpy.props.IntProperty()
+    try:
+        H.fresh()
+        prefs.FORCE["record_scope"] = "EVERYTHING"
+        bpy.ops.wm.open_mainfile(filepath=shutil.copy(os.path.join(FIX, "one_scene.blend"), os.path.join(TMP, "addon.blend")))
+        o = bpy.data.objects["O"]
+        o.addon_value = 5
+        look()
+        want, h = change(lambda: setattr(o, "location", (1, 2, 3))), hist("O")
+        for p in (0, len(h.entries), 1, 0):
+            runtime._goto_history(h, p, True)
+            look()
+            assert steps() == want and o.addon_value == 5, (p, steps() == want, o.addon_value)
+    finally:
+        del bpy.types.Object.addon_value
+
+
 if __name__ == "__main__":
     try:
-        for t in (test_one_scene_own, test_one_scene_global, test_two_scenes_own, test_two_scenes_global):
+        for t in (test_one_scene_own, test_one_scene_global, test_two_scenes_own, test_two_scenes_global,
+                  test_unused_data_in_a_new_file, test_unused_data_in_a_beta2_file,
+                  test_add_on_data_stays):
             H.run(t)
     finally:
         shutil.rmtree(TMP, ignore_errors=True)
