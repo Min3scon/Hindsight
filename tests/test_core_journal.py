@@ -929,7 +929,26 @@ def test_a_step_on_a_damaged_saved_state():
     assert _on_file([straight, _numbered(5, 4, 2, 4)], 3) == ([4, 5], False, False)
     assert _on_file([_numbered(4, 2, 1, 2), _numbered(5, 3, 2, 4)], 3) == ([], False, True)
     assert _on_file([straight, _numbered(5, 0, 2, 0)], 3) == ([4], False, True)
-    assert _on_file([_numbered(5, 3, 2, 3)], 3)[0] == [], "a step before it is missing"
+    behind = _numbered(5, 3, 2, 3)           # record 1 is missing; it says itself that it was made on the saved state
+    assert _on_file([behind], 3) == ([5], False, True)
+    old = behind[0], {k: v for k, v in behind[1].items() if k != "under"}, behind[2]
+    assert _on_file([old], 3) == ([], False, True), "without its place in the file nobody can tell"
+
+
+def test_a_join_whose_first_records_are_missing_beside_a_damaged_step():
+    """#637: H1 (steps 2 and 3, 2 can't be read) took in H2 (step 1). RESET and the first step put back are missing. Step 2 put
+    back stands on step 1, H2's: it is not played on the file's step 3, neither when step 1 can be read nor when it can't."""
+    from hindsight.core.history import History
+    from hindsight.core.persist import replay
+    for damaged in (False, True):
+        reg, h = _saved_history(2, 2, first=2)
+        h.entries, h.cursor, h.gone = h.entries[1:], 1, 1
+        h2 = reg.histories["H2"] = History("H2", ["objB"])
+        reg.by_object["objB"] = "H2"
+        h2.entries, h2.cursor, h2.gone = ([], 0, 1) if damaged else ([Entry(_delta_step(1, "objB", np.random.default_rng(1)))], 1, 0)
+        reg.load_report = {"damaged": [{"uid": u} for u in (("H1", "H2") if damaged else ("H1",))]}
+        replay(reg, [("SAVE", {"s": "s1"}, b""), _numbered(2, 1, 3, 1), _numbered(3, 2, 4, 2)])
+        assert _seqs(h) == [3] and h.branch is None and reg.replay_report["stopped"].get("H1"), damaged
 
 
 def test_earlier_steps_deleted_with_a_damaged_one_among_them():
@@ -1246,6 +1265,7 @@ TESTS = [
     test_last_number_in_place,
     test_left_without_saving_on_a_full_disk,
     test_a_step_on_a_damaged_saved_state,
+    test_a_join_whose_first_records_are_missing_beside_a_damaged_step,
     test_earlier_steps_deleted_with_a_damaged_one_among_them,
     test_crash_tolerance,
     test_atomic_write,

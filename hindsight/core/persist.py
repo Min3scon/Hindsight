@@ -894,6 +894,7 @@ def replay(reg, records: list) -> int:
     gaps = set()     # those of `stopped` that a step can go on with: it names one that is there
     offered = {}     # uid -> (where the branch starts, the branch), not taken when the file was opened
     number, missing = 0, 0      # of the last STEP, DROP or RESET; how many are missing that no writer knew of
+    seen, named = set(), {}  # numbers of the steps read; number of a step whose record is missing -> uid, as the next one of that history says
     known = False    # a record since then said "lost": the next number left out is that one
     holes, sure = 0, {}      # times a number was left out; uid -> how many of them can't have changed that history: what
     #                          stands on the start of another may not fit
@@ -978,6 +979,11 @@ def replay(reg, records: list) -> int:
             show(h, filed.pop(h.uid)[1])
             return n
         return None
+
+    def own(uid, seq):
+        """Step `seq` of the file is gone: was it this history's? Not when another object has, had or may have had it (a join whose records are missing)."""
+        return (seq > 0 and seq not in home and not any(e.seq == seq for h in reg.histories.values() for e in h.entries)
+                and all(d["uid"] == uid for d in (getattr(reg, "load_report", None) or {}).get("damaged", ())))
 
     def settle(h):
         """Decide what the last RESET of h was, once the records after it show it."""
@@ -1079,12 +1085,14 @@ def replay(reg, records: list) -> int:
         at = header.get({"STEP": "at", "TRUNC": "keep"}.get(rtype), inf if rtype in ("RESET", "DROP") else -1)
         after = header.get("after") if rtype in ("STEP", "TRUNC") and uid in reg.histories and lost.get(uid, 0) > -2 else None
         counted = uid not in lost and sure.get(uid, 0) == holes       # no record is missing that its places hang on
-        if after is not None and (after and at or counted):
+        if after is not None and (after or counted):
             h = reg.histories[uid]
             n = place(h, after) if after else None
-            if n is None and counted and at + skew.get(uid, 0) == 0 and after < first:
+            if n is None and at + skew.get(uid, 0) == 0 and after < first and (counted or "under" in header and own(uid, after)):
                 n = 0
             if n is None:
+                if after >= first and after not in seen:
+                    named[after] = uid
                 if uid not in stopped:
                     gaps.add(uid)
                 stopped.setdefault(uid, 0)
@@ -1119,6 +1127,7 @@ def replay(reg, records: list) -> int:
             entry = _journal_entry(payload, strings, step_from_bytes)
             h = get_hist(uid, entry.target)
             max_seq = entry.seq if max_seq is None else max(max_seq, entry.seq)
+            seen.add(entry.seq)
             st = resets.get(uid)
             if st is not None:
                 if entry.seq in home and uid not in stopped:
@@ -1295,7 +1304,11 @@ def replay(reg, records: list) -> int:
         stopped[u] = stopped.get(u, 0) + 1
     if not left and not known:                       # `left`: closed without saving, so nothing is missing
         missing += max(0, last - number) if last < inf else 1
-    if missing and not any(stopped.values()):
+    if len(reg.histories) > 1:
+        missing -= sum(bool(stopped.get(u)) for u in named.values())
+    elif any(stopped.values()):
+        missing = 0
+    if missing > 0:
         stopped[None] = missing                      # nobody can say of which object
     reg.journal_owner, reg.journal_no = owner, number
     # One operation is one global position: no history keeps a step of an operation that lost a step
