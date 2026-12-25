@@ -70,16 +70,27 @@ def run(d):
         for k in (1, 2):
             yield from d.drag(reg, C.stroke_pts(reg, k, n=9), step_wait=0.012)
             yield 0.02
-        before = undone[0]
+        before, places = undone[0], []
         for n in range(int(d.args.get("presses", "10"))):
             d.key("Z", ctrl=True, x=x, y=y)
             yield 0.03 if t % 2 else 0.15
+            places.append(hasattr(bpy.context.scene, "hindsight") and C.info(d) or {})
             if walk:
                 say(f"round {t} undo {n}")
                 gc.collect()
         yield 1.0
+        if t % 3 != 2:                 # at the start of the history the key stops (#500): Edit > Undo is always Blender's own
+            keyed = undone[0] - before
+            for _ in range(10):
+                with d.override():
+                    if bpy.ops.ed.undo.poll():
+                        bpy.ops.ed.undo()
+                yield 0.15
+            table = [(i.get("pos", 0), i.get("len", 0)) for i in places]
+            d.check(f"round {t}: no Ctrl+Z goes forward", all(b[0] <= a[0] or b[1] > a[1] for a, b in zip(table, table[1:])),
+                    (table, "Blender's own undos", keyed))
         d.check(f"round {t}: the object was added", added == 4, added)
         if t % 3 != 2:
-            d.check(f"round {t}: Ctrl+Z reached Blender's own undo", undone[0] > before, undone[0] - before)
+            d.check(f"round {t}: Blender's own undo ran", undone[0] > before, undone[0] - before)
         say(f"round {t} done {added} undo_post {undone[0] - before} {[o.name for o in bpy.data.objects]}")
     d.check("all rounds went through", True)
