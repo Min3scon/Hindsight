@@ -6,7 +6,7 @@ import tempfile
 from types import SimpleNamespace
 import bpy
 import tests.harness as H
-from hindsight.bl import datarec, guard, joinsep, morph, runtime, ui_menu
+from hindsight.bl import datarec, guard, joinsep, morph, prefs, runtime, ui_menu
 from hindsight.core import persist
 from hindsight.core.types import SETTINGS
 
@@ -955,6 +955,42 @@ def test_another_object_that_was_played_already_is_as_on_screen():
         assert tuple(b.location) == place, (tuple(b.location), place)
 
 
+def test_first_change_of_a_shared_material_is_a_step():
+    """Two materials, each used by two objects: the first change after the button or after opening the file is a step,
+    and Back gives the value the file had."""
+    def rough():
+        return round(bpy.data.materials["M1"].roughness, 4)
+    for how in ("button", "open"):
+        H.fresh()
+        prefs.FORCE["record_scope"] = "EVERYTHING"
+        for i in range(4):
+            me = bpy.data.meshes.new(f"O{i}")
+            me.from_pydata([(0, 0, 0), (1, 0, 0), (0, 1, 0)], [], [(0, 1, 2)])
+            me.materials.append(bpy.data.materials.get(f"M{i // 2}") or bpy.data.materials.new(f"M{i // 2}"))
+            bpy.context.scene.collection.objects.link(bpy.data.objects.new(f"O{i}", me))
+        if how == "button":
+            datarec.set_file_tracked(True)
+        else:
+            f = os.path.join(tempfile.mkdtemp(), "x.blend")
+            bpy.ops.wm.save_as_mainfile(filepath=f)
+            H.fresh()
+            prefs.FORCE["record_scope"] = "EVERYTHING"
+            bpy.ops.wm.open_mainfile(filepath=f)
+        bpy.context.view_layer.update()
+        datarec.tick()
+        was = rough()
+        for v in (0.1, 0.9):
+            bpy.data.materials["M1"].roughness = v
+            bpy.context.view_layer.update()
+            steps = datarec.finish_operation("Roughness")
+            assert len(steps) == 1, (how, v, len(steps))
+        ob = bpy.data.objects["O2"]
+        bpy.context.view_layer.objects.active = ob
+        assert len(runtime.history_of(ob).entries) == 2, how
+        runtime.goto(bpy.context, 0)
+        assert rough() == was, (how, rough(), was)
+
+
 if __name__ == "__main__":
     for t in (test_resume_with_many_later_steps, test_resume_with_a_few_later_steps, test_resume_after_ctrl_z_while_paused,
               test_resume_with_nothing_changed, test_save_while_paused, test_clear_history_asks,
@@ -976,6 +1012,7 @@ if __name__ == "__main__":
               test_a_crash_after_a_far_stroke_was_put_back,
               test_a_crash_after_back_went_with_its_stroke,
               test_a_crash_after_a_stroke_behind_an_applied_modifier,
-              test_another_object_that_was_played_already_is_as_on_screen):
+              test_another_object_that_was_played_already_is_as_on_screen,
+              test_first_change_of_a_shared_material_is_a_step):
         H.run(t)
     H.finish()
