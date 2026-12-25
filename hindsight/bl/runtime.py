@@ -4242,6 +4242,8 @@ def bridge_paused(hists, save=False) -> int:
                 snap = read_mesh_snapshot(ob)
                 if h.fits(m, h.cursor, MeshState(snap.counts, snap.arrays)):
                     _DIRTY.pop(m, None)         # or the jump makes a step of it
+                    if ob.data.users == 1 and not any((e.meta.get("extra") or {}).get("mesh") for e in h.entries if e.target == m):
+                        _own_mesh(ob, _STATES[m])
         if h.enabled or not h.entries:
             continue
         h.enabled = True
