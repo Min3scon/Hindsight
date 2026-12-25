@@ -395,14 +395,14 @@ def test_visits_on_another_mesh_while_everything_is_off():
                 settle(ob)
             extra = [e.meta.get("extra") or {} for e in h.entries]
             last = {x.get("op") or e.seq: i + 1 for i, (e, x) in enumerate(zip(h.entries, extra))}     # of each operation
-            assert [bool(extra[i - 1].get("multires")) for i in last.values()] == [True, False, True, True], (slider, on_again, last)
+            assert [bool(extra[i - 1].get("multires")) for i in last.values()] == [True] * 4, (slider, on_again, last)
             if slider:      # its positions aren't checked here: one visit alone already comes back without its levels there
                 continue
             where = [0, *last.values()]
-            for i in (4, 1, 0, 2, 3, 4, 2, 1, 4):
+            for i in (4, 3, 2, 1, 0, 1, 2, 3, 4, 1, 0, 2, 3, 4, 2, 1, 4):
                 runtime.goto(C, where[i])
                 assert top_hash(ob) == states[i][0], (slider, on_again, i, top_hash(ob), states)
-                assert (ob.data.name == new) == (i > 1), (i, ob.data.name)
+                assert ob.data.name == new, (i, ob.data.name)     # #500: the steps go on on the mesh the object uses now
     C.scene.hindsight.use_global = False
     print("PASS test_visits_on_another_mesh_while_everything_is_off")
 
@@ -441,8 +441,8 @@ def test_undo_inside_a_visit_on_another_mesh_while_everything_is_off():
     h = runtime.history_of(ob)
     extra = [e.meta.get("extra") or {} for e in h.entries]
     last = {x.get("op") or e.seq: i + 1 for i, (e, x) in enumerate(zip(h.entries, extra))}     # of each operation
-    assert [bool(extra[i - 1].get("multires")) for i in last.values()] == [True, False, True, True], last
-    for i in (4, 1, 0, 2, 3, 4):
+    assert [bool(extra[i - 1].get("multires")) for i in last.values()] == [True] * 4, last
+    for i in (4, 3, 2, 1, 0, 1, 2, 3, 4, 1, 0, 2, 3, 4):
         runtime.goto(C, [0, *last.values()][i])
         assert top_hash(ob) == states[i], (i, top_hash(ob), states)
     print("PASS test_undo_inside_a_visit_on_another_mesh_while_everything_is_off")

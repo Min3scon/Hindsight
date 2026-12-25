@@ -3945,13 +3945,17 @@ def _commit_paused(h, label, always, waits) -> int:
         _NATIVE_PENDING.discard(m)     # a Ctrl+Z made while paused is part of what changed, never a move in the history
         if m in news:
             came, st = _CAME.pop(m, (0,)), _STATES[m]
-            snap = came[1] if came[0] == o.data.as_pointer() else read_mesh_snapshot(o)
             _own_mesh(o, st)
-            if not h.fits(m, h.cursor, MeshState(snap.counts, snap.arrays)):
+            whole = multires.active(o)      # its shape is more than the mesh: whole on both sides, or no step of its own
+            before = multires.newest(h, m) if whole else st.to_snapshot()
+            snap = came[1] if came[0] == o.data.as_pointer() and (not whole or multires.MR_KEY in came[1].arrays) else (
+                multires.whole if whole else read_mesh_snapshot)(o)
+            if before is not None and not h.fits(m, h.cursor, MeshState(snap.counts, snap.arrays)):
                 n += commit(o, label=label, mode="OBJECT", _mr_step=Step(
-                    seq=0, label=label, mode="OBJECT", target=m, time=time.time(), kind=TOPO, before=st.to_snapshot(), after=snap)) is not None
+                    seq=0, label=label, mode="OBJECT", target=m, time=time.time(), kind=TOPO, before=before, after=snap,
+                    extra={"multires": 1} if whole else {})) is not None
         if o.type == "MESH" and (multires.active(o) or multires.changed(o)):   # changed: applied while paused
-            n += multires.end_visit(o, label) is not None
+            n += m not in news and multires.end_visit(o, label) is not None     # news: a visit is its caller's step
         # #104: in Sculpt Mode the mesh is the sculpt history's even with Record everything
         elif m in _STATES and not (datarec.is_tracked(o) and datarec.one_step(o)):     # else catch_up reads it
             n += commit(o, label=label, full=True, _edit=o.mode == "EDIT") is not None

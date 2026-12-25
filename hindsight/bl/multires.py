@@ -22,7 +22,7 @@ import bpy
 import numpy as np
 
 from ..core import codec
-from ..core.types import MR_KEY, TOPO, Snapshot, Step
+from ..core.types import DATA, MR_KEY, TOPO, Snapshot, Step
 from .prefs import value as _pref
 
 _PLAIN: set = set()       # uids paused without the modifier: one found on them since was added while paused
@@ -241,6 +241,24 @@ def hold(obj) -> None:
 def rebase(uid, arr, raw=None) -> None:
     _PLAIN.discard(uid)
     _BASE[uid] = (hash_of(unpack(arr) if raw is None else raw), arr)
+
+
+def whole(obj) -> Snapshot:
+    """The mesh with its displacement as it is now; what changes from here on is the next step."""
+    from . import runtime
+    arr = pack(_mesh_bytes(obj))
+    rebase(runtime.obj_uid(obj), arr)
+    return _snap(obj, arr)
+
+
+def newest(h, uid):
+    """The whole mesh as h's newest mesh step of uid left it, or None if that step holds none."""
+    for i in reversed(range(len(h.entries))):
+        e = h.entries[i]
+        if e.target == uid and (e.meta.get("kind") != DATA or (e.meta.get("extra") or {}).get("mesh")):
+            step = h.step(i)
+            return step.after if step is not None and step.after is not None and MR_KEY in step.after.arrays else None
+    return None
 
 
 def changed(obj) -> bool:

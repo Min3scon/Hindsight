@@ -25,6 +25,11 @@ def state():
     return {n: s for n, s in L.snap().items() if n != "__scene__"}
 
 
+def shown(s):
+    """state() without the mesh's name: an object's steps go on on the mesh it uses now (#500)."""
+    return {n: {**x, "rna": {k: v for k, v in x["rna"].items() if k != "data"}} for n, x in s.items()}
+
+
 def push(what):
     bpy.ops.ed.undo_push(message=what)
     L.tick_like(what)
@@ -350,13 +355,13 @@ def strokes_on_another_mesh(off, on, slider, then):
         where += [had + 1 + max(i for i, o in enumerate(ops) if o == op) for op in dict.fromkeys(ops)]
     for p, there in [*reversed([*zip(where, states)]), *zip(where, states)]:
         runtime.goto(C, p)
-        assert state() == there, (then, slider, p, where)
+        assert shown(state()) == shown(there), (then, slider, p, where)
     assert len(runtime.history_of(cube()).entries) == had + len(made)
 
 
 def test_undo_past_a_change_of_mesh_while_everything_is_off():
-    """The slider goes along with Blender's undo: the next stroke is one step on the first mesh, and every place shows
-    what was on screen there."""
+    """The next stroke is the last step and each earlier place shows what it did. #500: what was undone on the other mesh
+    stays in the list before it, because a change of mesh cuts no recorded step."""
     states = recorded()
     everything(False)
     other = cube().data.copy()
@@ -377,10 +382,12 @@ def test_undo_past_a_change_of_mesh_while_everything_is_off():
     push("mode")
     everything(True)
     push("on")
-    assert len(runtime.history_of(cube()).entries) == len(states) - 1
-    for p in [*reversed(range(len(states))), *range(len(states))]:
+    n = len(runtime.history_of(cube()).entries)
+    assert n >= len(states) - 1
+    places = [*enumerate(states[:-1]), (n, states[-1])]
+    for p, there in [*reversed(places), *places]:
         runtime.goto(C, p)
-        assert state() == states[p], p
+        assert shown(state()) == shown(there), p
 
 
 def another_mesh_in_any_mode(pause, resume):
