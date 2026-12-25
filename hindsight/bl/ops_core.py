@@ -3,8 +3,10 @@ import bpy
 
 from . import reg
 
-from . import runtime
+from . import datarec, runtime
 from .ctx import active_object as _ctx_active
+
+_KEYED = [None]     # _newest after our last step by an operator
 
 
 def _fallback(op, context, native, edge_text):
@@ -12,7 +14,7 @@ def _fallback(op, context, native, edge_text):
     object has no history, or Hindsight hasn't written its mesh since it entered this mode."""
     obj = _ctx_active(context)
     info = runtime.scrub_info(context)
-    if op.native_fallback and (info is None or not info.get("len") or obj is None or not runtime.wrote(obj)):
+    if op.native_fallback and _KEYED[0] != _newest(context) and (info is None or not info.get("len") or obj is None or not runtime.wrote(obj)):
         try:
             return native()
         except RuntimeError:
@@ -23,10 +25,27 @@ def _fallback(op, context, native, edge_text):
 
 
 def _step(op, context, delta):
-    return not (op.native_fallback and runtime.undo_is_blenders(_ctx_active(context), delta)) and runtime.step(context, delta)
+    done = not (op.native_fallback and runtime.undo_is_blenders(_ctx_active(context), delta)) and runtime.step(context, delta)
+    if done:
+        _KEYED[0] = _newest(context) if op.native_fallback else None
+    return done
 
 
-class HINDSIGHT_OT_step_back(bpy.types.Operator):
+def _newest(context):
+    ops = context.window_manager.operators
+    return datarec._jump_candidate("undo"), runtime.scrub_info(context), len(ops), ops[-1].as_pointer() if ops else 0
+
+
+class _Key:
+    def invoke(self, context, _event):
+        """In Object Mode the keys are Blender's, but not right after our own step (Ctrl+Z took the making of the object
+        back): Blender would undo that step's entry, so Ctrl+Z went forward (#500)"""
+        if self.native_fallback and context.mode == "OBJECT" and _KEYED[0] != _newest(context):
+            return {'PASS_THROUGH'}
+        return self.execute(context)
+
+
+class HINDSIGHT_OT_step_back(_Key, bpy.types.Operator):
     bl_idname = "hindsight.step_back"
     bl_label = "Hindsight: Step Back"
     bl_description = "Go back one step in the history"
@@ -41,7 +60,7 @@ class HINDSIGHT_OT_step_back(bpy.types.Operator):
         return _fallback(self, context, bpy.ops.ed.undo, "Start of the history")
 
 
-class HINDSIGHT_OT_step_forward(bpy.types.Operator):
+class HINDSIGHT_OT_step_forward(_Key, bpy.types.Operator):
     bl_idname = "hindsight.step_forward"
     bl_label = "Hindsight: Step Forward"
     bl_description = "Go forward one step in the history"
@@ -180,7 +199,7 @@ _keymaps = []
 
 
 def _add_keymaps():
-    for km_name in ("Sculpt", "Vertex Paint"):
+    for km_name in ("Sculpt", "Vertex Paint", "Object Mode"):
         for mods in ({"ctrl": True}, {"oskey": True}):
             reg.add_keymap(_keymaps, km_name, "hindsight.step_back", 'Z', **mods)
             reg.add_keymap(_keymaps, km_name, "hindsight.step_forward", 'Z', shift=True, **mods)
