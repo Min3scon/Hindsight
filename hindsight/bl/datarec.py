@@ -611,8 +611,9 @@ def on_update(depsgraph) -> None:
                 _DIRTY[ou] = now
             continue
         uid = idmap.uid_of(orig)
-        if uid in uids:
-            _DIRTY[uid] = now
+        for ou in (uid, adapters._MAT_OWNER_OF.get(orig.session_uid)):      # #780: or the object that records it
+            if ou in uids:
+                _DIRTY[ou] = now
         if isinstance(orig, bpy.types.Mesh) and u.is_updated_geometry:
             if orig.as_pointer() not in _MESH_USERS:
                 _MESH_NEW.add(orig.as_pointer())

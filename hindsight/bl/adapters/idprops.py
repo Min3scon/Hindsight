@@ -60,14 +60,14 @@ def owned_path(adapter_id: str, path: str) -> bool:
 
 
 def _owns_data(ob, d) -> bool:
-    """The object that records its data's properties: the only user, or for a shared mesh the object
-    that records the mesh (D39)."""
+    """The object that records its data's properties: the only user, for a shared mesh the object that
+    records the mesh (D39) once that is known, for other shared data the first user by name, as for a material (#780)."""
     if d.users <= 1 + bool(getattr(d, "use_fake_user", False)):
         return True
-    if ob.type != "MESH":
-        return False
     from .. import datarec
-    return datarec._MESH_OWNER.get(d.as_pointer()) == idmap.uid_of(ob)
+    from .materials import material_owner_map
+    p = d.as_pointer()
+    return (ob.type == "MESH" and datarec._MESH_OWNER.get(p) or material_owner_map().get(p)) == idmap.uid_of(ob)
 
 
 def _own_prop(k: str) -> bool:

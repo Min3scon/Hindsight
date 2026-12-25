@@ -1,14 +1,14 @@
 """Data adapters: the parts of an object record that the depsgraph reports changes of (see ADAPTERS.md)."""
 from __future__ import annotations
 
-from .. import log
+from .. import idmap, log
 from . import settings
 from .animation import anim_values, owned_action
 from .bones import bones_of, pose_values
 from .idprops import _owns_data, anim_of
 from .keys import (
     ANIM_KEY, BONES, DATA_PREFIX, DATA_VALUES, POSE_KEY, SETTINGS_KEY, SK_PREFIX, _EXT_CACHE, _EXT_DEPS)
-from .materials import groups_of, owned_groups
+from .materials import _MAT_OWNER_OF, groups_of, owned_groups
 from .particles import owned_particles
 from .settings import DATA_STRUCTS, _DATA_SKIP, _OBJ_SETTINGS_SKIP
 
@@ -41,8 +41,10 @@ def _put(out: dict, key: str, what: str, fn, *args) -> None:
 
 def _ext_part(idb) -> dict:
     sid = idb.session_uid
-    e = _EXT_CACHE.get(sid)
-    if e is not None:
+    d = idb.data
+    own = d is not None and d.library is None and _owns_data(idb, d)
+    e, owned = _EXT_CACHE.get(sid, (None, None))
+    if e is not None and owned == own:      # #780: one that starts to record shared data reads it
         return e
     e = {}
     deps = []
@@ -59,7 +61,7 @@ def _ext_part(idb) -> dict:
     _put(e, SETTINGS_KEY, "settings", settings.settings_of, idb, _OBJ_SETTINGS_SKIP)  # D117
     if idb.type == "ARMATURE":
         _put(e, POSE_KEY, "pose", pose_values, idb)                          # D119
-        if idb.data is not None and idb.data.library is None and _owns_data(idb, idb.data):
+        if own:
             _put(e, DATA_PREFIX + BONES, "bones", bones_of, idb.data)        # D129
     _put(e, ANIM_KEY, "animation", anim_values, idb)                         # D120
     ad = idb.animation_data
@@ -67,8 +69,8 @@ def _ext_part(idb) -> dict:
         _upd(e, "the action", owned_action, idb)
         if ad.action is not None:
             deps.append(ad.action)
-    d = idb.data
-    if d is not None and d.library is None and _owns_data(idb, d):
+    if own:
+        _MAT_OWNER_OF[d.session_uid] = idmap.uid_of(idb)
         deps.append(d)
         nested = DATA_STRUCTS.get(d.bl_rna.identifier)
         if nested is not None:
@@ -95,5 +97,5 @@ def _ext_part(idb) -> dict:
             _EXT_DEPS.setdefault(x.session_uid, set()).add(sid)
         except Exception:
             continue
-    _EXT_CACHE[sid] = e
+    _EXT_CACHE[sid] = e, own
     return e

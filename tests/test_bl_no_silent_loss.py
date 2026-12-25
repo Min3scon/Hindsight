@@ -955,6 +955,86 @@ def test_another_object_that_was_played_already_is_as_on_screen():
         assert tuple(b.location) == place, (tuple(b.location), place)
 
 
+def test_a_change_of_data_two_objects_use_is_one_step():
+    """#780: a light, a camera, ... two objects use: each change is one step, own and Global Back bring the value
+    back, also when the object that records it is hidden, renamed or deleted; no step nobody made."""
+    D, C = bpy.data, bpy.context
+    kinds = {"light": (lambda: D.lights.new("X", "POINT"), "energy", (3.0, 7.0)),
+             "camera": (lambda: D.cameras.new("X"), "lens", (20.0, 90.0)),
+             "speaker": (lambda: D.speakers.new("X"), "volume", (0.5, 0.25)),
+             "probe": (lambda: D.lightprobes.new("X", "SPHERE"), "clip_end", (9.0, 5.0)),
+             "curve": (lambda: D.curves.new("X", "CURVE"), "bevel_depth", (0.5, 0.25)),
+             "surface": (lambda: D.curves.new("X", "SURFACE"), "resolution_u", (5, 7)),
+             "text": (lambda: D.curves.new("X", "FONT"), "size", (2.0, 3.0)),
+             "metaball": (lambda: D.metaballs.new("X"), "threshold", (0.5, 0.25)),
+             "lattice": (lambda: D.lattices.new("X"), "interpolation_type_u", ("KEY_LINEAR", "KEY_CARDINAL")),
+             "armature": (lambda: D.armatures.new("X"), "display_type", ("STICK", "WIRE")),
+             "volume": (lambda: D.volumes.new("X"), "velocity_scale", (0.5, 0.25)),
+             "point cloud": (lambda: D.pointclouds.new("X"), '["k"]', (1, 2)),
+             "hair curves": (lambda: D.hair_curves.new("X"), "surface_uv_map", ("a", "b")),
+             "grease pencil": (lambda: D.grease_pencils.new("X"), "stroke_depth_order", ("3D", "2D")),
+             "mesh": (lambda: D.meshes.new("X"), "remesh_voxel_size", (0.5, 0.25))}
+
+    def total():
+        return sum(len(h.entries) for h in runtime.reg().all())
+
+    def settle(label=None):
+        C.view_layer.update()
+        if label:
+            datarec.finish_operation(label)
+        runtime._tick_once()
+        datarec.tick()
+
+    def build(make, prop, first, n):
+        H.fresh()
+        prefs.FORCE["record_scope"] = "EVERYTHING"
+        d = make()
+        put(d, prop, first)
+        for x in "ABC"[:n]:
+            C.scene.collection.objects.link(D.objects.new(x, d))
+        C.view_layer.objects.active = D.objects["B"]
+        datarec.set_file_tracked(True)
+        settle()
+
+    def put(d, prop, v):
+        if prop[0] == "[":
+            d["k"] = v
+        else:
+            setattr(d, prop, v)
+
+    def value():
+        return d_["k"] if (d_ := D.objects["B"].data) and prop[0] == "[" else getattr(d_, prop)
+    for kind, (make, prop, (one, two)) in kinds.items():
+        for glob in (False, True):
+            build(make, prop, one, 2)
+            put(D.objects["B"].data, prop, two)
+            n = total()
+            settle("Set")
+            assert total() == n + 1, (kind, glob, total() - n)
+            if glob:
+                runtime.set_global(C, True)
+            C.view_layer.objects.active = D.objects["A"]
+            (runtime.global_goto if glob else runtime.goto)(C, 0)
+            assert value() == one, (kind, glob, value())
+            n = total()
+            settle("Look")
+            assert total() == n, (kind, glob, "a step nobody made")
+    for how in ("hidden", "renamed", "deleted"):
+        build(*kinds["light"][:2], 3.0, 3)
+        if how == "hidden":
+            D.objects["A"].hide_viewport = True
+        elif how == "renamed":
+            D.objects["B"].name = "0"
+        else:
+            D.objects.remove(D.objects["A"])
+        settle(how)
+        n = total()
+        D.objects["C"].data.energy = 7.0
+        C.view_layer.update()
+        datarec.tick(True)
+        assert total() == n + 1, (how, total() - n)
+
+
 def test_first_change_of_a_shared_material_is_a_step():
     """Two materials, each used by two objects: the first change after the button or after opening the file is a step,
     and Back gives the value the file had."""
@@ -1013,6 +1093,7 @@ if __name__ == "__main__":
               test_a_crash_after_back_went_with_its_stroke,
               test_a_crash_after_a_stroke_behind_an_applied_modifier,
               test_another_object_that_was_played_already_is_as_on_screen,
-              test_first_change_of_a_shared_material_is_a_step):
+              test_first_change_of_a_shared_material_is_a_step,
+              test_a_change_of_data_two_objects_use_is_one_step):
         H.run(t)
     H.finish()
