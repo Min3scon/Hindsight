@@ -256,17 +256,17 @@ def test_a_node_of_another_type_in_a_file_from_before_727():
 
 
 def test_a_file_from_before_727_saved_with_the_position_back():
-    """Steps of another object are ahead: B's record is filled in all the same, or the first change of its profile would be lost."""
+    """One position for all, steps of another object are ahead: B's record is filled in all the same, or the first change of its profile would be lost."""
     with before_727():
         fresh()
+        runtime.set_global(bpy.context, True)
         do(lambda: setattr(D.objects["C"], "location", (1, 2, 3)) or D.objects["C"].update_tag())
         c = runtime.reg().history_for(idmap.uid_of(D.objects["C"]))
         n, first = len(c.entries), len(hist().entries) if hist() else 0
-        runtime._goto_history(c, n - 1, True)
+        runtime.global_goto(bpy.context, len(runtime._groups(runtime._visible_uids())) - 1)
         path = os.path.join(tempfile.mkdtemp(), "back.blend")
         bpy.ops.wm.save_as_mainfile(filepath=path)
     bpy.ops.wm.open_mainfile(filepath=path)
-    L.tick_like("opened")
     c = runtime.reg().history_for(idmap.uid_of(D.objects["C"]))
     assert (len(c.entries), c.cursor) == (n, n - 1), "the step ahead is still there"
     was = profile()
