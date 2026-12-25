@@ -215,6 +215,10 @@ def run_one(tag, exe, scenario, args, zip_path, timeout, background, geometry, o
         except subprocess.TimeoutExpired:
             code = "timeout"
     dt = time.time() - t0
+    # Blender writes its crash text into a temp folder that no job keeps: put it beside the log
+    for name in set(re.findall(r"Writing: (.+\.crash\.txt)", (out / "console.log").read_text("utf-8", "replace"))):
+        if Path(name).is_file():
+            shutil.copy(name, out)
     res_path = out / "result.json"
     text = res_path.read_text() if res_path.is_file() else ""       # empty: an older driver, ended while it wrote
     res = json.loads(text) if text.strip() else {"ok": False, "error": "no result.json"}

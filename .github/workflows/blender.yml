@@ -202,35 +202,43 @@ jobs:
     runs-on: ubuntu-latest
     continue-on-error: true
     timeout-minutes: 60
-    strategy:
+    strategy: &windows
       fail-fast: false
       matrix:
         version: ["4.2", "5.0.1", "5.1.2", "5.2", "5.3"]
     steps:
-      - uses: actions/checkout@v4
+      - &setup1
+        uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - uses: actions/setup-python@v5
+      - &setup2
+        uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: System libraries, Xvfb and Mesa software rendering
+      - &setup3
+        name: System libraries, Xvfb and Mesa software rendering
         run: |
           sudo apt-get update -q
           sudo apt-get install -y -q xvfb xauth libxi6 libxxf86vm1 libxfixes3 libxrender1 libxkbcommon0 libsm6 \
             libice6 libgl1 libegl1 libgl1-mesa-dri libglx-mesa0 mesa-utils imagemagick
-      - name: Resolve, cache, install Blender
+      - &setup4
+        name: Resolve, cache, install Blender
         id: resolve
         run: python tools/ci/resolve_blender.py "${{ matrix.version }}" --github-output
-      - uses: actions/cache@v4
+      - &setup5
+        uses: actions/cache@v4
         with:
           path: ~/blender-dl
           key: blender-tarball-${{ steps.resolve.outputs.filename }}
-      - name: Unpack Blender
+      - &setup6
+        name: Unpack Blender
         id: blender
         run: python tools/ci/install_blender.py "${{ matrix.version }}" --dest ~/blender --cache ~/blender-dl --github-output
-      - name: Dependencies and native wheel
+      - &setup7
+        name: Dependencies and native wheel
         run: python tools/ci/install_deps.py --blender-exe "${{ steps.blender.outputs.exe }}"
-      - name: Put a blender command on PATH that asks for the OpenGL backend
+      - &setup8
+        name: Put a blender command on PATH that asks for the OpenGL backend
         run: |
           mkdir -p ~/shim
           cat > ~/shim/blender <<EOF
@@ -241,7 +249,8 @@ jobs:
           EOF
           chmod +x ~/shim/blender
           echo "$HOME/shim" >> "$GITHUB_PATH"
-      - name: What OpenGL does Xvfb plus llvmpipe give?
+      - &setup9
+        name: What OpenGL does Xvfb plus llvmpipe give?
         continue-on-error: true
         env:
           LIBGL_ALWAYS_SOFTWARE: "1"
@@ -251,7 +260,8 @@ jobs:
           timeout 120 xvfb-run -a -s "-screen 0 1920x1080x24 +extension GLX" \
             blender --factory-startup --python-expr \
             "import sys, gpu; print('GPU', gpu.platform.backend_type_get(), gpu.platform.renderer_get(), gpu.platform.version_get()); sys.exit(0)" || true
-      - name: Build the add-on zip
+      - &setup10
+        name: Build the add-on zip
         run: python tests_ui/hs_ui.py build
       - name: Slider scenario in a real window, screenshot included
         if: success() || failure()
@@ -653,6 +663,46 @@ jobs:
           xvfb-run -a -s "-screen 0 1600x900x24 +extension GLX" \
             python tests_ui/hs_ui.py run first_crash --blender "${{ matrix.version }}" \
             --no-install --geometry 0,0,1600,900 --timeout 600 --arg phase=check --arg dir=.tmp/first_other --arg blend=.tmp/first_other/first.blend
+      - name: Collect screenshots and logs
+        if: always()
+        run: |
+          mkdir -p ci-out
+          cp -r .tmp/ui ci-out/ui || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ui-${{ matrix.version }}
+          path: ci-out
+          if-no-files-found: warn
+      - name: Crash texts of Blenders that died
+        if: always()
+        run: python tools/ci/crash_texts.py ci-crash
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ui-${{ matrix.version }}-crash
+          path: ci-crash
+          if-no-files-found: ignore
+
+  # The same probe in parts, so that no window job takes longer than 25 minutes.
+  ui_crash:
+    name: Window probe, crashes, Blender ${{ matrix.version }}
+    if: github.event_name == 'push' || github.event.inputs.run_ui != 'false'
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    timeout-minutes: 60
+    strategy: *windows
+    steps:
+      - *setup1
+      - *setup2
+      - *setup3
+      - *setup4
+      - *setup5
+      - *setup6
+      - *setup7
+      - *setup8
+      - *setup9
+      - *setup10
       - name: Blender's own autosave after a crash in such a file (#592)
         if: success() || failure()
         env:
@@ -717,7 +767,7 @@ jobs:
           for c in sculpt object; do
             for g in 0 1; do
               f=.tmp/crash_started_$c$g
-              for p in make check; do
+              for p in make dies check; do
                 if [ $p = make ]; then how=--fresh; else how="--no-install --arg blend=$f/$c.blend"; fi
                 xvfb-run -a -s "-screen 0 1600x900x24 +extension GLX" \
                   python tests_ui/hs_ui.py run crash_more --blender "${{ matrix.version }}" --out-tag "${{ matrix.version }}_$c$g$p" \
@@ -794,7 +844,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: ui-${{ matrix.version }}
+          name: ui-crash-${{ matrix.version }}
           path: ci-out
           if-no-files-found: warn
       - name: Crash texts of Blenders that died
@@ -803,6 +853,82 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: ui-${{ matrix.version }}-crash
+          name: ui-crash-${{ matrix.version }}-crash
+          path: ci-crash
+          if-no-files-found: ignore
+
+  ui_more:
+    name: Window probe, more scenarios, Blender ${{ matrix.version }}
+    if: github.event_name == 'push' || github.event.inputs.run_ui != 'false'
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    timeout-minutes: 60
+    strategy: *windows
+    env:
+      LIBGL_ALWAYS_SOFTWARE: "1"
+      GALLIUM_DRIVER: llvmpipe
+      MESA_GL_VERSION_OVERRIDE: "4.5"
+      MESA_GLSL_VERSION_OVERRIDE: "450"
+      HS_UI_XSHOT: "1"
+    steps:
+      - *setup1
+      - *setup2
+      - *setup3
+      - *setup4
+      - *setup5
+      - *setup6
+      - *setup7
+      - *setup8
+      - *setup9
+      - *setup10
+      - name: Make the test models
+        run: python tests_ui/hs_ui.py models sizes
+      - name: Installed through Blender's own window, then the UI in every mode
+        if: success() || failure()
+        run: |
+          xvfb-run -a -s "-screen 0 1600x900x24 +extension GLX" \
+            python tests_ui/hs_ui.py run install_gui,ui_tour --blender "${{ matrix.version }}" \
+            --fresh --no-install --geometry 0,0,1600,900 --timeout 900
+      - name: Registration, enable and disable, File > Open, strokes, other data, Tier 1, a broken handler
+        if: success() || failure()
+        run: |
+          xvfb-run -a -s "-screen 0 1600x900x24 +extension GLX" \
+            python tests_ui/hs_ui.py run audit_register,lifecycle,movie_panel,regress_file_load,regress_native_undo,regress_stroke_split,adapters,tier1,fail_inject,round_b_features --blender "${{ matrix.version }}" \
+            --fresh --geometry 0,0,1600,900 --timeout 900
+      - name: The strokes for the compression benchmark
+        if: success() || failure()
+        run: |
+          xvfb-run -a -s "-screen 0 1600x900x24 +extension GLX" \
+            python tests_ui/hs_ui.py run corpus --blender "${{ matrix.version }}" \
+            --fresh --geometry 0,0,1600,900 --timeout 900
+      - name: Real strokes, every jump exact, 10k and 100k vertices
+        if: success() || failure()
+        run: |
+          xvfb-run -a -s "-screen 0 1600x900x24 +extension GLX" \
+            python tests_ui/hs_ui.py run round_c --blender "${{ matrix.version }}" \
+            --fresh --out-tag "${{ matrix.version }}_10k" --geometry 0,0,1600,900 --timeout 900 \
+            --arg model=size_10k.blend --arg obj=Blob_10k --arg jumps=80
+          xvfb-run -a -s "-screen 0 1600x900x24 +extension GLX" \
+            python tests_ui/hs_ui.py run round_c --blender "${{ matrix.version }}" \
+            --fresh --out-tag "${{ matrix.version }}_100k" --geometry 0,0,1600,900 --timeout 900 \
+            --arg model=size_100k.blend --arg obj=Blob_100k --arg jumps=60
+      - name: Collect screenshots and logs
+        if: always()
+        run: |
+          mkdir -p ci-out
+          cp -r .tmp/ui ci-out/ui || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ui-more-${{ matrix.version }}
+          path: ci-out
+          if-no-files-found: warn
+      - name: Crash texts of Blenders that died
+        if: always()
+        run: python tools/ci/crash_texts.py ci-crash
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ui-more-${{ matrix.version }}-crash
           path: ci-crash
           if-no-files-found: ignore

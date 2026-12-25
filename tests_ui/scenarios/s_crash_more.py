@@ -10,7 +10,10 @@ case=object    one object, two strokes and a move after the save, killed in Obje
 case=paused    recording is paused with unsaved steps, one more stroke, then a normal quit: as saved, no word of a crash,
                and that stroke is the newest step
 
-args: case=...  phase=make|check  dir=<folder for the file and the expected states>  glob=0|1
+phase=dies     with blend=: as check up to Ctrl+Q, then Blender ends with signal 11, as it did there by itself once on
+               4.2 and once on 5.0.1; the check after it opens the file once more, and all the work has to be there
+
+args: case=...  phase=make|dies|check  dir=<folder for the file and the expected states>  glob=0|1
       blend=<the file>  (check) Blender is started with the file, as a double click does, instead of opening it later
 """
 import json
@@ -209,6 +212,9 @@ def check(d, folder, case):
         _over(d)
         if started:             # the keys; without unsaved changes both close Blender here, and nothing below runs
             d.key("Q", ctrl=True)
+            if d.args.get("phase") == "dies":
+                yield 0.5
+                d.crash_now("SIGSEGV")
         else:
             with d.override():      # the window's X
                 bpy.ops.wm.quit_blender("INVOKE_DEFAULT")
@@ -279,4 +285,4 @@ def check(d, folder, case):
 def run(d):
     case = d.args.get("case", "many")
     folder = os.path.abspath(d.args.get("dir") or os.path.join(d.out, "files"))
-    yield from (check if d.args.get("phase") == "check" else make)(d, folder, case)
+    yield from (make if d.args.get("phase", "make") == "make" else check)(d, folder, case)
