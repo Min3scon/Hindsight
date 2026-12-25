@@ -4,6 +4,7 @@ and Make Single User, ten times back and forward, then in Edit Mode, in Object M
 import hashlib
 
 import bpy
+import numpy as np
 
 import common as C
 
@@ -20,7 +21,9 @@ def _shapes():
         if o.type == "MESH":
             if o.mode == "EDIT":
                 o.update_from_editmode()
-            out[o.name] = o.data.name, len(o.data.vertices), C.mesh_hash(o)
+            co = np.empty(len(o.data.vertices) * 3, np.float32)     # (the add-on's own reader refuses Edit Mode)
+            o.data.vertices.foreach_get("co", co)
+            out[o.name] = o.data.name, len(o.data.vertices), hashlib.sha1(co.tobytes()).hexdigest()[:10]
     return out
 
 
