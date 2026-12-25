@@ -34,7 +34,15 @@ namespace Hindsight.Editor.Tests
 
         private static string State() => string.Join("\n", HindsightPropertyValues.Read(Holder)
             .Where(p => p.Key == "a" || p.Key == "b" || p.Key.StartsWith("a.") || p.Key.StartsWith("b.") || p.Key.StartsWith("list"))
-            .Select(p => p.Key + "=" + p.Value).OrderBy(l => l, StringComparer.Ordinal));
+            .Select(p => p.Key + "=" + (HindsightPropertyValues.IsReference(p.Value) ? Named(p.Key) : p.Value)).OrderBy(l => l, StringComparer.Ordinal));
+
+        // Session IDs change when the scene is opened again, names don't.
+        private static string Named(string path)
+        {
+            using (var serialized = new SerializedObject(Holder)) { UnityEngine.Object to = serialized.FindProperty(path).objectReferenceValue; return to == null ? "none" : to.name; }
+        }
+
+        private static string Kind(int step) { using (var history = new HindsightSceneHistory(Own, Id)) return history.ReadAt(step).Kind; }
 
         /// <summary>One edit as the Inspector makes it, in an Undo group of its own.</summary>
         private static void Edit(string path, Action<SerializedProperty> set)
@@ -58,7 +66,7 @@ namespace Hindsight.Editor.Tests
             string file = Folder + "/" + way.Replace(" ", "") + ".unity";
             Scene scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
             var fixture = new GameObject("HS_holder").AddComponent<HindsightReferenceFixture>();
-            if (way != "null to A") fixture.a = new Node { s = "start", f = 1, inner = new Node { s = "within" } };
+            if (way != "null to A") fixture.a = new Node { s = "start", f = 1.1f, numbers = new[] { 3, 4 }, to = fixture.gameObject, inner = new Node { s = "within", to = fixture.gameObject } };
             fixture.b = way == "held twice" ? fixture.a : new Node { s = "other" };
             fixture.list.Add(new Node { s = "zero" }); fixture.list.Add(new Node { s = "one" });
             if (way == "prefab instance") PrefabUtility.SaveAsPrefabAssetAndConnect(fixture.gameObject, Folder + "/holder.prefab", InteractionMode.AutomatedAction);
@@ -111,7 +119,8 @@ namespace Hindsight.Editor.Tests
             EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
             EditorSceneManager.OpenScene(file);
             yield return Quiet(Own, id);
-            Assert.AreEqual(length, Jumps.Length(id), "opening it is no step");
+            Assert.AreEqual(length + 2, Jumps.Length(id), "that it was closed and opened, no more");
+            for (int i = length; i < length + 2; i++) StringAssert.StartsWith("scene-", Kind(i), "opening it is no change");
             Assert.AreEqual(after, State(), "saved and opened");
             Slide(id, at, before, after, "slider, opened again");
         }

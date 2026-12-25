@@ -11,7 +11,7 @@ namespace Hindsight.Tests.Fixtures
         [SerializeReference] public Node b;
         [SerializeReference] public List<Node> list = new List<Node>();
 
-        [Serializable] public class Node { public string s = ""; public float f; [SerializeReference] public Node inner; }
+        [Serializable] public class Node { public string s = ""; public float f; public int[] numbers = { 1 }; public GameObject to; [SerializeReference] public Node inner; }
         [Serializable] public class Leaf : Node { public int extra; }
     }
 }
