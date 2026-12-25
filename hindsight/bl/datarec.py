@@ -1791,9 +1791,10 @@ def unrecorded(uids, before=None) -> dict:
             idb, st = idmap.find(u), _rt()._STATES.get(u)
             if idb is None or st is None or not st.values or is_linked(idb):
                 continue
-            old, now = st.values, capture(idb) if u in full else {
+            now = capture(idb) if u in full else {
                 ("object", "collections"): sorted(map(A._coll_ref, A.users_collection(idb))), ("object", "hide"): A._hidden(idb)}
-            out[u] = _diff(old if u in full else {k: old.get(k, v) for k, v in now.items()}, now)
+            out[u] = _diff(st.values, now) if u in full else {
+                k: (st.values[k], v) for k, v in now.items() if st.values.get(k, v) != v}
     return out
 
 
