@@ -2015,8 +2015,12 @@ def _crossings(h, pos: int, states: dict, movers, at: dict, final: bool = True):
             # its steps before this one would be undone from the wrong shape. The mesh holds every step up to here
             if ob is not None and (kinds[i] == datarec.READ or not fwd and ob.type == "MESH" and ob.mode != "EDIT"
                                    and datarec._MESH_OWNER.get(ob.data.as_pointer()) in (None, target)):
-                states[target] = ensure_state(ob, refresh=True, force=True)
-                h.note(target, states[target])
+                states[target] = st = ensure_state(ob, refresh=True, force=True)
+                came = (step.extra.get(SNAPSHOTS_KEY) or {}).get(idmap.uid_of(ob.data)) if kinds[i] == datarec.READ else None
+                if came is not None and ob.data.users == 1 and ob.mode != "EDIT" and not h.fits(target, far, st):
+                    st.set_snapshot(came)       # #500: Blender's undo, or a later step, left that mesh in another shape
+                    _write_state(ob, st, {"__TOPO__"})
+                h.note(target, st)
                 datarec._MESH_OF[target] = ob.data.as_pointer()
             continue
         if target in states:            # D197: a DATA step with no records, so its state is set here
@@ -2163,7 +2167,8 @@ def _bases_right(moves, final: bool, everywhere: bool = False) -> bool:
     for h, pos in moves:
         span = h.entries[min(h.cursor, pos):max(h.cursor, pos)]
         if (ob := _on_another_mesh(h, pos, moves if everywhere else None)) is not None:
-            tell(OTHER_MESH_TEXT.format(name=ob.name, mesh=ob.data.name))
+            tell(OTHER_MESH_TEXT.format(name=ob.name, mesh=ob.data.name)
+                 + (" Make a stroke on it first, then every step can be shown." if datarec.mesh_unrecorded(idmap.uid_of(ob)) else ""))
             return False
         for u in {e.meta["target"] for e in span if e.meta.get("kind", DELTA) == DELTA} | h.loose | h.half:
             ob = find_object(u)
@@ -4192,8 +4197,7 @@ def _commit_paused(h, label, always, waits) -> int:
             before = multires.newest(h, m) if whole else st.to_snapshot()
             snap = came[1] if came[0] == o.data.as_pointer() and (not whole or multires.MR_KEY in came[1].arrays) else (
                 multires.whole if whole else read_mesh_snapshot)(o)
-            # #500: the step a recorded change of mesh gets, of the same content too when a step follows; not when the old
-            # mesh missed steps played in memory: it is read going back
+            # #500: the step a recorded change of mesh gets, of equal content too when a step follows (played: old is behind)
             named = not whole and not played and (now := st.values[("rna", "data")]) and idmap.find(old) is not None
             if before is not None and (named and always or not h.fits(m, h.cursor, MeshState(snap.counts, snap.arrays))):
                 step = Step(seq=0, label=label, mode="OBJECT", target=m, time=time.time(), kind=TOPO, before=before, after=snap,

@@ -298,6 +298,37 @@ def slider_with_a_copy_no_step_has(everywhere):
         d.close()
 
 
+def test_mesh_left_in_another_shape_by_ctrl_z():
+    """Record everything off, two strokes, another mesh, a stroke, the slider to the start, Ctrl+Z (the mesh of place 1
+    comes back in its first shape), a stroke: every place still shows what it showed when it was made (#500)"""
+    d = Desk((NAME, "Cube"))
+    try:
+        d.truth[(NAME, 0)] = d.look(NAME)
+        another(d, 65)
+        datarec.set_file_tracked(False)
+        did(d, "Switch")
+        stroke(d, 1)
+        stroke(d, 2)
+        another(d, 70)
+        stroke(d, 3)
+        h = d.hist(NAME)
+        for p in range(len(h.entries), -1, -1):
+            runtime.goto(C, p, True)
+        bpy.ops.ed.undo()
+        C.view_layer.update()
+        runtime._tick_once()
+        datarec.tick()
+        stroke(d, 4)
+        n = len(h.entries)
+        for p in (*range(n, -1, -1), *range(n + 1), 0, n):
+            runtime.goto(C, p, True)
+            C.view_layer.update()
+            want = d.truth.get((NAME, _id(h, p)))
+            assert h.cursor == p and want in (None, d.look(NAME)), f"place {p} of {n}: at {h.cursor}, {d.look(NAME)} for {want}"
+    finally:
+        d.close()
+
+
 def test_picked_off_copy_and_no_stroke_own():
     slider_with_a_copy_no_step_has(False)
 
