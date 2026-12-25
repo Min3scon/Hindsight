@@ -470,22 +470,15 @@ def test_damaged_journal_reads_a_prefix():
         shutil.rmtree(d, ignore_errors=True)
 
 
-def halves(whole, reg):
-    """Operations on several objects that came back in part, and steps that are there twice (half a join)."""
-    ops = {}
-    for h in whole.histories.values():
-        for e in h.entries:
-            op = (e.meta.get("extra") or {}).get("op")
-            if op is not None:
-                ops.setdefault(op, set()).add(e.seq)
+def half_joined(reg):
+    """Steps that are there twice: half a join came back."""
     there = [e.seq for h in reg.histories.values() for e in h.entries]
-    return ([f"operation {op} came back in part" for op, seqs in ops.items() if 0 < len(seqs & set(there)) < len(seqs)]
-            + ["steps are there twice"] * (len(there) > len(set(there))))
+    return ["steps are there twice"] * (len(there) > len(set(there)))
 
 
 def _damaged_all(s, data, places, one, tied=None):
     """The record with each of places damaged (a list of (offset, bytes)): what is wrong with what comes back. one:
-    one byte, so all objects but one (s.tied: those one operation or a join ties together; or tied) come back complete."""
+    one byte, so all objects but one (s.tied: those a join ties together; or tied) come back complete."""
     tied = s.tied if tied is None else tied
     file_bytes, meshes = s.file
     path = os.path.join(s.folder, "hurt.hsj")
@@ -528,7 +521,7 @@ def _damaged_all(s, data, places, one, tied=None):
             errors.append(f"{where}: nothing told")
         if told and not short:
             errors.append(f"{where}: told of missing steps, and none is")
-        errors += [f"{where}: {x}" for x in halves(whole, reg)]
+        errors += [f"{where}: {x}" for x in half_joined(reg)]
         if one and len(short) > tied:
             errors.append(f"{where}: {len(short)} objects lost steps")
         costs[len(short)] = costs.get(len(short), 0) + 1
@@ -549,10 +542,10 @@ def test_one_damaged_byte_costs_one_object():
         shutil.rmtree(d, ignore_errors=True)
 
 
-def test_a_step_nobody_can_read_costs_its_object_or_the_whole_operation():
-    """#646: every record whole, a byte of a step's own data wrong (the record's checksum matches it): an operation on
-    two objects and a join come back whole or not at all, it is said, and the record is kept. A step of a newer version
-    is no damage: nothing is replayed, the caller keeps the whole record."""
+def test_a_step_nobody_can_read_costs_its_object_or_the_whole_join():
+    """#646: every record whole, a byte of a step's own data wrong (the record's checksum matches it): the other
+    objects keep their steps, those of the same operation too, a join comes back whole or not at all, it is said, and
+    the record is kept. A step of a newer version is no damage: nothing is replayed, the caller keeps the whole record."""
     d = tempfile.mkdtemp(prefix="hs_faults_")
     try:
         errors = []
@@ -596,14 +589,12 @@ def test_a_damaged_key_of_a_position_costs_nothing():
         shutil.rmtree(d, ignore_errors=True)
 
 
-def test_half_an_operation_never_comes_back():
-    """#646: a damaged record is recovered, used, and recovered again after a second crash: an operation on two objects
-    and a join are there whole or not at all both times, and what was done in between is there."""
+def test_half_a_join_never_comes_back():
+    """#646: a damaged record is recovered, used, and recovered again after a second crash: a join is there whole
+    or not at all both times, and what was done in between is there."""
     d = tempfile.mkdtemp(prefix="hs_faults_")
     try:
         s, data, _one, _more = damage_cases(d)["operation and join"]
-        whole = persist.registry_from_bytes(s.file[0])
-        persist.replay(whole, Journal(s.jpath).read())
         errors, made = [], []
         for at in range(0, len(data), 5):
             s.journal.close()
@@ -612,7 +603,7 @@ def test_half_an_operation_never_comes_back():
             for n, sid in enumerate(("c3" * 6, "d4" * 6)):
                 reopen(s, sid)
                 where = f"damage at {at}, recovery {n + 1}: "
-                errors += [where + x for x in halves(whole, s.reg)] + consistency_errors(s.reg, s.file[1], where)
+                errors += [where + x for x in half_joined(s.reg)] + consistency_errors(s.reg, s.file[1], where)
                 if n:
                     if made[-1] not in [e.seq for h in s.reg.histories.values() for e in h.entries]:
                         errors.append(where + "the step made after the first recovery is missing")
@@ -651,6 +642,8 @@ def damage_cases(d):
                 s.stroke(m)
             s.scrub("A" * 16, 2)
             s.stroke("A" * 16)
+            if name == "strokes":
+                s.operation(ms)         # one move of all three: a damaged step costs only its own object
             if name != "strokes" and not turn:
                 s.journal.flush()
                 reopen(s, "b2" * 6)
@@ -998,8 +991,8 @@ TESTS = [
     test_journal_cut_at_every_byte,
     test_damaged_journal_reads_a_prefix,
     test_one_damaged_byte_costs_one_object, test_a_damaged_key_of_a_position_costs_nothing,
-    test_a_step_nobody_can_read_costs_its_object_or_the_whole_operation,
-    test_half_an_operation_never_comes_back,
+    test_a_step_nobody_can_read_costs_its_object_or_the_whole_join,
+    test_half_a_join_never_comes_back,
     test_every_record_type_last,
     test_crash_between_file_written_and_journal_reset,
     test_journal_of_another_save_is_not_replayed,

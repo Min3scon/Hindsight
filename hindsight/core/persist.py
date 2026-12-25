@@ -37,7 +37,6 @@ import binascii
 import json
 import operator
 import os
-import re
 import struct
 import time
 import weakref
@@ -808,36 +807,14 @@ def _journal_entry(payload, strings: dict, decode) -> Entry:
     return Entry(blob=blob, meta=meta)
 
 
-def _several(e):
-    """The operation of a step made on several objects at once (extra "op"), None for another step."""
-    return _group(e) if "op" in ((e.meta or {}).get("extra") or {}) else None
-
-
 def _sound(payload) -> bool:
     """Whether a step's own checksum says that it is whole."""
     return bool(payload) and payload[:4] == b"HSS3" and (
         int.from_bytes(payload[4:8], "little") == crc32(payload[8:]) & 0xFFFFFFFF)
 
 
-def _damaged_ops(header, payload):
-    """The operations a damaged record's step belongs to, None if nobody can say."""
-    if payload is None:
-        return None if _OP.search(header["raw"]) else []
-    if not payload:
-        return []
-    from .step import read_header
-    try:
-        meta = read_header(payload).get("meta")
-        if _sound(payload) or not _OP.search(payload[:2 ** 16]):
-            return [int((meta.get("extra") or {}).get("op", meta["seq"]))]
-    except Exception:
-        return None
-    return None
-
-
 # records without a step in them, by the first key of their header (one byte of it may be damaged)
 _KEYS = [b'{"%s":' % k for k in (b"resync", b"saved", b"uid", b"unnamed", b"left", b"ids", b"parts")]
-_OP = re.compile(rb'.op"\s*:|"[^"]p"\s*:|"o[^"]"\s*:|"op.\s*:|"op"', re.S)      # also with one byte changed
 
 
 def _starts(head, keys):
@@ -886,8 +863,8 @@ def replay(reg, records: list) -> int:
     RESET of a history left out (the fingerprints its later steps start from), "file_at" for a history
     that got a step for changed values (the file's state is after that step), "saved" for the values.
 
-    - A damaged record (#646) stops its own history until the next "resync", and the join and the operation on
-      several objects it is part of; one that nobody can place stops them all. A "resync" counts only if its session
+    - A damaged record (#646) stops its own history until the next "resync", and the join it is part of, not the
+      other objects of its operation (each has its own steps); one that nobody can place stops them all. A "resync" counts only if its session
       knew of the damage ("damaged", damage_seen): else its steps start from steps that are lost.
     - A whole record whose step can't be read (damaged before it was written) counts as one. A newer version's step is no
       damage: UnknownEncoding, and the caller keeps the whole record for that version (reg may be half changed then).
@@ -934,8 +911,6 @@ def replay(reg, records: list) -> int:
     everything = [False]             # a damaged record nobody can place: nothing after it is played
     before = {}       # uid -> (entries, cursor, morph target, members) before the join that is being replayed
     took = {}         # uid -> the histories a join put into it
-    last_op = None    # the operation of the step before, if it has several objects
-    unsure = False    # a damaged step may belong to the operation of the step after it
     seen = damage_seen(records[:start])
     told = {}         # damaged before a "resync": said at every opening until the next save
     lost = set()      # histories whose last CURSOR or TRUNC is damaged: their next step says where they were
@@ -996,7 +971,7 @@ def replay(reg, records: list) -> int:
                     damaged.setdefault("", 0)
                 told.update({u: n for u, n in damaged.items() if n or not u})
                 damaged.clear()
-                everything[0] = unsure = False
+                everything[0] = False
         elif owner is not None and header.get("s", owner) != owner:
             continue                                # written by another Blender with the file open
         if payload and is_unknown(payload) and not is_wall(payload) and _sound(payload):
@@ -1019,15 +994,10 @@ def replay(reg, records: list) -> int:
             elif uid:
                 hurt(uid)
                 damaged[uid] += bool(payload)
-                ops = _damaged_ops(header, payload)
-                unsure = ops is None
-                left_ops.update([last_op] if unsure and last_op is not None else ops or ())
             elif not key:
                 for u in [u for u in resets if took.get(u)] + [a[0] for a in absorbed[:1]]:
                     hurt(u)                         # a join half way through
                 everything[0] = True
-                if last_op is not None and _damaged_ops(header, payload) != []:
-                    left_ops.add(last_op)
             if rtype == "DAMAGED":
                 applied += 1
                 continue
@@ -1038,9 +1008,6 @@ def replay(reg, records: list) -> int:
                 seen = crc32(json.dumps(header).encode() + payload[:2 ** 16], seen)
                 hurt(uid)
                 damaged[uid] += 1
-                unsure = True                       # nobody can say which operation it belongs to
-                if last_op is not None:
-                    left_ops.add(last_op)
                 applied += 1
                 continue
         if rtype in ("STEP", "CURSOR"):
@@ -1055,7 +1022,6 @@ def replay(reg, records: list) -> int:
                 damaged.setdefault("", 0)
             if rtype == "STEP" and uid:
                 max_seq = entry.seq if max_seq is None else max(max_seq, entry.seq)
-                left_ops.add(_group(entry))
                 damaged["" if everything[0] else uid] += 1
             continue
         if rtype not in ("RESET", "META", "STEP"):
@@ -1072,10 +1038,6 @@ def replay(reg, records: list) -> int:
                     stopped[uid] = 0
                 took[uid] = [u for u, _c, _s in absorbed]
                 absorbed.clear()
-            last_op = _several(entry)
-            if unsure and last_op is not None:
-                left_ops.add(last_op)
-            unsure = False
             h = get_hist(uid, entry.target)
             max_seq = entry.seq if max_seq is None else max(max_seq, entry.seq)
             st = resets.get(uid)
@@ -1242,8 +1204,7 @@ def replay(reg, records: list) -> int:
                     cut = h.entries[i:]
                     more.update(_group(e) for e in cut)
                     h.entries = h.entries[:i]
-                    gone = damaged if seen else stopped
-                    gone[h.uid] = gone.get(h.uid, 0) + len(cut)
+                    stopped[h.uid] = stopped.get(h.uid, 0) + len(cut)
                     _clamp_hist(h)
                     break
         if not more - left_ops:
