@@ -3,10 +3,10 @@ from __future__ import annotations
 
 import bpy
 from ...core.types import MISSING
-from .. import idmap, log, rigmark
+from .. import idmap, rigmark
 from . import materials
 from .colls import _write_collection_tree, collection_settings, collection_tree, write_collection_settings
-from .core import Adapter, _UI_PROPS, animated_paths, kind_on, set_struct_values, struct_values, to_rna
+from .core import refused, Adapter, _UI_PROPS, animated_paths, kind_on, set_struct_values, struct_values, to_rna
 from .extparts import _upd
 from .idprops import anim_of, id_props, write_anim_of, write_id_props
 from .keys import (
@@ -79,7 +79,7 @@ class SceneAdapter(Adapter):
             try:
                 write_tree(idb.node_tree, values[COMP_TREE])
             except Exception as e:
-                log.error_once(("comp_tree", str(e)), f"could not restore the compositor: {e}", e)
+                refused(("comp_tree", str(e)), f"could not restore the compositor: {e}", e)
         if "settings" in values and values["settings"] is not MISSING and not _movie_playing():
             write_scene_settings(idb, values["settings"])
         if "collections" in values and values["collections"] is not MISSING:
@@ -202,7 +202,7 @@ def write_scene_settings(sc, rec) -> None:
                 set_struct_values(vl.eevee, r["eevee"])
             write_id_props(vl, r)
     except Exception as e:
-        log.error_once(("scene_settings", str(e)), f"could not restore the scene settings: {e}", e)
+        refused(("scene_settings", str(e)), f"could not restore the scene settings: {e}", e)
 
 
 def owned_world(sc) -> dict:

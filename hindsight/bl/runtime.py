@@ -1725,7 +1725,7 @@ def _jump(h, pos: int, final: bool, acc: dict | None, at: dict) -> dict:
                 with suspended():
                     bpy.ops.object.mode_set(mode="EDIT")
             states[m] = ensure_state(ob)
-    tracked = [m for m in h.members if m in datarec.tracked_uids()]
+    tracked = [m for m in h.members if datarec.uid_tracked(m)]
     vb = {m: dict(states[m].values) for m in tracked if m in states}
     before = h.cursor
     changes = {}
@@ -1770,7 +1770,7 @@ def _jump(h, pos: int, final: bool, acc: dict | None, at: dict) -> dict:
                     with suspended(), bpy.context.temp_override(object=ob, active_object=ob):
                         bpy.ops.object.mode_set(mode="OBJECT")
             if data_keys and not relink_last:
-                datarec.write(ob, st, data_keys)
+                datarec.write(ob, st, data_keys, bool(mesh_keys))
                 wrote_data = True
             if not mesh_keys:
                 if relink_last:
@@ -1800,7 +1800,7 @@ def _jump(h, pos: int, final: bool, acc: dict | None, at: dict) -> dict:
                 with suspended(), bpy.context.temp_override(object=editor, active_object=editor):
                     bpy.ops.object.mode_set(mode="EDIT")
             if relink_last:
-                datarec.write(ob, st, data_keys)
+                datarec.write(ob, st, data_keys, True)
                 wrote_data = True
     why = _refused(h, pos) or (NO_MEMORY_TEXT.format(n=h.cursor) if h.cursor != pos else "")
     if why:
