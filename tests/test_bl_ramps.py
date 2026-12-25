@@ -489,6 +489,7 @@ if __name__ == "__main__":
                  test_video_strips_are_named, test_link_order, test_link_order_in_a_file_from_before_727,
                  test_a_curve_in_geometry_nodes, test_a_keyed_handle_and_normal, test_the_views_curve_in_a_new_scene,
                  test_a_damaged_record, test_a_ramp_changed_in_an_older_version,
+                 test_a_ramp_changed_in_an_older_version_with_the_position_back,
                  test_only_what_older_versions_lacked_is_filled_in, test_more_points_than_a_curve_can_have,
                  test_a_node_of_another_type_in_a_file_from_before_727,
                  test_a_file_from_before_727_saved_with_the_position_back):
