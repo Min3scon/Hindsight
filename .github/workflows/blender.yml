@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include: [{"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 0, "args": "dyn"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 1, "args": "0+1"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 2, "args": "2+3"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 3, "args": "4+5"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 4, "args": "6+7"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 5, "args": "8+9"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 6, "args": "10+11"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 0, "args": "dyn"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 1, "args": "0+1"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 2, "args": "2+3"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 3, "args": "4+5"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 4, "args": "6+7"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 5, "args": "8+9"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 6, "args": "10+11"}]
+        include: [{"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 0, "args": "0"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 1, "args": "12"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 2, "args": "6"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 3, "args": "8"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 4, "args": "10"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 0, "args": "0"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 1, "args": "12"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 2, "args": "6"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 3, "args": "8"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 4, "args": "10"}]
     env:
       PIP_DISABLE_PIP_VERSION_CHECK: "1"
       PYTHONHASHSEED: "0"
@@ -26,9 +26,9 @@ jobs:
       - uses: actions/checkout@v4
         with: {sparse-checkout: lab, persist-credentials: false}
       - uses: actions/checkout@v4
-        with: {ref: "1604262bca4199de9210c6cf0a62ec55e29df440", path: product, persist-credentials: false}
+        with: {ref: "a71c4f85e70fcba5c9ac18c2743be7bca59abe67", path: product, persist-credentials: false}
       - uses: actions/checkout@v4
-        with: {ref: "68763a8c3747da23696225480c2027f0c30e1b30", path: base, persist-credentials: false}
+        with: {ref: "a71c4f85e70fcba5c9ac18c2743be7bca59abe67", path: base, persist-credentials: false}
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.py }}

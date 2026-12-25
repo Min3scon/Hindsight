@@ -29,6 +29,7 @@ F = [
     ("9 a history that is off is played too", RT, "if x.enabled and x.future_count() and not x.waits:", "if x.future_count() and not x.waits:"),
     ("10 Dyntopo flag not put back", RT, "                _DYN_LAST[uid] = was\n", ""),
     ("11 commit returns nothing", RT, "10.0)\n                return h.step(len(h.entries) - 1)", "10.0)\n                return None"),
+    ("12 no fault, _revert back", RT, 'def _flush_dyntopo(obj) -> bool:', 'def _revert(obj, st: MeshState, step: Step) -> None:\n    if step.kind == DELTA:\n        _write_state(obj, st, {d.key for d in step.deltas} | set(st.removed))\n    else:\n        _write_state(obj, st, {"__TOPO__"})\n\n\ndef _flush_dyntopo(obj) -> bool:'),
 ]
 pick = range(len(F)) if which == "all" else [int(i) for i in which.split("+")]
 files = ["no_silent_loss", "recorder", "panels", "dyntopo"]
