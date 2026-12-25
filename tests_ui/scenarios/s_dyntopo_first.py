@@ -63,6 +63,8 @@ def _shape(d):
     """The mesh, whatever the order of its points."""
     with d.override():
         ob = bpy.context.active_object
+        if ob is None:
+            return 0, 0, 'none'
         if ob.mode == "SCULPT" and ob.use_dynamic_topology_sculpting:
             bpy.ops.ed.flush_edits()
         me = ob.data
@@ -104,9 +106,12 @@ def _play(d, clicks, look, out):
         seen = shape
         if c not in "ur" and shape not in shapes:
             shapes.append(shape)
+        if ob is None:
+            out.append((('NONE', False, -1, 0), (0, [])))
+            continue
         out.append(((ob.mode, bool(ob.use_dynamic_topology_sculpting), shapes.index(shape) if shape in shapes else -1,
                      round(ob.location.x)), look(ob)))
-    if ob.mode != "OBJECT":
+    if ob is not None and ob.mode != "OBJECT":
         _mode(d, "OBJECT")
         yield 0.6
 
@@ -250,7 +255,7 @@ def _first(d):
     d.check("no Ctrl+Z on the way made a step", stops and all(x[4] == [] for x in stops), stops)
     got = C.dyntopo_state(d)
     d.check("Ctrl+Z takes Dyntopo and the strokes back", got == before, (n, before, got))
-    if ob.mode != "OBJECT":
+    if ob is not None and ob.mode != "OBJECT":
         _mode(d, "OBJECT")
     yield 1.0
     d.check("a visit taken back with Ctrl+Z is no step and nothing is held for it",
