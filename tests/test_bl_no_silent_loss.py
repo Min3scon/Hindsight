@@ -955,6 +955,61 @@ def test_another_object_that_was_played_already_is_as_on_screen():
         assert tuple(b.location) == place, (tuple(b.location), place)
 
 
+def test_shared_data_with_its_first_user_switched_off_and_on_again():
+    """#780: A and B use one light, A is switched off, B changes it (a step), A is switched on again: no step nobody
+    made, and Global shows at every place the value it had there."""
+    D, C = bpy.data, bpy.context
+    H.fresh()
+    d = D.lights.new("X", "POINT")
+    d.energy = 3.0
+    for x in "AB":
+        C.scene.collection.objects.link(D.objects.new(x, d))
+    for x in "AB":
+        datarec.set_tracked(D.objects[x], True)
+    C.view_layer.objects.active = D.objects["B"]
+
+    def settle(label):
+        C.view_layer.update()
+        datarec.finish_operation(label)
+        runtime._tick_once()
+        datarec.tick()
+        return sum(len(h.entries) for h in runtime.reg().all())
+    settle("Look")
+    d.energy = 7.0
+    n = settle("Set")
+    assert n == 1, f"{n} steps after the first change"
+    datarec.set_tracked(D.objects["A"], False)
+    settle("Off")
+    d.energy = 11.0
+    n = settle("Set")
+    assert n == 2, f"{n} steps after the second change"
+    datarec.set_tracked(D.objects["A"], True)
+    n = settle("Look")
+    runtime.set_global(C, True)
+    runtime.global_goto(C, 2)
+    assert (n, d.energy) == (2, 11.0), f"{n} steps for 2 changes, place 2 shows {d.energy}, it was 11"
+
+
+def test_a_custom_property_of_a_shared_grease_pencil_is_one_step():
+    """#780: two objects use one Grease Pencil: its own history records the property, not an object too."""
+    D, C = bpy.data, bpy.context
+    H.fresh()
+    prefs.FORCE["record_scope"] = "EVERYTHING"
+    d = getattr(D, "grease_pencils_v3", D.grease_pencils).new("X")
+    d["k"] = 1
+    for x in "AB":
+        C.scene.collection.objects.link(D.objects.new(x, d))
+    C.view_layer.objects.active = D.objects["B"]
+    datarec.set_file_tracked(True)
+    datarec.finish_operation("Look")
+    n = sum(len(h.entries) for h in runtime.reg().all())
+    d["k"] = 2
+    C.view_layer.update()
+    datarec.finish_operation("Set")
+    m = sum(len(h.entries) for h in runtime.reg().all())
+    assert m == n + 1, f"{m - n} steps for one change"
+
+
 def test_a_change_of_data_two_objects_use_is_one_step():
     """#780: a light, a camera, ... two objects use: each change is one step, own and Global Back bring the value
     back, also when the object that records it is hidden, renamed or deleted; no step nobody made."""
@@ -1284,6 +1339,8 @@ if __name__ == "__main__":
               test_a_shared_mesh_two_recorded_keeps_its_places,
               test_next_change_of_a_shared_action_is_one_step,
               test_a_shared_group_and_particles_changed_while_off_are_taken_in,
-              test_a_change_of_data_two_objects_use_is_one_step):
+              test_a_change_of_data_two_objects_use_is_one_step,
+              test_shared_data_with_its_first_user_switched_off_and_on_again,
+              test_a_custom_property_of_a_shared_grease_pencil_is_one_step):
         H.run(t)
     H.finish()
