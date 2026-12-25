@@ -3,6 +3,7 @@ the position looked like."""
 import os, sys; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import contextlib
 import tempfile
+from types import SimpleNamespace
 from unittest import mock
 
 import bpy
@@ -444,6 +445,108 @@ def test_an_object_that_comes_back_in_another_places_shape_is_written():
         ob.data.vertices[0].co.x += 1
         ob.data.update()
         assert not runtime._another_meshs_state(h, uid)
+
+
+def stub(*extras):
+    """A history of steps with these extras; every step has a snapshot of mesh M"""
+    return SimpleNamespace(entries=[SimpleNamespace(meta={"extra": x}) for x in extras],
+                           step=lambda i: SimpleNamespace(extra={"_snapshots": {"M": f"shape {i}"}}))
+
+
+def test_the_mesh_a_change_came_to_is_not_taken_past_a_later_change():
+    now = {"mesh": "switched", "mesh_now": ["M", 1]}
+    assert datarec._kept_mesh(stub(now, {}), "M", 2, False) == (["M", 1], "shape 0")
+    assert datarec._kept_mesh(stub(now, {"mesh": "made"}), "M", 2, False) is None, "a shape of before the later change"
+
+
+def test_a_mesh_in_another_shape_is_taken_by_somebody_else():
+    with desk() as d:
+        d.change("stroke")
+        ob, h = bpy.data.objects["Ball"], d.hist("Ball")
+        uid, me = idmap.uid_of(ob), ob.data
+        assert h.sums.get(uid, {}).get(h._id(h.cursor))
+        ob.data = bpy.data.meshes.new("Other")
+        try:
+            assert not me.users and not runtime._taken(h, uid, h.cursor, ob, me)
+            me.vertices[0].co.x += 1
+            me.update()
+            assert runtime._taken(h, uid, h.cursor, ob, me), "a mesh in a shape this place doesn't have"
+        finally:
+            ob.data = me
+
+
+def test_what_an_undo_left_that_no_step_has_is_no_step():
+    """In Sculpt Mode Ctrl+Z stops at a shape between two steps (two changes in one tick are one): the steps ahead stay"""
+    with desk() as d:
+        for k in ("stroke", "stroke", "stroke"):
+            d.change(k)
+        undo(d, 2)
+        ob, h, was = bpy.data.objects["Ball"], d.hist("Ball"), seqs()
+        bpy.ops.object.mode_set(mode="SCULPT")
+        assert h.future_count() == 2 and idmap.uid_of(ob) not in runtime._WROTE and seqs() == was
+        ob.data.vertices[0].co.x += 0.37
+        ob.data.update()
+        runtime._NATIVE_PENDING.add(idmap.uid_of(ob))     # as Blender's undo leaves it (undo_post)
+        runtime.commit(ob, _undo=True, _left=True)
+        assert seqs() == was, f"steps lost {sorted(was - seqs())}, new {sorted(seqs() - was)}"
+        assert idmap.uid_of(ob) in h.loose, "the next move writes it whole"
+        bpy.ops.object.mode_set(mode="OBJECT")
+
+
+def test_the_mesh_users_are_read_again_after_a_mesh_that_waits_for_its_timer():
+    """Movie Mode in Sculpt Mode: a frame handler can't leave the mode, so a timer writes the mesh. Until then the one on
+    screen is of the place before and nobody is given it; after it the object records its mesh again"""
+    with desk() as d:
+        d.change("stroke")
+        ob = bpy.data.objects["Ball"]
+        uid, ptr = idmap.uid_of(ob), ob.data.as_pointer()
+        C.view_layer.objects.active = ob
+        bpy.ops.object.mode_set(mode="SCULPT")
+        runtime.IN_HANDLER[0] = True
+        try:
+            runtime._write_state(ob, runtime._STATES[uid], {"__TOPO__"})
+        finally:
+            runtime.IN_HANDLER[0] = False
+        later = runtime._WAITS[uid][1]
+        try:
+            datarec._MESH_OWNER.pop(ptr, None)
+            datarec.refresh_mesh_users(jumped=True)
+            assert ptr not in datarec._MESH_OWNER, "read before the timer wrote it"
+        finally:
+            later()
+            if bpy.app.timers.is_registered(later):
+                bpy.app.timers.unregister(later)
+        assert uid not in runtime._WAITS
+        assert datarec._MESH_OWNER.get(ob.data.as_pointer()) == uid, "nobody records the mesh after the timer"
+        bpy.ops.object.mode_set(mode="OBJECT")
+
+
+def test_an_object_back_at_its_place_is_no_longer_marked():
+    with desk() as d:
+        for k in ("stroke", "stroke"):
+            d.change(k)
+        h, uid = d.hist("Ball"), idmap.uid_of(bpy.data.objects["Ball"])
+        try:
+            datarec._STRAYED[uid] = h._id(h.cursor - 1)
+            datarec.settle_strayed()
+            assert uid in datarec._STRAYED, "its state is still of another place"
+            datarec._STRAYED[uid] = h._id(h.cursor)
+            datarec.settle_strayed()
+            assert uid not in datarec._STRAYED
+        finally:
+            datarec._STRAYED.pop(uid, None)
+
+
+def test_a_paused_objects_new_mesh_of_the_same_shape_is_its_own():
+    with desk() as d:
+        d.change("stroke")
+        ob, h = bpy.data.objects["Ball"], d.hist("Ball")
+        uid, was = idmap.uid_of(ob), seqs()
+        with mock.patch.object(datarec, "mesh_unrecorded", lambda u: u == uid), mock.patch.object(runtime, "is_paused", lambda u: u == uid):
+            ob.data = ob.data.copy()
+            runtime.bridge_paused([h])
+        assert datarec._state(uid).values[("rna", "data")] == idmap.uid_of(ob.data), "its steps don't go on on it"
+        assert seqs() == was
 
 
 if __name__ == "__main__":
