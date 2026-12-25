@@ -2,8 +2,11 @@ import os, sys; sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..")
 """#569, #765: a file recorded with Record everything in beta 2, which noted no scene's name, no scene setting and no
 custom property. Whatever slider goes to whatever place: no scene leaves the file, no step is cut, and what beta 2
 didn't note keeps its value. The files are beta 2's own (tests/fixtures/beta2/make_beta2_scenes.py)."""
+import itertools
 import shutil
 import tempfile
+import uuid
+from unittest import mock
 
 import bpy
 
@@ -151,6 +154,28 @@ def test_unused_data_in_a_beta2_file():
             unused(name, timeline)
 
 
+def test_renamed_scene_in_a_new_file():
+    """A scene and a text are made, the scene gets a name behind the first one's: back to where only the scene was made,
+    no step is cut (V2 noted all of it: what a place doesn't hold there is no baseline). Whichever scene's id is smaller."""
+    for ids in (itertools.count(1), itertools.count(2 ** 31, -1)):
+        with mock.patch.object(uuid, "uuid4", lambda: uuid.UUID(int=next(ids) << 96)):
+            H.fresh()
+            prefs.FORCE["record_scope"] = "EVERYTHING"
+            H.make_mesh(8, name="O")
+            for x in (*bpy.data.objects, *bpy.data.scenes):
+                datarec.set_tracked(x, True)
+            datarec.finish_operation("set up")
+            look()
+            bpy.context.scene.hindsight.use_global = True
+            change(lambda: bpy.data.scenes.new("N"))
+            change(lambda: bpy.data.texts.new("Mine"))
+            want = change(lambda: setattr(bpy.data.scenes["N"], "name", "Z"))
+            runtime.global_goto(bpy.context, 1)
+            look()
+            assert steps() == want, (want, steps())
+            assert [x.name for x in bpy.data.scenes] == ["N", "Scene"] and not bpy.data.texts, (list(bpy.data.scenes), list(bpy.data.texts))
+
+
 def test_add_on_data_stays():
     """What an add-on keeps on an object (Blender 5: not among the custom properties), which beta 2 didn't note."""
     bpy.types.Object.addon_value = bpy.props.IntProperty()
@@ -174,7 +199,7 @@ if __name__ == "__main__":
     try:
         for t in (test_one_scene_own, test_one_scene_global, test_two_scenes_own, test_two_scenes_global,
                   test_unused_data_in_a_new_file, test_unused_data_in_a_beta2_file,
-                  test_add_on_data_stays):
+                  test_renamed_scene_in_a_new_file, test_add_on_data_stays):
             H.run(t)
     finally:
         shutil.rmtree(TMP, ignore_errors=True)
