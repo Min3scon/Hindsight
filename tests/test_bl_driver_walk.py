@@ -1,6 +1,7 @@
 """A value that a driver sets is never the person's: when what the driver reads moves, by hand or by the slider, the
 driven object gets no step, and no step after its place is lost. What the person changes beside it is still a step."""
 import os, sys, tempfile, time; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+from types import SimpleNamespace
 import bpy
 import tests.harness as H
 from hindsight.bl import datarec, prefs, runtime
@@ -438,17 +439,21 @@ def test_a_jump_that_puts_drivers_back_updates_the_scene_once():
     timer()
     assert not any(o.animation_data and o.animation_data.drivers for o in obs)
     updates, inside, real = [], [False], datarec.let_drivers_run
+    asked, blender = [], datarec.bpy        # (an update that finds nothing to do tells no handler: the asking counts too)
+    layer = SimpleNamespace(update=lambda: asked.append(C.view_layer.update()))
+    fake = SimpleNamespace(**{n: getattr(bpy, n) for n in ("app", "data", "ops", "props", "types", "utils")},
+                           context=SimpleNamespace(view_layer=layer, scene=C.scene))
 
     def count(*_):
         if inside[0]:
             updates.append(1)
 
     def watched():
-        inside[0] = True
+        inside[0], datarec.bpy = True, fake
         try:
             real()
         finally:
-            inside[0] = False
+            inside[0], datarec.bpy = False, blender
     bpy.app.handlers.depsgraph_update_post.append(count)
     datarec.let_drivers_run = watched
     try:
@@ -458,7 +463,45 @@ def test_a_jump_that_puts_drivers_back_updates_the_scene_once():
         bpy.app.handlers.depsgraph_update_post.remove(count)
     print("RESULT scene updates for 6 drivers put back:", len(updates), flush=True)
     assert all(len(o.animation_data.drivers) == 1 for o in obs)
-    assert len(updates) == 1, len(updates)
+    assert len(updates) == len(asked) == 1, (len(updates), len(asked))
+
+
+def test_a_jump_goes_onto_blenders_undo_after_its_drivers_have_run():
+    """Blender runs a broken driver once and that writes 0: Blender's own undo must get the scene after that is put right."""
+    push, stops, bad = datarec.push_undo, runtime._multires_stops, []
+    for way in ("own", "in parts", "Global"):
+        scene(way == "Global")
+        a = D.objects["A"]
+        do("Broken driver", lambda: (setattr(a.driver_add("location", 0).driver, "expression", "nobody"), a.update_tag()))
+        do("By hand", lambda: a.location.__setitem__(0, 7))
+        vis = runtime._visible_uids()
+        end = runtime._gpos(vis, runtime._groups(vis)) if way == "Global" else len(steps("A"))
+        go("A", end - 2)
+        seen = []
+
+        def watched():
+            seen.append((len(datarec._PLAYED), D.objects["A"].location[0], len(D.objects["A"].animation_data.drivers)))
+            return push()
+        datarec.push_undo = watched
+        if way == "in parts":
+            left = [1]
+            runtime._multires_stops = lambda h, pos: [pos] if left and left.pop() else []
+        try:
+            C.view_layer.objects.active = D.objects["A"]
+            runtime.goto(C, end)
+        finally:
+            datarec.push_undo, runtime._multires_stops = push, stops
+        if seen != [(0, 7, 1)] or D.objects["A"].location[0] != 7:
+            bad.append((way, seen, D.objects["A"].location[0]))
+    print("RESULT before Blender's undo", 3 - len(bad), "of 3", flush=True)
+    assert not bad, bad
+
+
+def test_only_the_adapters_asked_for_are_read():
+    scene()
+    whole = datarec.capture(D.objects["A"])
+    some = datarec.capture(D.objects["A"], ("rna",))
+    assert some == {k: v for k, v in whole.items() if k[0] == "rna"} and 0 < len(some) < len(whole)
 
 
 if __name__ == "__main__":
@@ -470,4 +513,6 @@ if __name__ == "__main__":
     H.run(test_a_broken_or_muted_driver_leaves_the_value_to_the_person)
     H.run(test_the_value_set_after_a_light_loses_its_driver_is_a_step)
     H.run(test_a_jump_that_puts_drivers_back_updates_the_scene_once)
+    H.run(test_a_jump_goes_onto_blenders_undo_after_its_drivers_have_run)
+    H.run(test_only_the_adapters_asked_for_are_read)
     H.finish()
