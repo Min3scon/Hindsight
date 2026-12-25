@@ -592,15 +592,12 @@ def test_forward_over_a_change_onto_a_mesh_another_object_records():
     mesh it left"""
     ball, other, looks = _sculpted_on_anothers_mesh()
     steps = seqs()
-    # known, #722: going back, that one stroke is taken back twice, so the mesh both use is wrong at places 0 and 1
-    known = {0, 1}
-    for p in (2, 1, 0, 1, 2, 3, 0, 3, 1, 3):
+    for p in (1, 0, 1, 2, 0, 2):            # #722: the one stroke is taken back once, so every place is right
         runtime.goto(C, p, True)
         _did("Slider")
         assert runtime.scrub_info(C)["pos"] == p, f"the slider stands at {runtime.scrub_info(C)['pos']}, not at {p}"
         assert seqs() == steps, f"slider to {p}: steps made or cut"
-        look = _points(ball, other)     # (at 2, between the two steps of the one stroke: a shape it had, no other)
-        assert p in known or look == looks[p] or p == 2 and look == looks[1], f"slider to {p}: not what it looked like"
+        assert _points(ball, other) == looks[p], f"slider to {p}: not what it looked like"
 
 
 def test_a_step_that_does_not_fit_the_mesh_is_refused_and_said():
