@@ -13,7 +13,7 @@ import bpy
 import bmesh
 import numpy as np
 import tests.harness as H
-from hindsight.bl import meshio, runtime
+from hindsight.bl import datarec, meshio, runtime
 from hindsight.bl import prefs
 from hindsight.bl import warnings as W
 from hindsight.core.types import Snapshot
@@ -617,6 +617,64 @@ def test_ctrl_z_is_blenders_own_from_a_visit_until_hindsight_writes():
         runtime._tick_once()
         runtime.commit(ob)
         assert runtime.undo_is_blenders(ob) != record
+
+
+def test_a_redo_out_of_a_visit_is_recognised_when_its_uv_maps_read_empty():
+    """#579: Blender's undo into a visit leaves the mesh without UV maps once it is written back (autosave does it), its
+    redo out of the visit has them again. The redone steps are the recorded ones: the next stroke dropped them. UV maps
+    really lost, by one more stroke in that visit, go with its step and aren't a "Change" nobody made."""
+    out = []
+
+    def click(c):
+        ob = C.active_object
+        if c == "u":
+            bpy.ops.ed.undo()
+        elif c == "r":
+            bpy.ops.ed.redo()
+        elif c == "D":
+            bpy.ops.sculpt.dynamic_topology_toggle("EXEC_DEFAULT", True)
+        elif c == "1":
+            in_object_mode(ob, move)
+        else:
+            bpy.ops.object.mode_set("EXEC_DEFAULT", True, mode={"S": "SCULPT", "O": "OBJECT"}[c])
+        ob = C.active_object
+        if runtime.dyntopo_active(ob):
+            bpy.ops.ed.flush_edits()
+        for _ in range(3):
+            for uid in runtime._DIRTY:
+                runtime._DIRTY[uid] = 0.0
+            runtime._tick_once()
+        datarec.commit(label="Change", settled=True)
+        h = runtime.history_of(ob)
+        return (h.cursor, [e.load().label for e in h.entries]) if h is not None else (0, [])
+
+    for clicks, back in (("SDO", "u"), ("SDOSDO", "u"), ("SDOuu1O", "")):
+        ob = setup()
+        bpy.ops.object.mode_set(mode="OBJECT")
+        prefs.FORCE["record_dyntopo"], prefs.FORCE["record_scope"] = False, "EVERYTHING"
+        datarec.set_file_tracked(True)
+        assert ob.data.uv_layers
+        for _ in range(8):
+            bpy.ops.ed.undo_push(message="Add")
+        for c in clicks:
+            at = click(c)
+        if at != (len(at[1]), ["Dyntopo"] * len(at[1])) or not at[1]:
+            out.append(f"{clicks}: {at}")
+        for keys in ("u" * len(clicks), "r" * len(clicks)) if back else ():
+            for c in keys:
+                now = click(c)
+                if now[1] != at[1]:
+                    out.append(f"{clicks}{keys}: {now}")
+        if back and now != at:
+            out.append(f"{clicks}, undone and redone: {now}, was {at}")
+        if not back:
+            ob = C.active_object
+            maps = len(ob.data.uv_layers)
+            for pos, n in ((0, 1), (len(at[1]), maps)):
+                runtime.goto(C, pos)
+                if len(ob.data.uv_layers) != n:
+                    out.append(f"{clicks}: {len(ob.data.uv_layers)} UV maps at {pos}, not {n}")
+    assert not out, out
 
 
 def test_a_visit_that_changes_nothing_leaves_nothing():
