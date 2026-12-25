@@ -13,7 +13,7 @@ from bpy.app.handlers import persistent
 
 from ..core import delta as D, globaltl, store, topopack
 from ..core.delta import view_bits
-from ..core.history import History, MeshState
+from ..core.history import History, MeshState, known
 from ..core.registry import Registry, new_uid
 from ..core.step import SNAPSHOTS_KEY, WALL, is_unknown, is_wall, old_size, step_to_bytes, unpacked_size, with_encoding
 from ..core.store import Packer
@@ -3057,6 +3057,19 @@ def _saved_values(rec) -> dict:
     return {(a, p): v for a, p, v in old or ()}
 
 
+def _saved_or_dropped(rec, u, left) -> dict:
+    """_saved_values, with what an older version took out of them on opening because it didn't know it (#727): its step for
+    that still holds it, so another value now is a change. The last such step counts, wherever the position is: an older
+    version's slider doesn't move what it doesn't know."""
+    old, h = _saved_values(rec), _REG.history_for(u)
+    for i in reversed(range(len(h.entries) if h is not None and old else 0)):
+        e = h.entries[i]
+        if e.target == u and e.meta.get("label") == OUTSIDE_LABEL and _take(left, [e]):
+            for r in getattr(h.step(i), "records", ()):
+                old.update({k: known(old[k], a, p) for p, (a, _b) in r.changes.items() if (k := (r.adapter, p)) in old})
+    return old
+
+
 def _to_the_end(ob, u, h, st, left) -> bool:
     """#459: values were changed while the position was back. Takes the position and st.values, those that were saved, to
     the end of the history, in memory only, so the step for the change cuts none. False when that can't be done."""
@@ -3102,11 +3115,12 @@ def _back_together(saved, changed, left, same) -> dict:
             old.add(u)
             if not differs:
                 try:
-                    was = _saved_values(rec)
+                    was = _saved_or_dropped(rec, u, left)
                     datarec._state(u).values = dict(was)     # a kept datablock is compared with its record there (D156)
                     now = datarec.capture(ob)
                     differs = _values_changed(was, now)
-                    if isinstance(ob, bpy.types.Object) and not rec.get("missing") and not datarec._diff(was, now):
+                    if isinstance(ob, bpy.types.Object) and not rec.get("missing") and not datarec._diff(was, now) \
+                            and was == datarec._state(u).values:      # (else its commit takes in what the record didn't know)
                         same.add(u)
                 except Exception as e:      # _check_outside says so for this one
                     differs = True
@@ -3293,7 +3307,7 @@ def _check_outside(ob, u, rec, left, changed, copy, back, same) -> bool:
         if not _as_recorded(ob, u, h, left):
             raise ValueError("no note of its mesh that can be read")
         rec, changed = {k: v for k, v in (rec or {}).items() if k != "mesh"} if isinstance(rec, dict) else {}, False
-    old, outside = _saved_values(rec), False
+    old, outside = _saved_or_dropped(rec, u, left), False
     if fp is not None and h is not None:
         if changed and _mesh_steps_elsewhere(ob):
             ensure_state(ob, refresh=ob.mode != "EDIT")
