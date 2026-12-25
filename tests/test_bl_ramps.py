@@ -53,14 +53,12 @@ def direction():
 @contextlib.contextmanager
 def before_727():
     """What is recorded in here is as an older version recorded it: without ramps and curves."""
-    types, core._CURVE_TYPES = core._CURVE_TYPES, frozenset()
-    core._PROPS.clear()
+    real = core._props
     materials.forget_materials()
     try:
-        yield
+        with mock.patch.object(core, "_props", lambda *a: [r for r in real(*a) if r[1] not in ("CURVE", "STRUCT") or r[0] == "eevee"]):      # (it read that one)
+            yield
     finally:
-        core._CURVE_TYPES = types
-        core._PROPS.clear()
         materials.forget_materials()
 
 

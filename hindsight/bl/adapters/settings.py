@@ -6,7 +6,7 @@ import contextlib
 from .. import idmap
 from .core import refused, ALLOWLIST, _UI_PROPS, animated_paths, set_struct_values, struct_values
 from .keys import (
-    ANIMATED, REF_KEY, SETTINGS_KEY, _ACT_CACHE, _BONES_CACHE, _EXT_CACHE, _EXT_DEPS, _GEOM_CACHE, _MAT_CACHE,
+    REF_KEY, SETTINGS_KEY, _ACT_CACHE, _BONES_CACHE, _EXT_CACHE, _EXT_DEPS, _GEOM_CACHE, _MAT_CACHE,
     _OBMAT_CACHE, _VAL_CACHE)
 from .materials import group_owner_map
 
@@ -16,6 +16,7 @@ from .materials import group_owner_map
 # derived from location, rotation and scale (which are kept exactly).
 _BODY_SKIP = frozenset(_UI_PROPS | {"name", "data", "parent", "active_material", "active_material_index",
                                     "matrix_world", "matrix_local", "matrix_basis", "matrix_parent_inverse",
+                                    "field", "rigid_body",      # ("physics" holds these)
                                     "mode", "select", "active_shape_key_index", "dimensions"})
 
 
@@ -60,12 +61,10 @@ _DATA_SKIP = frozenset(_UI_PROPS | _ID_SKIP | {
     "use_mirror_x", "use_mirror_y", "use_mirror_z", "use_mirror_vertex_groups", "radial_symmetry",
     "use_mirror_topology", "use_paint_bone_selection", "use_paint_mask", "use_paint_mask_vertex",
     "shape_keys", "materials"})
-# data types whose settings are recorded, with the settings structs they keep apart
-DATA_STRUCTS = {"Mesh": (), "Camera": ("dof", "stereo"), "SpotLight": (), "PointLight": (), "SunLight": (),
-                "AreaLight": (), "Curve": (), "TextCurve": (), "SurfaceCurve": (), "MetaBall": (),
-                "Speaker": (), "Armature": (), "Lattice": (), "GreasePencil": (), "GreasePencilv3": (), "Curves": (), "PointCloud": (),
-                "Volume": ("display", "render"), "LightProbe": (), "LightProbeSphere": (), "LightProbePlane": (),
-                "LightProbeVolume": ()}
+# data types whose settings are recorded
+DATA_TYPES = frozenset("""Mesh Camera SpotLight PointLight SunLight AreaLight Curve TextCurve SurfaceCurve MetaBall Speaker
+    Armature Lattice GreasePencil GreasePencilv3 Curves PointCloud Volume LightProbe LightProbeSphere LightProbePlane
+    LightProbeVolume""".split())
 _RT_SKIP: dict = {}            # (type, skip id, property count) -> skip set with add-ons' properties
 
 
@@ -140,24 +139,17 @@ def _skip_with_runtime(idb, skip):
     return out
 
 
-def settings_of(idb, skip, nested=()) -> dict:
+def settings_of(idb, skip) -> dict:
     k = idb.session_uid
     v = _VAL_CACHE.get(k)
     if v is not None:
         return v
     anim = animated_paths(idb) if getattr(idb, "animation_data", None) is not None else ()
-    v = struct_values(idb, _skip_with_runtime(idb, skip))
+    v = struct_values(idb, _skip_with_runtime(idb, skip), anim=anim)
     if v.get("use_auto_texspace"):
         # worked out from the geometry while auto is on: not a setting then (it changed with every edit)
         v.pop("texspace_location", None)
         v.pop("texspace_size", None)
-    for p in anim:                      # (an ID has no path_from_id: struct_values can't mark these)
-        if p in v:
-            v[p] = ANIMATED
-    for n in nested:
-        st = getattr(idb, n, None)
-        if st is not None:
-            v[n] = struct_values(st, anim=anim or None)
     if isinstance(idb, bpy.types.Light) and idb.node_tree is not None:
         from .materials import capture_tree
         v["node_tree"] = capture_tree(idb.node_tree)
@@ -165,23 +157,19 @@ def settings_of(idb, skip, nested=()) -> dict:
     return v
 
 
-def write_settings(idb, v, nested=(), owner=None) -> None:
+def write_settings(idb, v, owner=None) -> None:
     """owner: the object whose settings these are; a datablock they point to that isn't there yet (the scene
     makes a deleted collection again after the objects, D178) is put in once it is back (D37)."""
     if not isinstance(v, dict):
         return
     _VAL_CACHE.pop(idb.session_uid, None)
     try:
-        set_struct_values(idb, {k: x for k, x in v.items() if k not in nested and k != "node_tree"}, owner, "", SETTINGS_KEY)
+        set_struct_values(idb, {k: x for k, x in v.items() if k != "node_tree"}, owner, "", SETTINGS_KEY)
         if v.get("node_tree") and hasattr(idb, "node_tree"):
             from .materials import write_tree
             if idb.node_tree is None:       # a light made again with its nodes off (4.2): it has none until they were on
                 idb.use_nodes = True
                 idb.use_nodes = v["use_nodes"]
             write_tree(idb.node_tree, v["node_tree"])
-        for n in nested:
-            st = getattr(idb, n, None)
-            if st is not None and isinstance(v.get(n), dict):
-                set_struct_values(st, v[n])
     except Exception as e:
         refused(("settings", str(e)), f"could not restore the settings of {idb.name}: {e}", e)

@@ -26,7 +26,7 @@ def modifier_values(ob) -> dict:
     for m in mods:
         try:
             rec = {"values": struct_values(m, _MOD_SKIP, anim=anim)}
-            nested = _nested_values(m)
+            nested = _nested_values(rec["values"])
             if nested:
                 rec["nested"] = nested
             gn = _gn_inputs(m)
