@@ -129,12 +129,30 @@ def file_tracked() -> bool:
 def set_file_tracked(on: bool) -> int:
     """Switch Record everything on (or off) for every local scene and object. Returns how many
     objects that is. Objects added later are recorded while a scene is (D36)."""
-    n = 0
     with idmap.frame():
-        for x in file_candidates():
-            if is_tracked(x) != on:
-                set_tracked(x, on, _refresh=False)
-            n += isinstance(x, bpy.types.Object)
+        r, every, fc = _rt().reg(), file_candidates(), idmap.frame_cache()
+        todo, old, own = [x for x in every if is_tracked(x) != on], {}, []
+        if on:      # who records shared data (not meshes): first worked out from those with a history, then from all
+            new, was = {u: x for x in todo if (u := idmap.claim(x)) is not None}, set(r.everything)
+            old = {u: x for u, x in new.items() if (h := r.history_for(u)) and h.entries}
+            for some in (old, new):
+                fc.clear()
+                r.everything.update(some)
+                for f in (adapters.material_owner_map, adapters.group_owner_map, adapters.action_owner_map,
+                          adapters.particle_owner_map):
+                    f()
+                own.append(dict(fc))
+            r.everything.intersection_update(was)
+        for x in todo:
+            if on:      # one with a history takes in what changed on the data it recorded
+                fc.update(own[idmap.uid_of(x) not in old])
+            set_tracked(x, on, _refresh=False)
+        if on and own[0] != own[1]:
+            fc.update(own[1])
+            for u, x in old.items():    # another one may record that data now: nothing kept of it
+                adapters.value_changed(x)
+                _state(u).values = capture(x)
+        n = sum(isinstance(x, bpy.types.Object) for x in every)
         refresh_mesh_users()            # once for all (per object it was one walk each)
     _rt()._journal("META_EVERYTHING", {"unnamed": bool(on)})    # #104: also objects a crash loses the id of
     return n
@@ -154,11 +172,11 @@ def record_file_default() -> None:
     r.file_default = unnamed is None
     off = r.named_off if unnamed else ()
     with idmap.frame():
-        for x in file_candidates():
-            uid = idmap.claim(x)
-            if uid is not None and uid not in r.disabled and uid not in off and uid not in r.everything:
-                r.everything.add(uid)
-                baseline(x, uid, refresh=True)
+        new = {u: x for x in file_candidates() if (u := idmap.claim(x)) is not None
+               and u not in r.disabled and u not in off and u not in r.everything}
+        r.everything.update(new)      # all of them before the first is read (see set_file_tracked)
+        for uid, x in new.items():
+            baseline(x, uid, refresh=True)
         refresh_mesh_users()
 
 
