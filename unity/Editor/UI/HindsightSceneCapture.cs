@@ -641,12 +641,12 @@ namespace Hindsight.Editor
             if (children.Count == 0) childrenOf.Remove(key);
         }
 
-        /// <summary>The known objects under <paramref name="key"/> (an object ID or a scene's root key) that
-        /// Unity has destroyed, with their known descendants.</summary>
         /// <summary>Deleted, or moved into another scene.</summary>
         private static bool IsGone(ObjectSnapshot snapshot)
             => snapshot.Target == null || SceneIdOf(snapshot.Target.scene) != snapshot.SceneId;
 
+        /// <summary>The known objects under <paramref name="key"/> (an object ID or a scene's root key) that
+        /// are gone, with their known descendants.</summary>
         private static void CollectDestroyedFrom(SessionId instanceId, List<ObjectSnapshot> gone, HashSet<string> visited, bool throughLive)
         {
             if (!objectIds.TryGetValue(instanceId, out string objectId) || !visited.Add(objectId)

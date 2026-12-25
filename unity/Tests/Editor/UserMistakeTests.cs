@@ -340,6 +340,117 @@ namespace Hindsight.Editor.Tests
             Assert.IsNull(HindsightSceneCapture.LastError);
         }
 
+        [UnityTest]
+        public IEnumerator TheUndoOfADragToAnotherOpenSceneGivesBothScenesBack()
+        {
+            yield return Make("a");
+            yield return Make("b", NewSceneMode.Additive);
+            Scene a = Get("a"), b = Get("b");
+            var child = new GameObject("HS_child");
+            child.transform.SetParent(In(b, "HS_b"), false);
+            Undo.RegisterCreatedObjectUndo(child, "Create");
+            yield return Quiet(Own, Id(b));
+            SceneState beforeA = Live(a), beforeB = Live(b);
+            int a0 = Jumps.Position(Id(a)), b0 = Jumps.Position(Id(b));
+            Undo.IncrementCurrentGroup();
+            Undo.MoveGameObjectToScene(In(b, "HS_b").gameObject, a, "Drag over");
+            yield return Quiet(Own, Id(a));
+            yield return Quiet(Own, Id(b));
+            SceneState afterA = Live(a), afterB = Live(b);
+            Assert.AreEqual((a0 + 1, b0 + 1), (Jumps.Length(Id(a)), Jumps.Length(Id(b))), "the drag is a step in both");
+            for (int i = 0; i < 2; i++)
+            {
+                Undo.PerformUndo();
+                yield return Quiet(Own, Id(a));
+                yield return Quiet(Own, Id(b));
+                AssertSame(beforeA, Live(a), "the first scene after the undo");
+                AssertSame(beforeB, Live(b), "the second scene after the undo");
+                Assert.AreEqual((a0 + 1, b0 + 1), (Jumps.Length(Id(a)), Jumps.Length(Id(b))), "the undo is no step");
+                Assert.AreEqual((a0, b0), (Jumps.Position(Id(a)), Jumps.Position(Id(b))), "both stand before the drag");
+                Undo.PerformRedo();
+                yield return Quiet(Own, Id(a));
+                yield return Quiet(Own, Id(b));
+                AssertSame(afterA, Live(a), "the first scene after the redo");
+                AssertSame(afterB, Live(b), "the second scene after the redo");
+                Assert.AreEqual((a0 + 1, b0 + 1), (Jumps.Length(Id(a)), Jumps.Length(Id(b))), "the redo is no step");
+                Assert.AreEqual((a0 + 1, b0 + 1), (Jumps.Position(Id(a)), Jumps.Position(Id(b))), "both stand after the drag");
+            }
+            Assert.IsNull(HindsightSceneCapture.LastError);
+        }
+
+        /// <summary>The first save gives a scene another ID: its objects aren't gone from it (#662).</summary>
+        [UnityTest]
+        public IEnumerator TheFirstSaveOfASceneDeletesNothing([Values(false, true)] bool withOneDraggedIn)
+        {
+            yield return Make("a");
+            Scene b = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, withOneDraggedIn ? NewSceneMode.Additive : NewSceneMode.Single);
+            SceneManager.SetActiveScene(b);
+            for (int i = 0; i < 3; i++)
+            {
+                Undo.IncrementCurrentGroup();
+                Undo.RegisterCreatedObjectUndo(new GameObject("HS_" + i), "Create");
+                yield return Quiet(Own, Id(b));
+            }
+            if (withOneDraggedIn)
+            {
+                Undo.IncrementCurrentGroup();
+                Undo.MoveGameObjectToScene(In(Get("a"), "HS_a").gameObject, b, "Drag over");
+                yield return Quiet(Own, Id(b));
+            }
+            yield return Move(b, "HS_0", 1);
+            int before = Jumps.Position(Id(b)), a0 = withOneDraggedIn ? Jumps.Length(Id(Get("a"))) : 0;
+            string untitled = Id(b);
+            Assert.IsTrue(EditorSceneManager.SaveScene(b, PathOf("b")));
+            Assert.AreNotEqual(untitled, Id(b));
+            yield return Quiet(Own, Id(b));
+            Assert.AreEqual(before, Jumps.Length(Id(b)), "the save is no step");
+            SceneState saved = Live(b);
+            yield return Move(b, "HS_1", 2);
+            Assert.AreEqual(before + 1, Jumps.Length(Id(b)), "one move, one step");
+            if (withOneDraggedIn) Assert.AreEqual(a0, Jumps.Length(Id(Get("a"))), "nothing in the other scene");
+            SceneState head = Live(b);
+            Jumps.JumpTo(Id(b), before);
+            yield return null;
+            AssertSame(saved, Live(b), "before the move");
+            Jumps.JumpTo(Id(b), before + 1);
+            yield return null;
+            AssertSame(head, Live(b), "after the move");
+            Assert.IsNull(HindsightSceneCapture.LastError);
+        }
+
+        /// <summary>The file was recorded before #661: its references are whole, and its text "ref:0" was recorded as "null".</summary>
+        [UnityTest]
+        public IEnumerator AHistoryFromBeforeTextsWereMarkedKeepsItsReferences()
+        {
+            string source = Path.Combine(UnityEditor.PackageManager.PackageInfo.FindForAssembly(typeof(Hindsight.Data.HindsightEngine).Assembly).resolvedPath, "Tests/Editor/OtherVersion~/before-661/Old");
+            int steps;
+            using (var writer = new EngineStepWriter(Folder + "/count.journal", null, null, _ => source + ".hindsight"))
+                steps = writer.StepCount(File.ReadAllLines(source + ".unity.meta").First(l => l.StartsWith("guid: ")).Substring(6).Trim());
+            Assert.Greater(steps, 4);
+            foreach (string end in new[] { ".unity", ".unity.meta", ".hindsight" }) File.Copy(source + end, Folder + "/old" + end);
+            AssetDatabase.Refresh();
+            Scene scene = EditorSceneManager.OpenScene(PathOf("old"));
+            string id = Id(scene);
+            yield return Quiet(Own, id);
+            Assert.AreEqual(steps, Jumps.Length(id), "opening it is no step");
+            Assert.AreEqual("ref:0", In(scene, "HS_text").GetComponent<TextMesh>().text, "the scene itself has the right text");
+            void At(int step, bool body, bool mesh, string text)
+            {
+                Jumps.JumpTo(id, step);
+                Transform joint = In(scene, "HS_joint");
+                Assert.AreSame(body ? In(scene, "HS_other").GetComponent<Rigidbody>() : null, joint.GetComponent<FixedJoint>().connectedBody, "the object at " + step);
+                Assert.AreEqual(mesh ? "Sphere" : null, joint.GetComponent<MeshFilter>().sharedMesh?.name, "the asset at " + step);
+                Assert.AreEqual(text, In(scene, "HS_text").GetComponent<TextMesh>().text, "the text at " + step);
+            }
+            At(steps - 1, true, true, "null"); // the joint was deleted in the last step
+            At(steps - 4, false, false, "before");
+            At(steps - 3, true, false, "before");
+            At(steps - 2, true, true, "before");
+            yield return Quiet(Own, id);
+            Assert.AreEqual(steps, Jumps.Length(id), "the jumps are no steps");
+            Assert.IsNull(HindsightSceneCapture.LastError);
+        }
+
         /// <summary>#661: a text is recorded and written back letter by letter, also when it looks like a recorded reference.</summary>
         [UnityTest]
         public IEnumerator ATextThatLooksLikeAReferenceStaysThatText([Values("ref:0", "ref:5", "ref:", "ref:99999999999", "text:", "text:ref:0",
