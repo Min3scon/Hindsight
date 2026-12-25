@@ -186,7 +186,7 @@ def _records(scan, out: list):
             try:
                 header = json.loads(hbytes.decode("utf-8")) if hbytes else {}
                 header.pop("len", None)     # append()'s own
-            except (ValueError, UnicodeDecodeError, AttributeError, RecursionError):
+            except (ValueError, UnicodeDecodeError, AttributeError, TypeError, RecursionError):
                 ok = False
             else:
                 out.append((RTYPE_NAMES[code], header, payload))
