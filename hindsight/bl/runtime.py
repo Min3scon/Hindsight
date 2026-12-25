@@ -1153,6 +1153,13 @@ def commit(obj, label: str | None = None, mode: str | None = None, full: bool = 
             step = _mr_step or _observe(obj, st, full, label, mode, deep=_deep)
             if step is None:
                 return None
+        elif h.future_count() and not h.held():
+            idmap.claim(obj.data)           # a copy has its original's id until then
+            if (other := _on_another_mesh(h, len(h.entries))) is not None:      # the slider refuses the steps ahead: never cut either (#500)
+                tell(AFTER_OLD_MESH_TEXT.format(name=other.name))
+                n = _past_later(h, obj, uid, st)
+                if n is not None:
+                    return h.step(len(h.entries) - 1) if n else None
         keep_ahead(h)
         fut = h.future_count()
         if fut > 0:
@@ -1944,6 +1951,8 @@ def changed_since(context, everywhere: bool) -> bool:
 
 
 OTHER_MESH_TEXT = '"{name}" uses another mesh now ("{mesh}"), so the steps made on its old mesh can\'t be shown. Nothing was changed.'
+
+AFTER_OLD_MESH_TEXT = '"{name}" uses another mesh now. The steps made on its old mesh stay, and your change is recorded after them'
 
 
 def _of_other_mesh(h, uid: str, pos: int, ob, moves: list | None = None) -> bool:
