@@ -2007,8 +2007,7 @@ def _crossings(h, pos: int, states: dict, movers, at: dict, final: bool = True):
         return at["cursor"], h.goto(to, states, join_hook=_join_hook, final=final)
     span = range(min(h.cursor, pos), max(h.cursor, pos))
     kinds = {i: x["mesh"] for i in span if (x := es[i].meta.get("extra")) and x.get("mesh")}
-    edited = {e.meta["target"] for e in es[span.start:span.stop] if e.meta.get("kind") != DATA} if kinds else ()
-    cuts = [i for i in kinds if datarec.is_switch(es[i].meta) or es[i].target in edited]
+    cuts = list(kinds)
     for i in (cuts if fwd else cuts[::-1]):
         near, far = (i, i + 1) if fwd else (i + 1, i)
         yield cross(near)
@@ -2019,26 +2018,20 @@ def _crossings(h, pos: int, states: dict, movers, at: dict, final: bool = True):
         if h.cursor != far:
             return
         if kinds[i] != "switched":
+            if kinds[i] != datarec.LEFT:    # #722: its step can hold the difference of the two meshes: written into neither
+                part[1][target] = {k for k in part[1].get(target, ()) if isinstance(k, tuple)}
             yield part
-            ob = find_object(target)
-            # D230: its state is of the mesh it uses now. #303: and going back onto a mesh no other object records: it
-            # records it from here on, and its state can be of another mesh (a later change of mesh read that one), so
-            # its steps before this one would be undone from the wrong shape. The mesh holds every step up to here
-            if ob is not None and (kinds[i] == datarec.READ or not fwd and ob.type == "MESH" and ob.mode != "EDIT"
-                                   and datarec._MESH_OWNER.get(ob.data.as_pointer()) in (None, target)):
-                states[target] = ensure_state(ob, refresh=True, force=True)
-                h.note(target, states[target])
-                datarec._MESH_OF[target] = ob.data.as_pointer()
-            continue
-        if target in states:            # D197: a DATA step with no records, so its state is set here
+        ob = find_object(target)
+        if ob is not None and ob.type == "MESH" and ob.mode != "EDIT":
+            # #722: a change of mesh changes no mesh, so the state from here on is what the mesh it uses now holds
+            states[target] = ensure_state(ob, refresh=True, force=True)
+            h.note(target, states[target])
+            datarec._MESH_OF[target] = ob.data.as_pointer()
+            if fwd:
+                _hand_over(target, ob, states)
+        elif kinds[i] == "switched" and target in states:       # D197: the object is gone, so the step says it
             states[target].set_snapshot(step.extra[SNAPSHOTS_KEY]["after" if fwd else "before"])
             h.note(target, states[target])
-        ob = find_object(target)
-        if fwd and ob is not None:
-            datarec._MESH_OF[target] = ob.data.as_pointer()
-            _hand_over(target, ob, states)
-        else:
-            datarec._MESH_OF.pop(target, None)      # its state is of a mesh it doesn't use: read again (D44)
     yield cross(pos)
 
 
@@ -2335,8 +2328,7 @@ def _jump(h, pos: int, final: bool, acc: dict | None, at: dict) -> dict:
                 meshes[target] = [mesh_fingerprint(ob), None, ob.data.session_uid]     # D205: the mesh written
             if ob.type == "MESH":
                 _DYN_WANT[target] = _dyn_at(h, pos)
-            merged = _owner_merge(ob, target, st, mesh_keys, at["held"].get(target), bool(acc and acc.get("ordered")),
-                                  (h, b, acc["goals"]) if acc and "goals" in acc else None)
+            merged = None
             if merged is not False:
                 alone = multires.MR_KEY in st.light
                 _write_state(ob, merged or st, mesh_keys, final)
