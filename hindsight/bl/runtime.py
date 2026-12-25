@@ -1044,6 +1044,8 @@ def commit(obj, label: str | None = None, mode: str | None = None, full: bool = 
         if not _flush_dyntopo(obj):
             return None
         full = True                          # Dyntopo changes the topology: compare all of it
+    elif _DYN_LAST.get(uid):
+        full = True                          # 4.2 renumbers the points when Dyntopo ends: positions alone tear the mesh
     src = None
     if _edit and obj.mode == "EDIT":
         # In Edit Mode the mesh's attributes are the edit-mode layers ("position" isn't one of them):

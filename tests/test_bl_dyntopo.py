@@ -296,6 +296,79 @@ def test_a_visit_is_one_step_with_or_without_earlier_steps():
     print("PASS test_a_visit_is_one_step_with_or_without_earlier_steps")
 
 
+def shape(me):
+    """Positions and faces as they look, whatever order Blender keeps them in: Dyntopo renumbers both."""
+    co = np.empty(len(me.vertices) * 3, np.float32)
+    me.vertices.foreach_get("co", co)
+    co = [tuple(c) for c in np.round(co.reshape(-1, 3), 4).tolist()]
+    return hash(tuple(sorted(tuple(sorted(co[v] for v in p.vertices)) for p in me.polygons)))
+
+
+def test_the_slider_only_shows_shapes_the_mesh_had():
+    """#579, seen by hand on 4.2: Dyntopo as the first thing on a ball, two strokes, Object Mode. There were two steps,
+    and at the first the ball was torn: the recorder had read the mesh while Dyntopo was on, so positions were applied to
+    points in another order. Every position of the slider is one of the shapes the mesh had, in the order it had them;
+    the start is the mesh from before, the end the one that was left."""
+    out, places, right = [], 0, 0
+    sessions = [(first, record, strokes, everything) for first in (True, False) for record in (False, True)
+                for strokes in (1, 3) for everything in (False, True)]
+    try:
+        for first, record, strokes, everything in sessions:
+            ob = setup()
+            prefs.FORCE["record_dyntopo"] = record
+            C.scene.hindsight.use_global = everything
+            seen, ends = [shape(ob.data)], [0]
+            if not first:
+                H.fake_stroke(ob, 1)
+                assert runtime.commit(ob) is not None
+                seen.append(shape(ob.data))
+                ends.append(1)
+
+            def stroke(me, k):
+                seen.append(shape(me))                       # what Dyntopo left: triangles at first
+                (subdivide if k % 2 else move)(me)
+                seen.append(shape(me))
+
+            for visit in range(2):
+                H.enter(ob, "SCULPT")
+                runtime._tick_once()
+                dyntopo(ob)
+                runtime.commit(ob)
+                for k in range(strokes):
+                    in_object_mode(ob, lambda me: stroke(me, k))
+                    runtime.commit(ob)
+                H.enter(ob, "OBJECT")
+                runtime._tick_once()
+                seen.append(shape(ob.data))
+                ends.append(len(seen) - 1)
+            h = runtime.history_of(ob)
+            n = len(h.entries) if h is not None else 0
+            bad = [] if record or n == len(ends) - 1 else [f"{n} steps, {len(ends) - 1} made"]
+            jump = runtime.global_goto if everything else runtime.goto
+            at = {}
+            for pos in (*range(n, -1, -1), *range(n + 1)):
+                jump(C, pos)
+                if ob.use_dynamic_topology_sculpting and ob.mode == "SCULPT":
+                    bpy.ops.ed.flush_edits()
+                got, places = shape(ob.data), places + 1
+                want = {0: seen[:1], n: seen[-1:]}.get(pos, seen) if record else [seen[ends[pos]]] if n < len(ends) else seen
+                if got in want and at.setdefault(pos, got) == got:
+                    right += 1
+                else:
+                    bad.append(f"{pos} of {n} " + ("is another place's shape" if got in seen else "is a shape it never had"))
+            order = [seen.index(at[pos]) for pos in sorted(at)]
+            if order != sorted(order):
+                bad.append(f"shapes in the order {order}")
+            out.append(f"{'first' if first else 'after a step'}, record {'on' if record else 'off'}, {strokes} strokes, "
+                       f"{'Global' if everything else 'own'}: {bad or 'ok'}")
+    finally:
+        prefs.FORCE["record_dyntopo"] = True
+    print(f"OUTCOMES shapes: {right} of {places} places right, {sum(o.endswith(': ok') for o in out)} of {len(out)} "
+          "sessions; " + " | ".join(out))
+    assert right == places and all(o.endswith(": ok") for o in out), [o for o in out if not o.endswith(": ok")]
+    print("PASS test_the_slider_only_shows_shapes_the_mesh_had")
+
+
 def test_another_object_active_during_the_visit():
     """#579, Lock Object Modes off: another object becomes active while this one stays in Sculpt Mode, then this one
     again. Its mesh was read again then, so the mesh from before the visit was gone and the visit had no step."""
@@ -580,7 +653,8 @@ if __name__ == "__main__":
               test_a_change_after_going_back_replaces_the_later_steps, test_big_mesh_still_pauses,
               test_dyntopo_layers_are_not_recorded, test_paused_visit_becomes_one_step,
               test_a_visit_is_one_step_with_or_without_earlier_steps, test_another_object_active_during_the_visit,
-              test_a_file_opened_during_a_visit, test_blenders_undo_stops_inside_a_visit,
+              test_the_slider_only_shows_shapes_the_mesh_had, test_a_file_opened_during_a_visit,
+              test_blenders_undo_stops_inside_a_visit,
               test_a_visit_that_changes_nothing_leaves_nothing,
               test_changed_with_dyntopo_while_recording_is_off):
         H.run(t)
