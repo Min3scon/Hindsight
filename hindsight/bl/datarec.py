@@ -1138,8 +1138,8 @@ def _mesh_step(ob, uid: str, label: str):
         if left is not me:
             h = rt.reg().history_for(uid)
             if not isinstance(left, bpy.types.Mesh) or left.is_editmode or not st.counts or rt._blocking(ob) \
-                    or h is not None and _left_since_mesh_step(h, uid):
-                return None     # D203: also when its state is of a mesh an earlier change of mesh left
+                    or st.mesh not in (None, left.session_uid) or h is not None and _left_since_mesh_step(h, uid):
+                return None     # D203, #655: also when its state is of another mesh than the one it leaves
             me = left
     if st is None or not st.counts or rt.is_excluded(ob) or rt._blocking(ob):
         rt.ensure_state(ob, refresh=True)                 # Multires and Dyntopo pause recording
@@ -1358,7 +1358,8 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
         if "data" in by_adapter.get("rna", ()):
             was = by_adapter["rna"]["data"][0]
             me = idmap.find(was) if isinstance(was, str) else None
-            keeps = mesh_owned_elsewhere(idb) and st.counts     # #156: its mesh state stays of the mesh it leaves
+            keeps = mesh_owned_elsewhere(idb) and st.counts and (       # #156: its mesh state stays of the mesh it leaves
+                st.mesh is None or isinstance(me, bpy.types.Mesh) and st.mesh == me.session_uid)    # #655: if it is of that one
             if keeps and mesh_step is None and mesh and idb.mode == "OBJECT" and adapter_ok("object_mesh"):
                 # #164: and that mesh may have changed in this operation too: its update comes after the owner check
                 # (finish_operation), so nothing marked it in _MESH_DIRTY
