@@ -937,6 +937,7 @@ def replay(reg, records: list) -> int:
     uids = {*reg.histories, *(h["hist"] for _t, h, _p in records if h and h.get("hist"))}
 
     ties = {}         # uid -> what its last step said ties it to others: the top parent's history, shared data
+    by = {}           # name -> the histories that ever said it: hurt() asks ties whether they still do
     was = {}          # (uid, operation) -> what its steps there tied it to before: it is again when they are taken back
     cut = set()       # the same of all histories that lost steps
     knows = [start and (records[start - 1][1] or {}).get("ties")]     # older records don't say it: all stop, as before
@@ -962,11 +963,12 @@ def replay(reg, records: list) -> int:
             everything[0] = True
         h = reg.histories.get(uid)                  # one that has its step of the last operation is past it
         op = (said or {}).get("op", None if h and h.entries and _group(h.entries[-1]) == last[0] else last[0])
-        tied = {u: [n for n in t if n[:3] != "op " or n == f"op {op}"] for u, t in ties.items()}    # not by one that is over
-        names, more = set(), {uid, *tied.get(uid, ()), *([f"op {op}"] if said is None else _names(said))}
-        while more - names:                         # also through others
+        tied = lambda u: [n for n in ties.get(u, ()) if n[:3] != "op " or n == f"op {op}"]      # not by one that is over
+        names, more = set(), {uid, *({*tied(uid), *([f"op {op}"] if said is None else _names(said))} - cut)}
+        while more:                                 # also through others; what is in cut has all of its own there
             names |= more
-            more = {n for u, t in tied.items() if not names.isdisjoint((u, *t)) for n in (u, *t, *was.get((u, op), ()))}
+            more = {n for m in more for u in (m, *by.get(m, ())) if u in ties and (u == m or m in tied(u))
+                    for n in (u, *tied(u), *was.get((u, op), ()))} - names - cut
         cut.update(names)
         for u in {uid, *(names & uids), *(took.get(uid, ()) if halfway else ()), *(a[0] for a in absorbed)}:
             if u in damaged:
@@ -1073,6 +1075,8 @@ def replay(reg, records: list) -> int:
                 applied += 1
                 continue
             ties[uid] = header.get("tied", ())
+            for n in ties[uid]:
+                by.setdefault(n, set()).add(uid)
             was.setdefault((uid, header.get("op")), []).extend(header.get("was", ()))
             if not cut.issuperset(_names(header)) if uid in damaged else not cut.isdisjoint((uid, entry.target, *_names(header))):
                 hurt(uid, header)

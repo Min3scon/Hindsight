@@ -7,7 +7,7 @@ import types
 import zlib
 import bpy
 import tests.harness as H
-from hindsight.bl import datarec, persistence, runtime
+from hindsight.bl import prefs, datarec, persistence, runtime
 from hindsight.core import globaltl, persist
 from hindsight.core.journal import headers
 from hindsight.core.step import with_encoding
@@ -357,15 +357,34 @@ def leader(kind):
     return ob
 
 
+def recorded(what):
+    """Blender's timer until the change is recorded and written."""
+    datarec.finish_operation(what)
+    for _ in range(3):
+        bpy.context.view_layer.update()
+        runtime._tick_once()
+        datarec.tick()
+    persistence.drain_journal_writer()
+
+
+def own_tied(uid):
+    """The ties of a step that is alone in its operation."""
+    own_tied.op += 1
+    return set(persistence._tied(uid, own_tied.op))
+
+
+own_tied.op = 100
+
+
 def test_a_parent_of_any_kind_ties_its_family():
     two_objects("kinds")
     a, b = bpy.data.objects[R.NAME], bpy.data.objects[OTHER]
     ua, ub = runtime.history_of(a).uid, runtime.history_of(b).uid
     for kind in ("EMPTY", "ARMATURE", "LATTICE", "CURVE", "LIGHT", "CAMERA"):
         a.parent, b.parent = leader(kind), a
-        assert persistence._tied(ua, 1) and set(persistence._tied(ua, 1)) < set(persistence._tied(ub, 1)), kind      # b hangs on a too
+        assert own_tied(ua) and own_tied(ua) < own_tied(ub), kind      # b hangs on a too
         b.parent = leader(kind)
-        assert set(persistence._tied(ua, 1)).isdisjoint(persistence._tied(ub, 1)), kind
+        assert own_tied(ua).isdisjoint(own_tied(ub)), kind
 
 
 def test_a_family_under_an_empty_or_an_armature_stops_together():
@@ -569,7 +588,72 @@ def test_a_deletion_of_many_tied_objects_is_recorded_whole():
     last = [x for x in steps if x.get("op") == steps[-1].get("op")]
     print("RESULT", said, len(steps), [(len(x.get("tied", ())), len(x.get("was", ()))) for x in steps[-4:]])
     assert not said, said
-    assert last and all(x.get("tied") and x.get("was") for x in last), last
+    op = "op %d" % steps[-1]["op"]
+    assert len(last) > 1 and all(op in x["tied"] for x in last), last          # damage in one stops them all
+    assert len(last[0]["was"]) > 9 and not any(x.get("was") for x in last[1:]), last       # said once is enough
+
+
+def test_the_deletion_of_many_parents_looks_up_each_of_them_a_few_times():
+    """And doesn't write all of them into each step."""
+    H.fresh()
+    R.setup()
+    parents = [bpy.data.objects.new("P%d" % i, None) for i in range(40)]
+    for i, p in enumerate(parents):
+        bpy.context.scene.collection.objects.link(p)
+        H.make_mesh(8, name="C%d" % i).parent = p
+    L.track_all()
+    L.tick_like("change")
+    persistence.drain_journal_writer()
+    before, looked, find, was = len(headers(persistence.current_journal().path)), [], persistence.idmap.find, persistence._was_tied
+
+    def counted(*a):
+        persistence.idmap.find = lambda u: looked.append(u) or find(u)
+        try:
+            return was(*a)
+        finally:
+            persistence.idmap.find = find
+    persistence._was_tied = counted
+    try:
+        bpy.ops.object.select_all(action="DESELECT")
+        for p in parents:
+            p.select_set(True)
+        bpy.ops.object.delete()
+        recorded("delete")
+    finally:
+        persistence._was_tied = was
+    steps = [x for t, x, *_p in headers(persistence.current_journal().path)[before:] if t == "STEP"]
+    names = sum(len(x.get("tied", ())) + len(x.get("was", ())) for x in steps)
+    print("RESULT", len(steps), "steps,", len(looked), "look-ups,", names, "names")
+    assert len(steps) > 40 and len(looked) <= 3 * len(steps) and names <= 6 * len(steps)
+
+
+def test_a_step_that_ends_a_pointer_says_what_it_pointed_at():
+    """A Boolean's, constraint's or driver's target: else it moves on under an object that never got rid of it."""
+    for kind in ("modifier", "collection", "constraint", "driver"):
+        two_objects("ends_" + kind)
+        prefs.FORCE["record_scope"] = "EVERYTHING"
+        L.track_all()
+        recorded("start")
+        a, b = bpy.data.objects[R.NAME], bpy.data.objects[OTHER]
+        if kind == "constraint":
+            con = b.constraints.new("COPY_LOCATION")
+            con.target = a
+        elif kind == "driver":
+            b.driver_add("location", 2).driver.variables.new().targets[0].id = a
+        else:
+            mod, cut = b.modifiers.new("m", "BOOLEAN"), bpy.data.collections.new("Cut")
+            bpy.context.scene.collection.children.link(cut)
+            cut.objects.link(a)
+            mod.operand_type = "OBJECT" if kind == "modifier" else "COLLECTION"
+            setattr(mod, "object" if kind == "modifier" else "collection", a if kind == "modifier" else cut)
+        recorded("tie")
+        name = f"collection {cut.session_uid}" if kind == "collection" else f"object {a.session_uid}"
+        assert name in own_tied(runtime.history_of(b).uid), kind
+        b.constraints.remove(con) if kind == "constraint" else b.driver_remove("location", 2) if kind == "driver" else b.modifiers.remove(mod)
+        recorded("end")
+        last = [x for t, x, *_p in headers(persistence.current_journal().path) if t == "STEP"][-1]
+        assert name in last.get("was", ()) and name not in last.get("tied", ()), (kind, last)
+        del prefs.FORCE["record_scope"]
 
 
 def test_the_steps_of_an_operation_that_changed_the_scene_are_tied():
@@ -595,12 +679,12 @@ def test_an_object_is_tied_to_what_its_constraints_modifiers_and_drivers_point_a
     a, targets = runtime.history_of(ob).uid, [bpy.data.objects.new("Target%d" % i, None) for i in range(3)]
     con, mod = ob.constraints.new("COPY_LOCATION"), ob.modifiers.new("m", "MIRROR")
     var = ob.driver_add("location", 2).driver.variables.new()
-    assert persistence._tied(a, 9) == []
+    assert not own_tied(a)
     con.target, mod.mirror_object, var.targets[0].id, targets[0].parent = *targets, last
     want = {f"object {o.session_uid}" for o in (*targets, last)}
-    assert want <= set(persistence._tied(a, 9)), (want, persistence._tied(a, 9))
+    assert want <= own_tied(a)
     last.constraints.new("COPY_LOCATION").target = ob          # round in a circle
-    assert want <= set(persistence._tied(a, 9))
+    assert want <= own_tied(a)
 
 
 if __name__ == "__main__":

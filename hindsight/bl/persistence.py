@@ -487,20 +487,18 @@ def _leans_on(o, once) -> set:
     shortcut: not the targets of bones' constraints and shape keys' drivers, when a lost step shows there."""
     if o.session_uid not in once:
         out = once[o.session_uid] = {*getattr(o, "all_objects", ()), getattr(o, "parent", None)} - {None}
-        rows = [x for n in getattr(o, "nodes", ()) for x in (n, *n.inputs) if x.type in ("GROUP", "OBJECT", "COLLECTION")]
-        if isinstance(o, bpy.types.Object):
-            ad = o.animation_data
-            rows = [*o.modifiers, *o.constraints, *(t for c in o.constraints for t in getattr(c, "targets", ())),
-                    *(t for f in (ad.drivers if ad else ()) for v in f.driver.variables for t in v.targets)]
+        rows = [*getattr(o, "modifiers", ()), *getattr(o, "constraints", ()),
+                *(t for c in getattr(o, "constraints", ()) for t in getattr(c, "targets", ())),
+                *(x for n in getattr(o, "nodes", ()) for x in (n, *n.inputs) if x.type in ("GROUP", "OBJECT", "COLLECTION")),
+                *(t for f in getattr(getattr(o, "animation_data", None), "drivers", ()) for v in f.driver.variables for t in v.targets)]
         for r in rows:                             # grows: settings in settings
             at = [getattr(r, p.identifier) for p in r.bl_rna.properties if p.type == "POINTER" and p.identifier != "rna_type"]
             for v in at + (r.values() if isinstance(r, bpy.types.NodesModifier) and not hasattr(r, "properties") else []):
-                if isinstance(v, (bpy.types.Object, bpy.types.Collection)):
-                    out.add(v)
-                elif isinstance(v, bpy.types.NodeTree):
-                    out |= _leans_on(v, once)
-                elif isinstance(v, bpy.types.bpy_struct) and not isinstance(v, bpy.types.ID) and v not in rows:
+                if isinstance(v, bpy.types.ID):
+                    out |= _leans_on(v, once) if isinstance(v, bpy.types.NodeTree) else {v}
+                elif isinstance(v, bpy.types.bpy_struct) and v not in rows:
                     rows.append(v)
+        out -= {v for v in out if not isinstance(v, (bpy.types.Object, bpy.types.Collection))}
     return once[o.session_uid]
 
 
@@ -515,6 +513,34 @@ def _called(o, member=False) -> set:
     return {f"object {o.session_uid}", getattr(h, "uid", u)} - {None}
 
 
+def _chain(ob, once, said) -> set:
+    """What ties call all that ob leans on, also what those lean on; not of those in said, which this adds to."""
+    out, todo = set(), [ob]
+    for i, o in enumerate(todo):                   # grows
+        if i and o.session_uid in said:
+            continue
+        said.add(o.session_uid)
+        for n in _leans_on(o, once):
+            todo.append(n)
+            out |= _called(n, isinstance(o, bpy.types.Collection))
+    return out
+
+
+def _ended(v, once) -> set:
+    """What ties call all that an old value of a modifier, constraint, driver or node group points at."""
+    out = set()
+    for x in v.values() if isinstance(v, dict) else v if isinstance(v, (list, tuple)) else ():
+        out |= _ended(x, once)
+    u = v.get("ref") if isinstance(v, dict) else None
+    if type(u) is str and u not in once["gone"]:
+        if ("old", u) not in once:
+            o, kinds = idmap.find(u), (bpy.types.Object, bpy.types.Collection)
+            once["old", u] = (_called(o) if isinstance(o, kinds) else set()) | (
+                _chain(o, once, set()) if isinstance(o, (*kinds, bpy.types.NodeTree)) else set())
+        out |= once["old", u]
+    return out
+
+
 def _tied(uid, op) -> list:
     """What ties a step's objects to others now: all they lean on (what an earlier step of the operation leans on too,
     that one says), data with other users, and the operation if it changed the scene too (#646)."""
@@ -527,21 +553,14 @@ def _tied(uid, op) -> list:
             continue
         if ob.data is not None and ob.data.users > 1:
             out.add(f"data {ob.data.session_uid}")
-        todo = [ob]
-        for i, o in enumerate(todo):               # grows: also what those lean on
-            if i and o.session_uid in once["said"]:
-                continue
-            once["said"].add(o.session_uid)
-            for n in _leans_on(o, once):
-                todo.append(n)
-                out |= _called(n, isinstance(o, bpy.types.Collection))
+        out |= _chain(ob, once, once["said"])
     if once["whole"]:
         out.add(f"op {op}")
     return sorted(out)
 
 
 def _was_tied(step, op) -> list:
-    """What the objects of a step that changes a parent or a mesh, or deletes, were tied to before it (#646). What
+    """What the objects of a step that ends a tie (parent, mesh, pointer, deletion) were tied to before it (#646). What
     many steps would say (the deleted, the parents of parents, a mesh's other users) the first says for its operation."""
     reg, once, out, ups, all_ = runtime.reg(), _once(op), set(), set(), set()
     hist = lambda u: getattr(reg.history_for(u), "uid", u)
@@ -555,6 +574,14 @@ def _was_tied(step, op) -> list:
         elif p == "data" and type(v) is str and v not in once and (d := idmap.find(v)):
             once[v] = True
             all_.update(hist(u) for ob in bpy.data.objects if ob.data == d and (u := idmap.uid_of(ob)))
+        elif p == "collections":
+            out.update(f"collection {c.session_uid}" for u in v or () if (c := idmap.find(u)))
+        elif p.split(":")[0] in ("mod", "constraints", "anim", "@ng"):
+            more = _ended(v, once)
+            if len(more) <= 100:
+                out |= more
+            elif not once["whole"]:                # so many: once for the operation
+                all_ |= more
     for u in ups - once["gone"] - {None}:
         out.add(hist(u))
         if (ob := idmap.find(u)) is not None:
@@ -590,6 +617,7 @@ def _on_journal(rtype, header, payload_fn=None) -> None:
         try:
             was = _was_tied(payload_fn.step, payload_fn.op)       # first: it says whether the operation is tied
             ties = {"tied": _tied(header["hist"], payload_fn.op), "was": was}
+            ties["was"] = sorted(set(was).difference(ties["tied"]))
             header.update({k: v for k, v in ties.items() if v}, op=payload_fn.op)
         except Exception as e:          # the step is written all the same
             _J["op"] = None             # the next step looks again
