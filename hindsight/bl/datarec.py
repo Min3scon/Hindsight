@@ -1553,7 +1553,7 @@ def let_drivers_run() -> None:
             _PLAYED[uid] = (st, True)
             again += [idmap.find(u) for k in left if adapters.ANIMATED in repr(st.values.get(k))
                       for u in (uid, k[1].rpartition(":")[2])]      # (a material is recorded with the object)
-    played = sorted(_PLAYED.items(), key=lambda kv: kv[1][1])
+    played = list(_PLAYED.items())
     _PLAYED.clear()
     ran = False
     with _rt().suspended():
@@ -1563,7 +1563,7 @@ def let_drivers_run() -> None:
                 if not f.driver.is_valid:       # (Blender tries it again only when it is set)
                     f.driver.expression = f.driver.expression
         for uid, (st, driver) in played:
-            if driver and not ran:      # (only then, and after the others: else 4.2 plays the keyframes over them)
+            if driver and not ran:      # (only then: else 4.2 plays the keyframes over them)
                 ran = True
                 with contextlib.suppress(Exception):
                     bpy.context.view_layer.update()
@@ -1613,7 +1613,8 @@ def write(idb, st: MeshState, data_keys: dict, shape: bool = False) -> None:
             uid = idmap.uid_of(idb)
             _PLAYED[uid] = (st, adapters.core.DRIVERS_WRITTEN[0] != drivers or _PLAYED.get(uid, (0, False))[1])
         if any(not f.driver.is_valid for f in getattr(getattr(idb, "animation_data", None), "drivers", ())):
-            for k in [(aid, p) for aid, ps in data_keys.items() for p in ps]:       # (4.2: its modifier was gone)
+            keyed = adapters.animated_slots(idb)        # (a keyframe under the broken driver plays: it is not tried again)
+            for k in [(aid, p) for aid, ps in data_keys.items() for p in ps if p not in keyed]:     # (4.2: its modifier was gone)
                 if adapters.ANIMATED in repr(st.values.get(k)):
                     _LEFT.setdefault(idmap.uid_of(idb), {}).setdefault(k, adapters.ANIMATED)
     with contextlib.suppress(Exception):

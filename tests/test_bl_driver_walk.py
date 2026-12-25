@@ -763,6 +763,32 @@ def test_a_datablock_that_comes_back_keeps_its_identity():
     assert (idmap.claim(g), idmap.claim(tree)) == (u, other) and u != other
 
 
+def test_a_keyframe_under_a_broken_driver_shows_again():
+    """A value with a keyframe and a broken driver shows the keyframe's value, also after jumps over steps beside it."""
+    for use_global in (True, False):
+        scene(use_global)
+        a = D.objects["A"]
+
+        def key(x):
+            a.location[1] = x
+            a.keyframe_insert("location", index=1, frame=1)
+            a.update_tag()
+
+        def broken():
+            a.driver_add("location", 1).driver.expression = "nobody"
+            a.update_tag()
+        for label, fn in (("Key", lambda: key(3.0)), ("Driver", broken), ("Key", lambda: key(2.0)),
+                          ("Beside", lambda: setattr(a.location, "z", 4.0)), ("Beside", lambda: setattr(a.location, "z", 5.0))):
+            do(label, fn)
+        C.view_layer.objects.active = a
+        for back in (1, 1, 2, 1, 2):
+            for turn in (bpy.ops.hindsight.step_back, bpy.ops.hindsight.step_forward):
+                for _ in range(back):
+                    turn()
+                    timer()
+                    assert abs(a.location[1] - 2.0) < 1e-4, (use_global, back, turn.idname(), a.location[1])
+
+
 if __name__ == "__main__":
     H.run(test_what_a_driver_reads_moves_and_the_driven_object_gets_no_step)
     H.run(test_what_the_person_changes_beside_a_driver_is_a_step)
@@ -783,4 +809,5 @@ if __name__ == "__main__":
     H.run(test_a_materials_own_value_is_the_persons_again_when_its_driver_goes)
     H.run(test_a_change_made_without_hindsight_beside_a_driver)
     H.run(test_a_datablock_that_comes_back_keeps_its_identity)
+    H.run(test_a_keyframe_under_a_broken_driver_shows_again)
     H.finish()
