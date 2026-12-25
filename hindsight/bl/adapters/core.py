@@ -381,14 +381,17 @@ class Adapter:
         return _without_animated(old, new)
 
 
+_MAY_LACK = {"in": [], "extrapolation": ANIMATED, "modified": ANIMATED}      # a record without it: no rows; not known
+
+
 def _without_animated(a, b) -> bool:
     """True if a and b differ outside what an animation sets (ANIMATED, at any depth)."""
     if a == ANIMATED or b == ANIMATED or same(a, b):
         return False
-    if {type(a), type(b)} == {bool, int} and (5, 0) <= bpy.app.version < (5, 2):
+    if {type(a), type(b)} == {bool, int} and bpy.app.version < (5, 2):
         return a != b       # those two save a custom True as 1: opening the file is no change
-    if isinstance(a, dict) and isinstance(b, dict) and a.keys() ^ b.keys() <= {"in"}:       # (no "in": no rows)
-        return any(_without_animated(a.get(k, []), b.get(k, [])) for k in a.keys() | b.keys())
+    if isinstance(a, dict) and isinstance(b, dict) and a.keys() ^ b.keys() <= _MAY_LACK.keys():
+        return any(_without_animated(a.get(k, _MAY_LACK.get(k)), b.get(k, _MAY_LACK.get(k))) for k in a.keys() | b.keys())
     if isinstance(a, list) and isinstance(b, list):
         if len(a) != len(b):        # a step from before #715 has no row for a node's input with one driven item
             a, b = ([x for x in rows if not _partly_driven(x)] for rows in (a, b))

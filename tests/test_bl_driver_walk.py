@@ -7,6 +7,7 @@ import hindsight
 import tests.harness as H
 from hindsight.core import globaltl
 from hindsight.bl import datarec, prefs, runtime
+from hindsight.bl.adapters import animation, core
 
 C, D = bpy.context, bpy.data
 NODES = lambda: D.materials["Paint"].node_tree
@@ -856,6 +857,73 @@ def test_a_driver_typed_into_a_field_comes_back_as_it_was():
     assert [b[:2] for b in bad] == [("shape key", "own")], bad       # known: #811
 
 
+def shaped(f, how):
+    """What a person does to a driver's curve in the Drivers editor."""
+    f.extrapolation = "CONSTANT" if "constant" in how else "LINEAR"
+    if how == "keys by hand":
+        for x, y in ((5, 2), (9, 9)):
+            f.keyframe_points.insert(x, y)
+    elif how != "constant":
+        rise = 0 if how == "flat" else 0.3
+        for i in (0, -1):
+            k = f.keyframe_points[i]
+            k.handle_left_type = k.handle_right_type = "FREE"
+            k.handle_left, k.handle_right = (k.co[0] - 0.3, k.co[1] - rise), (k.co[0] + 0.3, k.co[1] + rise)
+    f.update()
+    f.id_data.update_tag()
+
+
+def test_a_driver_curve_shaped_by_hand_comes_back_as_it_was():
+    """How a curve goes on past its ends is recorded: it was guessed from flat end handles, and stayed when the slider
+    went back before the change. A modifier that driver_add makes in 4.2 stays under keyframes set by hand."""
+    def seen():
+        C.view_layer.update()
+        a = D.objects["A"].animation_data
+        f = a.drivers[0] if a and len(a.drivers) else None
+        z = round(D.objects["A"].location[2], 3)
+        return f and (z, f.extrapolation, len(f.modifiers), len(f.keyframe_points))
+    for use_global in (False, True):
+        for how in ("flat", "constant", "free constant", "keys by hand"):
+            scene(use_global)
+            C.scene.frame_set(74)
+            place = lambda: len(globaltl.global_groups(runtime.reg())) if use_global else len(steps("A"))
+            want = {place(): seen()}
+            def drive_it():
+                if how == "keys by hand":
+                    D.objects["A"].driver_add("location", 2).driver.expression = "frame/9"
+                    D.objects["A"].update_tag()
+                else:
+                    typed(D.objects["A"], "location", 2)
+            for label, fn in (("Drive", drive_it), ("Shape", lambda: shaped(D.objects["A"].animation_data.drivers[0], how)),
+                              ("Move", lambda: D.objects["A"].location.__setitem__(1, 2))):
+                do(label, fn)
+                want[place()] = seen()
+            ks, every = sorted(want), total()
+            assert len(ks) == 4, (how, use_global, want)
+            for k in (ks[0], ks[3], ks[1], ks[2], ks[0], ks[2], ks[1], ks[3]):
+                if use_global:
+                    runtime.global_goto(C, k, True)
+                    timer()
+                else:
+                    go("A", k)
+                assert (seen(), total()) == (want[k], every), (how, use_global, ks.index(k), seen(), want[k], total(), every)
+    # a record from before #717 has neither: no change by itself, and guessed when the driver is made again
+    f = D.objects["A"].animation_data.drivers[0]
+    now = animation._driver_values(f)
+    old = {k: v for k, v in now.items() if k not in ("extrapolation", "modified")}
+    assert not core._without_animated(old, now) and core._without_animated(dict(now, extrapolation="CONSTANT"), dict(now, extrapolation="LINEAR"))
+    for how in ("constant", "LINEAR"):
+        scene()
+        ob = D.objects["A"]
+        typed(ob, "location", 2)
+        shaped(ob.animation_data.drivers[0], how)
+        old = animation._driver_values(ob.animation_data.drivers[0])
+        del old["extrapolation"]
+        ob.driver_remove("location", 2)
+        animation._write_drivers(ob, ob.animation_data, [old])
+        assert ob.animation_data.drivers[0].extrapolation == how.upper(), how
+
+
 def test_two_objects_with_a_broken_driver_show_their_own_value_after_one_jump():
     """Blender runs a broken driver once and writes 0: every object a jump put one back on gets its value again."""
     scene(True)
@@ -895,5 +963,6 @@ if __name__ == "__main__":
     H.run(test_a_datablock_that_comes_back_keeps_its_identity)
     H.run(test_a_keyframe_under_a_broken_driver_shows_again)
     H.run(test_a_driver_typed_into_a_field_comes_back_as_it_was)
+    H.run(test_a_driver_curve_shaped_by_hand_comes_back_as_it_was)
     H.run(test_two_objects_with_a_broken_driver_show_their_own_value_after_one_jump)
     H.finish()

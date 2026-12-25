@@ -57,7 +57,10 @@ def _set_keys(fc, r) -> None:
 def _driver_values(fc) -> dict:
     d = fc.driver
     out = {"path": fc.data_path, "index": int(fc.array_index), "mute": bool(fc.mute),
-           "type": d.type, "expression": d.expression, "use_self": bool(d.use_self), "keys": _keys_of(fc)}
+           "type": d.type, "expression": d.expression, "use_self": bool(d.use_self), "keys": _keys_of(fc),
+           "extrapolation": fc.extrapolation}
+    if len(fc.modifiers):       # (only that it has some: the one driver_add makes in 4.2 stays then)
+        out["modified"] = True
     out["vars"] = [{"name": v.name, "type": v.type,
                     "targets": [dict(struct_values(t, _TARGET_SKIP), id_type=t.id_type) for t in v.targets]}
                    for v in d.variables]
@@ -112,8 +115,8 @@ def _write_drivers(ob, ad, want: list) -> None:
             k = w.get("keys") or {}
             if k.get("co"):     # #806: 4.2's driver_add makes another curve than typing does. (CONSTANT makes the end handles flat)
                 flat = all(k["handle_left"][i] == k["handle_right"][i] == k["co"][i] for i in (1, -1))
-                fc.extrapolation = "CONSTANT" if flat else "LINEAR"
-                for m in list(fc.modifiers):
+                fc.extrapolation = w.get("extrapolation") or ("CONSTANT" if flat else "LINEAR")      # (older: guessed)
+                for m in list(fc.modifiers) if not w.get("modified") else ():
                     fc.modifiers.remove(m)
     by = {(f.data_path, f.array_index): f for f in ad.drivers}
     for w in want:
@@ -121,9 +124,10 @@ def _write_drivers(ob, ad, want: list) -> None:
         if fc is None:
             continue
         cur = _driver_values(fc)
-        if cur == w:
+        if {**cur, **w} == cur:
             continue
         d = fc.driver
+        fc.extrapolation = w.get("extrapolation", fc.extrapolation)
         fc.mute = w.get("mute", False)
         d.type = w["type"]
         d.expression = w.get("expression", "")

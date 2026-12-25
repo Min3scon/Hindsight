@@ -976,6 +976,9 @@ if __name__ == "__main__":
               test_a_crash_after_a_far_stroke_was_put_back,
               test_a_crash_after_back_went_with_its_stroke,
               test_a_crash_after_a_stroke_behind_an_applied_modifier,
-              test_another_object_that_was_played_already_is_as_on_screen):
+              test_another_object_that_was_played_already_is_as_on_screen,
+              test_back_goes_when_a_move_replaces_the_stroke, test_a_morph_target_on_a_back_step_goes_with_it,
+              test_a_deleted_object_that_cannot_be_played_does_not_stop_a_far_stroke,
+              test_steps_that_waited_before_a_put_back_still_wait):
         H.run(t)
     H.finish()
