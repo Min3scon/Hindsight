@@ -7,7 +7,6 @@ import os, sys; sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..")
 import glob
 import pickle
 import shutil
-import subprocess
 import time
 from unittest import mock
 
@@ -17,7 +16,7 @@ from hindsight.bl import cleanup, datarec, idmap, persistence, prefs, runtime
 from hindsight.core import journal, persist
 from hindsight.core.types import SETTINGS
 from tests import test_bl_recovery as R
-from tests.test_bl_two_blenders import kill, say, wait_for
+from tests.test_bl_two_blenders import kill, python, say, wait_for
 
 TMP = R.TMP
 PLAIN = """import sys, bpy
@@ -138,12 +137,6 @@ def nothing_left():
     """The next save is one without steps."""
     runtime.reg().histories.clear()
     runtime.reg().by_object.clear()
-
-
-def python(script, *args):
-    exe = bpy.app.binary_path        # empty in the bpy module
-    return subprocess.Popen([exe, "-b", "--factory-startup", "--python-exit-code", "1", "--python", script, "--", *args]
-                            if exe else [sys.executable, script, *args])
 
 
 def session(path, n, role="plain"):

@@ -525,8 +525,9 @@ Checklist items that were checked and are NOT the cause:
    geometry update arrived for 0.15 s. `Window.modal_operators` does not exist in 4.2 or 5.2. A long
    pause mid-stroke with a brush that stops sending updates could split one stroke into two steps.
 2. **Step counter** shows `position / number of steps` (e.g. `214 / 900`); there is no step cap (2026-12-22, #468).
-3. **Truncation Warning Threshold** default = 10. When the confirmation is needed the stroke is reverted
-   immediately and the dialog asks; on OK the future steps are dropped and the user repeats the stroke.
+3. **Truncation Warning Threshold** default = 10 ("Keep later steps from" in the preferences). With at least that many
+   later steps, a stroke after going back is recorded after the last one, and none is dropped. Until 2026-12-24 the
+   stroke was put back and a dialog asked: the stroke was lost with either answer.
 4. **F9 redo** on a filter: detected as "native undo matched the last step, then one new change"; the
    step is replaced silently even if the threshold is 1.
 5. **Ctrl+Z / Ctrl+Shift+Z** are bound in the Sculpt and Vertex Paint keymaps only. In Edit/Object mode

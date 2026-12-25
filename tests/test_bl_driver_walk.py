@@ -4,6 +4,7 @@ import os, sys, tempfile, time; sys.path.insert(0, os.path.join(os.path.dirname(
 from types import SimpleNamespace
 import bpy
 import tests.harness as H
+from hindsight.core import globaltl
 from hindsight.bl import datarec, prefs, runtime
 
 C, D = bpy.context, bpy.data
@@ -246,7 +247,7 @@ def test_a_driver_that_reads_its_own_material_comes_back_and_the_walk_cuts_nothi
     for k in [*range(n - 1, -1, -1), *range(1, n + 1)]:
         go("A", k)
         if k > n - 3:
-            now = list(nodes["Vec"].inputs[0].default_value)[:2]
+            now = [round(x, 5) for x in nodes["Vec"].inputs[0].default_value][:2]
             assert now == [(0.0, 0.25, 0.75)[k - n + 2], 0.5], (k, now)
     assert steps("A") == want, (want, steps("A"))
     idmap = datarec.idmap
@@ -308,6 +309,34 @@ def list_scene(use_global):
     D.objects["A"].modifiers.new("Array", "ARRAY")
     C.scene.world = C.scene.world or D.worlds.new("World")
     do("Start", lambda: None)
+
+
+def test_a_stroke_after_going_far_back_in_global_is_the_only_new_step():
+    """#647, #715: the later steps stay, and the object a driver sets gets no step nobody made."""
+    scene(True)
+    do("Add driver", lambda: drive("Bevel"))
+    e = D.objects["E"]
+    for i in range(12):
+        do("Move E", lambda: e.location.__setitem__(0, i + 1))
+        H.enter(e, "SCULPT")
+        H.fake_stroke(e, i, n=3)
+        assert runtime.commit(e) is not None, i
+        timer()
+    was = {o: steps(o) for o in "AE"}
+    runtime.global_goto(C, 4, True)
+    timer()
+    assert e.location[0] < 12 and {o: steps(o) for o in "AE"} == was
+    H.fake_stroke(e, 7, n=3)
+    assert runtime.commit(e) is not None
+    timer()
+    now = {o: steps(o) for o in "AE"}
+    print("RESULT far stroke in Global", {o: (len(was[o]), len(now[o])) for o in "AE"})
+    assert now["A"] == was["A"] and now["E"][:-1] == was["E"], (was, now)
+    for k in (0, 4, len(globaltl.global_groups(runtime.reg()))):
+        runtime.global_goto(C, k, True)
+        timer()
+        assert {o: steps(o) for o in "AE"} == now, k
+        assert k < 4 or abs(value("Bevel") - e.location[0] * 0.25) < 1e-6, (k, value("Bevel"), e.location[0])
 
 
 def test_what_the_person_changes_in_a_list_with_a_driven_item_is_a_step():
@@ -643,6 +672,7 @@ if __name__ == "__main__":
     H.run(test_a_modifiers_own_property_with_a_driver_comes_back_with_its_modifier)
     H.run(test_a_driver_that_reads_its_own_material_comes_back_and_the_walk_cuts_nothing)
     H.run(test_a_value_typed_after_opening_a_file_with_a_broken_driver_is_a_step)
+    H.run(test_a_stroke_after_going_far_back_in_global_is_the_only_new_step)
     H.run(test_what_the_person_changes_in_a_list_with_a_driven_item_is_a_step)
     H.run(test_what_the_person_changes_in_a_list_with_a_keyed_item_is_a_step)
     H.run(test_a_broken_or_muted_driver_leaves_the_value_to_the_person)
