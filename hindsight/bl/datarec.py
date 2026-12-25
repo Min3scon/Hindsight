@@ -411,8 +411,10 @@ def refresh_mesh_users(jumped: bool = False) -> None:
         rt = _rt()
         if jumped and any(rt._STATES.get(u) is st for u, (st, _t) in rt._WAITS.items()):
             return
+        # (only what the jump touched can have got another mesh)
         if jumped and not any(isinstance(ob := idmap.find(u), bpy.types.Object) and ob.type == "MESH" and ob.data is not None
-                              and ob.data.as_pointer() not in _MESH_OWNER for u in tracked_uids()):
+                              and ob.data.as_pointer() not in _MESH_OWNER
+                              for u in (tracked_uids() if TOUCHED[0] is None else tracked_uids() & TOUCHED[0])):
             return
         _refresh_mesh_users()
 
