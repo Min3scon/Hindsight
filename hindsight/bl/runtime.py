@@ -979,34 +979,6 @@ def edit_steps_on(obj) -> bool:
         return False
 
 
-def _shared_owner(obj, uid):
-    """D104: the object whose history records obj's mesh when obj shares it with others (a linked
-    duplicate, Alt+D): the one that already has a history for it. None if obj's mesh is its own, or
-    no other user of it has a history yet."""
-    me = getattr(obj, "data", None)
-    if me is None or me.users < 2 or getattr(obj, "library", None) is not None:
-        return None
-    h = _REG.history_for(uid)
-    if h is not None and h.members and h.members[0] != uid:
-        o = find_object(h.members[0])
-        if o is not None and o.data == me:
-            return o, h.members[0]
-    if h is not None and any(e.target == uid for e in h.entries):
-        return None                       # obj records this mesh itself
-    best = None
-    for o in bpy.data.objects:
-        if o == obj or o.type != "MESH" or o.data != me or o.library is not None:
-            continue
-        ou = obj_uid(o)
-        ho = _REG.history_for(ou) if ou else None
-        if ho is None or not ho.entries or ou in _REG.disabled:
-            continue
-        key = (o.name,)
-        if best is None or key < best[0]:
-            best = (key, o, ou)
-    return (best[1], best[2]) if best else None
-
-
 def _take_mesh(uid, owner) -> None:
     """D104: uid's recorded mesh is its owner's. Its values stay its own: with one table for both, the next step of
     each object took the other's name (#500)."""
@@ -1047,6 +1019,21 @@ def join_mesh(ob, uid) -> bool:
     return False
 
 
+def end_redo(h, dropped, step=None) -> None:
+    """#722: a mesh has one way on: a new step of h on it, or undone ones h dropped, end what is undone on it through
+    other objects too, which was made on a shape it doesn't come to any more"""
+    first = {e.meta.get("on"): e.seq for e in reversed(dropped) if e.meta.get("kind") != DATA}
+    if step is not None and step.kind != DATA:
+        first[step.on] = 0
+    for o in list(_REG.histories.values()) if any(first) else ():
+        i = next((i for i in range(o.cursor, len(o.entries)) if (x := o.entries[i].meta).get("kind") != DATA
+                  and x.get("on") and o.entries[i].seq > first.get(x["on"], float("inf"))), None) if o is not h else None
+        if i is not None:
+            gone = o.truncate_future(i)
+            _journal("TRUNC", {"hist": o.uid, "keep": i})
+            end_redo(o, gone)
+
+
 def _leave_shared(obj, uid) -> None:
     """D104: obj was in another object's history only through a shared mesh, and has its own mesh now
     (Make Single User, the owner's mesh replaced): it leaves that history and starts its own."""
@@ -1062,7 +1049,7 @@ def _leave_shared(obj, uid) -> None:
 
 
 def commit(obj, label: str | None = None, mode: str | None = None, full: bool = False, _edit: bool = False,
-           _mr_step=None, _deep: bool = True, _pause_end: bool = False, _from: tuple = (),
+           _mr_step=None, _deep: bool = True, _pause_end: bool = False,
            _undo: bool = False, _left: bool = False, _ask: bool = False):
     """Record what changed on obj since the last commit as ONE step. Returns the Step or None. _undo: the change may
     be Blender's undo stopping inside a paused visit, which is no step. _left: Blender's undo or redo made it, not the
@@ -1077,26 +1064,6 @@ def commit(obj, label: str | None = None, mode: str | None = None, full: bool = 
         return None      # a Multires object: its step is the visit's (multires.end_visit), never a stroke's
     if not _edit and obj.mode != "EDIT":
         _leave_shared(obj, uid)
-        shared = _shared_owner(obj, uid)
-        if shared is not None and shared[1] not in _from:      # two copies can name each other
-            # D104: one mesh, one history. The step is the owner's (it writes the one mesh); obj
-            # joins that history, so its slider shows it too.
-            o, ou = shared
-            ho = _REG.history_for(ou)
-            if _REG.history_for(uid) is not ho and uid not in _REG.disabled:
-                _REG.attach(uid, ho)
-                _journal("META", {"hist": ho.uid, "members": list(ho.members), "enabled": ho.enabled,
-                                  "morph_target": ho.morph_target})
-            if ou not in _STATES or not _STATES[ou].counts:
-                ensure_state(o, refresh=True)
-                _take_mesh(uid, ou)
-                if stroked:
-                    _tell_no_step(obj)
-                return None
-            step = commit(o, label=label, mode=mode or obj.mode, full=full, _from=(*_from, uid), _undo=_undo,
-                          _left=_left)
-            _take_mesh(uid, ou)
-            return step
     if _in_edit(obj) and not _edit:
         return None  # Edit Mode changes are grouped and recorded when leaving Edit Mode
     if (mode or obj.mode) == "TEXTURE_PAINT" and not texture_on():
@@ -1301,6 +1268,7 @@ def commit(obj, label: str | None = None, mode: str | None = None, full: bool = 
         _SHAPES_STALE.add(uid)   # D106: a stroke can change a shape key; read again when leaving
     if removed:
         _journal("TRUNC", {"hist": h.uid, "keep": at})
+    end_redo(h, removed, step)
     entry = h.entries[-1]
     _journal("STEP", {"hist": h.uid, "at": at}, step_payload(entry))
     _enforce(h)

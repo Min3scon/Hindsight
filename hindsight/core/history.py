@@ -302,13 +302,14 @@ class History:
         return self.stuck is None and self.reach()[1] < len(self.entries)
 
     # ----------------------------------------------------------- editing list
-    def truncate_future(self) -> list:
-        dropped = self.entries[self.cursor:]
-        del self.entries[self.cursor:]
+    def truncate_future(self, at: int | None = None) -> list:
+        at = self.cursor if at is None else at
+        dropped = self.entries[at:]
+        del self.entries[at:]
         for seen in self.sums.values():
             for e in dropped:
                 seen.pop(e.seq, None)
-        if self.morph_target is not None and self.morph_target > self.cursor:
+        if self.morph_target is not None and self.morph_target > at:
             self.morph_target = None
         return dropped
 
