@@ -205,7 +205,7 @@ def test_clear_at_the_saved_step_keeps_later_strokes():
     assert not notes(), notes()
 
 
-def test_clear_somewhere_else_leaves_later_strokes_out():
+def test_clear_somewhere_else_keeps_the_later_stroke():
     setup()
     ob, after, path = start("clear_else", 3)
     file_state = save(ob, path)
@@ -214,9 +214,9 @@ def test_clear_somewhere_else_leaves_later_strokes_out():
     stroke(ob, 50, after)
     ob = interrupt(path)
     h = runtime.history_of(ob)
-    assert h is None or (seqs(ob) == [] and h.cursor == 0), seqs(ob)
+    assert seqs(ob) == [1, 2, 3] and [e.seq for e in h.branch[1][h.branch[4]:]] == [4], (seqs(ob), h.branch)    # it waits (#639)
     H.assert_same(H.snapshot(ob), file_state, "mesh after recovery")
-    assert any("1 step of 'Sculpty'" in t for t in notes()), notes()
+    assert not any("could not be brought back" in t for t in notes()), notes()
 
 
 # D80: a second interruption after a recovery that kept steps the session had dropped

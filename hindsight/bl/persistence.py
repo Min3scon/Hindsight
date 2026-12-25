@@ -1267,23 +1267,25 @@ def _take_branches(reg, steps: dict) -> set:
         if h.branch is None:
             continue
         go = len(h.entries) == steps.get(h.uid)
-        at, entries, _mt, _unknown = branch = h.branch
+        at, entries, _mt, _unknown, gone = branch = h.branch
         if go and bpy.app.background:
-            h.waits = next(iter(entries[at:]), True)        # its first step; True: the branch only cut steps off
+            h.waits = next(iter(entries[max(at, gone):]), True)        # its first step; True: the branch only cut steps off
             continue
         h.branch = None
-        try:
-            if go:
-                runtime._goto_history(h, at, True)
-        except Exception as e:
-            guard.fail("loading", e, "could not go back to where the interrupted session went on")
+
+        def move(pos, h=h):
+            try:
+                runtime._goto_history(h, pos, True)
+            except Exception as e:
+                guard.fail("loading", e, "could not go back to where the interrupted session went on")
+        if go:
+            move(at)
         if go and h.cursor == at:
             h.branch = branch
-            h.take_branch()
-            runtime._journal("META", {"hist": h.uid, "branch": True})
+            runtime._journal("META", {"hist": h.uid, "branch": True, "n": h.take_branch(move)})
         else:
             had = {e.seq for e in h.entries}
-            new = {e.seq for e in entries} - had
+            new = {e.seq for e in entries[gone:]} - had
             left |= new
             reg.replay_report["stopped"][h.uid] = len(new)
     _report_replay(reg)
@@ -1426,7 +1428,7 @@ def on_load_post(*args) -> None:
                     had = {e.seq for h in reg.all() for e in h.entries}
                     crashed = False if _was_left(recs) else True if _J["sure"] else None
                     persist.replay(reg, recs, follow=crashed is not False or bpy.app.background)
-                    back = {e.seq for h in reg.all() for e in (*h.entries, *(h.branch or ((), ()))[1])} - had
+                    back = {e.seq for h in reg.all() for e in (*h.entries, *(h.branch[1][h.branch[4]:] if h.branch else ()))} - had
                     # This session goes on from the recovered state and owns the journal from here:
                     # a second recovery starts again at this record.
                     _J["from"] = [getattr(reg, "journal_owner", None), getattr(reg, "save_id", None)]     # not after another save
