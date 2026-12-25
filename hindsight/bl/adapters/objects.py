@@ -74,8 +74,7 @@ class ObjectAdapter(Adapter):
         # custom properties are read every time: ob["name"] = value doesn't tell the depsgraph
         _upd(out, "custom properties", id_props, idb,
              animated_paths(idb) if idb.animation_data is not None else None)   # D114
-        d = idb.data
-        if d is not None and d.library is None and _owns_data(idb, d):
+        if _EXT_CACHE[idb.session_uid][1]:      # it records its data (_ext_part asked just now)
             props = _part("the data's custom properties", id_props, d,
                           animated_paths(d) if getattr(d, "animation_data", None) is not None else None)
             for k, v in (props if props is not _FAILED else {}).items():

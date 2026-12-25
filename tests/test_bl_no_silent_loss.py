@@ -972,7 +972,7 @@ def test_a_change_of_data_two_objects_use_is_one_step():
              "volume": (lambda: D.volumes.new("X"), "velocity_scale", (0.5, 0.25)),
              "point cloud": (lambda: D.pointclouds.new("X"), '["k"]', (1, 2)),
              "hair curves": (lambda: D.hair_curves.new("X"), "surface_uv_map", ("a", "b")),
-             "grease pencil": (lambda: D.grease_pencils.new("X"), "stroke_depth_order", ("3D", "2D")),
+             "grease pencil": (lambda: getattr(D, "grease_pencils_v3", D.grease_pencils).new("X"), "stroke_depth_order", ("3D", "2D")),
              "mesh": (lambda: D.meshes.new("X"), "remesh_voxel_size", (0.5, 0.25))}
 
     def total():
