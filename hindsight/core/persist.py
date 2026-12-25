@@ -954,6 +954,7 @@ def replay(reg, records: list, follow: bool = True) -> int:
         header = header or {}
         uid = header.get("hist")
         if rtype == "META" and not uid and header.get("resync"):
+            missing += max(0, header.get("had", 0) - number)      # there when the file was opened, gone since (#657)
             owner, number, known = header.get("s", owner), 0, False       # a recovered session took the journal over
         elif owner is not None and header.get("s", owner) != owner:
             if header.get("from") != [owner, getattr(reg, "save_id", None)]:
@@ -1169,7 +1170,7 @@ def replay(reg, records: list, follow: bool = True) -> int:
         stopped[u] = stopped.get(u, 0) + 1
     if missing and not any(stopped.values()):
         stopped[None] = missing                      # nobody can say of which object
-    reg.journal_owner = owner
+    reg.journal_owner, reg.journal_no = owner, number
     if not follow:
         for u in list(filed):
             off_branch(reg.histories[u])

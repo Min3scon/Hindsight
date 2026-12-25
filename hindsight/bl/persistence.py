@@ -1426,7 +1426,7 @@ def on_load_post(*args) -> None:
                     # This session goes on from the recovered state and owns the journal from here:
                     # a second recovery starts again at this record.
                     _J["from"] = [getattr(reg, "journal_owner", None), getattr(reg, "save_id", None)]     # not after another save
-                    j.append("META", {"resync": True, "s": _J["sid"]})
+                    j.append("META", {"resync": True, "s": _J["sid"], "had": getattr(reg, "journal_no", 0)})
                     j.flush(fsync=False)
                     kept = True
                     _report_replay(reg)

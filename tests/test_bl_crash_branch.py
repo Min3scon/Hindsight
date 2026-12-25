@@ -207,6 +207,32 @@ def test_deleting_the_later_steps_is_kept():
     back(crashes("later_stroke", "sA sA sA save 2 later 1 sA", "0 later"))
 
 
+def test_deleting_the_later_steps_then_a_stroke_by_a_script():
+    path = crashes("later_script", "sA sA sA save 1 later", "sA")       # the second: in the background, on the shape as saved
+    with open(path + ".state", "rb") as fh:
+        was = pickle.load(fh)[0]["A"]
+    assert was == [1, 4], f"after what was left when Blender crashed comes the script's stroke, nothing else: {was}"
+    back(path)
+
+
+def test_the_last_step_of_the_session_before_is_gone_since():
+    path = crashes("gone_since", "sA save sA")
+    assert opened(path) and not R.notes(), R.notes()
+    persistence.current_journal().flush()
+    record = persistence.journal_path(path, False)
+    recs = [r[:3] for r in journal.headers(record, True)]
+    H.fresh()
+    recs.remove([r for r in recs if r[0] == "STEP"][-1])
+    forget(record)
+    j = journal.Journal(record)
+    for r in recs:
+        j.append(*r)
+    j.flush()
+    j.close()
+    opened(path)
+    assert state()["A"] == [1] and R.notes(), f"a step is gone and nobody says so: {state()}, {R.notes()}"
+
+
 def test_no_room_on_the_disk_for_the_cut():
     back(crashes("full", "sA sA sA save 1 full sA sA"))
 
