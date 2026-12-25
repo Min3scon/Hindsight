@@ -2089,7 +2089,7 @@ def _jump(h, pos: int, final: bool, acc: dict | None, at: dict) -> dict:
             states[m] = ensure_state(ob)
             if not states[m].values:            # never read (it was gone when the file was opened): whole, not only
                 states[m] = datarec.baseline(ob, m)     # the few values of the steps crossed
-    tracked = [m for m in h.members if m in datarec.tracked_uids()]
+    tracked = [m for m in h.members if datarec.uid_tracked(m)]
     datarec.put_back(h)
     before = h.cursor
     at.update(before=before, states=states, tracked=tracked,
@@ -2135,7 +2135,7 @@ def _jump(h, pos: int, final: bool, acc: dict | None, at: dict) -> dict:
                     with suspended(), bpy.context.temp_override(object=ob, active_object=ob):
                         bpy.ops.object.mode_set(mode="OBJECT")
             if data_keys and not relink_last:
-                datarec.write(ob, st, data_keys)
+                datarec.write(ob, st, data_keys, bool(mesh_keys))
             if not mesh_keys:
                 if relink_last:
                     datarec.write(ob, st, data_keys)
@@ -2171,7 +2171,7 @@ def _jump(h, pos: int, final: bool, acc: dict | None, at: dict) -> dict:
                 with suspended(), bpy.context.temp_override(object=editor, active_object=editor):
                     bpy.ops.object.mode_set(mode="EDIT")
             if relink_last:
-                datarec.write(ob, st, data_keys)
+                datarec.write(ob, st, data_keys, True)
     for m in states:
         datarec._STRAYED.pop(m, None)       # in Blender again
     datarec.follow(h, before, [m for m in h.members if m not in states])
