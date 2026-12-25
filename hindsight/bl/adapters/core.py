@@ -192,6 +192,7 @@ def to_rna(v):
     return v
 
 
+DRIVERS_WRITTEN = [0]        # how many drivers were put back or changed by a jump
 NEAREST = [0]        # how many values can only be near what was recorded (put_value): no message, its state all the same
 REFUSED = []         # the paths of values Blender didn't take (None: not known which): datarec.write looks what the object really has
 

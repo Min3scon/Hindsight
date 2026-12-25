@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import bpy
 from .. import idmap
-from .core import refused, _UI_PROPS, _fcurves, set_struct_values, struct_values
+from .core import DRIVERS_WRITTEN, refused, _UI_PROPS, _fcurves, set_struct_values, struct_values
 from .keys import ACT_PREFIX, _ACT_CACHE
 
 
@@ -121,6 +121,7 @@ def _write_drivers(ob, ad, want: list) -> None:
         fc.mute = w.get("mute", False)
         d.type = w["type"]
         d.expression = w.get("expression", "")
+        DRIVERS_WRITTEN[0] += 1
         d.use_self = w.get("use_self", False)
         while len(d.variables):
             d.variables.remove(d.variables[0])

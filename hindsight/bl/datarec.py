@@ -1474,6 +1474,7 @@ def write(idb, st: MeshState, data_keys: dict, shape: bool = False) -> None:
     failed = {}         # adapter -> the paths Blender refused (None: not known which), empty: it set the nearest (#653)
     whole = False       # did one fail as a whole?
     adapters.REFUSED.clear()
+    drivers = adapters.core.DRIVERS_WRITTEN[0]
     with rt.suspended():
         for aid, paths in items:
             a = adapters.ADAPTERS.get(aid)
@@ -1493,8 +1494,9 @@ def write(idb, st: MeshState, data_keys: dict, shape: bool = False) -> None:
             # A step made before #681 or #715 doesn't hold the value its driver took over: what the driver left is no
             # change the person made, so the value goes back to the last one recorded. Blender runs a broken driver once
             # before it calls it invalid, and that writes 0 (#715): first let it
-            with contextlib.suppress(Exception):
-                bpy.context.view_layer.update()
+            if adapters.core.DRIVERS_WRITTEN[0] != drivers:     # (only then: else 4.2 plays the keyframes over it)
+                with contextlib.suppress(Exception):
+                    bpy.context.view_layer.update()
             back = {}
             for (aid, p), (a, b) in _diff(st.values, capture(idb)).items():
                 if aid in ("rna", "object") and MISSING not in (a, b):
