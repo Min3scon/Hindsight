@@ -351,15 +351,22 @@ namespace Hindsight.Editor.Tests
             string id = Id(scene);
             yield return Quiet(Own, id);
             // One more than the file has: every opening is a scene event of its own ("scene-opened", #183), which changes no object.
-            Assert.AreEqual(steps + 1, Jumps.Length(id), "opening it is the scene event and no other step");
+            // Another Unity than the file's also adds the step for the values only one of the two has (OtherVersionTests); the text is put right in it.
+            bool same = Application.unityVersion == "6000.0.56f1";
+            int last = Jumps.Length(id);
+            Assert.AreEqual(steps + (same ? 1 : 2), last, "the steps after opening it");
+            for (int step = steps + 1; step <= last; step++)
+                foreach (string line in Own.StateAt(id, step - 1, out _).Clone().Differences(Own.StateAt(id, step, out _), 1000))
+                    Assert.IsTrue(!same && (line.EndsWith(" != ") || line.Contains(": (absent) != ") || line.EndsWith("/m_Text: null != ref:0")), "step " + step + " changed " + line);
             Assert.IsEmpty(Own.StateNow(id).Differences(Live(scene), 10), "the history has the text of the scene");
             Assert.AreEqual("ref:0", In(scene, "HS_text").GetComponent<TextMesh>().text, "the scene itself has the right text");
+            Mesh sphere = Resources.GetBuiltinResource<Mesh>("Sphere.fbx"); // its name is another one in each Unity
             void At(int step, bool body, bool mesh, string text)
             {
                 Jumps.JumpTo(id, step);
                 Transform joint = In(scene, "HS_joint");
                 Assert.AreSame(body ? In(scene, "HS_other").GetComponent<Rigidbody>() : null, joint.GetComponent<FixedJoint>().connectedBody, "the object at " + step);
-                Assert.AreEqual(mesh ? "Sphere" : null, joint.GetComponent<MeshFilter>().sharedMesh?.name, "the asset at " + step);
+                Assert.IsTrue(joint.GetComponent<MeshFilter>().sharedMesh == (mesh ? sphere : null), "the asset at " + step);
                 Assert.AreEqual(text, In(scene, "HS_text").GetComponent<TextMesh>().text, "the text at " + step);
             }
             At(steps - 1, true, true, "null"); // the joint was deleted in the last step
@@ -368,9 +375,11 @@ namespace Hindsight.Editor.Tests
             At(steps - 2, true, true, "before");
             At(steps - 1, true, true, "null");
             Jumps.JumpTo(id, steps);
+            Assert.AreEqual(same ? "ref:0" : "null", In(scene, "HS_text").GetComponent<TextMesh>().text, "the last step of the file");
+            Jumps.JumpTo(id, last);
             Assert.AreEqual("ref:0", In(scene, "HS_text").GetComponent<TextMesh>().text, "back at the end");
             yield return Quiet(Own, id);
-            Assert.AreEqual(steps + 1, Jumps.Length(id), "the jumps are no steps");
+            Assert.AreEqual(last, Jumps.Length(id), "the jumps are no steps");
             Assert.IsNull(HindsightSceneCapture.LastError);
         }
 
