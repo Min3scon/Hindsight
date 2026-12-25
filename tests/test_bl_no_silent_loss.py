@@ -480,6 +480,102 @@ def test_delete_earlier_steps_asks():
     assert click("HINDSIGHT_OT_delete_past") is None, "nothing to lose, no question"
 
 
+def test_every_kind_of_history_goes_back_with_a_far_stroke():
+    """Global history and Record everything: each kind of object moves in the later steps, and so do the values of the
+    world, the material and the scene. A stroke on A far back is one place, and every place shows all of them as seen."""
+    D = bpy.data
+    kinds = {"MESH": lambda: D.meshes.new("k"), "CURVE": lambda: D.curves.new("k", "CURVE"),
+             "SURFACE": lambda: D.curves.new("k", "SURFACE"), "FONT": lambda: D.curves.new("k", "FONT"),
+             "META": lambda: D.metaballs.new("k"), "ARMATURE": lambda: D.armatures.new("k"),
+             "LATTICE": lambda: D.lattices.new("k"), "EMPTY": lambda: None, "LIGHT": lambda: D.lights.new("k", "POINT"),
+             "CAMERA": lambda: D.cameras.new("k"), "SPEAKER": lambda: D.speakers.new("k"),
+             "LIGHT_PROBE": lambda: D.lightprobes.new("k", "SPHERE"), "VOLUME": lambda: D.volumes.new("k"),
+             "CURVES": lambda: D.hair_curves.new("k"), "POINTCLOUD": lambda: D.pointclouds.new("k")}
+    H.fresh()
+    C.scene.hindsight.use_global = True
+    a = H.make_mesh(300, name="A")
+    for k, make in kinds.items():
+        C.scene.collection.objects.link(D.objects.new(k, make()))
+        assert D.objects[k].type == k, (k, D.objects[k].type)
+    C.scene.world = C.scene.world or D.worlds.new("W")
+    a.data.materials.append(D.materials.new("M"))
+    for x in (*D.objects, C.scene):
+        datarec.set_tracked(x, True)
+    datarec.commit()
+
+    def shot():
+        r = {k: D.objects[k].location.x if k in D.objects else None for k in (*kinds, "late")}
+        return {**r, "energy": D.objects["LIGHT"].data.energy, "lens": D.objects["CAMERA"].data.lens,
+                "text": D.objects["FONT"].data.body, "world": tuple(C.scene.world.color),
+                "material": tuple(D.materials["M"].diffuse_color), "scene": C.scene.frame_end}
+    shown = [shot()]
+
+    def stroke(seed):
+        H.enter(a, "SCULPT")
+        H.fake_stroke(a, seed, n=40)
+        want = shot()
+        assert runtime.commit(a, label="Sculpt") is not None
+        assert shot() == want
+        shown.append(want)
+    for i in range(12):
+        stroke(i)
+        if i in (4, 7):
+            H.enter(a, "OBJECT")
+            if i == 4:      # one that isn't there yet at the place of the stroke, and has later steps of its own
+                C.scene.collection.objects.link(D.objects.new("late", D.lights.new("late", "POINT")))
+                datarec.commit()
+                shown.append(shot())
+            for k in (*kinds, "late"):
+                D.objects[k].location.x += 1
+            D.objects["LIGHT"].data.energy += 5
+            D.objects["CAMERA"].data.lens += 5
+            D.objects["FONT"].data.body += "x"
+            C.scene.world.color[0] += 0.25
+            D.materials["M"].diffuse_color[0] -= 0.25
+            C.scene.frame_end += 10
+            C.view_layer.update()
+            datarec.commit("Move")
+            n = runtime.scrub_info(C)["len"]
+            shown += [None] * (n - len(shown)) + [shot()]       # operations without a group: only the last place is known
+    end = len(shown) - 1
+    runtime.goto(C, 2)
+    stroke(900)
+    datarec.commit()
+    assert runtime.scrub_info(C)["len"] == end + 1, (runtime.scrub_info(C), end)
+    for i in [*range(end + 1, -1, -1), *range(end + 2)]:
+        runtime.goto(C, i)
+        now = shot()
+        assert shown[i] is None or now == shown[i], (i, {k: (now[k], v) for k, v in shown[i].items() if now[k] != v})
+
+
+def test_back_goes_with_the_stroke_it_belongs_to():
+    """A far stroke on A, one place back, another stroke on A: the first one is replaced, and B's "Back" goes with it."""
+    a, b, _ = far_back_with_b(lambda b, k: H.fake_stroke(b, 60 + k, n=40))
+    assert runtime.commit(a, label="Sculpt") is not None
+    end = runtime.scrub_info(C)["len"]
+    assert runtime.history_of(b).entries[-1].meta["label"] == runtime.BACK_LABEL
+    runtime.step(C, -1)
+    H.enter(a, "SCULPT")
+    H.fake_stroke(a, 901, n=40)
+    want = [H.snapshot(o) for o in (a, b)]
+    assert runtime.commit(a, label="Sculpt") is not None
+    info = runtime.scrub_info(C)
+    assert info["pos"] == info["len"] == end, (info, end)
+    assert [e.meta["label"] for e in runtime.history_of(b).entries] == ["Sculpt"] * 2
+    for i in (0, end):
+        runtime.goto(C, i)
+    for o, w in zip((a, b), want):
+        H.assert_same(H.snapshot(o), w, f"the last place, {o.name}")
+
+
+def test_a_history_without_members_does_not_stop_a_far_stroke():
+    a, b, _ = far_back_with_b(lambda b, k: H.fake_stroke(b, 60 + k, n=40))
+    runtime.history_of(b).members[:] = []
+    n = len(runtime.history_of(a).entries)
+    assert runtime.commit(a, label="Sculpt") is not None
+    assert len(runtime.history_of(a).entries) == n + 1
+
+
 if __name__ == "__main__":
     for t in (test_resume_with_many_later_steps, test_resume_with_a_few_later_steps, test_resume_after_ctrl_z_while_paused,
               test_resume_with_nothing_changed, test_save_while_paused, test_clear_history_asks,
@@ -491,6 +587,9 @@ if __name__ == "__main__":
               test_a_stroke_far_back_is_one_place_in_global_history, test_clear_while_memory_is_short,
               test_clear_while_steps_wait_after_a_crash, test_a_recorded_scene_with_later_steps_goes_along,
               test_an_object_that_ends_as_it_is_on_screen_gets_no_step,
-              test_another_object_with_a_step_that_cannot_be_read):
+              test_another_object_with_a_step_that_cannot_be_read,
+              test_every_kind_of_history_goes_back_with_a_far_stroke,
+              test_back_goes_with_the_stroke_it_belongs_to,
+              test_a_history_without_members_does_not_stop_a_far_stroke):
         H.run(t)
     H.finish()
