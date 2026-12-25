@@ -1415,6 +1415,7 @@ def split_keys(keys) -> tuple:
 
 
 NOT_SHOWN_TEXT = "Could not show this step on '{}': it stays as it was. No step is lost."
+NOT_ALL_SHOWN_TEXT = "Could not show all of this step on '{}': what is missing stays as it was. No step is lost."
 
 
 def write(idb, st: MeshState, data_keys: dict) -> None:
@@ -1423,27 +1424,36 @@ def write(idb, st: MeshState, data_keys: dict) -> None:
     items = list(data_keys.items())
     if "data" in data_keys.get("rna", ()):
         items.sort(key=lambda kv: kv[0] != "rna")   # #163: the data first: the slots, shape keys, ... are of it
+    failed = {}         # adapter -> did it fail as a whole? (or Blender refused single values, #653)
     with rt.suspended():
         for aid, paths in items:
             a = adapters.ADAPTERS.get(aid)
             if a is None or not adapter_ok(aid):
                 continue
+            before = adapters.REFUSED[0]
             try:
                 a.write(idb, {p: st.values.get((aid, p), MISSING) for p in paths},
                         lambda path, aid=aid: _recorded(st, aid, path))
             except Exception as e:
                 _adapter_failed(aid, e, "apply")
-                rt.tell(NOT_SHOWN_TEXT.format(idb.name))
-                # what it really has is its baseline now: the next look at it doesn't record the difference as a step
-                for k, (_a, b) in _diff(st.values, capture(idb)).items():
-                    if k[0] == aid and k[1] in paths:
-                        st.values.pop(k, None)
-                        if b is not MISSING:
-                            st.values[k] = b
+                failed[aid] = True
+            else:
+                if adapters.REFUSED[0] != before:
+                    failed[aid] = False
     with contextlib.suppress(Exception):
         idb.update_tag()
     sync_taken_names()
     sync_missing_refs(idb, st, data_keys)
+    if failed:
+        # what it really has is its baseline now: the next look at it doesn't record the difference as a step
+        left = {k: b for k, (_a, b) in _diff(st.values, capture(idb)).items() if k[0] in failed and k[1] in data_keys[k[0]]}
+        if left or any(failed.values()):
+            part = any(isinstance(st.values.get(k), dict) for k in left) or 0 < len(left) < sum(map(len, data_keys.values()))
+            rt.tell((NOT_ALL_SHOWN_TEXT if part else NOT_SHOWN_TEXT).format(idb.name))
+        for k, b in left.items():
+            st.values.pop(k, None)
+            if b is not MISSING:
+                st.values[k] = b
     _DIRTY.pop(idmap.uid_of(idb), None)
     objects = st.values.get(("scene", "objects")) if "objects" in data_keys.get("scene", ()) else None
     if isinstance(objects, (list, tuple, set, frozenset)):

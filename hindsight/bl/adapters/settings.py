@@ -3,8 +3,8 @@ from __future__ import annotations
 
 import bpy
 import contextlib
-from .. import idmap, log
-from .core import ALLOWLIST, _UI_PROPS, animated_paths, set_struct_values, struct_values
+from .. import idmap
+from .core import refused, ALLOWLIST, _UI_PROPS, animated_paths, set_struct_values, struct_values
 from .keys import (
     ANIMATED, REF_KEY, SETTINGS_KEY, _ACT_CACHE, _BONES_CACHE, _EXT_CACHE, _EXT_DEPS, _GEOM_CACHE, _MAT_CACHE,
     _OBMAT_CACHE, _VAL_CACHE)
@@ -175,4 +175,4 @@ def write_settings(idb, v, nested=(), owner=None) -> None:
             if st is not None and isinstance(v.get(n), dict):
                 set_struct_values(st, v[n])
     except Exception as e:
-        log.error_once(("settings", str(e)), f"could not restore the settings of {idb.name}: {e}", e)
+        refused(("settings", str(e)), f"could not restore the settings of {idb.name}: {e}", e)

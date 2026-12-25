@@ -157,6 +157,26 @@ def to_rna(v):
     return v
 
 
+REFUSED = [0]        # how many values Blender didn't take: datarec.write looks what the object really has when it grew
+
+
+def refused(key=None, text: str = "", exc=None) -> None:
+    """#653: a recorded value Blender doesn't take. Every catch in a write calls this, or the next look makes a step of it."""
+    REFUSED[0] += 1
+    if key is not None:
+        log.error_once(key, text, exc)
+
+
+def put_value(owner, attr: str, v) -> None:
+    """Set a recorded value. A number out of Blender's limits, which it sets to the limit, is refused too: as it was."""
+    was = normalise(getattr(owner, attr))
+    setattr(owner, attr, to_rna(v))
+    number = v[0] if isinstance(v, list) and v else v
+    if isinstance(number, (int, float, list)) and not same(normalise(getattr(owner, attr)), v):
+        setattr(owner, attr, to_rna(was))
+        refused()
+
+
 def same(a, b) -> bool:
     """Exact equality for normalised values: floats bit for bit (so -0.0 differs from 0.0 and a NaN
     equals the same NaN), lists element by element, everything else by type and value."""
@@ -348,11 +368,11 @@ class RNAAdapter(Adapter):
                     ref = v
                     v = idmap.find(v) if v else None
                     _note_ref(idb, path, ref, v, self.id, path)
-                setattr(owner, attr, to_rna(v))
+                put_value(owner, attr, v)
                 if path == "name":
                     note_name(idb, v)
             except Exception as e:
-                log.error_once(("rna_write", path, str(e)), f"could not restore {path}: {e}", e)
+                refused(("rna_write", path, str(e)), f"could not restore {path}: {e}", e)
 
 
 def _split(idb, path: str):
@@ -446,7 +466,7 @@ def set_struct_values(st, values: dict, owner=None, prefix: str = "", apath: str
                 v = set(v)
             elif same(normalise(cur), v):
                 continue
-            setattr(st, ident, to_rna(v))
+            put_value(st, ident, v)
         except Exception:
-            continue
+            refused()
 _F64 = struct.Struct("<d")
