@@ -15,7 +15,7 @@ import time
 
 import bpy
 
-from ..core.history import DATA_MARK, MeshState
+from ..core.history import DATA_MARK, MeshState, known
 from ..core.native import ENGINE as _ENGINE
 from ..core.step import SNAPSHOTS_KEY
 from ..core.types import DATA, MISSING, DataChange, Entry, Step
@@ -1008,6 +1008,8 @@ def _diff(old: dict, new: dict) -> dict:
                     continue    # identical (see _same_values): the adapter would find no change
             except Exception:
                 pass
+        if (whole := known(a, b)) is not a:
+            a = old[k] = whole      # what a record from an older version doesn't hold: known from now on, no change
         try:
             changed = a is MISSING or b is MISSING or adapters.ADAPTERS[aid].changed(k[1], a, b)
         except Exception as e:

@@ -152,12 +152,55 @@ def test_a_file_from_before_727():
     do(lambda: setattr(node("Ramp").color_ramp.elements[1], "position", 0.4))
     assert len(hist().entries) == n + 1
     now = ramp()
-    for i, want in ((n, was), (n + 1, now), (n, was)):
-        runtime._goto_history(hist(), i, True)
-        assert ramp() == want, (i, ramp(), want)
+    for again in range(2):          # the second time saved by this version and opened again
+        for i, want in ((n, was), (n + 1, now), (0, was), (n, was), (n + 1, now), (0, was), (n + 1, now)):
+            runtime._goto_history(hist(), i, True)
+            L.tick_like("nothing")
+            assert ramp() == want, (again, i, ramp(), want)
+            assert len(hist().entries) == n + 1, (again, i, "a step nobody made")
+        bpy.ops.wm.save_as_mainfile(filepath=path)
+        bpy.ops.wm.open_mainfile(filepath=path)
+        L.tick_like("opened")
+
+
+def light():
+    nt = D.lights["L"].node_tree
+    return (round(nt.nodes["Emission"].inputs["Strength"].default_value, 4), sorted(n.name for n in nt.nodes),
+            [round(e.position, 4) for e in nt.nodes["LR"].color_ramp.elements], len(nt.links))
+
+
+def test_a_lights_nodes():
+    L.fresh_scene()
+    li = D.lights.new("L", "POINT")
+    ob = D.objects.new("Lamp", li)
+    bpy.context.scene.collection.objects.link(ob)
+    li.use_nodes = True
+    li.node_tree.nodes.new("ShaderNodeValToRGB").name = "LR"
+    bpy.context.view_layer.update()
+    L.track_all()
+    L.tick_like("set up")
+    nt = lambda: D.lights["L"].node_tree
+    h = lambda: runtime.reg().history_for(idmap.uid_of(D.objects["Lamp"]))
+    want = [light()]
+    for c in (lambda: setattr(nt().nodes["Emission"].inputs["Strength"], "default_value", 5.0),
+              lambda: setattr(nt().nodes["LR"].color_ramp.elements[1], "position", 0.6),
+              lambda: nt().links.new(nt().nodes["LR"].outputs[0], nt().nodes["Emission"].inputs[0]),
+              lambda: nt().nodes.new("ShaderNodeTexNoise")):
+        c()
+        nt().update_tag()
+        bpy.context.view_layer.update()
+        L.tick_like("Change")
+        want.append(light())
+    assert len(h().entries) == 4, len(h().entries)
+    for i in (3, 2, 1, 0, 4, 0, 1, 2, 3, 4):
+        runtime._goto_history(h(), i, True)
+        L.tick_like("nothing")
+        assert light() == want[i], (i, light(), want[i])
+    assert len(h().entries) == 4, "a step nobody made"
 
 
 if __name__ == "__main__":
-    for test in (test_ramp, test_curve, test_profile, test_normal_node, test_saved_and_opened, test_a_file_from_before_727):
+    for test in (test_ramp, test_curve, test_profile, test_normal_node, test_saved_and_opened,
+                 test_a_file_from_before_727, test_a_lights_nodes):
         H.run(test)
     H.finish()

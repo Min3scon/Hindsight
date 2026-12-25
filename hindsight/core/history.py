@@ -26,6 +26,28 @@ TOPO_MARK = "__TOPO__"
 DATA_MARK = "@"
 SNAPSHOTS_KEY = "_snapshots"   # same key as step.SNAPSHOTS_KEY (not imported: step imports history types)       # changed-key tuples ("@", adapter, path) for data records
 
+def _later(key, value) -> bool:
+    """Is this part of a record one that older versions didn't read? Every kind added inside a record goes in here."""
+    return key in ("out", "node_tree") or type(value) is dict and value.keys() == {"set", "points"}      # (#727)
+
+
+def known(old, now):
+    """old, and what it doesn't know (_later) as it is in now: unknown is never "changed". old itself is left as it is."""
+    if old is now or type(old) is not type(now):
+        return old
+    if type(old) is list:
+        rows = {(r["name"], r.get("type")): r for r in now if type(r) is dict and "name" in r}
+        out = [known(r, rows.get((r["name"], r.get("type")))) if type(r) is dict and "name" in r else r for r in old] if rows else old
+        return old if all(x is y for x, y in zip(out, old)) else out
+    if type(old) is not dict:
+        return old
+    if "node" in old and "node" in now:         # a node of another type under the same name is another node
+        types = {n: t for n, t in old["nodes"]}
+        now = {**now, "node": {n: now["node"][n] for n, t in now["nodes"] if types.get(n) == t}}
+    new = {k: known(old[k], b) if k in old else b for k, b in now.items() if k in old or _later(k, b)}
+    return {**old, **new} if any(old.get(k, MISSING) is not v for k, v in new.items()) else old
+
+
 class MeshState:
     """Current recorded state of ONE datablock (the baseline shown at the cursor): mesh channels
     for meshes, plus the values data adapters record ((adapter, path) -> value)."""
@@ -112,7 +134,7 @@ class MeshState:
             if v is MISSING:
                 self.values.pop(k, None)
             else:
-                self.values[k] = v
+                self.values[k] = known(v, self.values.get(k))
             out.add((DATA_MARK, a, path))
         return out
 

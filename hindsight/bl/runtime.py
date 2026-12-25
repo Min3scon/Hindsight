@@ -3047,7 +3047,8 @@ def _back_together(saved, changed, left, same) -> dict:
                     datarec._state(u).values = dict(was)     # a kept datablock is compared with its record there (D156)
                     now = datarec.capture(ob)
                     differs = _values_changed(was, now)
-                    if isinstance(ob, bpy.types.Object) and not rec.get("missing") and not datarec._diff(was, now):
+                    if isinstance(ob, bpy.types.Object) and not rec.get("missing") and not datarec._diff(was, now) \
+                            and was == datarec._state(u).values:      # (else its commit takes in what the record didn't know)
                         same.add(u)
                 except Exception as e:      # _check_outside says so for this one
                     differs = True
