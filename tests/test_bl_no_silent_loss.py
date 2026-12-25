@@ -6,7 +6,7 @@ import tempfile
 from types import SimpleNamespace
 import bpy
 import tests.harness as H
-from hindsight.bl import runtime, ui_menu
+from hindsight.bl import datarec, runtime, ui_menu
 from hindsight.core import persist
 from hindsight.core.types import SETTINGS
 
@@ -290,6 +290,113 @@ def test_a_stroke_far_back_is_one_place_in_global_history():
     check("after save and open")
 
 
+def test_a_recorded_scene_with_later_steps_goes_along():
+    """Global history and Record everything: the later steps move B and change the scene. A stroke on A far back is one
+    place, nothing more comes at the next look, and every place shows the scene and B as they were."""
+    H.fresh()
+    C.scene.hindsight.use_global = True
+    a, b = (H.make_mesh(300, name=n) for n in "AB")
+    for x in (a, b, C.scene):
+        datarec.set_tracked(x, True)
+    datarec.commit()
+
+    def shot():
+        return C.scene.frame_end, tuple(bpy.data.objects["B"].location), H.snapshot(bpy.data.objects["A"])
+    shown = [shot()]
+
+    def stroke(seed):
+        ob = bpy.data.objects["A"]
+        H.enter(ob, "SCULPT")
+        H.fake_stroke(ob, seed, n=40)
+        done = shot()
+        assert runtime.commit(ob, label="Sculpt") is not None
+        shown.append(done)
+    for i in range(12):
+        stroke(i)
+        if i in (4, 7):
+            H.enter(a, "OBJECT")
+            b.location.x += 1
+            datarec.commit("Move", uids={runtime.obj_uid(b)})
+            shown.append(shot())
+            C.scene.frame_end += 10
+            datarec.commit("Frames", uids={datarec.idmap.uid_of(C.scene)})
+            shown.append(shot())
+    end = len(shown) - 1
+    assert runtime.scrub_info(C)["len"] == end == 16, (runtime.scrub_info(C), end)
+    runtime.goto(C, 2)
+    stroke(900)
+    assert runtime.scrub_info(C)["len"] == end + 1, runtime.scrub_info(C)
+    datarec.commit()
+    assert runtime.scrub_info(C)["len"] == end + 1, ("a step nobody made", runtime.scrub_info(C))
+    for i in [*range(end + 1, -1, -1), *range(end + 2)]:
+        runtime.goto(C, i)
+        now = shot()
+        assert now[:2] == shown[i][:2], (i, now[:2], shown[i][:2])
+        H.assert_same(now[2], shown[i][2], f"place {i}, A")
+
+
+def far_back_with_b(edit_b):
+    """Global history: A has 12 strokes, B two steps between them (edit_b(B, 0 and 1)); the slider to 1."""
+    H.fresh()
+    C.scene.hindsight.use_global = True
+    a, b = (H.make_mesh(300, name=n) for n in "AB")
+    shown = [[H.snapshot(o) for o in (a, b)]]
+    for i in range(12):
+        for ob, change in [(a, lambda: H.fake_stroke(a, i, n=40)), *([(b, lambda: edit_b(b, i - 4))] if i in (4, 5) else [])]:
+            H.enter(ob, "SCULPT")
+            change()
+            assert runtime.commit(ob, label="Sculpt") is not None
+            shown.append([H.snapshot(o) for o in (a, b)])
+    runtime.goto(C, 1)
+    H.enter(a, "SCULPT")
+    H.fake_stroke(a, 900, n=40)
+    shown.append([H.snapshot(o) for o in (a, b)])
+    return a, b, shown
+
+
+def test_an_object_that_ends_as_it_is_on_screen_gets_no_step():
+    """B's later steps lead back to the shape it has at the place: the stroke on A makes no step on B."""
+    def there_and_back(b, k):
+        if k == 0:
+            H.fake_stroke(b, 50, n=40)
+        else:
+            b.data.vertices.foreach_set("co", start)
+            b.data.update()
+    make = H.make_mesh
+    start = [c for v in make(300, name="Start").data.vertices for c in v.co]
+    a, b, shown = far_back_with_b(there_and_back)
+    assert runtime.commit(a, label="Sculpt") is not None
+    h = runtime.history_of(b)
+    assert (h.cursor, len(h.entries), h.waits) == (2, 2, False), (h.cursor, len(h.entries), h.waits)
+    assert runtime.scrub_info(C)["len"] == len(shown) - 1 == 15, runtime.scrub_info(C)
+    for i in [*range(15, -1, -1), *range(16)]:
+        runtime.goto(C, i)
+        for o, w in zip((a, b), shown[i]):
+            H.assert_same(H.snapshot(o), w, f"place {i}, {o.name}")
+
+
+def test_another_object_with_a_step_that_cannot_be_read():
+    """B's later steps can't be played: the stroke on A is recorded, B stays as it is on screen with all its steps, they
+    wait, and the log says it."""
+    a, b, shown = far_back_with_b(lambda b, k: H.fake_stroke(b, 50 + k, n=40))
+    h, said, was = runtime.history_of(b), [], runtime.log.error_once
+
+    def no(*_a, **_k):
+        raise ValueError("planted: damaged")
+    h.goto, runtime.log.error_once = no, lambda key, text, *_a: said.append(text)
+    try:
+        assert runtime.commit(a, label="Sculpt") is not None, "the stroke on A is recorded"
+    finally:
+        del h.goto
+        runtime.log.error_once = was
+    assert any("could not play the steps of" in t and "B" in t for t in said), said
+    assert (h.cursor, len(h.entries)) == (0, 2) and h.waits, (h.cursor, len(h.entries), h.waits)
+    for o, w in zip((a, b), shown[-1]):
+        H.assert_same(H.snapshot(o), w, f"on screen, {o.name}")
+    h_a = runtime.history_of(a)
+    assert (h_a.cursor, len(h_a.entries)) == (13, 13), (h_a.cursor, len(h_a.entries))
+
+
 def cleared_while_steps_wait(short):
     """Steps ahead wait (memory was short for a stroke, or a crash was just before), then Clear: strokes are recorded."""
     H.fresh()
@@ -382,6 +489,8 @@ if __name__ == "__main__":
               test_sculpt_after_going_back_when_memory_is_short, test_the_status_bar_says_the_later_steps_are_kept,
               test_a_history_that_is_off_stays_where_it_is, test_steps_that_wait_still_wait_after_a_save,
               test_a_stroke_far_back_is_one_place_in_global_history, test_clear_while_memory_is_short,
-              test_clear_while_steps_wait_after_a_crash):
+              test_clear_while_steps_wait_after_a_crash, test_a_recorded_scene_with_later_steps_goes_along,
+              test_an_object_that_ends_as_it_is_on_screen_gets_no_step,
+              test_another_object_with_a_step_that_cannot_be_read):
         H.run(t)
     H.finish()
