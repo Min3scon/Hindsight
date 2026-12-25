@@ -263,6 +263,18 @@ jobs:
           xvfb-run -a -s "-screen 0 1600x900x24 +extension GLX" \
             python tests_ui/hs_ui.py run slider_range --blender "${{ matrix.version }}" \
             --fresh --geometry 0,0,1600,900 --timeout 600
+      - name: The slider back over a change of mesh in Sculpt Mode (#655)
+        if: success() || failure()
+        env:
+          LIBGL_ALWAYS_SOFTWARE: "1"
+          GALLIUM_DRIVER: llvmpipe
+          MESA_GL_VERSION_OVERRIDE: "4.5"
+          MESA_GLSL_VERSION_OVERRIDE: "450"
+          HS_UI_XSHOT: "1"
+        run: |
+          xvfb-run -a -s "-screen 0 1600x900x24 +extension GLX" \
+            python tests_ui/hs_ui.py run mesh_change --blender "${{ matrix.version }}" \
+            --fresh --geometry 0,0,1600,900 --timeout 900
       - name: Ctrl+Z ten times right after strokes on an object just added (#578)
         if: success() || failure()
         env:
