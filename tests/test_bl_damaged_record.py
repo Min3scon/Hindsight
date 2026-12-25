@@ -3,6 +3,7 @@ import os, sys; sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..")
 import glob
 import shutil
 import struct
+import types
 import zlib
 import bpy
 import tests.harness as H
@@ -288,6 +289,60 @@ def test_a_step_nobody_can_read_counts_as_unsaved():
         respell(data, step, blob)
     change(path, how)
     assert unsaved() == 1
+
+
+def test_the_second_object_is_named_when_it_lost_steps():
+    path, shapes = two_objects("second")
+
+    def how(data):
+        step = [r for r in records(data) if r[0] == "STEP"][3]
+        data[(step[2] + step[3]) // 2] ^= 0xFF                  # the second unsaved stroke of the second object
+    change(path, how)
+    said = opened(path, shapes, {R.NAME: 3, OTHER: 2})
+    assert said == [persistence.CRASH_DAMAGED_TEXT.format(obj=OTHER, folder=persistence.journal_dir())], said
+
+
+def test_a_step_says_what_its_object_is_tied_to_now():
+    two_objects("ties")
+    a, b = bpy.data.objects[R.NAME], bpy.data.objects[OTHER]
+    seeds = iter(range(20, 40))
+
+    def tied(ob):
+        """What the record of a new stroke says; with a tie it has the number of its operation too."""
+        H.enter(ob, "SCULPT")
+        R.stroke(ob, next(seeds), {})
+        H.enter(ob, "OBJECT")
+        persistence.drain_journal_writer()
+        h = runtime.history_of(ob)
+        said = [x for t, x, *_p in headers(persistence.current_journal().path) if t == "STEP"][-1]
+        assert said["hist"] == h.uid, said
+        assert said.get("op") == (persist._group(h.entries[-1]) if "tied" in said else None), said
+        return said.get("tied", [])
+    assert tied(a) == [] and tied(b) == []
+    b.parent = a
+    assert tied(b) == [runtime.history_of(a).uid] and tied(a) == []
+    b.parent = None
+    assert tied(b) == []
+    own, b.data = b.data, a.data
+    assert tied(a) == [f"data {a.data.session_uid}"]
+    b.data = own
+    assert tied(a) == []
+
+
+def test_the_steps_of_an_operation_that_changed_the_scene_are_tied():
+    """A join or a separate: its step of the scene comes first, the ones of its objects have the same number."""
+    two_objects("apart")
+    a, find = runtime.history_of(bpy.data.objects[R.NAME]).uid, persistence.idmap.find
+    histories = runtime.reg().histories
+    histories["scene"] = types.SimpleNamespace(members=["scene"])
+    persistence.idmap.find = lambda u: bpy.context.scene if u == "scene" else find(u)
+    try:
+        assert persistence._tied(a, 7) == []
+        assert persistence._tied("scene", 7) == ["op 7"] == persistence._tied(a, 7)
+        assert persistence._tied(a, 8) == []
+    finally:
+        persistence.idmap.find = find
+        del histories["scene"]
 
 
 if __name__ == "__main__":
