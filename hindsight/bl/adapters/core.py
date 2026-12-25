@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import bpy
 import contextlib
+import marshal
 import math
 import struct
 from ...core.types import MISSING
@@ -129,14 +130,22 @@ def animated_slots(idb) -> dict:
     return out
 
 
-def at_curve(idb, path: str, v, on=None):
+def curves_of(idb) -> dict:
+    """RNA path -> the F-curves of the action played that set it."""
+    ad, out = idb.animation_data, {}
+    # shortcut: what NLA strips give isn't worked out (evaluate has no strips), when a keyed strip is reported
+    for f in filter(_live, _fcurves(ad.action, getattr(ad, "action_slot", None)) if ad is not None and ad.action is not None else ()):
+        out.setdefault(f.data_path, []).append(f)
+    return out
+
+
+def at_curve(curves: dict, path: str, v, on=None):
     """The items of a value that are what the F-curves of the action played give at the scene's frame (#723); with `on`:
     the value to write, those items as their curve gives them now (what a driver sets stays as it is: with_current)."""
-    ad, items, hit = idb.animation_data, list(v) if isinstance(v, list) else [v], set()
-    # shortcut: what NLA strips give isn't worked out (evaluate has no strips), when a keyed strip is reported
-    for f in _fcurves(ad.action, getattr(ad, "action_slot", None)) if ad is not None and ad.action is not None else ():
+    items, hit = list(v) if isinstance(v, list) else [v], set()
+    for f in curves.get(path, ()):
         i = f.array_index
-        if f.data_path == path and _live(f) and i < len(items) and isinstance(items[i], (int, float)) and (on is None or i in on):
+        if i < len(items) and isinstance(items[i], (int, float)) and (on is None or i in on):
             y, was = f.evaluate(bpy.context.scene.frame_current_final), items[i]
             items[i] = y if isinstance(was, float) else y > 0.999999 if isinstance(was, bool) else int(y)
             if math.isclose(items[i], was, rel_tol=1e-6, abs_tol=1e-6):
@@ -386,6 +395,8 @@ class Adapter:
 def _without_animated(a, b) -> bool:
     """True if a and b differ outside what an animation sets (ANIMATED, at any depth)."""
     if isinstance(b, Keyed):            # what its curve gives now is nobody's change (#723), but at the frame a was read
+        if isinstance(a, dict) and marshal.dumps({**a}, 2) == marshal.dumps({**b}, 2):
+            return False                # (identical, as _diff finds it for plain values: most are)
         if getattr(a, "frame", None) == b.frame and _without_animated(a.marked, {**b}):     # it gave it then too
             return True
         b = b.marked
