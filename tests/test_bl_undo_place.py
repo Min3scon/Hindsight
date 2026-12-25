@@ -126,9 +126,7 @@ for _w, _e in (("own", False), ("global", True)):
 
 if __name__ == "__main__":
     for _k, _f in [x for x in globals().items() if x[0].startswith("test_")]:
-        try:
-            guard.reset()
-            _f()
-            print("RESULT ok", _k, flush=True)
-        except Exception as _x:
-            print("RESULT RED", _k, type(_x).__name__, str(_x)[:150], flush=True)
+        _f.__name__ = _k
+        guard.reset()
+        H.run(_f)
+    H.finish()
