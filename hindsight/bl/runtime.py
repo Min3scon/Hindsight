@@ -1968,6 +1968,7 @@ def _of_other_mesh(h, uid: str, pos: int, ob, moves: list | None = None) -> bool
     back = pos <= h.cursor
     kept = _not_written(h, uid, pos, ob, moves)
     stands, same = None if lent else ob.data.get(idmap.STANDS_PROP), None
+    over = top = 0                          # over: back over this step, a change of mesh: what is written there is another mesh
     for i in range(h.cursor - 1, -1, -1) if back else range(h.cursor, pos):
         x = h.entries[i].meta
         if x["target"] != uid or same and x.get("on") == same and (not back or i >= pos) and not x.get("extra"):
@@ -1976,14 +1977,23 @@ def _of_other_mesh(h, uid: str, pos: int, ob, moves: list | None = None) -> bool
         kind, on = ex.get("mesh"), x.get("on") or ex.get("on") or lent if x.get("kind") != DATA else None
         if on and f"{uid}:{on}" != stands and not (kept and crossed and here is not None):
             if need not in (None, on) or crossed and here not in (None, on):
-                break
+                me = idmap.find(here if need in (None, on) else need) if over else ob.data
+                if me == ob.data:
+                    break
+                if _taken(h, uid, top, ob, me):
+                    return True             # as a move of one step is refused there
             if not crossed:
                 return False
+            if over and here is None and (me := _given_back(h, uid, over - 1)) not in (None, ob.data) and idmap.uid_of(me) != on \
+                    and _breaks(h, uid, range(i, pos - 1, -1), meshio.read_snapshot(me, ob=ob, extras=extras_on(ob))):
+                return True
+            if here != on:
+                top = i + 1
             need = here = same = on
         if kind:
             same = None
         if kind and crossed and h.enabled:  # the jump gives it its other mesh itself (of an excluded one nobody saw when)
-            here = None
+            here, over = None, i + 1 if back else 0
         if kind in ("switched", datarec.READ) and h.enabled:    # and its state goes along
             need = None
         if not crossed and need is None:
@@ -1997,7 +2007,36 @@ def _of_other_mesh(h, uid: str, pos: int, ob, moves: list | None = None) -> bool
             for e in h.entries[min(h.cursor, pos):max(h.cursor, pos)]):
         return True
     snap = read_mesh_snapshot(ob)
-    return not h.fits(uid, h.cursor, MeshState(snap.counts, snap.arrays))
+    return (not h.fits(uid, h.cursor, MeshState(snap.counts, snap.arrays))
+            or _breaks(h, uid, range(i, pos - 1, -1) if back else range(i, pos), snap))
+
+
+def _given_back(h, uid: str, i: int):
+    """The mesh that undoing step i, a change of mesh, gives uid's object; None when it isn't there or not known."""
+    st, step = MeshState({}, {}), h.step(i)
+    if step is not None:
+        History._records(step, False, {uid: st}, {})
+    return idmap.find(st.values.get(("rna", "data")) or "")
+
+
+def _breaks(h, uid: str, order: range, snap) -> bool:
+    """Do uid's next steps in this order, made on another mesh, have points that this one hasn't? Asked before anything is written.
+    shortcut: with as many points it isn't seen; a script's stroke within 0.3 s after a change of mesh is recorded before it."""
+    es = h.entries
+    n = next((k for k, j in enumerate(order) if es[j].target == uid and (es[j].kind != DELTA or es[j].meta.get("extra"))), len(order))
+    try:
+        h.cross(order[:n], {uid: MeshState(snap.counts, {k: v.copy() for k, v in snap.arrays.items()})}, None, {})
+    except Exception as e:                  # (any other error is the jump's own to tell)
+        return isinstance(e, ValueError)
+    return False
+
+
+def _taken(h, uid: str, pos: int, ob, me) -> bool:
+    """Is me, the mesh ob uses at place pos, somebody else's now: used by another object, or in a shape it doesn't have there?"""
+    if me is None or me.users:              # gone: the jump stops before it itself
+        return me is not None
+    snap = meshio.read_snapshot(me, ob=ob, extras=extras_on(ob))
+    return bool(h.sums.get(uid, {}).get(h._id(pos))) and not h.fits(uid, pos, MeshState(snap.counts, snap.arrays))
 
 
 def _on_another_mesh(h, pos: int, moves: list | None = None):

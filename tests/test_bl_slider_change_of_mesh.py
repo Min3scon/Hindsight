@@ -330,6 +330,93 @@ def test_a_mesh_with_a_vertex_that_is_no_number_goes_back_and_forward():
         assert np.array_equal(shape(ob), look, equal_nan=True), f"slider to {p}"
 
 
+def test_a_stroke_straight_after_a_change_of_mesh():
+    """Only a script is that fast: the stroke is recorded before the change of mesh that still waits, so its place can't be
+    shown. The slider stays and says so: no error, no step made or cut."""
+    for everywhere in (False, True):
+        H.fresh()
+        ob = H.make_mesh(50, "A")
+        C.view_layer.objects.active = ob
+        datarec.set_tracked(ob, True)
+        runtime.set_global(C, everywhere)
+        looks = [shape(ob)]
+
+        def stroke(seed):
+            H.enter(ob, "SCULPT")
+            tick("Mode")
+            H.fake_stroke(ob, seed, n=30)
+            tick("Stroke")
+            looks.append(shape(ob))
+            H.enter(ob, "OBJECT")
+            tick("Mode")
+        stroke(1)
+        datarec.tick(flush=True)
+        big = H.make_mesh(90, "Z")
+        ob.data = big.data
+        bpy.data.objects.remove(big)
+        C.view_layer.objects.active = ob
+        tick("Mesh")
+        assert ob.data is not None and datarec._DIRTY, "the change was recorded already: this test tests nothing"
+        looks.append(shape(ob))
+        stroke(5)
+        datarec.tick(flush=True)
+        end = size() if everywhere else len(runtime.history_of(ob).entries)
+        _no_shape_of_another(ob, everywhere, end, looks)
+
+
+def _no_shape_of_another(ob, everywhere, end, looks, other=None):
+    """Every place, one by one and in one go: ob has a shape it had (in `looks`), or the move is refused and said. No step is
+    made or cut, and the object `other` keeps its shape."""
+    steps, said, tell = seqs(), [], runtime.tell
+    keeps = shape(other) if other is not None else None
+    runtime.tell = lambda text: said.append(text)
+    try:
+        for p in [*range(end, -1, -1), *range(end + 1), 0, end]:
+            said.clear()
+            (runtime.global_goto if everywhere else runtime.goto)(C, p)
+            datarec.tick(flush=True)
+            at = runtime.scrub_info(C)["pos"]
+            assert at == p or said, (everywhere, p, at, "not there, and not said")
+            assert seqs() == steps, "the slider made or cut a step"
+            assert any(np.array_equal(shape(ob), x) for x in looks), (everywhere, p, at, "a shape it never had")
+            assert keeps is None or np.array_equal(shape(other), keeps), (everywhere, p, at, "the other object's shape changed")
+        assert at == end, (everywhere, at, end)
+    finally:
+        runtime.tell = tell
+
+
+def test_one_go_is_refused_where_single_steps_are():
+    """#500: A takes B's mesh (as many points), is sculpted, gets a copy of its own, is sculpted. B's mesh never gets a shape of
+    A's old one, and a move in one go stops where the single steps do."""
+    H.fresh()
+    ob, other = H.make_mesh(50, "A"), H.make_mesh(50, "B")
+    C.view_layer.objects.active = ob
+    for o in (ob, other):
+        datarec.set_tracked(o, True)
+    runtime.set_global(C, False)
+    looks = [shape(ob)]
+
+    def did(what):
+        C.view_layer.objects.active = ob
+        tick(what)
+        datarec.tick(flush=True)
+        looks.append(shape(ob))
+
+    def stroke(seed):
+        H.enter(ob, "SCULPT")
+        H.fake_stroke(ob, seed, n=30)
+        H.enter(ob, "OBJECT")
+        did("Stroke")
+    stroke(1)
+    ob.data = other.data
+    did("Mesh")
+    stroke(5)
+    ob.data = ob.data.copy()
+    did("Own")
+    stroke(7)
+    _no_shape_of_another(ob, False, len(runtime.history_of(ob).entries), looks, other)
+
+
 if __name__ == "__main__":
     for name, test in list(globals().items()):
         if name.startswith("test_"):
