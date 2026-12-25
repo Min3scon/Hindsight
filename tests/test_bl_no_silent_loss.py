@@ -6,7 +6,7 @@ import tempfile
 from types import SimpleNamespace
 import bpy
 import tests.harness as H
-from hindsight.bl import datarec, joinsep, runtime, ui_menu
+from hindsight.bl import datarec, guard, joinsep, morph, runtime, ui_menu
 from hindsight.core import persist
 from hindsight.core.types import SETTINGS
 
@@ -136,9 +136,114 @@ def test_sculpt_after_going_back_over_many_steps_with_global_history():
             H.assert_same(H.snapshot(o), w, f"position {i}, {o.name}")
 
 
+def short_of_memory(h, how="raise"):
+    """The way to the end of h can't be played. Returns what makes it work again."""
+    def no(*a, **k):
+        raise (ValueError if how == "value" else MemoryError)("planted")
+    name = "cross" if how == "cross" else "goto"
+    setattr(h, name, (lambda *a, **k: 0) if how == "cross" else no)
+    return lambda: vars(h).pop(name, None)
+
+
+def timer(n):
+    for _ in range(n):
+        for u in list(runtime._DIRTY):
+            runtime._DIRTY[u] = 0.0
+        runtime._tick_once()
+        datarec.tick()
+
+
+def far_and_short(how, use_global, way, after=3):
+    """A far stroke on A while the way to the end can't be played, noticed by `way`; then memory is back."""
+    guard.reset()
+    a, b, _ = far_back_with_b(lambda b, k: H.fake_stroke(b, 60 + k, n=40))
+    if not use_global:
+        C.scene.hindsight.use_global = False
+        runtime.goto(C, 1)
+        H.fake_stroke(a, 900, n=40)
+    h, n = runtime.history_of(a), len(runtime.history_of(a).entries)
+    runtime._DIRTY[runtime.obj_uid(a)] = 0.0
+    told, tell = [], runtime.tell
+    runtime.tell = lambda why, *x, **k: told.append(why)
+    again = short_of_memory(h, how)
+    try:
+        way(a)
+    finally:
+        again()
+        runtime.tell = tell
+    what = f"{how}, global {use_global}"
+    assert not guard.failed(), (what, "the recorder is off", guard.failed())
+    assert told.count(runtime.PUT_BACK_TEXT) == 1, (what, told)
+    assert len(h.entries) == n and not h.waits, (what, len(h.entries), n, h.waits)
+    a = bpy.data.objects["A"]
+    shapes = [H.snapshot(a)]
+    h.enabled = True                    # turn_off is one of the ways
+    for i in range(after):
+        H.enter(a, "SCULPT")
+        H.fake_stroke(a, 300 + i, n=40)
+        shapes.append(H.snapshot(a))
+        runtime._DIRTY[runtime.obj_uid(a)] = 0.0
+        timer(2)
+        assert len(runtime.history_of(a).entries) == n + i + 1, (what, "stroke", i)
+    places = []
+    for i in range(runtime.scrub_info(C)["len"] + 1):
+        runtime.goto(C, i)
+        places.append(H.snapshot(a))
+
+    def same(x, y):
+        try:
+            H.assert_same(x, y, "")
+            return True
+        except AssertionError:
+            return False
+    for i, x in enumerate(shapes):
+        assert any(same(x, y) for y in places), (what, "shape", i, "is at no place")
+
+
+def test_far_stroke_is_put_back_by_the_timer():
+    for how in ("cross", "raise", "value"):
+        for use_global in (False, True):
+            for ticks in (1, 30):
+                far_and_short(how, use_global, lambda a: timer(ticks))
+
+
+def test_far_stroke_is_put_back_for_every_caller():
+    def off(a):
+        runtime.turn_off(C, a)
+
+    def brush(a):
+        runtime.history_of(a).morph_target = 0
+        morph.begin(a)
+        morph.end(a)
+
+    def visit(a):
+        H.enter(a, "OBJECT")
+        runtime.check_mode_transition()
+
+    def save(a):
+        bpy.ops.wm.save_as_mainfile(filepath=os.path.join(tempfile.mkdtemp(prefix="hs_far_"), "far.blend"))
+    for way in (off, brush, visit, save, lambda a: runtime.commit(a)):
+        far_and_short("raise", False, way)
+
+
+def test_far_edit_of_two_meshes_is_put_back_on_both():
+    a, b, _ = far_back_with_b(lambda b, k: H.fake_stroke(b, 60 + k, n=40))
+    runtime.goto(C, 1)
+    was = [H.snapshot(o) for o in (a, b)]
+    ns = [len(runtime.history_of(o).entries) for o in (a, b)]
+    for o in (a, b):
+        H.fake_stroke(o, 901, n=40)
+    again = short_of_memory(runtime.history_of(a))
+    assert runtime.commit(a) is None
+    again()
+    for o, w in zip((a, b), was):
+        H.assert_same(H.snapshot(o), w, o.name)
+    assert ns == [len(runtime.history_of(o).entries) for o in (a, b)]
+    assert runtime.commit(b) is None, "nothing is left to record"
+
+
 def test_sculpt_after_going_back_when_memory_is_short():
-    """The later steps can't be played right now: the stroke stays on the mesh, they are marked as steps that wait (a save
-    keeps that), and with memory back the stroke is the last step."""
+    """The later steps can't be played right now: the stroke is put back, and with memory back the next is the last step."""
     H.fresh()
     ob = H.make_mesh(1500, name="Cube")
     H.enter(ob, "SCULPT")
@@ -147,22 +252,15 @@ def test_sculpt_after_going_back_when_memory_is_short():
         assert runtime.commit(ob) is not None
     last = H.snapshot(ob)
     runtime.goto(C, 1)
-    h = runtime.history_of(ob)
+    h, was = runtime.history_of(ob), H.snapshot(ob)
+    H.fake_stroke(ob, 700, n=60)
+    again = short_of_memory(h)
+    assert runtime.commit(ob) is None
+    again()
+    H.assert_same(H.snapshot(ob), was, "the stroke is put back")
+    assert (h.cursor, len(h.entries), h.waits) == (1, 12, False), (h.cursor, len(h.entries), h.waits)
     H.fake_stroke(ob, 700, n=60)
     done = H.snapshot(ob)
-
-    def short(*a, **k):
-        raise MemoryError("planted")
-    h.goto = short
-    try:
-        runtime.commit(ob)
-        raise AssertionError("the planted fault was not reached")
-    except MemoryError:
-        pass
-    finally:
-        del h.goto
-    H.assert_same(H.snapshot(ob), done, "the stroke stays on the mesh")
-    assert (h.cursor, len(h.entries), h.waits_at()) == (1, 12, 1), (h.cursor, len(h.entries), h.waits_at())
     assert runtime.commit(ob) is not None
     assert (h.cursor, len(h.entries), h.waits) == (13, 13, False), (h.cursor, len(h.entries), h.waits)
     runtime.goto(C, 12)
@@ -227,6 +325,7 @@ def test_steps_that_wait_still_wait_after_a_save():
     """Memory is short for the stroke and for the save: the file says from where the steps wait."""
     H.fresh()
     ob, h, _last = many_then_back()
+    h.waits = h.entries[h.cursor]           # as after a crash
 
     def short(*a, **k):
         raise MemoryError("planted")
@@ -402,19 +501,12 @@ def cleared_while_steps_wait(short):
     H.fresh()
     ob, h, _last = many_then_back()
     if short:
-        def no(*a, **k):
-            raise MemoryError("planted")
-        h.goto = no
-        try:
-            runtime.commit(ob)
-            raise AssertionError("the planted fault was not reached")
-        except MemoryError:
-            pass
-        finally:
-            del h.goto
+        again = short_of_memory(h)
+        assert runtime.commit(ob) is None
+        again()
     else:
         h.waits = h.stuck = h.entries[h.cursor]     # what opening after a crash leaves (_leave_as_saved)
-    assert h.waits, "nothing waits: proves nothing"
+        assert h.waits, "nothing waits: proves nothing"
     runtime.reset_history(C, ob)
     assert not h.waits and h.stuck is None, (h.waits, h.stuck)
     for i in range(4):
@@ -634,6 +726,7 @@ if __name__ == "__main__":
               test_back_goes_with_the_stroke_it_belongs_to,
               test_a_stroke_after_an_applied_modifier_is_one_step,
               test_back_goes_when_a_join_replaces_the_stroke,
-              test_a_history_without_members_does_not_stop_a_far_stroke):
+              test_a_history_without_members_does_not_stop_a_far_stroke, test_far_stroke_is_put_back_by_the_timer,
+              test_far_stroke_is_put_back_for_every_caller, test_far_edit_of_two_meshes_is_put_back_on_both):
         H.run(t)
     H.finish()

@@ -1163,10 +1163,20 @@ def commit(obj, label: str | None = None, mode: str | None = None, full: bool = 
             if not replace and thr > 0 and fut >= thr:
                 # Never throw the stroke away and never cut that many steps: it goes after the last one.
                 _DYN_LAST[uid] = was
-                for x in _REG.all() if use_global(bpy.context) else [h]:
-                    if x.enabled and x.future_count() and not x.waits:
-                        x.waits = x.entries[x.cursor]     # if they can't be played now, the change goes after them later
-                if not after_recovered(h, label, True):
+                hists = []
+                try:
+                    for x in _REG.all() if use_global(bpy.context) else [h]:
+                        if x is h or x.enabled and x.future_count():
+                            hists.append((x, x.cursor, len(x.entries), x.waits, {
+                                m: (s, s.to_snapshot() if (o := find_object(m)) and (o == obj or _changed_while_paused(o, m))
+                                    else None, dict(s.values)) for m in x.members if (s := _STATES.get(m))}))
+                            if x is not h:
+                                x.waits = x.waits or x.entries[x.cursor]
+                    if not after_recovered(h, label, True):
+                        return None
+                except Exception as e:
+                    log.error_once(("far", h.uid, str(e)), f"could not play the later steps of {_name_of(h)}: {e}", e)
+                    _put_back_far(obj, step, hists)
                     return None
                 log.info(KEPT_LATER_TEXT.format(n=fut))
                 with contextlib.suppress(Exception):
@@ -1197,6 +1207,32 @@ def commit(obj, label: str | None = None, mode: str | None = None, full: bool = 
         datarec.drop_undone_jumps()
     tag_redraw_all()
     return step
+
+
+PUT_BACK_TEXT = ("The later steps can't be played right now, so your last change was put back and they are all kept. "
+                 "Close something and make it again")
+
+
+def _put_back_far(obj, step: Step, hists) -> None:
+    """The steps ahead can't be played now: what was changed before them is put back, the next change is an ordinary one."""
+    for x, at, n, waits, kept in hists:
+        if played := x.cursor != at:         # to its end, before the error
+            del x.entries[n:]
+            x.cursor = at
+            _journal("TRUNC", {"hist": x.uid, "keep": n})
+            _journal("CURSOR", {"hist": x.uid, "cursor": at})
+        x.waits = waits
+        for m, (st, snap, values) in kept.items():
+            o, st.values = find_object(m), values
+            if snap is not None:
+                st.set_snapshot(snap)
+                if o == obj:
+                    _revert(o, st, step)
+                elif not waits:              # else changed before this one: it goes on waiting
+                    _write_state(o, st, {"__TOPO__"})
+            elif played and o is not None:   # nobody changed it: on screen it is as it was here
+                ensure_state(o, True, True)
+    tell(PUT_BACK_TEXT)
 
 
 KEPT_LATER_TEXT = "The {n} later steps are kept. Your change comes after them, as the last step"
@@ -3436,7 +3472,7 @@ def after_recovered(h, label: str | None = None, force: bool = False) -> int:
     change goes after them. With global history all of them go to their end, like a change made without Hindsight."""
     def changed(x):
         return any(_changed_while_paused(o, m) for m in x.members if (o := idmap.find(m)))
-    n, hists = 0, [x for x in _REG.all() if x.members and x.waits and (x is h or x.stuck is None)] if use_global(bpy.context) else [h]
+    n, hists = 0, [x for x in _REG.all() if x.members and (x is h or x.waits and x.stuck is None)] if use_global(bpy.context) else [h]
     if not force and not any(changed(x) for x in hists):
         return 0                # Blender said "changed" (a mode, the file just opened) and nothing is (#572)
     # scenes first, as datarec._commit has them; h last: while another one can't be played yet, h goes on waiting too
