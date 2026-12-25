@@ -305,6 +305,7 @@ def _set_gn_inputs(m, recs) -> None:
             if isinstance(v, dict) and "ref" in v:
                 v = idmap.find(v["ref"]) if v["ref"] else None
             try:
+                v = core.with_current(v, getattr(x, a))
                 setattr(x, a, to_rna(v) if not isinstance(v, bpy.types.ID) else v)
             except Exception as e:
                 refused(("gn_input", ident, a, str(e)), f"could not restore input {ident}.{a}: {e}", e)
@@ -317,7 +318,7 @@ def _set_id_props(owner, props: dict) -> None:
             if v is None:
                 continue                              # deleted now: left unset, like other references
         try:
-            owner[k] = v
+            owner[k] = core.with_current(v, owner.get(k))
         except Exception:
             refused()
 

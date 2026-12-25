@@ -4,7 +4,7 @@ from __future__ import annotations
 import bpy
 from ...core.types import MISSING
 from .. import idmap
-from .core import refused, _UI_PROPS, animated_paths, set_struct_values, struct_values
+from .core import ANIMATED, refused, _UI_PROPS, animated_paths, driven_slots, set_struct_values, struct_values, without_driven
 from .idprops import _gn_inputs, _nested_values, _set_gn_inputs, _set_id_props
 from .particles import _particles, _set_physics_modifier
 from .settings import _id_props
@@ -22,17 +22,31 @@ def modifier_values(ob) -> dict:
     keeps in structs, Geometry Nodes inputs, custom properties), one path per modifier."""
     mods = list(ob.modifiers)
     out = {"modifiers": [[m.type, m.name] for m in mods]}
-    anim = animated_paths(ob)
+    anim, driven = animated_paths(ob), driven_slots(ob)
     for m in mods:
         try:
             rec = {"values": struct_values(m, _MOD_SKIP, anim=anim)}
+            vals = rec["values"]
+            if m.type == "BEVEL" and any(f"{m.path_from_id()}.{k}" in driven for k in ("width", "width_pct")):
+                vals["width"] = vals["width_pct"] = ANIMATED        # one number in Blender under two names
             nested = _nested_values(m)
             if nested:
                 rec["nested"] = nested
             gn = _gn_inputs(m)
+            custom = _id_props(m)
+            if driven:                      # a Geometry Nodes input that a driver sets
+                base = m.path_from_id()
+                for k in list(custom):
+                    custom[k] = without_driven(custom[k], driven.get(f'{base}["{bpy.utils.escape_identifier(k)}"]'))
+                    if custom[k] is None:
+                        del custom[k]
+                for k, r in (gn or {}).items():
+                    if "value" in r:
+                        r["value"] = without_driven(r["value"], driven.get(f"{base}.properties.inputs.{k}.value"))
+                        if r["value"] is None:
+                            del r["value"]
             if gn is not None:
                 rec["gn"] = gn
-            custom = _id_props(m)
             if custom:
                 rec["custom"] = custom
             pr = _particles(m)

@@ -10,6 +10,8 @@ Still to come in this section as their tickets land: the history always inside t
 
 A driver stays when you go back over it and forward again, and the value it took over is what it was at the places before it; files with such steps no longer lose any (#681, #682).
 
+When the object that a driver reads moves, the driven object no longer gets a step of its own for it, which could throw away its later steps: a Bevel's width, a Value or RGB node, node values that a script drives by name, and Geometry Nodes inputs (#715). A driver on a material's own value, such as Roughness, is still in no step (#716).
+
 History is never dropped (decision 3, #283): the Steps per object preference and its 10,000 step cap are gone, and past the memory limit the oldest steps are no longer dropped; a warning shows instead ("Memory limit passed"). Steps go only when you ask (Delete earlier steps, or recording after going back).
 
 This build was tested headless on Blender 4.2 and 5.0 to 5.3, and in real Blender windows on 5.3 and 4.2: painting in every mode, Multires, Dyntopo, Movie Mode with its renders, the slider and the earlier test rounds. The release rounds on 5.0 to 5.2 in a window are still to come.

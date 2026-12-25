@@ -78,20 +78,38 @@ def _live(f) -> bool:
     return not (g is not None and getattr(g, "mute", False))
 
 
+def driven_slots(idb) -> dict:
+    """RNA path -> the array indices a driver sets on this datablock (a muted or invalid driver sets nothing)."""
+    out = {}
+    for f in getattr(getattr(idb, "animation_data", None), "drivers", ()):
+        drv = getattr(f, "driver", None)
+        if _live(f) and getattr(f, "is_valid", True) and (drv is None or getattr(drv, "is_valid", True)):
+            out.setdefault(f.data_path, set()).add(int(getattr(f, "array_index", 0)))
+    return out
+
+
+def without_driven(v, idx):
+    """A value without what a driver sets: those items as ANIMATED, or None where that is all of it."""
+    if idx and isinstance(v, list) and not idx.issuperset(range(len(v))):
+        return [ANIMATED if i in idx else x for i, x in enumerate(v)]
+    return None if idx else v
+
+
+def with_current(v, cur):
+    """A recorded value to write: its ANIMATED items stay what they are now."""
+    return [c if x == ANIMATED else x for x, c in zip(v, cur)] if isinstance(v, list) and ANIMATED in v else v
+
+
 def animated_slots(idb) -> dict:
     """RNA path -> the array indices an animation, an NLA strip or a driver sets on this datablock
     (muted F-curves, groups, tracks and strips and muted or invalid drivers set nothing)."""
     ad = getattr(idb, "animation_data", None)
     if ad is None:
         return {}
-    out = {}
+    out = driven_slots(idb)
 
     def add(f):
         out.setdefault(f.data_path, set()).add(int(getattr(f, "array_index", 0)))
-    for f in ad.drivers:
-        drv = getattr(f, "driver", None)
-        if _live(f) and getattr(f, "is_valid", True) and (drv is None or getattr(drv, "is_valid", True)):
-            add(f)
     if ad.action is not None and getattr(ad, "action_influence", 1.0) > 0.0:
         for f in _fcurves(ad.action, getattr(ad, "action_slot", None)):
             if _live(f):
