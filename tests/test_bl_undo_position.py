@@ -92,8 +92,26 @@ def test_redo_of_a_change_of_mesh_ends_after_both_its_steps():
         d.close()
 
 
+def test_a_stroke_on_another_object_right_after_an_undo_is_a_step():
+    """Blender's undo is only the change it made itself; what the user does next on an object it didn't look at is theirs (#500)"""
+    H.fresh()
+    a, b = H.make_mesh(300, "A"), H.make_mesh(300, "B")
+    h, _ = stroked(b), stroked(a)
+    runtime._after_native_undo()                            # it looks at the active object only, B's look is still to come
+    H.enter(b, "SCULPT")
+    runtime._tick_once()                                    # Sculpt Mode is entered before the stroke, nothing has changed yet
+    runtime._NATIVE_PENDING.add(runtime.obj_uid(b))         # by hand: entering a mode has taken the mark already
+    H.fake_stroke(b, 2)
+    C.view_layer.update()
+    runtime._DIRTY[runtime.obj_uid(b)] = 0.0                # the stroke has settled
+    runtime._tick_once()
+    datarec.tick()
+    assert (len(h.entries), h.cursor) == (2, 2), (len(h.entries), h.cursor, h.away())
+
+
 if __name__ == "__main__":
     H.run(test_an_undo_that_leaves_the_mesh_does_not_undo_a_jump_made_in_sculpt_mode)
     H.run(test_ctrl_z_of_a_jump_made_while_a_linked_copy_was_open)
     H.run(test_redo_of_a_change_of_mesh_ends_after_both_its_steps)
+    H.run(test_a_stroke_on_another_object_right_after_an_undo_is_a_step)
     H.finish()
