@@ -216,7 +216,7 @@ def test_clear_somewhere_else_leaves_later_strokes_out():
     h = runtime.history_of(ob)
     assert h is None or (seqs(ob) == [] and h.cursor == 0), seqs(ob)
     H.assert_same(H.snapshot(ob), file_state, "mesh after recovery")
-    assert any("1 step of 'Sculpty'" in t for t in notes()), notes()
+    assert any("1 unsaved step of 'Sculpty'" in t for t in notes()), notes()
 
 
 # D80: a second interruption after a recovery that kept steps the session had dropped

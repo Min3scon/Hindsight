@@ -5,6 +5,7 @@ One process: a crash is the record as it was before this Blender closed it. `all
 import os, sys; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import itertools
 import shutil
+from unittest import mock
 
 import bpy
 import tests.harness as H
@@ -133,7 +134,28 @@ def test_sessions_that_crashed_were_left_or_saved_in_every_order():
     assert not wrong, "\n".join(wrong[:12])
 
 
+def test_global_history_plays_only_what_the_crash_left():
+    """What a script made and didn't save stays ahead on the slider, not played along with the crash's branch."""
+    (path, known), timers = first("left_global"), []
+    runtime._scene_props(bpy.context).use_global = True
+    bpy.ops.wm.save_mainfile()
+    try:
+        for how, what in ("C", "A"), ("S", "B"):
+            begin(path, how == "S")
+            work(what, known)
+            end(path, how)
+        with mock.patch.object(bpy.app.timers, "register", lambda fn, **_k: timers.append(fn)):
+            begin(path, False)
+            assert [fn() for fn in timers if fn.__name__ == "later"] == [None]
+    finally:
+        persistence.bpy = bpy
+    a, b = (runtime.history_of(bpy.data.objects[n]) for n in NAMES)
+    assert now() == {"A": [1, 5], "B": [4, 6]} and (a.cursor, b.cursor) == (2, 1), (now(), a.cursor, b.cursor)
+    H.assert_same(H.snapshot(bpy.data.objects["A"]), known[5], "the crash's branch")
+    H.assert_same(H.snapshot(bpy.data.objects["B"]), known[4], "as saved")
+
+
 if __name__ == "__main__":
-    test = test_sessions_that_crashed_were_left_or_saved_in_every_order
-    H.run(test)
+    H.run(test_sessions_that_crashed_were_left_or_saved_in_every_order)
+    H.run(test_global_history_plays_only_what_the_crash_left)
     H.finish()

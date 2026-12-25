@@ -2621,7 +2621,8 @@ def show_recovered(seqs: set) -> None:
         finally:
             for h in ahead():           # only these: another one can wait since the file was saved (#628)
                 h.waits = False         # from here on it is Hindsight's own playback, never a change (#572)
-        saved, failed = {h: h.cursor for h in ahead()}, set()       # each history on its own: one that fails costs no other (#628)
+        saved = {h: h.cursor for h in ahead()}      # each history on its own: one that fails costs no other (#628)
+        failed = set(reg.all()) - set(saved)        # and what waits ahead for another reason stays there (Global history, #637)
         if use_global(context) and not any(h.held() for h in saved):
             groups = _groups(_visible_uids())
             try:
