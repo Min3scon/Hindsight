@@ -86,6 +86,26 @@ namespace Hindsight.Editor.Tests
             Assert.AreEqual(at + 1, Jumps.Length(id), "no step nobody made");
         }
 
+        [UnityTest]
+        public IEnumerator AnEmptyTextAddedLastComesForward()
+        {
+            yield return WaitUntil(() => HindsightSceneCapture.IsRecording, "recording");
+            string file = Folder + "/added.unity", id = null;
+            Scene scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+            Fill(new GameObject("HS_holder").AddComponent<HindsightReferenceFixture>(), new GameObject("HS_other"));
+            EditorSceneManager.SaveScene(scene, file);
+            EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+            EditorSceneManager.OpenScene(file);
+            yield return Quiet(Own, id = Id);
+            int at = Jumps.Position(id);
+            string before = State();
+            Edit("texts", p => { p.arraySize = 6; p.GetArrayElementAtIndex(5).stringValue = ""; });
+            string after = State();
+            yield return Settle(at);
+            Assert.AreEqual(at + 1, Jumps.Position(id), "the change is one step");
+            Slide(id, at, before, after, "slider");
+        }
+
         /// <summary>The values are kept where one object was at two places. That it was one object is not recorded.</summary>
         [UnityTest]
         public IEnumerator OneObjectAtTwoPlaces([Values("added", "held twice", "equal, then changed")] string way)
