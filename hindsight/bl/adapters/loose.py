@@ -28,9 +28,13 @@ _TEXT_PROPS = ("filepath", "use_module", "indentation")
 # object data: recorded with its object; snapshotted when it has none (kept with a fake user)
 _DATA_COLLS = ("meshes", "curves", "metaballs", "lattices", "armatures", "cameras", "lights", "lightprobes",
                "speakers", "volumes", "pointclouds", "hair_curves")
+# #809: Grease Pencil objects' data too, or going back over the object's Add records it as a change nobody made, which
+# cuts the later steps (4.3 to 4.5 keep it in grease_pencils_v3, which isn't snapshotted)
+if "grease_pencils_v3" not in bpy.types.BlendData.bl_rna.properties:
+    _DATA_COLLS += ("grease_pencils",)
 _SNAP_COLLS = ("images", "actions", "palettes", "brushes", "linestyles", "masks", "movieclips", "sounds",
-               "fonts", "cache_files", "paint_curves", "textures", "particles", "grease_pencils",
-               "collections", "annotations") + _DATA_COLLS
+               "fonts", "cache_files", "paint_curves", "textures", "particles",
+               "collections", "annotations") + tuple(dict.fromkeys(("grease_pencils",) + _DATA_COLLS))
 # D174/D175: of these only _ids' are recorded here; with no user at all they are left alone (dropped at save)
 _OFF_SCENE = _DATA_COLLS + ("collections",)
 # recorded with what uses them; snapshotted when nothing does (grease_pencils: 4.2 annotations, 5.0 on objects' data;

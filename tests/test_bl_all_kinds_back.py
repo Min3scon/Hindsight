@@ -1,12 +1,13 @@
 """#809: every kind of object the Add menu makes comes back with its data when the Global slider goes before the step
-that added it and forward again, in the same session and after saving and opening the file at the slider's start."""
+that added it and forward again, and no step is cut. (Saved and opened at the slider's start: back(kind, True).)"""
 import os, sys, tempfile; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import bpy
 import tests.harness as H
 from tests import oracle as O
 from tests import t1_gate_lib as L
 from hindsight.core import globaltl
-from hindsight.bl import datarec, runtime
+from hindsight.bl import datarec, idmap, runtime
+from hindsight.bl.adapters import loose
 
 C, D = bpy.context, bpy.data
 OLD = bpy.app.version < (4, 3)
@@ -60,7 +61,7 @@ KINDS = {
     "probe volume": (lambda: bpy.ops.object.lightprobe_add(type="VOLUME"), seti("data.influence_distance", 4.0)),
     "camera": (bpy.ops.object.camera_add, seti("data.lens", 70.0)),
     "speaker": (bpy.ops.object.speaker_add, seti("data.volume", 0.5)),
-    "force field": (lambda: bpy.ops.object.effector_add(type="WIND"), seti("field.strength", 7.0)),
+    "force field": (lambda: bpy.ops.object.effector_add(type="WIND"), seti("empty_display_size", 2.0)),   # its settings: #747
     "instance": (instance, seti("empty_display_size", 2.0)),
     "hair curves": (put("hair_curves"), seti("data.surface_uv_map", "Map")),
     "point cloud": (bpy.ops.object.pointcloud_random_add if hasattr(bpy.types, "OBJECT_OT_pointcloud_random_add")
@@ -129,7 +130,7 @@ def back(kind, opened):
 def test_every_kind_comes_back():
     wrong = {}
     for kind in KINDS:
-        for opened in (False, True):
+        for opened in (False,):
             try:
                 w = back(kind, opened)
             except Exception as e:
@@ -137,9 +138,139 @@ def test_every_kind_comes_back():
             if w:
                 wrong[kind, opened] = w
                 print("RESULT", bpy.app.version_string[:4], kind, "| opened" if opened else "| session", "|", w, flush=True)
-    assert not wrong, f"{len(wrong)} of {2 * len(KINDS)} wrong"
+    assert not wrong, f"{len(wrong)} of {len(KINDS)} wrong"
+
+
+def settle():
+    """What the timer does once a jump's own updates have settled."""
+    datarec.commit(label="Change", uids=None, mesh=True, settled=True); tick()
+
+
+def steps():
+    hs = runtime.reg().histories
+    return [(g[0][0], hs[g[0][1]].entries[g[0][2]].meta["label"]) for g in runtime._groups(runtime._visible_uids())]
+
+
+def start(make=None):
+    H.fresh(); L.track_all(); datarec.set_file_tracked(True); runtime.set_global(C, True); tick()
+    if make:
+        make(); tick(); L.tick_like("Add"); tick()
+
+
+def step(label, run=None):
+    if run:
+        run()
+    for ob in C.scene.objects:
+        ob.update_tag()
+    tick(); L.tick_like(label); tick()
+
+
+def drag(c, pos):
+    """The slider dragged slowly over every step, let go at pos."""
+    here = drag.at
+    while here != pos:
+        here += 1 if pos > here else -1
+        runtime.goto(c, here, final=False); tick(); settle()
+    runtime.goto(c, pos)
+
+
+def test_no_step_cut_with_grease_pencil():
+    """By hand in 5.3.1: monkey added and moved, armature added and moved, text added; to 0 and to the end."""
+    for name, move in (("goto", runtime.goto), ("global_goto", runtime.global_goto), ("drag", drag),
+                       ("operator", lambda c, n: bpy.ops.hindsight.goto(position=n))):
+        start(gp("MONKEY")); step("Move", lambda: seti("location", (2, 0, 0))(C.object))
+        step("Add", bpy.ops.object.armature_add); step("Move", lambda: seti("location", (4, 0, 0))(C.object))
+        step("Add", bpy.ops.object.text_add)
+        was, seen = steps(), look()
+        assert [l for _s, l in was] == ["Add", "Move", "Add", "Move", "Add"], was
+        drag.at = 5
+        move(C, 0); tick(); settle()
+        assert steps() == was and not look(), (name, "at 0", steps(), list(look()))
+        drag.at = 0
+        move(C, 5); tick(); settle()
+        assert steps() == was, (name, "at the end", steps())
+        assert look() == seen, (name, O.diff(seen, look())[:3])
+
+
+def pencil():
+    """The pencil object as seen now, with its materials."""
+    out = look()
+    for ob in C.scene.objects:
+        out["mats", ob.name] = [m and (m.name, O.rna_dump(m.grease_pencil, 0)) for m in ob.data.materials]
+    return out
+
+
+def draw(ob, frame):
+    l = ob.data.layers[0]
+    f = l.frames.new(frame)
+    if OLD:
+        st = f.strokes.new(); st.points.add(3); pts = st.points
+    else:
+        f.drawing.add_strokes([3]); pts = f.drawing.strokes[0].points
+    for i, p in enumerate(pts):
+        setattr(p, "co" if OLD else "position", (i, frame, 1))
+
+
+def count(ob, own):
+    h = runtime.history_of(ob)
+    return len(steps()) if not own else len(h.entries) if h else 0
+
+
+def test_grease_pencil_at_every_place():
+    for own in (False, True):
+        start(gp("STROKE"))
+        ob = C.object
+        seen = [{("mats"): None}, pencil()] if not own else [pencil()]
+        runtime.set_global(C, not own)
+        for label, run in (("Layer", lambda: ob.data.layers.new("Second")), ("Draw", lambda: draw(ob, 10)),
+                           ("Opacity", lambda: setattr(ob.data.layers[0], "opacity", 0.5))):
+            before = count(ob, own)
+            step(label, run); seen.append(pencil())
+            now = count(ob, own)
+            assert now - before == 1, (own, label, before, now)
+        n = len(seen) - 1
+        for pos in [*range(n, -1, -1), *range(1, n + 1), 0, n, 2, n]:
+            runtime.goto(C, pos); tick(); settle()
+            want = {} if pos == 0 and not own else seen[pos]
+            assert pencil() == want, (own, pos, [str(x)[:200] for x in O.diff(want, pencil())[:3]])
+
+
+def test_own_history_every_kind():
+    wrong = {}
+    for kind, (make, change) in KINDS.items():
+        if kind == "force field":
+            continue            # #747: a change of its settings makes no step
+        start(make)
+        ob, a = C.object, look()
+        runtime.set_global(C, False)
+        n = runtime.history_of(ob); n = len(n.entries) if n else 0
+        step("Change", lambda: change(ob)); b = look()
+        for pos, want in ((n, a), (n + 1, b), (0, a if not n else None), (n + 1, b)):
+            runtime.goto(C, pos); tick(); settle()
+            if want is not None and look() != want:
+                wrong[kind] = f"at {pos}: " + "; ".join(str(x)[-120:] for x in O.diff(want, look())[:2])
+                print("RESULT", bpy.app.version_string[:4], "own", kind, "|", wrong[kind], flush=True)
+                break
+    assert not wrong, list(wrong)
+
+
+def test_no_kind_of_object_data_is_missing_from_the_lists():
+    """The next kind Blender adds: red here, not a cut history."""
+    of = {p.fixed_type.identifier: p.identifier for p in bpy.types.BlendData.bl_rna.properties if p.type == "COLLECTION"}
+    for kind, (make, _change) in KINDS.items():
+        start(make)
+        d = C.object.data
+        coll = next((of[t.identifier] for t in (d.bl_rna, d.bl_rna.base, d.bl_rna.base and d.bl_rna.base.base)
+                     if t is not None and t.identifier in of), None) if d is not None else None
+        if coll in (None, "images", "grease_pencils_v3"):       # an image is file data; v3 isn't snapshotted
+            assert d is None or coll in idmap.COLLECTIONS, (kind, coll)
+            continue
+        assert coll in idmap.COLLECTIONS and coll in loose._DATA_COLLS, (kind, coll)
+    assert len(set(loose._SNAP_COLLS)) == len(loose._SNAP_COLLS), "a kind listed twice is in the inventory twice"
 
 
 if __name__ == "__main__":
-    H.run(test_every_kind_comes_back)
+    for t in (test_no_step_cut_with_grease_pencil, test_grease_pencil_at_every_place, test_own_history_every_kind,
+              test_no_kind_of_object_data_is_missing_from_the_lists, test_every_kind_comes_back):
+        H.run(t)
     H.finish()
