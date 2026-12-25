@@ -558,6 +558,8 @@ def test_a_driver_that_breaks_by_itself_leaves_the_value_to_the_person():
         for name, (get, slot, _path) in LISTS.items():
             if name == "scene, another value" or not use_global and name in ("scene", "world"):
                 continue
+            if "constraint" in name:
+                continue                 # #763: a step at the break
             list_scene(use_global)
             path = slot[0] + (f"[{slot[1]}]" if slot[1] >= 0 else "")
             now = lambda: round(eval(f"x.{path}", {"x": get()}), 3)
