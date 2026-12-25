@@ -1020,7 +1020,7 @@ def _diff(old: dict, new: dict) -> dict:
         (out if changed else hidden)[k] = (a, b)
     if any(_plays(k[1]) for k in out.keys() - _moves_only(out)):       # (another object records the action now: no change)
         # #681, #682: a value that a driver or a keyframe takes over or gives back goes with the step that does it
-        out.update((k, ch) for k, ch in hidden.items() if not adapters.same(*ch))
+        out.update((k, ch) for k, ch in hidden.items() if not adapters.same(*ch, k[1]))
     if failed:
         out = {k: v for k, v in out.items() if k[0] not in failed}
     return out
@@ -2077,7 +2077,7 @@ def _records_match(step, uid, diff: dict, inverse: bool) -> bool:
     for k, (o, n) in want.items():
         do, dn = diff[k]
         for x, y in ((o, do), (n, dn)):
-            if (x is MISSING) != (y is MISSING) or (x is not MISSING and not adapters.same(x, y)):
+            if (x is MISSING) != (y is MISSING) or (x is not MISSING and not adapters.same(x, y, k[1])):
                 return False
     return True
 

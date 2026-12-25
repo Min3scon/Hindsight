@@ -130,15 +130,42 @@ def test_a_record_from_4_2_stops_no_animation():
     if SLOTS:
         x.animation_data.action_slot = None
         now = animation.anim_values(x)
-        assert now["slot"] == "" and adapters.same(old, now) and not adapters.same(rec, now), now
+        assert now["slot"] == "" and adapters.same(old, now, "anim") and not adapters.same(rec, now, "anim"), now
         animation.write_anim(x, rec)
         assert keys(x) == was, keys(x)
         animation.write_anim(x, now)
         assert x.animation_data.action_slot is None
 
 
+def test_a_property_named_slot_is_the_persons():
+    """Only an animation's slot can be empty in two ways: a person's own value 0 that becomes 0.0, False or "" is a step."""
+    for glob in (False, True):
+        for a, b in ((0, 0.0), (0, False), (0, ""), ("", 0), (None, "")):
+            H.fresh()
+            bpy.ops.mesh.primitive_cube_add()
+            m = D.materials.new("M")
+            C.object.data.materials.append(m)
+            prefs.FORCE["record_scope"] = "EVERYTHING"
+            C.scene.hindsight.use_global = glob
+            datarec.set_file_tracked(True)
+            size = lambda: (runtime.scrub_info(C) or {"len": 0})["len"]
+            for put in (lambda v: C.object.__setitem__("slot", v), lambda v: C.object["g"].__setitem__("slot", v),
+                        lambda v: m.__setitem__("slot", v)):
+                gone = D.meshes.new("Gone") if a is None else None      # a property whose datablock is deleted reads None
+                C.object["g"] = C.object.get("g") or {"other": 1}
+                put(gone or a)
+                if gone:
+                    D.meshes.remove(gone)
+                done("Made")
+                n = size()
+                put(b)
+                done("Changed")
+                assert size() == n + 1, (glob, a, b, n, size())
+
+
 if __name__ == "__main__":
     for test in (test_two_slots, test_three_slots_and_a_keyframe_deleted, test_a_slot_removed,
-                 test_a_shape_key_and_its_object, test_an_nla_strip, test_a_record_from_4_2_stops_no_animation):
+                 test_a_shape_key_and_its_object, test_an_nla_strip, test_a_record_from_4_2_stops_no_animation,
+                 test_a_property_named_slot_is_the_persons):
         H.run(test)
     H.finish()
