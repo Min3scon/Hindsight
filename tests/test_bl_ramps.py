@@ -240,6 +240,42 @@ def test_a_deleted_node_in_a_file_from_before_727():
         assert ramp() == want, (i, ramp(), want)
 
 
+def test_a_node_of_another_type_in_a_file_from_before_727():
+    """An RGB curve made into a vector curve of the same name: going back doesn't give the RGB curve the other one's points."""
+    with before_727():
+        fresh()
+        first, was = len(hist().entries) if hist() else 0, curve()
+        do(lambda: D.materials["M"].node_tree.nodes.remove(node("Curve")) or
+           setattr(D.materials["M"].node_tree.nodes.new("ShaderNodeVectorCurve"), "name", "Curve"))
+    L.tick_like("nothing")
+    now = curve()
+    assert now != was and len(hist().entries) == first + 1
+    for i, want in ((first, was), (first + 1, now)) * 2:
+        runtime._goto_history(hist(), i, True)
+        assert curve() == want, (i, curve(), want)
+
+
+def test_a_file_from_before_727_saved_with_the_position_back():
+    """Steps of another object are ahead: B's record is filled in all the same, or the first change of its profile would be lost."""
+    with before_727():
+        fresh()
+        do(lambda: setattr(D.objects["C"], "location", (1, 2, 3)) or D.objects["C"].update_tag())
+        c = runtime.reg().history_for(idmap.uid_of(D.objects["C"]))
+        n, first = len(c.entries), len(hist().entries) if hist() else 0
+        runtime._goto_history(c, n - 1, True)
+        path = os.path.join(tempfile.mkdtemp(), "back.blend")
+        bpy.ops.wm.save_as_mainfile(filepath=path)
+    bpy.ops.wm.open_mainfile(filepath=path)
+    L.tick_like("opened")
+    c = runtime.reg().history_for(idmap.uid_of(D.objects["C"]))
+    assert (len(c.entries), c.cursor) == (n, n - 1), "the step ahead is still there"
+    was = profile()
+    do(lambda: setattr(D.objects["B"].modifiers["Bevel"].custom_profile.points[0], "location", (0.8, 0.1)))
+    assert hist() and len(hist().entries) == first + 1 and profile() != was, "the change is a step"
+    runtime._goto_history(hist(), first, True)
+    assert profile() == was, (profile(), was)
+
+
 def gn(name):
     return D.node_groups["G"].nodes[name]
 
@@ -421,6 +457,8 @@ if __name__ == "__main__":
                  test_video_strips_are_named, test_link_order, test_link_order_in_a_file_from_before_727,
                  test_a_curve_in_geometry_nodes, test_a_keyed_handle_and_normal, test_the_views_curve_in_a_new_scene,
                  test_a_damaged_record, test_a_ramp_changed_in_an_older_version,
-                 test_only_what_older_versions_lacked_is_filled_in, test_more_points_than_a_curve_can_have):
+                 test_only_what_older_versions_lacked_is_filled_in, test_more_points_than_a_curve_can_have,
+                 test_a_node_of_another_type_in_a_file_from_before_727,
+                 test_a_file_from_before_727_saved_with_the_position_back):
         H.run(test)
     H.finish()

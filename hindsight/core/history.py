@@ -40,13 +40,7 @@ def known(old, now):
 
 
 def _known(old, now):
-    if type(old) is not type(now) or old == now:
-        return old
-    if type(old) is list:
-        rows = {(r["name"], r.get("type")): r for r in now if type(r) is dict and "name" in r}
-        out = [known(r, rows.get((r["name"], r.get("type")))) if type(r) is dict and "name" in r else r for r in old] if rows else old
-        return old if all(x is y for x, y in zip(out, old)) else out
-    if type(old) is not dict:
+    if type(old) is not dict or type(now) is not dict or old == now:
         return old
     if "node" in old and "node" in now:         # a node of another type under the same name is another node
         types = {n: t for n, t in old["nodes"]}

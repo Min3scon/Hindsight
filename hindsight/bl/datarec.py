@@ -1537,8 +1537,7 @@ def write(idb, st: MeshState, data_keys: dict, shape: bool = False) -> None:
         idb.update_tag()
     sync_taken_names()
     sync_missing_refs(idb, st, data_keys)
-    wrote = [st.values.get((aid, p)) for aid, ps in data_keys.items() for p in ps]
-    if failed or any(type(x) is dict for v in wrote for x in (v if type(v) is list else (v,))):
+    if failed or any(type(st.values.get((aid, p))) is dict for aid, ps in data_keys.items() for p in ps):
         differs = _diff(st.values, capture(idb))        # (it also takes in what an older version's record doesn't hold)
     if failed:
         # what it really has is its baseline now: the next look at it doesn't record the difference as a step
