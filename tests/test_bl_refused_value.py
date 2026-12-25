@@ -141,6 +141,29 @@ def test_values_that_limit_each_other_are_both_put_back():
     slide(a, [], "a strip's frames")
 
 
+def test_a_shape_keys_range_and_its_value_are_both_put_back():
+    """Blender keeps a shape key's value inside its range, and the range's start before its end."""
+    ranges = (0, 1, .5), (2, 5, 3), (-5, -2, -3), (0, 5, 4)      # start, end, value: at the beginning and after each move
+
+    def key(ob):
+        return ob.data.shape_keys.key_blocks["K"]
+
+    def keys(ob):
+        ob.shape_key_add(name="Basis")
+        ob.shape_key_add(name="K").value = .5
+
+    def move(ob, x):
+        k = key(ob)
+        k.slider_min = -10
+        k.slider_max, k.slider_min, k.value = ranges[x][1], ranges[x][0], ranges[x][2]
+    a = made("rna", "location", lambda v: v, keys, move)
+    for pos in 1, 3, 0, 2, 1, 3, 2, 0, 3:
+        runtime.goto(bpy.context, pos)
+        k = key(a)
+        assert (k.slider_min, k.slider_max, k.value) == ranges[pos], (pos, k.slider_min, k.slider_max, k.value)
+    slide(a, [], "a shape key's range")
+
+
 def new_of(data):
     def before(_a):
         ob = bpy.data.objects.new("New", data())

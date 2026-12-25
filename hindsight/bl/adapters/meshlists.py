@@ -5,7 +5,7 @@ import bpy
 from ...core.types import MISSING
 from .. import idmap
 from . import core
-from .core import refused, animated_slots, note_name
+from .core import refused, animated_slots, note_name, set_struct_values
 from .keys import ANIMATED, _RECREATED
 
 
@@ -152,14 +152,8 @@ def _write_shapekeys(ob, rec) -> list:
         kb = key.key_blocks.get(b[0])
         if kb is None:
             continue
-        for f, v in zip(_SK_FIELDS, b[1:1 + len(_SK_FIELDS)]):
-            if v == ANIMATED:
-                continue                      # D124: the animation sets it
-            try:
-                if getattr(kb, f) != v:
-                    setattr(kb, f, v)
-            except Exception:
-                refused()
+        # the value last: Blender keeps it inside the range
+        set_struct_values(kb, dict(sorted(zip(_SK_FIELDS, b[1:1 + len(_SK_FIELDS)]), key=lambda fv: fv[0] == "value")))
         rel = b[1 + len(_SK_FIELDS)] if len(b) > 1 + len(_SK_FIELDS) else ""
         if rel and key.key_blocks.get(rel) is not None and kb.relative_key.name != rel:
             kb.relative_key = key.key_blocks[rel]

@@ -152,7 +152,7 @@ except Exception:
 def to_rna(v):
     """A recorded value ready to assign: matrices go back as mathutils.Matrix (Blender reads a plain
     nested list assigned to a matrix property column by column, which would transpose it)."""
-    if isinstance(v, list) and len(v) in (2, 3, 4) and all(isinstance(r, list) and len(r) == len(v) for r in v):
+    if isinstance(v, list) and len(v) in (2, 3, 4) and isinstance(v[0], list) and all(isinstance(r, list) and len(r) == len(v) for r in v):
         import mathutils
         return mathutils.Matrix(v)
     return v
@@ -184,13 +184,14 @@ def _nearest(owner, attr: str, now, v) -> bool:
     return math.isclose(now, v, rel_tol=1e-6, abs_tol=1e-6) or attr in _COMPUTED or v < p.hard_min
 
 
-def put_value(owner, attr: str, v) -> None:
+def put_value(owner, attr: str, v, was=None) -> None:
     """Set a recorded value. A number that Blender sets to another one, though it is in its limits, is refused too: as
-    it was, and an error (see put_each)."""
-    was = normalise(getattr(owner, attr))
+    it was, and an error (see put_each). was: what it is now, from a caller that just read it."""
+    number = isinstance(v[0] if isinstance(v, list) and v else v, (int, float, list))
+    if number and was is None:
+        was = normalise(getattr(owner, attr))
     setattr(owner, attr, to_rna(v))
-    number = v[0] if isinstance(v, list) and v else v
-    if isinstance(number, (int, float, list)) and not same(now := normalise(getattr(owner, attr)), v):
+    if number and not same(now := normalise(getattr(owner, attr)), v):
         if _nearest(owner, attr, now, v):
             NEAREST[0] += 1
             return
@@ -221,9 +222,9 @@ def same(a, b) -> bool:
     if type(a) is not type(b):
         return False
     if isinstance(a, float):
-        return _F64.pack(a) == _F64.pack(b)
+        return a == b != 0.0 or _F64.pack(a) == _F64.pack(b)      # (equal and not zero: the bits are the same)
     if isinstance(a, list):
-        return len(a) == len(b) and all(same(x, y) for x, y in zip(a, b))
+        return len(a) == len(b) and all(map(same, a, b))
     if isinstance(a, dict):
         return a.keys() == b.keys() and all(same(a[k], b[k]) for k in a)
     return a == b
@@ -500,9 +501,9 @@ def set_struct_values(st, values: dict, owner=None, prefix: str = "", apath: str
             if sorted(cur) == sorted(v):
                 return
             v = set(v)
-        elif same(normalise(cur), v):
+        elif same(cur := normalise(cur), v):
             return
-        put_value(st, ident, v)
+        put_value(st, ident, v, cur)
     put_each(items, put, lambda _item, _e: refused())
 
 
