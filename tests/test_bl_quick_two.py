@@ -7,7 +7,7 @@ import bmesh
 import numpy as np
 import tests.harness as H
 from tests import t1_gate_lib as L
-from hindsight.bl import datarec, idmap, runtime
+from hindsight.bl import datarec, guard, idmap, runtime
 from hindsight.core import globaltl
 from hindsight.core.history import History
 
@@ -675,15 +675,15 @@ def test_a_drag_right_after_a_far_stroke_in_global():
         bpy.ops.object.mode_set(mode="OBJECT")
 
 
-def fail_once(uid, where):
-    """An error while one object is recorded: before its step is made, as it goes into the history, or right after."""
+def fail_once(uid, where, times=1):
+    """An error (or more) while one object is recorded: before its step is made, as it goes into the history, or right after."""
     owner, name, hit = {"before": (datarec, "_owner_moves", lambda a: a[0] is runtime._STATES.get(uid)),
                         "push": (History, "push", lambda a: uid in a[0].members),
                         "after": (runtime, "_enforce", lambda a: a and a[0] is not None and uid in a[0].members)}[where]
     real, hits = getattr(owner, name), []
 
     def bad(*a):
-        if not hits and hit(a):
+        if len(hits) < times and hit(a):
             hits.append(1)
             raise MemoryError("planted")
         return real(*a)
@@ -749,6 +749,69 @@ def test_an_error_with_a_mesh_change():
     assert hits and got == [was, now], got
 
 
+def test_an_error_with_a_new_scene_or_another_mesh():
+    """A scene is made, or B gets another mesh, and recording it fails: tried again, its making is a step, and the
+    switch of its mesh is one. The other object's change is recorded at once."""
+    for kind in ("scene", "mesh"):
+        ob, one = two_objects()
+        ob.data.vertices[0].co.x += 1        # a step of the mesh B leaves
+        ob.data.update()
+        bpy.context.view_layer.update()
+        wait(3)
+        first = steps_of("B", "One")
+        if kind == "scene":
+            it = bpy.data.scenes.new("Made")
+        else:
+            it, was = ob, ob.data
+            it.data = bpy.data.meshes.new("Other")
+            it.data.from_pydata([(0, 0, 0), (5, 0, 0), (0, 5, 0)], [], [(0, 1, 2)])
+        one.location.x = 1
+        hits, over = fail_once(idmap.claim(it), "push")
+        try:
+            bpy.context.view_layer.update()
+            wait(3)
+        finally:
+            over()
+        got = [(e.extra or {}).get("scene" if kind == "scene" else "mesh") for e in
+               (hist(it).step(i) for i in range(first[0] if it is ob else 0, len(hist(it).entries)))] if hist(it) else None
+        own = steps_of("One")[0] - first[1]
+        print(f"RESULT {bpy.app.version_string[:3]} error with a new {kind}: {got}, One {own}", flush=True)
+        assert hits and own == 1, (kind, hits, own)
+        if kind == "scene":
+            assert got == ["made"], got
+        else:
+            assert "switched" in got, got
+            runtime._goto_history(hist(ob), first[0], True)
+            assert ob.data == was and len(was.vertices) != 3, ob.data
+
+
+def test_an_error_that_never_ends():
+    """Recording B fails every time: it is said, One goes on, and B's change is recorded when the error is over."""
+    ob, one = two_objects()
+    for o in (ob, one):
+        o.location.y = 1
+    bpy.context.view_layer.update()
+    wait(3)
+    first = steps_of("B", "One")
+    runtime._TOLD[:] = "", 0.0, False
+    hits, over = fail_once(idmap.uid_of(ob), "before", 10 ** 9)
+    try:
+        ob.location.x = 5
+        for v in (1, 2, 3):
+            one.location.x = v
+            bpy.context.view_layer.update()
+            wait(3)
+        own, told = [b - a for a, b in zip(first, steps_of("B", "One"))], runtime._TOLD[0]
+    finally:
+        over()
+    wait(3)
+    after = [b - a for a, b in zip(first, steps_of("B", "One"))]
+    print(f"RESULT {bpy.app.version_string[:3]} an error that never ends: tries {len(hits)}, own {own}, then {after}: {told}", flush=True)
+    assert own == [0, 3] and after == [1, 3], (own, after)
+    assert told == guard.LOST_TEXT.format(guard.LABELS["datarec"]), told
+    assert places(ob, first[0], lambda: plain(ob.location.x)) == [0, 5]
+
+
 def test_an_object_added_with_a_modifier_that_points_at_it():
     """#731: one operation adds an object and a modifier of B that points at it, after B moved (or in the middle of
     its drag): one place back and forward in Global, the modifier points at the object again."""
@@ -793,6 +856,98 @@ def test_an_object_added_with_a_modifier_that_points_at_it():
             if got != made or None in made or not made:
                 wrong.append((add.__name__, how, made, got))
     assert not wrong, wrong
+
+
+def points_at_new(kind):
+    """A script lets B point at something new that no scene holds."""
+    D, ob = bpy.data, bpy.data.objects["B"]
+    if kind in ("collection", "collection of One", "collection in a collection"):
+        c = D.collections.new("NewC")
+        if kind == "collection of One":
+            c.objects.link(D.objects["One"])
+        elif kind == "collection in a collection":
+            parent = D.collections.new("P")
+            bpy.context.scene.collection.children.link(parent)
+            wait(3)
+            parent.children.link(c)
+        m = ob.modifiers.new("Bo", "BOOLEAN")
+        m.operand_type, m.collection = "COLLECTION", c
+    elif kind == "Boolean object":
+        ob.modifiers.new("Bo", "BOOLEAN").object = D.objects.new("Cut", D.meshes.new("CutM"))
+    elif kind == "Hook":
+        ob.modifiers.new("H", "HOOK").object = D.objects.new("Cut", None)
+    elif kind == "constraint":
+        ob.constraints.new("COPY_ROTATION").target = D.objects.new("Cut", None)
+    elif kind == "parent":
+        ob.parent = D.objects.new("Cut", None)
+    elif kind == "collection in nodes":
+        g = D.node_groups.new("G", "GeometryNodeTree")
+        g.nodes.new("GeometryNodeCollectionInfo").inputs[0].default_value = D.collections.new("NewC")
+        ob.modifiers.new("N", "NODES").node_group = g
+    else:
+        ob["it"] = D.node_groups.new("G", "ShaderNodeTree")
+
+
+def pointed_at():
+    ob = bpy.data.objects["B"]
+    out = [ob.parent, ob.get("it"), *(c.target for c in ob.constraints)]
+    for m in ob.modifiers:
+        out += [getattr(m, k, None) for k in ("object", "collection", "node_group")]
+        out += [n.inputs[0].default_value for n in getattr(out[-1], "nodes", ())]
+    return [x and x.name for x in out]
+
+
+def test_new_data_in_no_scene_that_an_object_points_at():
+    """#731: after one place back and one forward in Global, B points at it again, B moved before or One did."""
+    wrong = []
+    for kind in ("collection", "collection of One", "Boolean object", "Hook", "collection in a collection", "constraint",
+                 "parent", "collection in nodes", "node group"):
+        for moved in ("B", "One"):
+            two_objects()
+            bpy.data.objects[moved].location.x = 1
+            bpy.context.view_layer.update()
+            wait(3)
+            points_at_new(kind)
+            bpy.context.view_layer.update()
+            wait(3)
+            made, end = pointed_at(), globaltl.global_length(runtime.reg())
+            runtime.set_global(bpy.context, True)
+            runtime.global_goto(bpy.context, end - 1)
+            runtime.global_goto(bpy.context, end)
+            got = pointed_at()
+            runtime.set_global(bpy.context, False)
+            print(f"RESULT {bpy.app.version_string[:3]} new {kind}, {moved} moved before: {made} {got}", flush=True)
+            if got != made or not any(made):
+                wrong.append((kind, moved, made, got))
+    assert not wrong, wrong
+
+
+def test_data_no_object_uses_in_the_drag():
+    """#731: data no object uses is deleted or changes in the middle of a drag: the drag stays one step."""
+    for kind, new, change in (
+            ("collection deleted", lambda: bpy.data.collections.new("L"), lambda c: bpy.data.collections.remove(c)),
+            ("node group deleted", lambda: bpy.data.node_groups.new("L", "ShaderNodeTree"), lambda g: bpy.data.node_groups.remove(g)),
+            ("text changed", lambda: bpy.data.texts.new("L"), lambda t: t.write("x"))):
+        ob, _one = two_objects()
+        it = new()
+        if hasattr(it, "use_fake_user"):
+            it.use_fake_user = True
+        bpy.context.scene.frame_end += 1
+        bpy.context.view_layer.update()
+        wait(3)
+        sc = bpy.context.scene
+        first, was = steps_of("B")[0], len(hist(sc).entries)
+        for v in (1, 2, 3, 4):
+            ob.location.x = v
+            if v == 3:
+                change(it)
+                sc.update_tag()
+            bpy.context.view_layer.update()
+            wait(0.5)
+        wait(3)
+        own, scene = steps_of("B")[0] - first, len(hist(sc).entries) - was
+        print(f"RESULT {bpy.app.version_string[:3]} {kind} in the drag: own {own}, scene {scene}", flush=True)
+        assert (own, scene) == (1, 1), (kind, own, scene)
 
 
 if __name__ == "__main__":
