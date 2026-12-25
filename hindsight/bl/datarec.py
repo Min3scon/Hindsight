@@ -1595,6 +1595,10 @@ def write(idb, st: MeshState, data_keys: dict, shape: bool = False) -> None:
         if any(_plays(p) for ps in data_keys.values() for p in ps):
             uid = idmap.uid_of(idb)
             _PLAYED[uid] = (st, adapters.core.DRIVERS_WRITTEN[0] != drivers or _PLAYED.get(uid, (0, False))[1])
+        if any(not f.driver.is_valid for f in getattr(getattr(idb, "animation_data", None), "drivers", ())):
+            for k in [(aid, p) for aid, ps in data_keys.items() for p in ps]:       # (4.2: its modifier was gone)
+                if adapters.ANIMATED in repr(st.values.get(k)):
+                    _LEFT.setdefault(idmap.uid_of(idb), {}).setdefault(k, adapters.ANIMATED)
     with contextlib.suppress(Exception):
         idb.update_tag()
     sync_taken_names()
