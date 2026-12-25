@@ -2489,7 +2489,7 @@ def _meshes_held(h, ob) -> tuple:
 
 def _with_users(h, pos: int, ob) -> tuple:
     """#722: h's way to pos and, in the order they were made, the changes of its mesh made through others: [(history,
-    cursor)], the place it gets to, and the object that stops it there: its other steps are never crossed."""
+    cursor)], the place it gets to, and the name of the object that stops it there: its other steps are never crossed."""
     es, back = h.entries, pos < h.cursor
     (turns, ids), stop = _meshes_held(h, ob), None
 
@@ -2507,8 +2507,8 @@ def _with_users(h, pos: int, ob) -> tuple:
             if not hit:
                 continue
             (lo, hi), end = o.reach(), hit[0] if back else hit[-1] + 1
-            if len(hit) != abs(o.cursor - end) or not lo <= end <= hi:
-                stops = find_object(o.members[0])
+            if len(hit) != abs(o.cursor - end) or not lo <= end <= hi or find_object(o.members[0]) is None:   # (deleted)
+                stops = _name_of(o)         # the object can be deleted
                 break
             ways += [(o.entries[i].seq, o, i + (not back)) for i in hit]
         if stops is None:
@@ -2537,7 +2537,7 @@ def _goto_there(context, pos: int, final: bool, compared: bool, failed: set | No
         if getattr(ob, "type", "") == "MESH" and pos != h.cursor:
             moves, pos, stop = _with_users(h, pos, ob)
         if stop is not None:
-            tell(USERS_WENT_ON_TEXT.format(name=stop.name, way="back" if back else "forward"))
+            tell(USERS_WENT_ON_TEXT.format(name=stop, way="back" if back else "forward"))
         acc = None if _DRAGGED is None and len(moves) < 2 else (_DRAGGED or {}).get("acc") or _new_acc()
         if _DRAGGED is not None:
             _DRAGGED["acc"] = acc

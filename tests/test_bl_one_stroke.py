@@ -88,14 +88,23 @@ def undone_change_of_mesh(reopen):
         assert look(a) == (painted if pos == n else own), (reopen, pos)
 
 
-def stop_is_said():
-    """The slider that stops says so, in the direction it goes: A 0>1 with B's older undone stroke in the way"""
-    text = runtime.USERS_WENT_ON_TEXT
-    assert text.format(name="B", way="forward").endswith("go further forward."), text
+def deleted_user():
+    """B painted the mesh last and is deleted: A's slider stops at that stroke and says so, and writes no other shape"""
+    a, b = two(True)
+    stroke(a, 1)
+    stroke(b, 2)
+    now = look(a)
+    H.enter(b, "OBJECT")
+    bpy.data.objects.remove(b)
+    bpy.ops.ed.undo_push(message="Delete")
+    L.tick_like("Delete")
+    said = to(a, 0)
+    assert look(a) == now, "a shape the mesh never had"
+    assert "uses this mesh too" in said and said.endswith("go further back."), said
 
 
 if __name__ == "__main__":
-    for f, *x in ((damaged_ahead,), (undone_change_of_mesh, False), (undone_change_of_mesh, True), (stop_is_said,)):
+    for f, *x in ((damaged_ahead,), (undone_change_of_mesh, False), (undone_change_of_mesh, True), (deleted_user,)):
         try:
             f(*x)
             print("RESULT ok", f.__name__, *x, flush=True)
