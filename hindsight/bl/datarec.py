@@ -261,7 +261,7 @@ def catch_up(idb, label: str = CHANGES_WHILE_OFF) -> list:
     refresh_mesh_users()
     in_mode = False
     if isinstance(idb, bpy.types.Object) and idb.type == "MESH":
-        in_mode = idb.mode != "OBJECT" and _state(uid).counts and one_step(idb)
+        in_mode = idb.mode != "OBJECT" and _state(uid).counts and reads_mesh(idb)
         if in_mode or idb.mode == "OBJECT":
             _MESH_DIRTY.add(uid)
     made = commit(label=label, uids={uid}, mesh=IN_MODE if in_mode else True)
@@ -273,7 +273,7 @@ def catch_up(idb, label: str = CHANGES_WHILE_OFF) -> list:
 IN_MODE = "in its mode"      # _commit's mesh: compared in the mode the object is in, not only in Object Mode
 
 
-def one_step(ob) -> bool:
+def reads_mesh(ob) -> bool:
     """Does catch_up compare ob's mesh too? In another mode than Object Mode when ob got another mesh, which it records:
     a step of its own would put the new mesh's shape on the old mesh, before the change of mesh."""
     rt = _rt()

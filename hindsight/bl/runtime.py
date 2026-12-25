@@ -4292,7 +4292,7 @@ def _commit_paused(h, label, always, waits) -> int:
         if o.type == "MESH" and (multires.active(o) or multires.changed(o)):   # changed: applied while paused
             n += m not in news and multires.end_visit(o, label) is not None     # news: a visit is its caller's step
         # #104: in Sculpt Mode the mesh is the sculpt history's even with Record everything
-        elif m in _STATES and not (datarec.is_tracked(o) and datarec.one_step(o)):     # else catch_up reads it
+        elif m in _STATES and not (datarec.is_tracked(o) and datarec.reads_mesh(o)):     # else catch_up reads it
             # _pause_end: with Dyntopo still on too, or the jump writes over what was changed (#514)
             s = commit(o, label=label, full=True, _edit=o.mode == "EDIT", _pause_end=True)
             n += s is not None
