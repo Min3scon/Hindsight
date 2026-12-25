@@ -1,9 +1,9 @@
 """A keyed modifier value, a slider jump back, a frame change, then a real operation: is the keyed value a step, are steps ahead cut?"""
-import os, subprocess, sys
+import os, subprocess, sys, time
 if len(sys.argv) == 1:
     for side, w, e in (("new", "HS_W", "HS_ENG"), ("base", "HS_BASE", "HS_BASE_ENG")):
         for glob in ("own", "glob"):
-            for op in ("none", "select", "move", "other", "stroke", "nojump"):
+            for op in ("none", "select", "move", "other", "stroke", "nojump", "stay"):
                 q = subprocess.run([sys.executable, __file__, glob, op], env=dict(os.environ, PYTHONPATH=os.environ[w] + os.pathsep + os.environ[e]), cwd=os.environ[w], capture_output=True, text=True, errors="replace")
                 print("\n".join(l for l in q.stdout.splitlines() if l.startswith("RESULT")).replace("RESULT", f"RESULT {side}") or f"RESULT {side} {glob} {op} NOTHING exit {q.returncode} " + " / ".join(q.stderr.splitlines()[-3:])[:300], flush=True)
     sys.exit()
@@ -13,9 +13,9 @@ from hindsight.bl import datarec, prefs, runtime
 C, D, (glob, op) = bpy.context, bpy.data, sys.argv[1:3]
 
 
-def tick(n=3):
+def tick(n=8):                         # as the timer: changes of values are recorded when they have settled
     for _ in range(n):
-        C.view_layer.update(); runtime._tick_once(); datarec.tick()
+        time.sleep(0.1); C.view_layer.update(); runtime._tick_once(); datarec.tick()
 
 
 def steps():
@@ -23,7 +23,10 @@ def steps():
 
 
 def act(label, f):                    # an operation as Blender runs it: its undo push, then the timer
-    f(); bpy.ops.ed.undo_push(message=label); tick()
+    f(); C.view_layer.update(); bpy.ops.ed.undo_push(message=label)
+    if label != "Thickness":          # datarec.tick's own call for an operation that ended (no list of them without a window); a setting clicked is no operation
+        datarec.finish_operation(label, select_only=label == "Select", topology=label != "Move")
+    tick()
 
 
 H.fresh()
@@ -47,10 +50,10 @@ h = runtime.history_of(a); end = h.cursor
 if op != "nojump":
     (runtime.global_goto if glob == "glob" else runtime.goto)(C, (len(runtime._groups(runtime._visible_uids())) if glob == "glob" else end) - 1, True); tick()
 was, at = steps(), h.cursor
-C.scene.frame_set(6); tick()
+C.scene.frame_set(1 if op == "stay" else 6); tick()
 a = D.objects["A"]
 mid = steps()
-if op == "select":
+if op in ("select", "stay"):
     act("Select", lambda: bpy.ops.object.select_all(action="SELECT"))
 elif op in ("move", "nojump"):
     act("Move", lambda: bpy.ops.transform.translate(value=(0, 0, 1)))
