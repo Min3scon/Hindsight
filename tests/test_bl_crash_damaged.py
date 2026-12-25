@@ -7,10 +7,12 @@ from unittest import mock
 from zlib import crc32
 
 import bpy
+import numpy as np
 import tests.harness as H
 from hindsight.bl import datarec, persistence, prefs, runtime
 from hindsight.core import journal, persist
 from hindsight.core.history import Entry, History
+from hindsight.core.types import POSITION_KEY
 from tests import test_bl_crash_attacks as A
 from tests import test_bl_crash_objects as T
 from tests import test_bl_crash_waits as W
@@ -350,6 +352,50 @@ def test_an_operator_that_leaves_edit_mode_and_changes_the_mesh_is_a_step():
                 assert all(len(runtime.history_of(a).entries) == 1 for a in obs), (way, "a step nobody made")
     finally:
         bpy.utils.unregister_class(OBJECT_OT_hs_apply_all)
+
+
+def test_what_was_changed_in_edit_mode_before_recording_is_switched_on_is_a_step():
+    """A sculpted object that isn't recorded fully is changed in Edit Mode, then Record Everything is pressed there: the
+    change went into the baseline without a word and every older place was wrong."""
+    for way in ("object", "file", "opened"):
+        H.fresh()
+        prefs.FORCE["record_scope"] = "EVERYTHING"
+        a = H.make_mesh(300, name="A")
+        datarec.set_file_tracked(True)
+        datarec.set_file_tracked(False)             # chosen, so opening the file doesn't switch it on
+        path = os.path.join(T.TMP, "switched_on_in_edit.blend")
+        if way == "opened":
+            T.strokes(a)
+            H.enter(a, "EDIT")
+        bpy.ops.wm.save_as_mainfile(filepath=path)
+        bpy.ops.wm.open_mainfile(filepath=path)
+        a = bpy.data.objects["A"]
+        if way == "opened":
+            runtime.check_mode_transition()
+            was = None
+        else:
+            T.strokes(a)
+            was = look(a)
+            H.enter(a, "EDIT")
+        assert a.mode == "EDIT" and not datarec.is_tracked(a), way
+        bpy.ops.mesh.select_all(action="SELECT")
+        bpy.ops.transform.translate(value=(1, 0, 0))
+        if way == "file":
+            bpy.ops.hindsight.record_file()
+        else:
+            bpy.ops.hindsight.record_everything()
+        datarec.finish_operation("Record")
+        H.enter(a, "OBJECT")
+        datarec.finish_operation("Edit Mode")
+        h = runtime.history_of(a)
+        assert datarec.is_tracked(a) and h.cursor == len(h.entries) == 3, (way, "the change is no step", h)
+        now = look(a)
+        runtime._goto_history(h, 2, True)
+        if was is not None:
+            same(a, was, way + ": back")
+        assert not np.array_equal(look(a)[0][POSITION_KEY], now[0][POSITION_KEY]), (way, "the older place has the change")
+        runtime._goto_history(h, 3, True)
+        same(a, now, way + ": forward")
 
 
 def test_the_first_mesh_change_of_an_object_the_slider_brought_back_is_a_step():
