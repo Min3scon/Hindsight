@@ -474,11 +474,14 @@ def _ids_from(recs) -> None:
                     idmap.note(idb, u)
 
 
-def _tied(uid) -> list:
-    """What ties a history's objects to others now: the top one of their parents, and data with other users (#646)."""
+def _tied(uid, op) -> list:
+    """What ties a step's objects to others now: the top one of their parents, data with other users, and the operation
+    if it changed the scene too (it joined or separated them, #646)."""
     out, h = set(), runtime.reg().histories.get(uid)
     for m in h.members if h is not None else ():
         ob = idmap.find(m)
+        if isinstance(ob, bpy.types.Scene):
+            _J["scene_op"] = op                    # an operation's step of the scene comes first
         if not isinstance(ob, bpy.types.Object):
             continue
         if ob.data is not None and ob.data.users > 1:
@@ -488,6 +491,8 @@ def _tied(uid) -> list:
         top = runtime.obj_uid(ob)
         if top and top != m:
             out.add(getattr(runtime.reg().history_for(top), "uid", top))
+    if _J.get("scene_op") == op:
+        out.add(f"op {op}")
     return sorted(out)
 
 
@@ -511,7 +516,7 @@ def _on_journal(rtype, header, payload_fn=None) -> None:
             _J["told"] = False
             log.error_once(("names", str(e)), f"crash-recovery names error: {e}", e)
     header = dict(header, s=_J["sid"])
-    if rtype == "STEP" and (tied := _tied(header["hist"])):
+    if rtype == "STEP" and (tied := _tied(header["hist"], payload_fn.op)):
         header.update(tied=tied, op=payload_fn.op)
     q = _JW["q"]
     if getattr(payload_fn, "on_main", False):

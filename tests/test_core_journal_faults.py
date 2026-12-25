@@ -35,7 +35,7 @@ import numpy as np
 from hindsight.core import persist
 from hindsight.core.journal import RTYPE_NAMES, Journal, _scan
 from hindsight.core.registry import Registry
-from hindsight.core.step import UnknownEncoding, with_encoding
+from hindsight.core.step import UnknownEncoding, step_to_bytes, with_encoding
 from hindsight.core.types import ChannelDelta, Step, Entry, DELTA, POSITION_KEY
 
 ABSENT = "-"            # an object a join removed
@@ -574,6 +574,31 @@ def test_a_step_nobody_can_read_costs_its_object_or_the_whole_join():
         shutil.rmtree(d, ignore_errors=True)
 
 
+def test_tied_objects_stop_together_the_others_go_on():
+    """#646: a damaged step stops the objects tied to it (shared data, a parent, the scene's step of a separate) and
+    takes back what they have of its operation. Objects without a tie keep all, those of the same operation too."""
+    def left(rows, bad, ties=1):
+        recs = [("SAVE", {"s": "S", "ties": ties}, b"")]
+        for seq, uid, op, tied in rows:
+            data = step_to_bytes(_step(seq, uid, {}, {}, op))
+            if seq == bad:
+                data = data[:len(data) // 2] + bytes([data[len(data) // 2] ^ 0xFF]) + data[len(data) // 2 + 1:]
+            recs.append(("STEP", {"hist": uid, "s": "S", **({"tied": tied, "op": op or seq} if tied else {})}, data))
+        reg = Registry()
+        persist.replay(reg, recs)
+        return {u: [e.seq for e in h.entries] for u, h in reg.histories.items() if h.entries}
+    mesh = [(1, "A", None, ["data 7"]), (2, "B", 1, ["data 7"]), (3, "C", 1, []), (4, "A", None, ["data 7"]), (5, "C", None, [])]
+    for bad in (1, 2):
+        assert left(mesh, bad) == {"C": [3, 5]}, (bad, left(mesh, bad))
+    assert left(mesh, 3) == {"A": [1, 4], "B": [2]}, left(mesh, 3)
+    assert left(mesh, 4) == {"A": [1], "B": [2], "C": [3, 5]}, left(mesh, 4)
+    assert left(mesh, 3, 0) == {}, left(mesh, 3, 0)            # an older record says no ties: all stop
+    apart = [(1, "A", None, []), (2, "Scene", None, ["op 2"]), (3, "A", 2, ["op 2"]), (4, "C", None, []), (5, "A", None, [])]
+    for bad in (2, 3):
+        assert left(apart, bad) == {"A": [1], "C": [4]}, (bad, left(apart, bad))
+    assert left(apart, 5) == {"A": [1, 3], "Scene": [2], "C": [4]}, left(apart, 5)
+
+
 def test_a_damaged_key_of_a_position_costs_nothing():
     """#646: the name of a TRUNC's or CURSOR's position ("keep", "cursor") damaged: the object is known and the step
     behind it says where it goes. No step is lost, and nothing is said of missing ones."""
@@ -992,6 +1017,7 @@ TESTS = [
     test_damaged_journal_reads_a_prefix,
     test_one_damaged_byte_costs_one_object, test_a_damaged_key_of_a_position_costs_nothing,
     test_a_step_nobody_can_read_costs_its_object_or_the_whole_join,
+    test_tied_objects_stop_together_the_others_go_on,
     test_half_a_join_never_comes_back,
     test_every_record_type_last,
     test_crash_between_file_written_and_journal_reset,

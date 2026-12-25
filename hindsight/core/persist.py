@@ -946,7 +946,8 @@ def replay(reg, records: list) -> int:
         halfway = uid in resets or bool(absorbed)
         if not knows[0] or (said is None and uid not in ties):
             everything[0] = True
-        said, names, more = said or {}, set(), {uid, *ties.get(uid, ()), *(said or {}).get("tied", ())}
+        names, more = set(), {uid, *ties.get(uid, ()), *([f"op {last[0]}"] if said is None else said.get("tied", ()))}
+        said = said or {}
         while more - names:                         # also through others
             names |= more
             more = {n for u, t in ties.items() if not names.isdisjoint((u, *t)) for n in (u, *t)}
