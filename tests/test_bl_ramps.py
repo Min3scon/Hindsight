@@ -56,7 +56,7 @@ def before_727():
     real = core._props
     materials.forget_materials()
     try:
-        with mock.patch.object(core, "_props", lambda *a: [r for r in real(*a) if r[1] not in ("CURVE", "STRUCT")]):
+        with mock.patch.object(core, "_props", lambda *a: [r for r in real(*a) if r[1] not in ("CURVE", "STRUCT") or r[0] == "eevee"]):      # (it read that one)
             yield
     finally:
         materials.forget_materials()
