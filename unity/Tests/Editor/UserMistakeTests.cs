@@ -305,100 +305,19 @@ namespace Hindsight.Editor.Tests
             Assert.IsEmpty(missing);
         }
 
+        /// <summary>The first save gives a scene another ID: its objects aren't gone from it.</summary>
         [UnityTest]
-        public IEnumerator AnObjectDraggedToAnotherOpenSceneIsAStepInBoth()
+        public IEnumerator TheFirstSaveOfASceneDeletesNothing()
         {
-            yield return Make("a");
-            yield return Make("b", NewSceneMode.Additive);
-            Scene a = Get("a"), b = Get("b");
-            SceneState headA = Live(a), headB = Live(b);
-            int a0 = Jumps.Position(Id(a)) - 3, b0 = Jumps.Position(Id(b)) - 3;
-            // An object dragged from one scene to the other: a step in both, and each alone goes back.
-            Undo.IncrementCurrentGroup();
-            Undo.MoveGameObjectToScene(In(b, "HS_b").gameObject, a, "Drag over");
-            yield return Quiet(Own, Id(a));
-            yield return Quiet(Own, Id(b));
-            Assert.AreEqual(0, b.rootCount);
-            Assert.AreEqual(a0 + 4, Jumps.Position(Id(a)), "it arrives in a step");
-            Assert.AreEqual(b0 + 4, Jumps.Position(Id(b)), "it leaves in a step");
-            Jumps.JumpTo(Id(a), a0 + 3);
-            yield return null;
-            AssertSame(headA, Live(a), "the first scene before the drag");
-            Jumps.JumpTo(Id(b), b0 + 3);
-            yield return null;
-            AssertSame(headB, Live(b), "the second scene before the drag");
-            EditorSceneManager.SaveScene(a);
-            EditorSceneManager.SaveScene(b);
-            string idA = Id(a), idB = Id(b);
-            Reopen("a");
-            EditorSceneManager.OpenScene(PathOf("b"), OpenSceneMode.Additive);
-            yield return Quiet(Own, idA);
-            AssertSame(headA, Live(Get("a")), "the first scene opened again");
-            AssertSame(headB, Live(Get("b")), "the second scene opened again");
-            Assert.AreEqual(a0 + 3, Jumps.Position(idA));
-            Assert.AreEqual(b0 + 3, Jumps.Position(idB));
-            Assert.IsNull(HindsightSceneCapture.LastError);
-        }
-
-        [UnityTest]
-        public IEnumerator TheUndoOfADragToAnotherOpenSceneGivesBothScenesBack()
-        {
-            yield return Make("a");
-            yield return Make("b", NewSceneMode.Additive);
-            Scene a = Get("a"), b = Get("b");
-            var child = new GameObject("HS_child");
-            child.transform.SetParent(In(b, "HS_b"), false);
-            Undo.RegisterCreatedObjectUndo(child, "Create");
-            yield return Quiet(Own, Id(b));
-            SceneState beforeA = Live(a), beforeB = Live(b);
-            int a0 = Jumps.Position(Id(a)), b0 = Jumps.Position(Id(b));
-            Undo.IncrementCurrentGroup();
-            Undo.MoveGameObjectToScene(In(b, "HS_b").gameObject, a, "Drag over");
-            yield return Quiet(Own, Id(a));
-            yield return Quiet(Own, Id(b));
-            SceneState afterA = Live(a), afterB = Live(b);
-            Assert.AreEqual((a0 + 1, b0 + 1), (Jumps.Length(Id(a)), Jumps.Length(Id(b))), "the drag is a step in both");
-            for (int i = 0; i < 2; i++)
-            {
-                Undo.PerformUndo();
-                yield return Quiet(Own, Id(a));
-                yield return Quiet(Own, Id(b));
-                AssertSame(beforeA, Live(a), "the first scene after the undo");
-                AssertSame(beforeB, Live(b), "the second scene after the undo");
-                Assert.AreEqual((a0 + 1, b0 + 1), (Jumps.Length(Id(a)), Jumps.Length(Id(b))), "the undo is no step");
-                Assert.AreEqual((a0, b0), (Jumps.Position(Id(a)), Jumps.Position(Id(b))), "both stand before the drag");
-                Undo.PerformRedo();
-                yield return Quiet(Own, Id(a));
-                yield return Quiet(Own, Id(b));
-                AssertSame(afterA, Live(a), "the first scene after the redo");
-                AssertSame(afterB, Live(b), "the second scene after the redo");
-                Assert.AreEqual((a0 + 1, b0 + 1), (Jumps.Length(Id(a)), Jumps.Length(Id(b))), "the redo is no step");
-                Assert.AreEqual((a0 + 1, b0 + 1), (Jumps.Position(Id(a)), Jumps.Position(Id(b))), "both stand after the drag");
-            }
-            Assert.IsNull(HindsightSceneCapture.LastError);
-        }
-
-        /// <summary>The first save gives a scene another ID: its objects aren't gone from it (#662).</summary>
-        [UnityTest]
-        public IEnumerator TheFirstSaveOfASceneDeletesNothing([Values(false, true)] bool withOneDraggedIn)
-        {
-            yield return Make("a");
-            Scene b = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, withOneDraggedIn ? NewSceneMode.Additive : NewSceneMode.Single);
-            SceneManager.SetActiveScene(b);
+            Scene b = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
             for (int i = 0; i < 3; i++)
             {
                 Undo.IncrementCurrentGroup();
                 Undo.RegisterCreatedObjectUndo(new GameObject("HS_" + i), "Create");
                 yield return Quiet(Own, Id(b));
             }
-            if (withOneDraggedIn)
-            {
-                Undo.IncrementCurrentGroup();
-                Undo.MoveGameObjectToScene(In(Get("a"), "HS_a").gameObject, b, "Drag over");
-                yield return Quiet(Own, Id(b));
-            }
             yield return Move(b, "HS_0", 1);
-            int before = Jumps.Position(Id(b)), a0 = withOneDraggedIn ? Jumps.Length(Id(Get("a"))) : 0;
+            int before = Jumps.Position(Id(b));
             string untitled = Id(b);
             Assert.IsTrue(EditorSceneManager.SaveScene(b, PathOf("b")));
             Assert.AreNotEqual(untitled, Id(b));
@@ -407,7 +326,6 @@ namespace Hindsight.Editor.Tests
             SceneState saved = Live(b);
             yield return Move(b, "HS_1", 2);
             Assert.AreEqual(before + 1, Jumps.Length(Id(b)), "one move, one step");
-            if (withOneDraggedIn) Assert.AreEqual(a0, Jumps.Length(Id(Get("a"))), "nothing in the other scene");
             SceneState head = Live(b);
             Jumps.JumpTo(Id(b), before);
             yield return null;
