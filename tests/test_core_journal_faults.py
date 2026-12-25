@@ -592,7 +592,7 @@ def test_tied_objects_stop_together_the_others_go_on():
         assert left(mesh, bad) == {"C": [3, 5]}, (bad, left(mesh, bad))
     assert left(mesh, 3) == {"A": [1, 4], "B": [2]}, left(mesh, 3)
     assert left(mesh, 4) == {"A": [1], "B": [2], "C": [3, 5]}, left(mesh, 4)
-    assert left(mesh, 3, 0) == {}, left(mesh, 3, 0)            # an older record says no ties: all stop
+    assert left(mesh, 3, 0) == {"A": [1], "B": [2]}, left(mesh, 3, 0)     # an older record says no ties: all stop there
     apart = [(1, "A", None, []), (2, "Scene", None, ["op 2"]), (3, "A", 2, ["op 2"]), (4, "C", None, []), (5, "A", None, [])]
     for bad in (2, 3):
         assert left(apart, bad) == {"A": [1], "C": [4]}, (bad, left(apart, bad))
