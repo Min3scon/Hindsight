@@ -1810,6 +1810,7 @@ def _multires_stops(h, pos: int) -> list:
 
 
 DAMAGED_TEXT = "You can't go {way} past step {n}: the mesh saved in the step there is damaged"
+UNFIT_TEXT = "You can't go {way} past step {n}: the step there doesn't fit the mesh of {name}. The mesh stays as it is"
 GONE_TEXT = "You can't go {way} past step {n}: the mesh used there is no longer in the file"
 
 
@@ -1967,6 +1968,17 @@ def _crossings(h, pos: int, states: dict, movers, at: dict, final: bool = True):
     es, fwd = h.entries, pos > h.cursor
 
     def cross(to):
+        for m in movers:                # #500: its next mesh step was made on the mesh it uses now, so it is crossed from
+            ob = find_object(m)         # that mesh: over a change onto one that another object records, its state stayed the old one's
+            if ob is None or ob.type != "MESH" or ob.mode == "EDIT" or idmap.find(states[m].values.get(("rna", "data")) or "") != ob.data:
+                continue
+            ptr = ob.data.as_pointer()
+            x = next((e.meta for e in (es[h.cursor:to] if fwd else es[to:h.cursor][::-1]) if e.target == m
+                      and (e.meta.get("kind") != DATA or (e.meta.get("extra") or {}).get("mesh"))), None)
+            if x and not (x.get("extra") or {}).get("mesh") and datarec._MESH_OF.get(m, ptr) != ptr:
+                states[m] = ensure_state(ob, refresh=True, force=True)
+                h.note(m, states[m])
+                datarec._MESH_OF[m] = ptr
         at.update(cursor=h.cursor, states=states, loose=set(h.loose), half=set(h.half),
                   held={m: states[m].to_snapshot() for m in set(movers) | h.loose & states.keys()})
         return at["cursor"], h.goto(to, states, join_hook=_join_hook, final=final)
@@ -2163,7 +2175,7 @@ def _goto_history(h, pos: int, final: bool, acc: dict | None = None) -> dict:
     at: dict = {}
     try:
         return _jump(h, pos, final, acc, at)
-    except Exception:
+    except Exception as e:
         h.waits = waits                 # it got nowhere: a change still goes after the steps ahead (#628)
         if "cursor" in at:
             if h.cursor != at["cursor"]:    # writing failed: what is written already goes back the way it came
@@ -2172,6 +2184,8 @@ def _goto_history(h, pos: int, final: bool, acc: dict | None = None) -> dict:
             _put_right(h, at)
             if h.cursor != at["before"]:
                 _note_moved(h, acc, at)
+        if isinstance(e, ValueError) and "out of range" in str(e):      # the engine's: a step made on a mesh of more points
+            tell(UNFIT_TEXT.format(way="back" if pos < h.cursor else "forward", n=h.cursor, name=_name_of(h)))
         raise
 
 

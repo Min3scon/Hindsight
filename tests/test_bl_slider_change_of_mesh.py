@@ -3,6 +3,7 @@ the position looked like."""
 import os, sys; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import contextlib
 import tempfile
+import time
 from types import SimpleNamespace
 from unittest import mock
 
@@ -547,6 +548,81 @@ def test_a_paused_objects_new_mesh_of_the_same_shape_is_its_own():
             runtime.bridge_paused([h])
         assert datarec._state(uid).values[("rna", "data")] == idmap.uid_of(ob.data), "its steps don't go on on it"
         assert seqs() == was
+
+
+def _did(what):
+    bpy.ops.ed.undo_push(message=what)
+    C.view_layer.update()
+    for _ in range(2):
+        time.sleep(.32)
+        runtime._tick_once()
+        datarec.tick()
+
+
+def _points(*obs):
+    return [(ob.data.name, [tuple(v.co) for v in ob.data.vertices]) for ob in obs]
+
+
+def _sculpted_on_anothers_mesh():
+    """The Ball gets the mesh of an object with more points and is sculpted; and what each place looked like"""
+    H.fresh()
+    ball, other = H.make_mesh(50, "Ball"), H.make_mesh(74, "Other")
+    assert len(ball.data.vertices) < len(other.data.vertices)
+    C.view_layer.objects.active = ball
+    for ob in (ball, other):
+        datarec.set_tracked(ob, True)
+    C.scene.hindsight.use_global = True
+    _did("Add")
+    looks = [_points(ball, other)]
+    ball.data = other.data
+    _did("Mesh")
+    looks.append(_points(ball, other))
+    H.enter(ball, "SCULPT")
+    H.fake_stroke(ball, 7, n=20)
+    H.enter(ball, "OBJECT")
+    _did("Stroke")
+    assert runtime.scrub_info(C)["len"] == 3
+    return ball, other, looks + [_points(ball, other)] * 2      # the stroke is a step of each of the two that use the mesh
+
+
+def test_forward_over_a_change_onto_a_mesh_another_object_records():
+    """#500: back to the start, every place ahead ended in "index 65 out of range (42)": the Ball's state was still of the
+    mesh it left"""
+    ball, other, looks = _sculpted_on_anothers_mesh()
+    steps = seqs()
+    # known, #722: going back, that one stroke is taken back twice, so the mesh both use is wrong at places 0 and 1
+    known = {0, 1}
+    for p in (2, 1, 0, 1, 2, 3, 0, 3, 1, 3):
+        runtime.goto(C, p, True)
+        _did("Slider")
+        assert runtime.scrub_info(C)["pos"] == p, f"the slider stands at {runtime.scrub_info(C)['pos']}, not at {p}"
+        assert seqs() == steps, f"slider to {p}: steps made or cut"
+        look = _points(ball, other)     # (at 2, between the two steps of the one stroke: a shape it had, no other)
+        assert p in known or look == looks[p] or p == 2 and look == looks[1], f"slider to {p}: not what it looked like"
+
+
+def test_a_step_that_does_not_fit_the_mesh_is_refused_and_said():
+    """#500: its state is of a mesh with fewer points and nothing knows: the step isn't written in part, and it is said"""
+    ball, other, looks = _sculpted_on_anothers_mesh()
+    steps = seqs()
+    for p in (0, 1):
+        runtime.goto(C, p, True)
+        _did("Slider")
+    was, uid, told = _points(ball, other), idmap.uid_of(ball), []
+    assert datarec._MESH_OF[uid] != ball.data.as_pointer()
+    kept, datarec._MESH_OF[uid] = datarec._MESH_OF[uid], ball.data.as_pointer()      # wrong: it is of the old mesh
+    with mock.patch.object(runtime, "tell", lambda text, *a, **k: told.append(text)):
+        try:
+            runtime.goto(C, 2, True)
+        except ValueError as e:
+            assert "out of range" in str(e)
+        else:
+            raise AssertionError("the step went onto a mesh it doesn't fit")
+    assert told == [runtime.UNFIT_TEXT.format(way="forward", n=1, name="'Ball'")], told
+    assert (_points(ball, other), runtime.scrub_info(C)["pos"], seqs()) == (was, 1, steps)
+    datarec._MESH_OF[uid] = kept
+    runtime.goto(C, 3, True)
+    assert runtime.scrub_info(C)["pos"] == 3 and _points(ball, other) == looks[3]
 
 
 if __name__ == "__main__":
