@@ -247,6 +247,33 @@ def test_a_ramp_changed_in_an_older_version_with_the_position_back():
                 assert len(hist().entries) == n + 1, (at, i, "a step nobody made")
 
 
+def test_a_ramp_changed_in_an_older_version_takes_every_history_to_its_end():
+    """One position for all and it is back: with only B's ramp changed C's position goes to its end too, what is on screen stays, and C's step is kept."""
+    name = f"ramp_{'42' if bpy.app.version < (5, 0) else '53'}.blend"
+    fresh()
+    path = shutil.copy(os.path.join(os.path.dirname(__file__), "fixtures", "older_builds", "ramps", name), tempfile.mkdtemp())
+    with before_727(), mock.patch.object(runtime, "_saved_or_dropped", lambda rec, u, left: runtime._saved_values(rec)):
+        bpy.ops.wm.open_mainfile(filepath=path)
+        L.tick_like("opened")
+        L.track_all()
+        runtime.set_global(bpy.context, True)
+        do(lambda: setattr(D.objects["C"], "location", (1, 2, 3)) or D.objects["C"].update_tag())
+        runtime.global_goto(bpy.context, len(runtime._groups(runtime._visible_uids())) - 1)
+        node("Ramp").color_ramp.elements[1].position = 0.4
+        datarec._state(idmap.uid_of(D.objects["B"])).values = datarec.capture(D.objects["B"])
+        c = runtime.reg().history_for(idmap.uid_of(D.objects["C"]))
+        at = tuple(D.objects["C"].location)
+        assert (c.cursor, len(c.entries)) == (0, 1) and at != (1, 2, 3), "C is back"
+        bpy.ops.wm.save_as_mainfile(filepath=path)
+    bpy.ops.wm.open_mainfile(filepath=path)
+    L.tick_like("opened")
+    c = runtime.reg().history_for(idmap.uid_of(D.objects["C"]))
+    assert c.cursor == len(c.entries) == 2 and tuple(D.objects["C"].location) == at, (c.cursor, len(c.entries), "C stays back")
+    assert hist().entries[-1].meta["label"] == runtime.OUTSIDE_LABEL and hist().cursor == len(hist().entries) and ramp()[0][1][0] == 0.4
+    runtime._goto_history(c, 1, True)
+    assert tuple(D.objects["C"].location) == (1, 2, 3), "C's own step"
+
+
 def test_only_what_older_versions_lacked_is_filled_in():
     """Anything else that is new in a record is a change."""
     old = {"a": 1}
@@ -402,6 +429,10 @@ def test_the_settings_of_a_ramp_and_a_curve():
         core.set_struct_values(st, {name: other})
         assert names() == first, (st, names())
     core.REFUSED.clear()
+    bevel = b.modifiers["Bevel"].custom_profile
+    bevel.initialize(5)
+    core.set_curve_values(bevel, core.curve_values(bevel))
+    assert len(bevel.segments) == 5, "its number of segments stays"
 
 
 def test_as_many_points_as_a_curve_can_have():
@@ -582,6 +613,9 @@ def test_a_keyed_handle_and_normal():
     with mock.patch.object(runtime, "tell", told.append):
         walk(lambda: ramp()[1:], [lambda: setattr(node("Ramp").color_ramp, "interpolation", "CONSTANT")])
     assert not told, told
+    core.REFUSED.clear()
+    materials.write_tree(nt, materials.capture_tree(nt))
+    assert not core.REFUSED, "what follows the animation isn't written, so nothing is refused"
 
 
 def test_the_views_curve_in_a_new_scene():
@@ -690,6 +724,7 @@ if __name__ == "__main__":
                  test_a_curve_in_geometry_nodes, test_a_keyed_handle_and_normal, test_the_views_curve_in_a_new_scene,
                  test_a_damaged_record, test_a_ramp_changed_in_an_older_version,
                  test_a_ramp_changed_in_an_older_version_with_the_position_back,
+                 test_a_ramp_changed_in_an_older_version_takes_every_history_to_its_end,
                  test_only_what_older_versions_lacked_is_filled_in, test_more_points_than_a_curve_can_have, test_the_settings_of_a_ramp_and_a_curve,
                  test_as_many_points_as_a_curve_can_have,
                  test_a_node_of_another_type_in_a_file_from_before_727,
