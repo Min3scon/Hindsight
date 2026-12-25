@@ -109,8 +109,10 @@ def _write_drivers(ob, ad, want: list) -> None:
                     continue
             if isinstance(fc, list):
                 fc = fc[0]
-            if (w.get("keys") or {}).get("co"):     # #806: typed into a field: 4.2's driver_add makes another curve than that
-                fc.extrapolation = "LINEAR"
+            k = w.get("keys") or {}
+            if k.get("co"):     # #806: 4.2's driver_add makes another curve than typing does. (CONSTANT makes the end handles flat)
+                flat = all(k["handle_left"][i] == k["handle_right"][i] == k["co"][i] for i in (1, -1))
+                fc.extrapolation = "CONSTANT" if flat else "LINEAR"
                 for m in list(fc.modifiers):
                     fc.modifiers.remove(m)
     by = {(f.data_path, f.array_index): f for f in ad.drivers}

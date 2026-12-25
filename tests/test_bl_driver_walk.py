@@ -808,7 +808,7 @@ def test_a_driver_typed_into_a_field_comes_back_as_it_was():
     step "Change" at the end and cut the move from the place before it."""
     bad, n = [], 0
     for use_global in (False, True):
-        for name in ("location", "Bevel", "input", "shape key", "custom property", "light"):
+        for name in ("location", "constant", "Bevel", "input", "shape key", "custom property", "light"):
             scene(use_global)
             ob = D.objects["A"]
             if name == "light":
@@ -820,13 +820,20 @@ def test_a_driver_typed_into_a_field_comes_back_as_it_was():
             ob["mine"] = 0.5
             C.scene.frame_set(1)
             do("Ready", lambda: None)
-            idb, path, *item = {"location": (ob, "location", 2), "custom property": (ob, '["mine"]'),
+            idb, path, *item = {"location": (ob, "location", 2), "constant": (ob, "location", 2),
+                                "custom property": (ob, '["mine"]'),
                                 "light": (ob.data, "energy"),
                                 "shape key": (getattr(ob.data, "shape_keys", None), 'key_blocks["Key 1"].value'),
                                 "Bevel": (ob, TARGETS["Bevel"][1]), "input": (NODES(), TARGETS["input"][1])}[name]
             groups = lambda: len(globaltl.global_groups(runtime.reg()))
             was = len(steps(ob.name)), groups()
-            do("Drive", lambda: typed(idb, path, *item))
+            def drive_it():
+                typed(idb, path, *item)
+                if name == "constant":           # (set by the person in the Drivers editor)
+                    f = idb.animation_data.drivers[0]
+                    f.extrapolation = "CONSTANT"
+                    f.update()
+            do("Drive", drive_it)
             C.scene.frame_set(74)
             timer()
             do("Move", lambda: ob.location.__setitem__(1, 2))
