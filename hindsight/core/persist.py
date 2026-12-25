@@ -922,15 +922,15 @@ def replay(reg, records: list) -> int:
     everything = [False]             # a damaged record nobody can place: nothing after it is played
     before = {}       # uid -> (entries, cursor, morph target, members) before the join that is being replayed
     took = {}         # uid -> the histories a join put into it
-    seen = damage_seen(records[:start])
+    crc = damage_seen(records[:start])
     told = {}         # damaged before a "resync": said at every opening until the next save
-    lost = set()      # histories whose last CURSOR or TRUNC is damaged: their next step says where they were
+    astray = set()      # histories whose last CURSOR or TRUNC is damaged: their next step says where they were
     uids = {*reg.histories, *(h["hist"] for _t, h, _p in records if h and h.get("hist"))}
 
     ties = {}         # uid -> what its last step said ties it to others: the top parent's history, shared data
-    cut = set()       # the same of all histories that lost steps
+    severed = set()       # the same of all histories that lost steps
     knows = [start and (records[start - 1][1] or {}).get("ties")]     # older records don't say it: all stop, as before
-    last = [None]     # the operation of the last step played
+    played = [None]     # the operation of the last step played
 
     def half(u, op):
         """Take back what u already has of the operation whose step in a history tied to it is damaged."""
@@ -946,18 +946,18 @@ def replay(reg, records: list) -> int:
         halfway = uid in resets or bool(absorbed)
         if not knows[0] or (said is None and uid not in ties):
             everything[0] = True
-        names, more = set(), {uid, *ties.get(uid, ()), *([f"op {last[0]}"] if said is None else said.get("tied", ()))}
+        names, more = set(), {uid, *ties.get(uid, ()), *([f"op {played[0]}"] if said is None else said.get("tied", ()))}
         said = said or {}
         while more - names:                         # also through others
             names |= more
             more = {n for u, t in ties.items() if not names.isdisjoint((u, *t)) for n in (u, *t)}
-        cut.update(names)
+        severed.update(names)
         for u in {uid, *(names & uids), *(took.get(uid, ()) if halfway else ()), *(a[0] for a in absorbed)}:
             if u in damaged:
                 continue
             damaged[u] = 0
             if u != uid and u in names:
-                half(u, said.get("op", last[0]))
+                half(u, said.get("op", played[0]))
             stopped.pop(u, None)
             resets.pop(u, None)
             if halfway and u in before:
@@ -1000,13 +1000,13 @@ def replay(reg, records: list) -> int:
         uid = header.get("hist")
         if rtype == "META" and not uid and header.get("resync"):
             owner = header.get("s", owner)          # a recovered session took the journal over
-            lost.clear()
-            if header.get("damaged", 0) == seen:
+            astray.clear()
+            if header.get("damaged", 0) == crc:
                 if everything[0]:
                     damaged.setdefault("", 0)
                 told.update({u: n for u, n in damaged.items() if n or not u})
                 damaged.clear()
-                cut.clear()
+                severed.clear()
                 everything[0] = False
             ties.clear()
             knows[0] = header.get("ties")
@@ -1015,7 +1015,7 @@ def replay(reg, records: list) -> int:
         if payload and is_unknown(payload) and not is_wall(payload) and _sound(payload):
             raise UnknownEncoding("a step of a newer version")
         if rtype == "DAMAGED":
-            seen = crc32(header["raw"], seen)
+            crc = crc32(header["raw"], crc)
             head = header["head"] or b""
             key = _starts(head, _KEYS)
             uid = None if key else _names_one(header, uids)
@@ -1024,10 +1024,10 @@ def replay(reg, records: list) -> int:
                 everything[0] = everything[0] or owner is None
                 for u in list(resets):
                     settle(reg.histories[u])
-                skew.clear(); stopped.clear(); live.clear(); lost.clear()
+                skew.clear(); stopped.clear(); live.clear(); astray.clear()
             elif uid and _starts(head[len(uid) + 11:], (b'"cursor":', b'"keep":')):       # behind {"hist":"UID",
-                lost.add(uid)
-            elif uid and uid not in lost and _sound(payload) and (owner is None or _names_one(header, [owner])):
+                astray.add(uid)
+            elif uid and uid not in astray and _sound(payload) and (owner is None or _names_one(header, [owner])):
                 rtype, header = "STEP", {"hist": uid, "tied": ties.get(uid, ())}       # only its header is damaged: a step goes to the end
             elif uid:
                 hurt(uid, _said(header["raw"]) or ({} if payload == b"" else None))
@@ -1036,7 +1036,7 @@ def replay(reg, records: list) -> int:
                 for u in [u for u in resets if took.get(u)] + [a[0] for a in absorbed[:1]]:
                     hurt(u)                         # a join half way through
                 for u in {n for u, t in ties.items() if t for n in (u, *t)} & uids:
-                    half(u, last[0])
+                    half(u, played[0])
                 everything[0] = True
             if rtype == "DAMAGED":
                 applied += 1
@@ -1045,18 +1045,18 @@ def replay(reg, records: list) -> int:
             try:
                 entry = _journal_entry(payload, strings, step_from_bytes)
             except (CorruptStep, UnknownEncoding):
-                seen = crc32(json.dumps(header).encode() + payload[:2 ** 16], seen)
+                crc = crc32(json.dumps(header).encode() + payload[:2 ** 16], crc)
                 hurt(uid, header)
                 damaged[uid] += 1
                 applied += 1
                 continue
-            first, ties[uid] = uid not in ties, header.get("tied", ())
-            if first if uid in damaged else not cut.isdisjoint((uid, *ties[uid])):
+            fresh, ties[uid] = uid not in ties, header.get("tied", ())
+            if fresh if uid in damaged else not severed.isdisjoint((uid, *ties[uid])):
                 hurt(uid, header)
-            last[0] = _group(entry)
+            played[0] = _group(entry)
         if rtype in ("STEP", "CURSOR"):
-            lost.discard(uid)
-        elif rtype == "RESET" and uid in lost:
+            astray.discard(uid)
+        elif rtype == "RESET" and uid in astray:
             hurt(uid, header)                       # a join starts from where it was
         if rtype == "META" and uid and any(reg.by_object.get(m) in damaged for m in header.get("members") or ()
                                            if reg.by_object.get(m) != uid):
@@ -1245,10 +1245,10 @@ def replay(reg, records: list) -> int:
         for h in reg.histories.values():
             for i in range(h.cursor, len(h.entries)):
                 if _group(h.entries[i]) in left_ops:
-                    cut = h.entries[i:]
-                    more.update(_group(e) for e in cut)
+                    severed = h.entries[i:]
+                    more.update(_group(e) for e in severed)
                     h.entries = h.entries[:i]
-                    stopped[h.uid] = stopped.get(h.uid, 0) + len(cut)
+                    stopped[h.uid] = stopped.get(h.uid, 0) + len(severed)
                     _clamp_hist(h)
                     break
         if not more - left_ops:
@@ -1257,9 +1257,9 @@ def replay(reg, records: list) -> int:
     if everything[0]:
         damaged.setdefault("", 0)
     reg.replay_report = {"stopped": {u: n for u, n in stopped.items() if n}}
-    if seen:
+    if crc:
         reg.replay_report["damaged"] = {**told, **{u: n for u, n in damaged.items() if n or not u}}
-    reg.replay_hurt = seen
+    reg.replay_hurt = crc
     if max_seq is not None and reg.next_seq <= max_seq:
         reg.next_seq = int(max_seq) + 1
     return applied
