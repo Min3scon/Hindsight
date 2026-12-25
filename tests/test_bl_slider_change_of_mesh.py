@@ -417,6 +417,35 @@ def test_one_go_is_refused_where_single_steps_are():
     _no_shape_of_another(ob, False, len(runtime.history_of(ob).entries), looks, other)
 
 
+def test_a_deleted_object_does_not_stop_the_slider():
+    """A change of mesh that can't be crossed any more stops the slider only while its object is there"""
+    with desk() as d:
+        for k in ("stroke", "swap", "stroke"):
+            d.change(k)
+        undo(d, 2)
+        as_an_older_version_recorded_it()
+        h = d.hist("Ball")
+        end = len(h.entries)
+        assert datarec.meshes_reach(h, end) < end, "the new mesh is gone and no step has it"
+        bpy.data.objects.remove(bpy.data.objects["Ball"])
+        C.view_layer.update()
+        assert datarec.meshes_reach(h, end) == end
+
+
+def test_an_object_that_comes_back_in_another_places_shape_is_written():
+    """Its mesh was made again: it stays as it came only when it looks like its place"""
+    with desk() as d:
+        for k in ("stroke", "stroke"):
+            d.change(k)
+        ob, h = bpy.data.objects["Ball"], d.hist("Ball")
+        uid = idmap.uid_of(ob)
+        datarec._MESH_OF[uid] = 0
+        assert h.seen(uid) and runtime._another_meshs_state(h, uid)
+        ob.data.vertices[0].co.x += 1
+        ob.data.update()
+        assert not runtime._another_meshs_state(h, uid)
+
+
 if __name__ == "__main__":
     for name, test in list(globals().items()):
         if name.startswith("test_"):

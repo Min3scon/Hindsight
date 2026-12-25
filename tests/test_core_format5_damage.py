@@ -295,7 +295,14 @@ def test_step_count_too_big_for_its_step_part_is_damage():
         raise AssertionError("an index part listing more steps than a step part can hold was read")
 
 
-for fn in (test_damaged_metas_lose_nothing, test_damaged_step_table_loses_nothing,
+def test_extras_of_a_wrong_kind_are_read_from_the_steps_own_bytes():
+    (blob, crc, meta), = _blobs([1])
+    for wrong in ([1], "mesh", 7):
+        e = P._entry(blob, {**meta, "extra": wrong}, crc, {}, [0])
+        assert e is not None and e.meta["seq"] == 1 and type(e.meta.get("extra") or {}) is dict, wrong
+
+
+for fn in (test_extras_of_a_wrong_kind_are_read_from_the_steps_own_bytes, test_damaged_metas_lose_nothing, test_damaged_step_table_loses_nothing,
            test_one_index_copy_damaged_loses_nothing, test_damaged_step_after_the_cursor,
            test_damaged_step_and_step_table_before_the_cursor, test_step_part_cut_short_keeps_the_steps_before_the_cut,
            test_step_part_missing_loses_its_steps, test_damage_in_two_histories_each_loses_its_own,
