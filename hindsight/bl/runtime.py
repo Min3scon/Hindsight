@@ -2276,7 +2276,9 @@ def _jump(h, pos: int, final: bool, acc: dict | None, at: dict) -> dict:
     swapped = {e.target for e in crossed if (x := e.meta.get("extra")) and x.get("mesh")}
     shaped = {e.meta["target"] for e in crossed if e.meta.get("kind") != DATA}
     movers = shaped & states.keys()
-    movers = {m for m in movers if m in swapped or datarec.mesh_owned_elsewhere(find_object(m))}
+    # or its state is of another mesh: a part before this one crossed its change of mesh (Global, another object's step between)
+    movers = {m for m in movers if m in swapped or datarec.mesh_owned_elsewhere(ob := find_object(m))
+              or ob is not None and ob.type == "MESH" and datarec._MESH_OF.get(m, ob.data.as_pointer()) != ob.data.as_pointer()}
     for b, part in _crossings(h, pos, states, movers, at, final):
         for target, keys in part.items():
             changes.setdefault(target, set()).update(keys)
