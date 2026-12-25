@@ -185,6 +185,12 @@ def far_and_short(how, use_global, way, after=3):
         runtime._DIRTY[runtime.obj_uid(a)] = 0.0
         timer(2)
         assert len(runtime.history_of(a).entries) == n + i + 1, (what, "stroke", i)
+    path = os.path.join(tempfile.mkdtemp(prefix="hs_far_"), "after.blend")
+    bpy.ops.wm.save_as_mainfile(filepath=path)
+    bpy.ops.wm.open_mainfile(filepath=path)
+    timer(2)
+    a = bpy.data.objects["A"]
+    assert len(runtime.history_of(a).entries) == n + after, (what, "after opening", len(runtime.history_of(a).entries))
     places = []
     for i in range(runtime.scrub_info(C)["len"] + 1):
         runtime.goto(C, i)
