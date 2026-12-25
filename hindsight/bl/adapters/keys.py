@@ -84,7 +84,7 @@ _GEOM_CACHE: dict = {}         # data session_uid -> recorded geometry
 
 
 SK_PREFIX = "sk."               # the shape keys' own (their animation)
-MATA_PREFIX = "@mata:"          # a recorded material's node tree animation: "@mata:<material id>|<key>"
+MATA_PREFIX = "@mata:"          # a recorded material's node tree animation: "@mata:<material id>|<key>", its own: "|own"
 _NO_SLOTS: dict = {}            # active index -> [index], the slots value of an object without slots
 
 

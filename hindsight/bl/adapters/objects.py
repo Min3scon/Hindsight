@@ -155,7 +155,11 @@ class ObjectAdapter(Adapter):
         if ANIM_KEY in values and values[ANIM_KEY] is not MISSING:
             write_anim(idb, values[ANIM_KEY])
         for path, v in values.items():          # D125: its data's, shape keys' and materials'
-            if v is MISSING:
+            if path.startswith(MATA_PREFIX) and path.endswith("|own"):
+                m = idmap.find(path[len(MATA_PREFIX):-4])
+                if m is not None:
+                    write_anim(m, None if v is MISSING else v)
+            elif v is MISSING:
                 continue
             if path == DATA_PREFIX + ANIM_KEY and idb.data is not None:
                 write_anim(idb.data, v)

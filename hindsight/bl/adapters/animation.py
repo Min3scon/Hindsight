@@ -306,7 +306,8 @@ def write_anim(ob, want) -> None:
                 ad.action_slot = slot
         set_struct_values(ad, {k: v for k, v in want.items() if k not in ("action", "slot", "drivers", "nla")})
         if want.get("drivers") or len(ad.drivers):
-            follow = len(ad.drivers) > 0        # #682: a channel that is keyed too follows its keys again
+            # #682: a channel that is keyed too follows its keys again (a modifier's or node's value is recorded, keyed or not)
+            follow = any(not fc.data_path.startswith(("modifiers[", "nodes[")) for fc in ad.drivers)
             _write_drivers(ob, ad, want.get("drivers") or [])
             if follow:
                 ob.update_tag(refresh={"TIME"})

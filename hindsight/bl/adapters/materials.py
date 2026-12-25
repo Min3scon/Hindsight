@@ -5,7 +5,7 @@ import contextlib
 import bpy
 from .. import idmap
 from . import core
-from .core import refused, _UI_PROPS, _note_ref, animated_paths, set_struct_values, struct_values, to_rna
+from .core import refused, _UI_PROPS, _note_ref, animated_paths, driven_slots, set_struct_values, struct_values, to_rna
 from .idprops import anim_of, id_props
 from .keys import (
     ANIMATED, ANIM_KEY, MATA_PREFIX, MATP_PREFIX, MAT_PREFIX, NGA_PREFIX, NG_PREFIX, _ACT_CACHE,
@@ -22,6 +22,7 @@ _NODE_SKIP = frozenset(_UI_PROPS | {"location", "location_absolute", "width", "h
                                     "bl_width_min", "bl_width_max", "bl_height_default", "bl_height_min",
                                     "bl_height_max", "type"})
 _MAT_OWNER_OF: dict = {}     # material session_uid -> uid of the object that records it
+_DRIVEN_OF: dict = {}        # material or group session_uid -> what drivers set on it when its record was read
 _TREE_MAT: dict = {}         # node tree session_uid -> material session_uid
 
 
@@ -134,7 +135,7 @@ def group_record(ng, owner=None) -> dict:
     k = ng.session_uid
     if owner is not None:
         _MAT_OWNER_OF[k] = owner
-    rec = _MAT_CACHE.get(k)
+    rec = _cached_record(k, ng)
     if rec is None:
         rec = _MAT_CACHE[k] = {"tree": capture_tree(ng), "iface": interface_items(ng)}
     return rec
@@ -286,14 +287,26 @@ def material_props(refs) -> dict:
         if nt is not None:
             for k, v in anim_of(nt).items():
                 out[(MATA_PREFIX + mu + "|" + k) if k == ANIM_KEY else k] = v
+        for k, v in anim_of(m).items():         # its own values' (roughness, a custom property)
+            out[(MATA_PREFIX + mu + "|own") if k == ANIM_KEY else k] = v
     return out
+
+
+def _cached_record(k, *idbs):
+    """The kept record, unless drivers set other values now than when it was read: 4.2 tells nobody that one is removed."""
+    now = [driven_slots(x) for x in idbs]
+    if _DRIVEN_OF.get(k, now) != now:
+        _MAT_CACHE.pop(k, None)
+    _DRIVEN_OF[k] = now
+    return _MAT_CACHE.get(k)
 
 
 def material_record(m, owner=None) -> dict:
     k = m.session_uid
     if owner is not None:
         _MAT_OWNER_OF[k] = owner
-    rec = _MAT_CACHE.get(k)
+    nt = getattr(m, "node_tree", None)
+    rec = _cached_record(k, m, nt)
     if rec is not None:
         return rec
     vals = struct_values(m, _MAT_SKIP)
@@ -301,7 +314,6 @@ def material_record(m, owner=None) -> dict:
         if p in vals:
             vals[p] = ANIMATED
     rec = {"values": vals}
-    nt = getattr(m, "node_tree", None)
     if nt is not None:
         rec["tree"] = capture_tree(nt)
         _TREE_MAT[nt.session_uid] = k
@@ -321,13 +333,13 @@ def _socket_value(sock):
         return None
 
 
-def _animated_sockets(nt, anim) -> set:
-    """The sockets an animation or a driver sets, by pointer: a path can name a socket by number or by name."""
-    out = set()
-    for p in anim:
+def _driven_sockets(nt) -> dict:
+    """The sockets a driver sets, by pointer -> which items: a path can name a socket by number or by name."""
+    out = {}
+    for p, idx in driven_slots(nt).items():
         if p.endswith(".default_value"):
             with contextlib.suppress(Exception):        # its node or socket is gone
-                out.add(nt.path_resolve(p.rpartition(".")[0]).as_pointer())
+                out.setdefault(nt.path_resolve(p.rpartition(".")[0]).as_pointer(), set()).update(idx)
     return out
 
 
@@ -336,22 +348,24 @@ def capture_tree(nt) -> dict:
     A node's position isn't part of it (moving a node isn't a step)."""
     nodes = []
     vals = {}
-    anim = animated_paths(nt)       # animated values change with the frame or with what a driver reads: left out
-    driven = _animated_sockets(nt, anim)
+    anim = animated_paths(nt)       # animated values change with the frame: left out
+    driven = _driven_sockets(nt)
     for n in nt.nodes:
         nodes.append([n.name, n.bl_idname])
+        pre = f'nodes["{bpy.utils.escape_identifier(n.name)}"].' if anim else ""
         rec = {"props": struct_values(n, _NODE_SKIP, anim=anim)}
         ins = []
-        for sock in n.inputs:
-            if driven and sock.as_pointer() in driven:
+        for i, sock in enumerate(n.inputs):
+            idx = driven and driven.get(sock.as_pointer())
+            if anim and not idx and f"{pre}inputs[{i}].default_value" in anim:
                 continue
-            v = _socket_value(sock)
+            v = core.without_driven(_socket_value(sock), idx)
             if v is not None:
                 ins.append([sock.identifier, v])
         if ins:
             rec["in"] = ins
-        if n.bl_idname in ("ShaderNodeValue", "ShaderNodeRGB") and n.outputs and n.outputs[0].as_pointer() not in driven:
-            ov = _socket_value(n.outputs[0])
+        if n.bl_idname in ("ShaderNodeValue", "ShaderNodeRGB") and n.outputs:
+            ov = core.without_driven(_socket_value(n.outputs[0]), driven.get(n.outputs[0].as_pointer()))
             if ov is not None:
                 rec["out"] = ov
         items = _node_items(n)                  # D130: zone and switch items (their sockets)
@@ -461,6 +475,7 @@ def _set_socket(sock, v) -> None:
     if isinstance(v, dict) and "ref" in v:
         v = idmap.find(v["ref"]) if v["ref"] else None
     cur = _socket_value(sock)
+    v = core.with_current(v, cur)
     if cur == v or (isinstance(v, bpy.types.ID) and sock.default_value == v):
         return
     sock.default_value = to_rna(v) if not isinstance(v, bpy.types.ID) else v
