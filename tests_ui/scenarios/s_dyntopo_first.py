@@ -188,8 +188,13 @@ def _undo_rows(d):
                 d.check(f"{what}, {name}: each key as in Blender alone",
                         [a[0] for a in alone[name]] == [b[0] for b in got],
                         [(k, *t) for k, t in enumerate(table) if t[1:5] != t[5:9]])
+            if use_global:                   # also past the making of the object, where other objects are active
+                d.check(f"{what}, {name}: no Ctrl+Z goes forward, no redo back, and all redone is the last place",
+                        all((b[1][0] - a[1][0]) * (1 if c == "r" else -1) >= 0
+                            for c, a, b in zip(clicks[n:], got[n - 1:], got[n:])) and got[-1][1][0] == got[n - 1][1][0], table)
+            gone = next((k for k in range(n, len(got)) if use_global and got[k][0][0] == "NONE"), len(got))
             d.check(f"{what}, {name}: Ctrl+Z and redo keep the list, and all redone is the last step",
-                    all(b[1][1] == got[n - 1][1][1] for b in got[n:] if b[0][0] != "NONE") and (got[-1][0] != got[n - 1][0]
+                    all(b[1][1] == got[n - 1][1][1] for b in got[n:gone] if b[0][0] != "NONE") and (got[-1][0] != got[n - 1][0]
                                                                           or got[-1][1] == got[n - 1][1]),
                     [b[1] for b in got[n - 1:]])
     prefs.record_dyntopo = False

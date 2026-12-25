@@ -52,6 +52,7 @@ def run(d):
     yield from C.drag_slider_to(d, 0)
     d.key("Z", ctrl=True)
     yield 0.6
+    ob = bpy.data.objects["Blob_10k"]
     d.check("Ctrl+Z at the start after a jump leaves a recorded state", mesh_hash(ob) in states,
             C.info(d))
     d.check("...and keeps every step", C.info(d)["len"] == 3, C.info(d))
@@ -66,6 +67,11 @@ def run(d):
         for _ in range(2):
             d.key("Z", ctrl=True)
             yield 0.6
+            # by name: over a full undo step Blender makes the object anew, and a person has the same one, in the same mode
+            ob = bpy.context.view_layer.objects.active
+            d.check("Blender undo after a jump keeps the object active, selected and in Sculpt Mode",
+                    ob is not None and (ob.name, ob.mode, ob.select_get()) == ("Blob_10k", "SCULPT", True), ob and ob.mode)
+            ob = bpy.data.objects["Blob_10k"]
             d.check("Blender undo after a jump leaves a recorded state", mesh_hash(ob) in states, C.info(d))
             d.check("...and keeps every step", C.info(d)["len"] == 3, C.info(d))
     finally:
