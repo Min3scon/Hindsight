@@ -186,6 +186,7 @@ Also fixed:
 - With recording paused, what you changed with Dyntopo was lost if Dyntopo was still on when you resumed, saved or moved the slider. It is now one step after the others.
 - Blender 4.2: moving the slider to a step made with Dyntopo could show a torn mesh, with points in the wrong places. Every position now shows the shape the mesh had.
 - Ctrl+Z in a second Dyntopo visit went back past the whole first visit. In and after a visit, Ctrl+Z and Ctrl+Shift+Z are now Blender's own: one stroke at a time, and the history follows.
+- After Ctrl+Z and Ctrl+Shift+Z over a Dyntopo visit, the next stroke could replace steps you had redone, or a step "Change" appeared that nobody made. Redone steps now stay.
 - Switching Dyntopo on and off without a stroke is no step any more, and no longer removes undone steps (Blender 5; Blender 4.2 renumbers the vertices, so there it stays a step).
 - With Multires or Dyntopo on, the tab and the slider still invited a stroke. They now say recording is paused and why.
 - Removed a note about moving objects that appeared on almost every object: moving an object doesn't change its sculpt history.

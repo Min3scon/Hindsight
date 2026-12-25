@@ -492,6 +492,12 @@ def test_blenders_undo_stops_inside_a_visit():
                 h = runtime.history_of(ob)
                 return len(h.entries) if h is not None else 0
             bad = [] if count() == had else [f"{count() - had} steps by the undo"]
+            looks, real = [], runtime.commit
+            runtime.commit = lambda *args, **kw: looks.append(1) or real(*args, **kw)
+            runtime._tick_once()                 # nothing changed: the whole mesh isn't compared at every tick
+            runtime.commit = real
+            if looks:
+                bad.append("compared again while nothing changed")
             want = state(ob)
             if then == "undo":
                 with runtime.suspended():
@@ -734,6 +740,9 @@ def test_a_redo_out_of_a_visit_is_recognised_when_its_uv_maps_read_empty():
             maps = len(ob.data.uv_layers)
             for pos, n in ((0, 1), (len(at[1]), maps)):
                 runtime.goto(C, pos)
+                datarec.commit(label="Change", settled=True)
+                if len(runtime.history_of(ob).entries) != len(at[1]):
+                    out.append(f"{clicks}: a step nobody made at {pos}")
                 if len(ob.data.uv_layers) != n:
                     out.append(f"{clicks}: {len(ob.data.uv_layers)} UV maps at {pos}, not {n}")
     assert not out, out
