@@ -56,7 +56,15 @@ runtime.tell = lambda why, tell=runtime.tell: (SAID.append(why), tell(why))[1]
 
 
 def everything():
-    return {o.name: (o.data.name, crc(o.data)) for o in bpy.data.objects}, [h.cursor for h in runtime.reg().all()]
+    return {o.name: (o.data.name, crc(o.data)) for o in bpy.data.objects}, {h.uid: (h.cursor, [*h.entries]) for h in runtime.reg().all()}
+
+
+def only_recorded(was, now):
+    """Every mesh and shape as it was, and each cursor where it was, or behind new steps after it: what the person had
+    changed themselves and nobody had recorded yet."""
+    return was[0] == now[0] and was[1].keys() == now[1].keys() and all(
+        now[1][u] == (at, steps) or at == len(steps) and now[1][u][1][:at] == steps and now[1][u][0] == len(now[1][u][1])
+        for u, (at, steps) in was[1].items())
 
 
 def slide(to):
@@ -66,7 +74,7 @@ def slide(to):
     SAID.clear()
     (runtime.global_goto if runtime.use_global(C) else runtime.goto)(C, to)
     stopped = any("uses another mesh now" in s for s in SAID)
-    assert not stopped or everything() == was, "stopped, but something changed"
+    assert not stopped or only_recorded(was, everything()), "stopped, but something changed"
     tick()
     return stopped
 
