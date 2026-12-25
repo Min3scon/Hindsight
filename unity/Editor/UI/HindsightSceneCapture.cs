@@ -1793,15 +1793,25 @@ namespace Hindsight.Editor
         {
             Dictionary<string, string> values = HindsightPropertyValues.Read(target);
             var shorter = new List<(string Elements, int Size)>();
+            var replaced = new List<(string Path, string Id)>();
             using (var serialized = new SerializedObject(target))
+            {
                 foreach (PropertyModification modification in previous)
-                    if (values.ContainsKey(modification.propertyPath)
-                        && HindsightPropertyValues.TryReadPrevious(serialized, modification, out string value))
+                    foreach (string path in ReadPaths(serialized, values, modification.propertyPath))
                     {
-                        values[modification.propertyPath] = value;
-                        if (modification.propertyPath.EndsWith(".Array.size", StringComparison.Ordinal) && int.TryParse(value, out int size))
-                            shorter.Add((modification.propertyPath.Substring(0, modification.propertyPath.Length - 4) + "data[", size));
+                        SerializedProperty property = serialized.FindProperty(path);
+                        if (property != null && property.propertyType == SerializedPropertyType.ManagedReference
+                            && modification.value != property.managedReferenceId.ToString(CultureInfo.InvariantCulture)) replaced.Add((path, modification.value));
+                        if (values.ContainsKey(path) && HindsightPropertyValues.TryReadPrevious(property, modification, out string value))
+                        {
+                            values[path] = value;
+                            if (path.EndsWith(".Array.size", StringComparison.Ordinal) && int.TryParse(value, out int size))
+                                shorter.Add((path.Substring(0, path.Length - 4) + "data[", size));
+                        }
                     }
+                var now = new Dictionary<string, string>(values, StringComparer.Ordinal);
+                foreach ((string path, string id) in replaced) PutBack(serialized, values, now, path, id);
+            }
             // #187: the elements an array grew by were not there before, so the step records their values (a list element's
             // m_Active, say), and a jump forward writes them instead of leaving a new element's defaults.
             if (shorter.Count > 0)
@@ -1809,6 +1819,36 @@ namespace Hindsight.Editor
                     foreach ((string elements, int size) in shorter)
                         if (path.StartsWith(elements, StringComparison.Ordinal) && ElementIndex(path, elements.Length) >= size) { values.Remove(path); break; }
             return values;
+        }
+
+        private const string Managed = "managedReferences[";
+
+        /// <summary>The paths Read has for one Unity reports: a value inside a managed reference is reported once, by the
+        /// object's ID, and read under every field that holds the object. None for a report of the object's type alone.</summary>
+        private static List<string> ReadPaths(SerializedObject serialized, Dictionary<string, string> values, string reported)
+        {
+            if (!reported.StartsWith(Managed, StringComparison.Ordinal)) return new List<string> { reported };
+            int end = reported.IndexOf(']');
+            string id = end < 0 ? null : reported.Substring(Managed.Length, end - Managed.Length), rest = reported.Substring(end + 1);
+            return rest.Length == 0 ? new List<string>() : Holders(serialized, values, id).ConvertAll(path => path + rest);
+        }
+
+        private static List<string> Holders(SerializedObject serialized, Dictionary<string, string> values, string id)
+            => new List<string>(values.Keys).FindAll(path => values[path].StartsWith("type:", StringComparison.Ordinal)
+                && serialized.FindProperty(path) is SerializedProperty property && property.propertyType == SerializedPropertyType.ManagedReference
+                && property.managedReferenceId.ToString(CultureInfo.InvariantCulture) == id);
+
+        /// <summary>The object a field held before another took its place: as another field still holds it, or as last read.
+        /// What neither knows stays out, so the change is a step all the same, with nothing said of the value before.</summary>
+        private static void PutBack(SerializedObject serialized, Dictionary<string, string> values, Dictionary<string, string> now, string path, string id)
+        {
+            bool In(string key, string root) => key == root || key.StartsWith(root + ".", StringComparison.Ordinal);
+            foreach (string key in new List<string>(values.Keys)) if (In(key, path)) values.Remove(key);
+            if (id == UnityEngine.Serialization.ManagedReferenceUtility.RefIdNull.ToString(CultureInfo.InvariantCulture)) { values[path] = "type:"; return; }
+            string from = Holders(serialized, now, id).Find(_ => true);
+            if (from == null && !lastValues.TryGetValue(SessionId.Of(serialized.targetObject), out now)) return;
+            from = from ?? path;
+            foreach (KeyValuePair<string, string> pair in now) if (In(pair.Key, from)) values[path + pair.Key.Substring(from.Length)] = pair.Value;
         }
 
         private static int ElementIndex(string path, int from)

@@ -44,10 +44,9 @@ namespace Hindsight.Editor
 
         /// <summary>The value a property had before a change, from Unity's record of the change, in the
         /// format <see cref="Read"/> uses. False when the path or its type isn't one Read records.</summary>
-        public static bool TryReadPrevious(SerializedObject serialized, PropertyModification previous, out string value)
+        public static bool TryReadPrevious(SerializedProperty property, PropertyModification previous, out string value)
         {
             value = null;
-            SerializedProperty property = serialized.FindProperty(previous.propertyPath);
             if (property == null) return false;
             string text = previous.value ?? string.Empty;
             switch (property.propertyType)
