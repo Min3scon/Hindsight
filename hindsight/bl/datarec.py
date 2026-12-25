@@ -129,12 +129,21 @@ def set_file_tracked(on: bool) -> int:
     """Switch Record everything on (or off) for every local scene and object. Returns how many
     objects that is. Objects added later are recorded while a scene is (D36)."""
     with idmap.frame():
-        was, every = set(_rt().reg().everything), file_candidates()
+        r, every = _rt().reg(), file_candidates()
         todo = [x for x in every if is_tracked(x) != on]
-        if on:      # all of them before the first is read: who records a shared material is worked out once
-            _rt().reg().everything.update(u for u in map(idmap.claim, todo) if u is not None)
+        if on:      # those with a history first: they take in what changed on shared data they recorded
+            old = {u: x for x in todo if (u := idmap.claim(x)) is not None and (h := r.history_for(u)) and h.entries}
+            r.everything.update(old)    # all of them before the first is read: who records what is worked out once
+            refresh_mesh_users()
+            for u, x in old.items():
+                r.everything.discard(u)     # (it was off: set_tracked puts it back)
+                set_tracked(x, True, _refresh=False)
+            idmap.frame_cache().clear()     # who records shared data is worked out anew with the others
+            # then all others before the first is read: who records a shared material is worked out once
+            r.everything.update(u for u in map(idmap.claim, todo) if u is not None)
         for x in todo:
-            set_tracked(x, on, _refresh=False, _was=was)
+            adapters.value_changed(x)       # who records its shared data may be another one now: nothing kept of it
+            set_tracked(x, on, _refresh=False)
         n = sum(isinstance(x, bpy.types.Object) for x in every)
         refresh_mesh_users()            # once for all (per object it was one walk each)
     _rt()._journal("META_EVERYTHING", {"unnamed": bool(on)})    # #104: also objects a crash loses the id of
@@ -163,7 +172,7 @@ def record_file_default() -> None:
         refresh_mesh_users()
 
 
-def set_tracked(idb, on: bool, _refresh: bool = True, _was=None) -> None:
+def set_tracked(idb, on: bool, _refresh: bool = True) -> None:
     """Switch "Record everything on this object" (also used by tests). Linked data is refused."""
     rt = _rt()
     if on and is_linked(idb):
@@ -180,13 +189,14 @@ def set_tracked(idb, on: bool, _refresh: bool = True, _was=None) -> None:
     rt.reg().file_default = False         # someone chose: no longer the default (#10)
     rt.reg().everything_chosen = True     # and the file keeps that choice (#61)
     if on:
-        was_on = uid in (rt.reg().everything if _was is None else _was)
+        was_on = uid in rt.reg().everything
         rt.reg().everything.add(uid)
         h = rt.reg().history_for(uid)
         if not was_on and h is not None and h.entries and _state(uid).values:
             # D46: switched on again: what changed while it was off becomes one step, so every
             # position of its history is a state that existed
-            refresh_mesh_users()
+            if _refresh:        # (set_file_tracked did, once for all)
+                refresh_mesh_users()
             if isinstance(idb, bpy.types.Object) and idb.type == "MESH" and idb.mode == "OBJECT":
                 _MESH_DIRTY.add(uid)
             commit(label=CHANGES_WHILE_OFF, uids={uid}, mesh=True)
@@ -1266,7 +1276,7 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
             if snaps:
                 extra["_snapshots"] = snaps
             _BODY_DIRTY.clear()
-        if is_scene and MISSING in by_adapter.get("scene", {}).get(adapters.SCENE_NAME, ()):
+        if is_scene and (gone or made) and MISSING in by_adapter.get("scene", {}).get(adapters.SCENE_NAME, ()):
             extra["scene"] = "deleted" if gone else "made"     # runtime: the history of a scene that can be gone
         if "data" in by_adapter.get("rna", ()):
             was = by_adapter["rna"]["data"][0]
@@ -1374,6 +1384,8 @@ def scene_here(uid: str, sc, st):
     name = st.values.get(("scene", adapters.SCENE_NAME))
     if sc is not None and not isinstance(sc, bpy.types.Scene):
         return sc
+    if name is None and sc is not None and (("scene", "objects") in st.values or ("scene", "collections") in st.values):
+        return sc          # #765: beta 2 didn't note the name. Not known, never "not made yet": that has no values at all
     try:
         if name is None:
             if sc is not None:
@@ -1567,6 +1579,18 @@ def write(idb, st: MeshState, data_keys: dict, shape: bool = False) -> None:
             st.values.pop(k, None)
             if b is not MISSING:
                 st.values[k] = b
+    lacks = [(aid, p) for aid, ps in data_keys.items() for p in ps if (aid, p) not in st.values]
+    if any(p in (adapters.IDPROPS_KEY, adapters.SYSPROPS_KEY) for _aid, p in lacks):
+        # Only a place from beta 2 (or 4.2, opened in 5) lacks these ({} when there are none). Its steps can't take away what
+        # it doesn't hold: what is still there is the baseline, or the next look records it and cuts every step ahead
+        # But not what is taken away when the jump is done (flush_loose_removals)
+        waits = adapters._LOOSE_GONE
+        now = {k: v for k, v in capture(idb).items() if k[1].rpartition(":")[2] not in waits}
+        dna = {adapters.keys.DNA_PREFIX + v[1] for k, v in now.items() if k[1].startswith(adapters.keys.SNAP_PREFIX)}
+        for k in lacks:
+            if k in now and (k[1] in dna or not k[1].startswith(adapters.keys.DNA_PREFIX)):
+                inv = k[1] in (adapters.INV_LOOSE, adapters.INV_GROUPS)
+                st.values[k] = [u for u in now[k] if u not in waits] if inv else now[k]
     _DIRTY.pop(idmap.uid_of(idb), None)
     objects = st.values.get(("scene", "objects")) if "objects" in data_keys.get("scene", ()) else None
     if isinstance(objects, (list, tuple, set, frozenset)):
