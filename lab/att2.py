@@ -105,6 +105,8 @@ def judge():
 def last():
     try: runtime.global_goto(bpy.context, len(groups())); tick(); return judge()
     except Exception as e: return ["EXC " + repr(e)[:80]], [], []
+whole = opened(b0); wl = last()
+for g in [*range(len(groups()), -1, -1), *range(len(groups()) + 1)]: runtime.global_goto(bpy.context, g); tick(); mark()
 whole = opened(b0); wl = last(); got = {n for v in names().values() for n in v}
 C = {k: [] for k in "own pair soft silent walk again againsilent slider".split()}; lost = other = 0; texts = {}; t0 = time.time(); cnt = 0; most = 0; X = dict.fromkeys(("own", "pair", "soft"), 0)
 def var():
@@ -124,7 +126,7 @@ for i, (k, at) in enumerate(V):
     if less and not r["n"]: C["silent"].append(k)
     e = last()
     for key, x in zip(("own", "pair", "soft"), e):
-        if x: C[key].append((k, x[:3]))
+        if x: C[key].append((k, x[:3], sorted(o.name for o in bpy.context.scene.objects), [names().get(json.loads(b0[rs[j][0] + 17:rs[j][0] + 17 + rs[j][2]]).get("hist")) for j in ([int(k.split()[1].split(".")[0])] if k[0] != "b" else [])]))
     if i % 4 == 0:                                      # slider everywhere, a stroke and a move, a second crash; then saved and opened again
         n0 = len(groups()); bad = set()
         for g in [*range(n0, -1, -1), *range(n0 + 1)]:
@@ -141,6 +143,6 @@ for i, (k, at) in enumerate(V):
         if any(n > s3.get(u, 0) for u, n in s2.items()): C["againsilent"].append((k, "save"))
         seen.clear(); seen.update(keep[0]); both.clear(); both.update(keep[1])
 json.dump({"C": C, "texts": texts, "log": log}, open(os.path.join(OUT, "%s_%s_%d%d.json" % (sc, who, *bpy.app.version[:2])), "w"), default=str)
-print("RESULT", sc, who, "%d.%d" % bpy.app.version[:2], "steps", sum(made.values()), "records", len(rs), "variants %d/%d" % (cnt, len(V)), "| whole: same steps", whole["steps"] == made, "places", wl, "| lost", lost, "most objects", most, "|", {k: (len(v), v[:2]) for k, v in C.items() if v})
+print("RESULT", sc, who, "%d.%d" % bpy.app.version[:2], "steps", sum(made.values()), "records", len(rs), "variants %d/%d" % (cnt, len(V)), "| whole: same steps", whole["steps"] == made, "places", [len(q) for q in wl], "| lost", lost, "most objects", most, "|", {k: len(v) for k, v in C.items() if v}, (C["own"] + C["pair"])[:3 if sc == "chain" else 1])
 if who == "new": print("RESULT  log", sc, made_log[:330]); [print("RESULT  text", len(t), t[:230]) for t in sorted(texts.values(), key=len)[-1:]]
 sys.stdout.flush(); os._exit(0)

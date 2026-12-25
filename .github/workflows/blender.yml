@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include: [{"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 0, "args": "ties,chain"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 1, "args": "shared,empty"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 2, "args": "soft,several"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 3, "args": "big300,p1"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 4, "args": "p2,p3"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 5, "args": "p4,p5"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 0, "args": "ties,chain"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 1, "args": "shared,empty"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 2, "args": "soft,several"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 3, "args": "big300,p1"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 4, "args": "p2,p3"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 5, "args": "p4,p5"}]
+        include: [{"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 0, "args": "chain,shared"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 1, "args": "p1,p2"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 2, "args": "p3,p4"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 3, "args": "p5"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 0, "args": "chain,shared"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 1, "args": "p1,p2"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 2, "args": "p3,p4"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 3, "args": "p5"}]
     env:
       PIP_DISABLE_PIP_VERSION_CHECK: "1"
       PYTHONHASHSEED: "0"
@@ -43,7 +43,7 @@ jobs:
           unzip -q base/hindsight/wheels/*manylinux*x86_64.whl -d base-eng
       - name: The part
         env:
-          SCRIPT: "att.py"
+          SCRIPT: "att2.py"
           ARGS: ${{ matrix.args }}
           PYTHONPATH: ${{ github.workspace }}/product:${{ github.workspace }}/eng
         run: |
