@@ -284,6 +284,12 @@ def test_closed_without_saving_stays_that_after_a_script_read_the_file():
         assert not opened(path), f"{ops}: steps the person didn't save were played as after a crash"
 
 
+def test_a_branch_closed_without_saving_stays_away_after_a_later_crash():
+    path = crashes("left_then_crash", "sB sA sA sA save 1 sA leave", "sB")      # the crash: work on B only
+    opened(path)
+    assert state()["A"] == [2, 3, 4], f"A's saved steps went for one the person didn't save: {state()}"
+
+
 def test_no_room_on_the_disk_for_the_new_stroke():
     for n, (ops, want) in enumerate((
             ("sA sA sA save 1 nostep sA sA", [1, 2, 3]), ("sA sA sA save 1 norec sA room sA", [1, 2, 3]),
