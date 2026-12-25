@@ -151,7 +151,7 @@ namespace Hindsight.Editor.Tests
                 Assert.IsTrue(HindsightTimelineReplay.IsPreviewing, "a press just past the track's end takes the bar");
                 Assert.AreEqual(steps, HindsightTimelineReplay.SelectedStep, "past the end is the end");
                 Press(bar.worldBound.x + 5 + 76 + 5);
-                Assert.AreEqual(0, HindsightTimelineReplay.SelectedStep, "before the start is the start");
+                yield return WaitUntil(() => HindsightTimelineReplay.SelectedStep == 0, "before the start is the start");   // the preview walks there over several updates
             }
             finally
             {
