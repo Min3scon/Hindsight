@@ -206,6 +206,22 @@ def test_a_whole_record_with_a_step_that_cannot_be_read_costs_its_object_only():
         kept_when_saved(record)
 
 
+def test_a_whole_record_whose_names_are_no_names_costs_nothing():
+    for i, bad in enumerate((b'"tied":[7]', b'"was":[[7]]', b'"tied":null', b'"was":7', b'"tied":"data 7"', b'"op":[1]')):
+        path, shapes = two_objects(f"names{i}")
+
+        def how(data):
+            _t, start, at, end = [r for r in records(data) if r[0] == "STEP"][1]
+            head = bytes(data[start + HEAD.size:at - 1]) + b"," + bad + b"}"
+            rec = data[start:start + 5] + struct.pack("<IQ", len(head), end - 4 - at) + head + data[at:end - 4]
+            data[start:end] = rec + struct.pack("<I", zlib.crc32(rec))
+        record = change(path, how)
+        assert not opened(path, shapes, {R.NAME: 3, OTHER: 3}), (bad, R.notes())
+        assert not [n for n in R.notes() if "recovery" in n], (bad, R.notes())
+        opened(path, shapes, {R.NAME: 3, OTHER: 3})      # a second crash: the same steps
+        kept_when_saved(record)
+
+
 def test_a_step_of_a_newer_version_is_no_damage():
     """The whole record waits for the newer Hindsight, damaged or not: nothing of it comes back here, it is kept complete,
     and what is done from here on is recorded."""
