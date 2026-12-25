@@ -498,7 +498,9 @@ def set_curve_values(cv, want: dict) -> None:
             raise ValueError("fewer points than the record has")
         for p, row in zip(pts, rows):
             set_struct_values(p, row)
-    if hasattr(cv, "update"):
+    if hasattr(cv, "segments"):
+        cv.initialize(len(cv.segments))     # (update() would take away a point closer than 1% to the one before it)
+    elif hasattr(cv, "update"):
         cv.update()
     cv.id_data.update_tag()     # (a point's own values tell the depsgraph nothing)
 

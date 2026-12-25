@@ -55,6 +55,7 @@ def before_727():
     """What is recorded in here is as an older version recorded it: without ramps and curves."""
     types, core._CURVE_TYPES = core._CURVE_TYPES, frozenset()
     core._PROPS.clear()
+    materials.forget_materials()
     try:
         yield
     finally:
@@ -183,6 +184,7 @@ def test_a_file_from_before_727():
 
 def test_a_ramp_changed_in_an_older_version():
     """The file: a handle to 0.7 here, saved; to 0.4 in the version before #727 (d76f9636), saved there. That is a change from outside."""
+    fresh()
     name = f"ramp_{'42' if bpy.app.version < (5, 0) else '53'}.blend"
     path = shutil.copy(os.path.join(os.path.dirname(__file__), "fixtures", "older_builds", "ramps", name), tempfile.mkdtemp())
     bpy.ops.wm.open_mainfile(filepath=path)
@@ -199,6 +201,19 @@ def test_a_ramp_changed_in_an_older_version():
     bpy.ops.wm.open_mainfile(filepath=path)
     L.tick_like("opened")
     assert len(hist().entries) == n and ramp()[0][1][0] == 0.4, "said once"
+    # two such steps: the last one holds what was there, and another object's step (a shared mesh, one history) says nothing
+    ob, u = D.objects["B"], idmap.uid_of(D.objects["B"])
+    held = dict(datarec._state(u).values)
+    do(lambda: setattr(node("Ramp").color_ramp.elements[1], "position", 0.2))
+    assert len(hist().entries) == n + 1
+    hist().entries[-1].meta["label"] = runtime.OUTSIDE_LABEL
+    with before_727():
+        rec = {"values": [[a, p, v] for (a, p), v in datarec.capture(ob).items()]}
+    keys = [(r.adapter, p) for r in hist().step(n).records for p in r.changes]
+    got, saved = runtime._saved_or_dropped(rec, u, [1 << 30]), runtime._saved_values(rec)
+    assert keys and all(got[k] == held[k] != saved[k] for k in keys), "the first of the two counted"
+    with mock.patch.object(type(hist().entries[0]), "target", "another"):
+        assert runtime._saved_or_dropped(rec, u, [1 << 30]) == saved, "filled in from another object's step"
 
 
 def test_a_ramp_changed_in_an_older_version_with_the_position_back():
@@ -380,11 +395,17 @@ def test_as_many_points_as_a_curve_can_have():
         for x in line(500):
             m.curves[3].points.new(x, x * x)
         m.update()
-        for x in line(60 - len(p.points)):       # (update() takes one away of two that are closer than 1%)
+        for x in line(511 - len(p.points)):
             p.points.add(1 - x, x)
-        p.update()
-    walk(lambda: (ramp(), curve(), profile()), [fill, lambda: setattr(node("Ramp").color_ramp.elements[5], "color", (1, 1, 1, 1))])
-    assert (len(ramp()[0]), len(curve()[0][3]), len(profile())) == (32, 502, 60)
+        p.initialize(len(p.segments))       # (update() would take one away of two that are closer than 1%)
+
+    def bevelled():
+        me = D.objects["B"].evaluated_get(bpy.context.evaluated_depsgraph_get()).data
+        return [tuple(round(x, 4) for x in v.co) for v in me.vertices]
+    D.objects["B"].modifiers["Bevel"].segments = 8
+    do(lambda: None)
+    walk(lambda: (ramp(), curve(), profile(), bevelled()), [fill, lambda: setattr(node("Ramp").color_ramp.elements[5], "color", (1, 1, 1, 1))])
+    assert (len(ramp()[0]), len(curve()[0][3]), len(profile())) == (32, 502, 511)
 
 
 def test_back_over_a_deleted_node():
@@ -536,6 +557,10 @@ def test_a_keyed_handle_and_normal():
     for f in (10, 1, 10):
         do(lambda: bpy.context.scene.frame_set(f))
         assert (len(hist().entries) if hist() else 0) == n, "a step for another frame"
+    told = []
+    with mock.patch.object(runtime, "tell", told.append):
+        walk(lambda: ramp()[1:], [lambda: setattr(node("Ramp").color_ramp, "interpolation", "CONSTANT")])
+    assert not told, told
 
 
 def test_the_views_curve_in_a_new_scene():
@@ -600,12 +625,22 @@ def test_a_lights_nodes():
         L.tick_like("nothing")
         assert light() == want[i], (i, light(), want[i])
     assert len(h().entries) == 4, "a step nobody made"
+    # a file from before #727 has no nodes in the light's record: no step for them
+    held = [v for v in datarec._state(idmap.uid_of(D.objects["Lamp"])).values.values() if isinstance(v, dict) and "node_tree" in v]
+    assert len(held) == 1, len(held)
+    del held[0]["node_tree"]
+    D.lights["L"].update_tag()
+    bpy.context.view_layer.update()
+    L.tick_like("nothing")
+    assert len(h().entries) == 4, "a step for what the older version did not read"
     # made again with its nodes switched off: the nodes are there all the same
     D.lights["L"].use_nodes = False
+    materials.forget_materials()        # (what was read before it)
     was, want = settings.settings_of(D.lights["L"], objects._DATA_SKIP), light()
     D.lights.remove(D.lights["L"])
     settings.write_settings(D.lights.new("L", "POINT"), was)
     assert light() == want and settings.settings_of(D.lights["L"], objects._DATA_SKIP) == was, light()
+    assert was["use_nodes"] is (bpy.app.version >= (5, 0)), "(a light always has its nodes on from 5.0)"
 
 
 def test_video_strips_are_named():
@@ -620,7 +655,7 @@ def test_video_strips_are_named():
     for i in (1, 2):
         end = {"length": 20} if bpy.app.version >= (5, 0) else {"frame_end": 21}
         strips.new_effect(name=f"S{i}", type="COLOR", channel=i, frame_start=1, **end)
-    assert said() == 1, said()
+        assert said() == 1, (i, said())
     while len(strips):
         strips.remove(strips[0])
     assert said() == 0, "said after the last strip was deleted"
