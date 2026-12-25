@@ -252,12 +252,16 @@ def found_in_the_middle(everywhere, change, then):
         ob.location.x += 1
     else:
         ob.data = ob.data.copy() if change == "single" else H.make_mesh(90, "Z").data
+        if change == "other":
+            bpy.data.objects.remove(bpy.data.objects["Z"])      # a mesh others use is never written: the slider would refuse
         C.view_layer.objects.active = ob        # (Z was made active)
     tick("Mesh")
     now = shape(ob)
     if then == "slider":
         runtime.goto(C, end - 1)
-        assert np.array_equal(shape(ob), looks[2]), "the slider's place doesn't show its stroke"
+        assert np.array_equal(shape(ob), looks[2] if change == "single" else now), "not its stroke, or not left as it was"
+        assert [e.seq for e in h.entries] == strokes, "the slider made or cut a step"
+        return
     elif then == "save":
         bpy.ops.wm.save_as_mainfile(filepath=os.path.join(tempfile.mkdtemp(), "m.blend"))
     elif then == "on":
