@@ -121,7 +121,8 @@ def start_after_end(rec):
 def test_the_parts_of_an_object_too():
     every({
         "a modifier's value": ("object", "mod:Sub", value(levels="abc"), PART, parts),
-        "out of anybody's reach": ("object", "mod:Sub", value(levels=99), [], parts),      # the nearest is its state
+        "a modifier's limit": ("object", "mod:Sub", value(levels=99), PART, parts),       # never 11 levels instead
+        "under anybody's reach": ("object", "mod:Sub", value(levels=-5), [], parts),      # the nearest is its state
         "inf": ("object", "mod:Sub", value(uv_smooth=float("inf")), PART, parts),
         "in its limits, not taken": ("object", "anim", start_after_end, PART, strip),
         "an unknown modifier": ("object", "modifiers", lambda v: [*v, ["NOPE", "New"]], PART, parts),

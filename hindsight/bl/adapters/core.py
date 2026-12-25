@@ -173,14 +173,15 @@ _COMPUTED = {"order_u", "order_v", "active_textbox"}     # their limit is a coun
 
 
 def _nearest(owner, attr: str, now, v) -> bool:
-    """Did Blender only round v to now, or can nobody set v: a finite number out of the property's own limits, which
-    Blender itself gives some new items (the seed of a Build modifier is 0, its least is 1)?"""
+    """Did Blender only round v to now, or can nobody set v: a number under the property's own least, which Blender
+    itself gives some new items (the seed of a Build modifier is 0, its least is 1)? Over its most is refused: the most
+    can be too much for this computer (a Subdivision Surface of 11 levels crashed 4.2)."""
     if isinstance(v, list):
         return isinstance(now, list) and len(now) == len(v) and all(map(_nearest, [owner] * len(v), [attr] * len(v), now, v))
     if type(now) is not type(v) or type(v) not in (int, float) or not math.isfinite(v):
         return False
     p = owner.bl_rna.properties[attr]
-    return math.isclose(now, v, rel_tol=1e-6, abs_tol=1e-6) or attr in _COMPUTED or not p.hard_min <= v <= p.hard_max
+    return math.isclose(now, v, rel_tol=1e-6, abs_tol=1e-6) or attr in _COMPUTED or v < p.hard_min
 
 
 def put_value(owner, attr: str, v) -> None:
