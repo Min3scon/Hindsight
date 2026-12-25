@@ -208,6 +208,9 @@ def _stroke(e) -> bool:
     return not (isinstance(extra, dict) and ("op" in extra or "_snapshots" in extra))
 
 
+BACK_LABEL = "Back in Global history"      # a step only so that another object stays as it was on screen
+
+
 def pivot_entry(reg, old_g: int, new_g: int, visible=None, groups=None):
     """(hist_uid, entry_index) of the step that decides which object is 'current' after a move: the
     first step of the operation the move ended on (or, going back, the one just undone)."""
@@ -219,5 +222,7 @@ def pivot_entry(reg, old_g: int, new_g: int, visible=None, groups=None):
         k = min(new_g, len(groups) - 1)
     else:
         k = max(0, min(new_g, len(groups)) - 1)
-    _seq, hid, i = groups[k][0]
+    # #755: what the person did decides, never the "Back" step of another object
+    _seq, hid, i = next((t for t in groups[k] if reg.histories[t[1]].entries[t[2]].meta.get("label") != BACK_LABEL),
+                        groups[k][0])
     return hid, i

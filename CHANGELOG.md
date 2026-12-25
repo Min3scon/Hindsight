@@ -8,7 +8,7 @@ Record everything now covers almost everything in a file, add-ons' data included
 
 Still to come in this section as their tickets land: the history always inside the .blend (no history folder option; files saved with V1 move in at the next save), Record everything as the default, and every step kept exactly.
 
-Going back over 10 or more steps and then sculpting, painting or changing the mesh in Edit Mode no longer takes the change away: it is recorded after the later steps, and all of them stay.
+Going back over 10 or more steps and then sculpting, painting or changing the mesh in Edit Mode no longer takes the change away: it is recorded after the later steps, and all of them stay. With Global history on, Ctrl+Z after it stays in the same mode with the same object, and redo brings the change back.
 
 Two different changes made quickly after each other (Location X then Y, two settings of a constraint or modifier, two shape keys) are two steps, with the value in between on the slider; a drag is still one step, also one that moves several settings (#719).
 
