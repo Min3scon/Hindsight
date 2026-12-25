@@ -545,12 +545,12 @@ def test_an_object_is_tied_to_what_its_constraints_modifiers_and_drivers_point_a
     a, targets = runtime.history_of(ob).uid, [bpy.data.objects.new("Target%d" % i, None) for i in range(3)]
     con, mod = ob.constraints.new("COPY_LOCATION"), ob.modifiers.new("m", "MIRROR")
     var = ob.driver_add("location", 2).driver.variables.new()
-    assert persistence._tied(a, 7) == []
+    assert persistence._tied(a, 9) == []
     con.target, mod.mirror_object, var.targets[0].id, targets[0].parent = *targets, last
     want = {f"object {o.session_uid}" for o in (*targets, last)}
-    assert want <= set(persistence._tied(a, 7)), (want, persistence._tied(a, 7))
+    assert want <= set(persistence._tied(a, 9)), (want, persistence._tied(a, 9))
     last.constraints.new("COPY_LOCATION").target = ob          # round in a circle
-    assert want <= set(persistence._tied(a, 7))
+    assert want <= set(persistence._tied(a, 9))
 
 
 if __name__ == "__main__":
