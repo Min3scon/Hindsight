@@ -8,7 +8,7 @@ Record everything now covers almost everything in a file, add-ons' data included
 
 Still to come in this section as their tickets land: the history always inside the .blend (no history folder option; files saved with V1 move in at the next save), Record everything as the default, and every step kept exactly.
 
-Going back over 10 or more steps and sculpting on no longer takes the stroke away and asks: the stroke is recorded after the later steps, and all of them stay.
+Going back over 10 or more steps and then sculpting, painting or changing the mesh in Edit Mode no longer takes the change away: it is recorded after the later steps, and all of them stay.
 
 History is never dropped (decision 3, #283): the Steps per object preference and its 10,000 step cap are gone, and past the memory limit the oldest steps are no longer dropped; a warning shows instead ("Memory limit passed"). Steps go only when you ask (Delete earlier steps, or recording after going back).
 
