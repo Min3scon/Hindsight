@@ -129,6 +129,20 @@ def animated_slots(idb) -> dict:
     return out
 
 
+def driven_sockets(nt, anim) -> dict:
+    """The sockets a driver sets, by pointer -> which items: a path can name a socket by number or by name. A list with
+    only some items keyed counts too (what is keyed whole is not in here)."""
+    out = {}
+    driven = driven_slots(nt)
+    for p, idx in anim.items():
+        if p.endswith(".default_value"):
+            with contextlib.suppress(Exception):        # its node or socket is gone, or one keyed number
+                sock = nt.path_resolve(p.rpartition(".")[0])
+                if p in driven or len(sock.default_value) > len(idx):
+                    out.setdefault(sock.as_pointer(), set()).update(idx)
+    return out
+
+
 def animated_paths(idb) -> dict:
     """RNA paths an animation, an NLA strip or a driver sets on this datablock -> which items of them.
     Their values change with the frame, not with the user (Tier 4 records the animation itself)."""

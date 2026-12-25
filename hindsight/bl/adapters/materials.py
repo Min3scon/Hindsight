@@ -1,11 +1,10 @@
 """Data adapters: materials and node groups (see ADAPTERS.md)."""
 from __future__ import annotations
 
-import contextlib
 import bpy
 from .. import idmap
 from . import core
-from .core import refused, _UI_PROPS, _note_ref, animated_paths, driven_slots, set_struct_values, struct_values, to_rna
+from .core import refused, _UI_PROPS, _note_ref, animated_paths, driven_slots, driven_sockets, set_struct_values, struct_values, to_rna
 from .idprops import anim_of, id_props
 from .keys import (
     ANIMATED, ANIM_KEY, MATA_PREFIX, MATP_PREFIX, MAT_PREFIX, NGA_PREFIX, NG_PREFIX, _ACT_CACHE,
@@ -331,27 +330,13 @@ def _socket_value(sock):
         return None
 
 
-def _driven_sockets(nt, anim) -> dict:
-    """The sockets a driver sets, by pointer -> which items: a path can name a socket by number or by name. A list with
-    only some items keyed counts too (what is keyed whole is not in here)."""
-    out = {}
-    driven = driven_slots(nt)
-    for p, idx in anim.items():
-        if p.endswith(".default_value"):
-            with contextlib.suppress(Exception):        # its node or socket is gone, or one keyed number
-                sock = nt.path_resolve(p.rpartition(".")[0])
-                if p in driven or len(sock.default_value) > len(idx):
-                    out.setdefault(sock.as_pointer(), set()).update(idx)
-    return out
-
-
 def capture_tree(nt) -> dict:
     """A node tree: its nodes (name, type), each node's own settings and input values, and its links.
     A node's position isn't part of it (moving a node isn't a step)."""
     nodes = []
     vals = {}
     anim = animated_paths(nt)       # animated values change with the frame: left out
-    driven = _driven_sockets(nt, anim)
+    driven = driven_sockets(nt, anim)
     for n in nt.nodes:
         nodes.append([n.name, n.bl_idname])
         pre = f'nodes["{bpy.utils.escape_identifier(n.name)}"].' if anim else ""
