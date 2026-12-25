@@ -1225,6 +1225,13 @@ def _put_back_after_native_undo(obj, st: MeshState, step: Step, text: str = NATI
         flash_status("Hindsight: " + text, 10.0)
 
 
+def _revert(obj, st: MeshState, step: Step) -> None:
+    if step.kind == DELTA:
+        _write_state(obj, st, {d.key for d in step.deltas} | set(st.removed))
+    else:
+        _write_state(obj, st, {"__TOPO__"})
+
+
 def _ask_truncate(n: int) -> None:
     if bpy.app.background:
         return
