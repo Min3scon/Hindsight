@@ -58,7 +58,7 @@ namespace Hindsight.Editor
                     value = text == "1" || string.Equals(text, "true", StringComparison.OrdinalIgnoreCase) ? "1" : "0";
                     return true;
                 case SerializedPropertyType.String:
-                    value = text;
+                    value = Text(text);
                     return true;
                 case SerializedPropertyType.Float:
                     if (property.type == "double")
@@ -90,7 +90,7 @@ namespace Hindsight.Editor
             enterChildren = false;
             switch (property.propertyType)
             {
-                case SerializedPropertyType.String: return property.stringValue;
+                case SerializedPropertyType.String: return Text(property.stringValue);
                 case SerializedPropertyType.Boolean: return property.boolValue ? "1" : "0";
                 case SerializedPropertyType.Float:
                     return property.type == "double"
@@ -229,13 +229,20 @@ namespace Hindsight.Editor
         private static string Reference(UnityEngine.Object target)
             => "ref:" + (ReferenceEquals(target, null) ? default : SessionId.Of(target));
 
-        public static bool IsReference(string value) => value != null && value.StartsWith("ref:", StringComparison.Ordinal);
+        /// <summary>#661: <see cref="Read"/> doesn't say which value is a reference, so a text that begins like one is marked
+        /// as a text. <see cref="ForHistory"/> takes the mark off: the history holds the text itself.</summary>
+        private static string Text(string text) => IsMarked(text) ? "text:" + text : text;
+
+        /// <summary>True when <see cref="ForHistory"/> records another value than this one of <see cref="Read"/>.</summary>
+        public static bool IsMarked(string value)
+            => value != null && (value.StartsWith("ref:", StringComparison.Ordinal) || value.StartsWith("text:", StringComparison.Ordinal));
 
         /// <summary>The recorded form of a value: references become stable IDs (asset GUID and file ID, or the
         /// scene object's history ID) with the target's name; other values stay as they are.</summary>
         public static string ForHistory(string value, Func<GameObject, string> sceneObjectId)
         {
-            if (!IsReference(value)) return value ?? string.Empty;
+            if (!IsMarked(value)) return value ?? string.Empty;
+            if (value.StartsWith("text:", StringComparison.Ordinal)) return value.Substring(5);
             if (!SessionId.TryParse(value.Substring(4), out SessionId id) || id.IsNone) return "null";
             UnityEngine.Object target = SessionId.Find(id);
             if (target == null) return "missing";
