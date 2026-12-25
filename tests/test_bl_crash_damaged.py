@@ -92,6 +92,8 @@ def check(role):
             h = runtime.history_of(a)
             before, was, base = [e.seq for e in h.entries], h.cursor, look(a)
             assert was < len(before), (why, "the damaged step was passed")
+            # damaged right after the save: left as saved; one step came back before it: that one is shown
+            assert (was, h.stuck is not None) == ((3, False) if which else (2, True)), (why, was, h.stuck)
             runtime._TOLD[:] = "", 0.0, False
             act(a)
             now, told = [e.seq for e in h.entries], runtime._TOLD[0]
@@ -424,7 +426,7 @@ def looked():
 
 
 def edited_then_switched_on(way, strokes):
-    op, path = bpy.ops.hindsight, os.path.join(T.TMP, "edits.blend")
+    op, path = bpy.ops.hindsight, os.path.join(T.TMP, f"edits {way} {strokes}.blend")   # its own: no crash record of another case
     H.fresh()
     with mock.patch.dict(prefs.FORCE, record_scope="EVERYTHING"):
         names = ["A", "B"] if way in ("two", "second") else ["A"]
@@ -483,6 +485,56 @@ def test_edits_made_before_everything_is_switched_on_are_a_step():
     for way in ("object", "preference", "two", "second", "another mesh"):
         for strokes in (0, 2):
             edited_then_switched_on(way, strokes)
+
+
+def test_an_edit_on_an_object_the_slider_brought_back_is_one_step():
+    """Tab right after the slider brought the object back, an edit, Tab again."""
+    H.fresh()
+    with mock.patch.dict(prefs.FORCE, record_scope="EVERYTHING"):
+        datarec.set_tracked(bpy.context.scene, True)
+        bpy.context.scene.hindsight.use_global = True
+        datarec.finish_operation("Start")
+        bpy.ops.mesh.primitive_cube_add()
+        name = bpy.context.object.name
+        datarec.finish_operation("Add Cube")
+        bpy.ops.object.delete()
+        datarec.finish_operation("Delete")
+        runtime.goto(bpy.context, 1)
+        a = bpy.data.objects[name]
+        was = look(a)
+        H.enter(a, "EDIT")
+        datarec.finish_operation("Tab")
+        bpy.ops.mesh.select_all(action="SELECT")
+        bpy.ops.transform.translate(value=(0, 0, 0.5))
+        datarec.finish_operation("Move")
+        bpy.ops.object.mode_set(mode="OBJECT")
+        looked()
+        datarec.finish_operation("Nothing")
+        h, now = runtime.history_of(a), look(a)
+        assert h is not None and len(h.entries) == 1, h and [e.meta["label"] for e in h.entries]
+        runtime._goto_history(h, 0, True)
+        same(a, was, "back")
+        runtime._goto_history(h, 1, True)
+        same(a, now, "forward")
+
+
+def test_an_object_switched_off_gets_no_step():
+    H.fresh()
+    with mock.patch.dict(prefs.FORCE, record_scope="EVERYTHING"):
+        a = H.make_mesh(300, name="A")
+        bpy.context.view_layer.objects.active = a
+        bpy.ops.hindsight.record_everything(on=True)
+        moved(a)
+        h = runtime.history_of(a)
+        count = len(h.entries)
+        assert count and h.enabled
+        runtime.turn_off(bpy.context, a)
+        assert not h.enabled
+        moved(a)
+        a.data.vertices[0].co.x += 1
+        a.data.update()
+        datarec.finish_operation("Off")
+        assert len(h.entries) == count, [e.meta["label"] for e in h.entries]
 
 
 def test_the_first_mesh_change_of_an_object_the_slider_brought_back_is_a_step():
