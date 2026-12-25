@@ -1594,6 +1594,62 @@ def _note_absent(ou, aid: str, path: str, absent: set) -> None:
         del adapters.MISSING_REFS[ou]
 
 
+def pointing_at(going: dict) -> set:
+    """Before a jump removes these objects ({uid: object}): the uids of the others and the scenes that point at them,
+    directly or through what they use. Blender empties those pointers without a word."""
+    for u in going:                     # what goes too keeps its recorded references, for when it comes back
+        st = _state(u)
+        for _ref, aid, p in (adapters.MISSING_REFS.pop(u, None) or {}).values():
+            if (w := adapters.WANTED.pop((u, aid, p), MISSING)) is not MISSING:
+                st.values[(aid, p)] = w
+    seen, ends, level = set(), set(), set(going.values())
+    while level:
+        seen |= level
+        users = {x for at in bpy.data.user_map(subset=level).values() for x in at} - seen
+        ends |= {x for x in users if isinstance(x, (bpy.types.Object, bpy.types.Scene))}
+        level = users - ends
+    return {idmap.uid_of(x) for x in ends}.difference(going) & tracked_uids()
+
+
+def note_emptied(uids: set, gone: set) -> None:
+    """#462: after it removed them: the pointers at them wait until they are back (resolve_missing_refs)"""
+    for u in uids:
+        idb, st, keys = idmap.find(u), _rt()._STATES.get(u), {}
+        if idb is None or st is None or _stands_apart(u, idb, st):
+            continue
+        for (aid, p), v in st.values.items():
+            if not p.startswith(("body:", "snapshot:")) and (refs := gone.intersection(_refs_in(v))):
+                _note_absent(u, aid, p, refs)
+                keys.setdefault(aid, set()).add(p)
+        if keys:
+            sync_missing_refs(idb, st, keys)
+    if TOUCHED[0] is not None:
+        TOUCHED[0] |= uids
+
+
+def _note_remade() -> None:
+    """#462: an object that was made again has what it was made with: a pointer Blender emptied while it was away
+    (its curve's bevel object) is written again"""
+    for u in REMADE:
+        ob, st, keys = idmap.find(u), _rt()._STATES.get(u), {}
+        if ob is None or st is None or not st.values or _stands_apart(u, ob, st):
+            continue
+        for (aid, p), (want, _now) in _off(st, capture(ob)).items():
+            if refs := set(_refs_in(want)):
+                _note_absent(u, aid, p, refs)
+                keys.setdefault(aid, set()).add(p)
+        if keys:
+            sync_missing_refs(ob, st, keys)
+    REMADE.clear()
+
+
+def _stands_apart(uid: str, idb, st) -> bool:
+    """Is what is on screen of it not the recorded place's (excluded, held, linked)?"""
+    h = _rt().reg().history_for(uid)
+    return is_linked(idb) or _rt().is_excluded(idb) or h is not None and (
+        not h.enabled or h.held() or h.off.get(uid) is st.values)       # (see _at_their_steps)
+
+
 def write(idb, st: MeshState, data_keys: dict) -> None:
     """Write the recorded values of the given paths back to the datablock."""
     rt = _rt()
@@ -1639,10 +1695,12 @@ def write(idb, st: MeshState, data_keys: dict) -> None:
     if TOUCHED[0] is not None:
         TOUCHED[0].update((idmap.uid_of(idb), *away))
     CAME.extend(away)
+    REMADE.update(away)
     _at_their_steps(away)
 
 
 CAME: list = []      # uids of the objects this move of a jump has brought back (runtime.global_goto empties it)
+REMADE: set = set()  # those of them whose pointers nobody has looked at yet (see _note_remade)
 
 
 def _at_their_steps(uids) -> None:
@@ -1843,6 +1901,7 @@ def resolve_missing_refs() -> bool:
             if st is not None and st.values:
                 with contextlib.suppress(Exception):      # (as capture's _upd: a failed read changes nothing)
                     st.values.update({("scene", p): v for p, v in adapters.scene_loose(sc).items()})
+    _note_remade()
     if not adapters.MISSING_REFS:
         adapters.drop_recreated_orphans()
         return wrote
@@ -2287,8 +2346,7 @@ def jump_ended(meshes: dict) -> None:
     for uid in uids:
         _JUMP_LEFT.pop(uid, None)
         idb, h, st = idmap.find(uid), rt.reg().history_for(uid), rt._STATES.get(uid)
-        if idb is None or st is None or not st.values or is_linked(idb) or rt.is_excluded(idb) \
-                or h is not None and (not h.enabled or h.held() or h.off.get(uid) is st.values):    # (see _at_their_steps)
+        if idb is None or st is None or not st.values or _stands_apart(uid, idb, st):
             continue
         left = {k: now for k, (_was, now) in _off(st, capture(idb)).items()}
         if left:
@@ -2631,6 +2689,7 @@ def make_mesh(name: str, mu, snap, rest):
 def forget() -> None:
     _DIRTY.clear()
     TOUCHED[0] = None
+    REMADE.clear()
     _JUMP_MESH.clear()
     _JUMP_LEFT.clear()
     _WALKS.clear()

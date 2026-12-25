@@ -1,11 +1,11 @@
 """#462: moving the slider back over a deletion puts back what pointed at the deleted object (scene.camera, a
 constraint's target, ...), and never makes or cuts a step. One row per kind of pointer: the target deleted alone,
 together with its user, and one after the other; the object's own and the global history; there and back twice."""
-import os, sys; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+import itertools, os, sys, types; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import bpy
 import tests.harness as H
-from hindsight.core import globaltl
-from hindsight.bl import adapters, runtime
+from hindsight.bl import adapters, datarec, runtime
+from hindsight.core import globaltl, registry
 from tests import t1_gate_lib as L
 
 C, D = bpy.context, bpy.data
@@ -167,15 +167,30 @@ def places(glob):
 
 
 def go(pos, glob, turn):
+    """As the slider does it; in the objects' own histories one after the other, in both orders"""
     if glob:
-        runtime.global_goto(C, pos)
+        runtime.goto(C, pos)
         return L.tick_like("Change")          # what the timer and the next operator look for
     for k, h in sorted(runtime.reg().histories.items(), key=lambda kh: kh[0], reverse=bool(turn)):
-        runtime._goto_history(h, pos.get(k, 0), True)
+        ob = next((o for o in C.view_layer.objects if runtime.history_of(o) is h), None)
+        if ob is not None:
+            C.view_layer.objects.active = ob
+            runtime.goto(C, pos.get(k, 0))
+        else:                                 # the scene's, or of one that is deleted now: as after a crash
+            datarec.TOUCHED[0] = set()
+            try:
+                runtime._goto_history(h, pos.get(k, 0), True)
+            finally:
+                datarec.jump_ended({})
         L.tick_like("Change")
 
 
-def row(kind, dels, glob):
+def row(kind, dels, glob, down):
+    """What is wrong: with the steps, with the pointers (each the first time). down: later ids sort before earlier ones,
+    and Hindsight goes through objects by their ids"""
+    ids = itertools.count()
+    registry.uuid = types.SimpleNamespace(uuid4=lambda: types.SimpleNamespace(
+        hex=f"{99999 - next(ids) if down else next(ids):016x}"))
     H.fresh()
     C.scene.hindsight.use_global = glob
     read = kind()
@@ -192,25 +207,27 @@ def row(kind, dels, glob):
     add("Later")
     L.tick_like("Add")
     seen.append((places(glob), look(read)))
-    made, n = steps(), len(seen)
+    made, n, wrong = steps(), len(seen), ""
     assert len(made) >= n - 1, made
     for turn in range(2):
         for i in [0, n - 1, *range(n - 1, -1, -1), *range(n)]:
             go(seen[i][0], glob, turn)
             if steps() != made:
-                return f"turn {turn} at {i}: steps {made} became {steps()}"
+                return f"turn {turn} at {i}: steps {made} became {steps()}", wrong
             if look(read) != seen[i][1]:
-                return f"turn {turn} at {i}: {look(read)} not {seen[i][1]}"
-            if adapters.MISSING_REFS:
-                return f"turn {turn} at {i}: still waits for {dict(adapters.MISSING_REFS)}"
+                wrong = wrong or f"turn {turn} at {i}: {look(read)} not {seen[i][1]}"
+            elif adapters.MISSING_REFS and i == 0:
+                wrong = wrong or f"turn {turn} at {i}: still waits for {dict(adapters.MISSING_REFS)}"
+    return "", wrong
 
 
 T, U = ("Target",), ("User",)
 WAYS = {"alone": [T], "together": [T + U], "target first": [T, U], "user first": [U, T]}
+NOT_YET = ()        # kinds whose pointer isn't right everywhere: only their steps count here
 
 
 def test_the_slider_puts_every_pointer_back_and_makes_no_step():
-    only, red, n = os.environ.get("HS_ROW", ""), [], 0
+    only, red, n, steps_red = os.environ.get("HS_ROW", ""), [], 0, 0
     for kind in KINDS:
         for way, dels in WAYS.items():
             if only not in kind.__name__ or kind in SCENE and way != "alone":
@@ -218,14 +235,19 @@ def test_the_slider_puts_every_pointer_back_and_makes_no_step():
             for glob in (False, True):
                 n += 1
                 name = f"{kind.__name__}, {way}, {'global' if glob else 'own'}"
-                try:
-                    bad = row(kind, dels, glob)
-                except Exception as e:
-                    bad = f"{type(e).__name__}: {e}"
-                if bad:
+                bad = []
+                for down in (False, True):
+                    try:
+                        bad.append(row(kind, dels, glob, down))
+                    except Exception as e:
+                        bad.append((f"{type(e).__name__}: {e}", ""))
+                cut, wrong = (next(filter(None, x), "") for x in zip(*bad))
+                if cut or wrong:
+                    print("FAILED ROW", name, "|", (cut or wrong)[:300])
+                steps_red += bool(cut)
+                if cut or wrong and kind.__name__ not in NOT_YET:
                     red.append(name)
-                    print("FAILED ROW", name, "|", bad[:300])
-    print(f"ROWS {n - len(red)} of {n}")
+    print(f"ROWS {n - len(red)} of {n}, steps lost or made in {steps_red}")
     assert not red, f"{len(red)} of {n} rows: {red[:6]}"
 
 

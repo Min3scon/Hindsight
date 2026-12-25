@@ -92,9 +92,13 @@ class SceneAdapter(Adapter):
         want = set(values["objects"])
         # only what capture can list: a linked object, or one with no id yet, isn't this history's to remove
         have = {u: o for o in idb.objects if o.library is None and not rigmark.is_rig(o) and (u := idmap.uid_of(o))}
-        for uid in sorted(set(have) - want):
-            _queue_left_action(have[uid], recorded)
-            _remove_object(have[uid])
+        going = {uid: have[uid] for uid in sorted(set(have) - want)}
+        from .. import datarec
+        at = datarec.pointing_at(going)
+        for ob in going.values():
+            _queue_left_action(ob, recorded)
+            _remove_object(ob)
+        datarec.note_emptied(at, set(going))
         made = []
         with addresses.together():
             for uid in sorted(want - set(have)):
