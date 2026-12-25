@@ -1811,7 +1811,11 @@ def _goto_history(h, pos: int, final: bool, acc: dict | None = None) -> dict:
         h.waits = False     # who jumps in among the steps that wait has chosen where to go on (#496, #628)
     at: dict = {}
     try:
-        return _jump(h, pos, final, acc, at)
+        was = datarec.unrecorded() if final and acc is None else None
+        changes = _jump(h, pos, final, acc, at)
+        if was is not None:
+            datarec.settle_jump(was)
+        return changes
     except Exception:
         h.waits = waits                 # it got nowhere: a change still goes after the steps ahead (#628)
         if at:
@@ -2195,6 +2199,7 @@ def global_goto(context, g: int, final: bool = True, compared: bool = False, fai
     # the whole scene before the jump (objects it brings back or removes must not count on the wrong
     # side), for Blender's undo of a final jump only: R057, a drag doesn't read it at every event
     pre = _recorded_values() if final and not IN_HANDLER[0] else None
+    was = datarec.unrecorded() if final else None
     for hid, cur in globaltl.transition(_REG, g, vis, groups, _plan_index(groups)):
         h = _REG.histories.get(hid)
         if h is not None and h.cursor != cur and h not in (failed or ()):
@@ -2206,6 +2211,8 @@ def global_goto(context, g: int, final: bool = True, compared: bool = False, fai
                 failed.add(h)
                 _not_shown(h, e)
     datarec.resolve_missing_refs()          # D37: objects brought back get their references back
+    if was is not None:
+        datarec.settle_jump(was)
     p = _scene_props(context)
     preserve = bool(p.preserve_modes) if p is not None else _REG.preserve_modes
     new_g = _gpos(vis, groups) if preserve and final else old

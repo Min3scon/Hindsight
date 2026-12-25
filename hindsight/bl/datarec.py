@@ -1805,6 +1805,30 @@ def _settle_other_blender() -> None:
     _WROTE.clear()
 
 
+def unrecorded() -> dict:
+    """#793: uid -> what differs from its record now: (adapter, path) -> (recorded, in Blender)."""
+    out = {}
+    with idmap.frame():
+        for u in tracked_uids():
+            idb, st = idmap.find(u), _rt()._STATES.get(u)
+            if idb is not None and st is not None and st.values and not is_linked(idb):
+                out[u] = _diff(st.values, capture(idb))
+    return out
+
+
+def settle_jump(before: dict) -> None:
+    """#793: end of a jump: what differs now and didn't before it is the jump's own rest, nobody's change: the next look
+    compares with it. Else it becomes a step that cuts every step ahead. What differed before is the person's: it stays."""
+    adapters.forget_loose_groups()
+    adapters.forget_loose_data()
+    for u, diff in unrecorded().items():
+        rest = {k: v[1] for k, v in diff.items() if k not in before.get(u, ())}
+        for k, v in rest.items():
+            _rt()._STATES[u].values.pop(k, None) if v is MISSING else _rt()._STATES[u].values.__setitem__(k, v)
+        if rest:
+            log.info(f"{getattr(idmap.find(u), 'name', u)}: left by the jump, not recorded: {', '.join(sorted(k[1] for k in rest))[:200]}")
+
+
 def _recorded(st: MeshState, aid: str, path: str):
     if path.startswith("snapshot:"):
         return st.snaps.get(path[9:])
