@@ -151,6 +151,31 @@ def test_the_same_with_global_history():
     check("kept global")
 
 
+def test_steps_that_cannot_be_read_ahead_of_where_it_stood_are_told():
+    """A stood at 2 of 5, four of them unsaved: which can be shown is said right for a damaged step before, at and after that place."""
+    for bad in ((), (0,), (1,), (2,), (3,), (1, 3), (2, 3)):
+        path = B.crashes("ahead_" + "".join(map(str, bad)), "sA save sA sA sA sA 2")
+        with open(path + ".state", "rb") as fh:
+            was, known = pickle.load(fh)
+        seqs = set()
+        for i in bad:
+            damage(path, i, "load")
+            seqs |= BAD
+        BAD.clear()
+        BAD.update(seqs)
+        with mock.patch.object(persistence, "bpy", B.Window()), mock.patch.object(persistence, "_left", lambda: None):
+            T.opened(path)
+        a, note = bpy.data.objects["A"], " | ".join(str(n[1]) for n in runtime.load_notes)
+        h, back = runtime.history_of(a), bad[0] if bad else 4
+        print("SAY", bad, B.state()["A"], h.cursor, note, flush=True)
+        assert B.state()["A"] == was["A"] and h.cursor == min(2, 1 + back), (bad, B.state(), was, h.cursor)
+        H.assert_same(H.snapshot(a), known[was["A"][h.cursor - 1]], f"{bad}: where it stood, or as far as it can be read")
+        for n, words in ((back, "brought back"), (4 - back, "can't be shown")):
+            assert (words in note) == bool(n), (bad, note)
+            assert not n or f"{n} unsaved step" in note.split(words)[0].split("|")[-1], (bad, n, note)
+    BAD.clear()
+
+
 def test_a_stroke_below_the_save_and_a_step_that_cannot_be_played():
     """#637 and #643 at once: what can be read is shown and is where it stood, the rest stays ahead and is told."""
     def sayings():
@@ -187,7 +212,7 @@ def test_a_stroke_below_the_save_and_a_step_that_cannot_be_played():
         h = runtime.history_of(a)
         print("SAY", why, "crashed again:", B.state()["A"], h.cursor, note, flush=True)
         assert B.state()["A"] == now, (why, "a second crash cut", B.state(), now)
-        assert "of 'A' " in note and "can't be shown" in note and "brought back" not in note, (why, note)
+        assert "1 unsaved step of 'A' was kept" in note and "can't be shown" in note and "brought back" not in note, (why, note)
         H.assert_same(H.snapshot(a), saved, why + ": as saved")
         # on two objects: B has the stroke below the save, A the damaged step
         path, why = B.crashes(f"meet_two_{kind}", "sA sA sB sB sB save 1 sB sB sA sA"), kind + ", two objects"

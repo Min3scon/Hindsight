@@ -2710,12 +2710,20 @@ def show_recovered(seqs: set) -> None:
             for h in stuck:
                 if h.stuck is None and not h.held():        # play() ended before it: nothing may cut its steps
                     _leave_as_saved(h, h.cursor)
+            ends = {h: h.cursor for h in stuck}         # where what can be shown ends
+            for h in reg.all():
+                if h not in ends and any(e.seq in seqs for e in h.entries[h.cursor:]):      # ahead of where it stood: read, not played
+                    at = h.cursor
+                    while at < len(h.entries) and h.step(at) is not None:
+                        at += 1
+                    ends[h] = h.reach()[1]
             datarec.mark_changed()
-        kept = {e.seq for h in stuck for e in h.entries[h.cursor:] if e.seq in seqs} - gone
+        gone |= {e.seq for h in reg.all() for e in h.entries if is_wall(e._bc[0])}      # our own mark, no step of the person's
+        kept = {e.seq for h, end in ends.items() for e in h.entries[end:] if e.seq in seqs} - gone
         if seqs - gone - kept:
             _tell("INFO", RECOVERED_TEXT.format(*_brought_back(seqs - gone - kept)))
         if kept:
-            names = [_name_of(h) for h in stuck]
+            names = [_name_of(h) for h, end in ends.items() if any(e.seq in kept for e in h.entries[end:])]
             of = names[0] if len(names) == 1 else f"{names[0]} and {len(names) - 1} more"
             _tell("WARNING", RECOVERED_STUCK_TEXT.format(*_brought_back(kept, f" of {of}")))
         bpy.app.timers.register(started, first_interval=0.0)

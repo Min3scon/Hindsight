@@ -222,10 +222,10 @@ class Journal:
             raise ValueError("journal is closed")
         self._kept = None
         code = RTYPES[rtype]
-        if not isinstance(payload, (bytes, bytearray)):
-            payload = bytes(payload)
         hbytes = json.dumps(header if header is not None else {},
                             separators=(",", ":")).encode("utf-8")
+        if not isinstance(payload, (bytes, bytearray)):
+            payload = bytes(payload)
         prefix = _HEAD.pack(MAGIC, code, len(hbytes), len(payload)) + hbytes
         crc = crc32(payload, crc32(prefix)) & 0xFFFFFFFF
         start = self._size

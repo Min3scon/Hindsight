@@ -949,6 +949,16 @@ def test_steps_after_a_missing_drop_are_kept():
     assert got == [1, 2, 3, 4, 5, 6, 7], got
 
 
+def test_where_it_stood_counts_a_missing_drop():
+    """#671: as above, then the slider at 3 of what was left: that is step 6 here."""
+    from hindsight.core.persist import replay
+    reg, h = _saved_history(5, 5)
+    reg.save_id = "X"
+    replay(reg, [("SAVE", {"save_id": "X", "s": "s1"}, b""), _numbered(6, 2, 2, 5), _numbered(7, 3, 3, 6),
+                 ("CURSOR", {"hist": "H1", "cursor": 3}, b"")])
+    assert h.stood == 6, h.stood
+
+
 def test_a_session_takes_over_a_record_only_at_the_same_save():
     """#637: two Blenders, one record. The other one's steps count when it went on from this session at this save, not at another."""
     mine = _numbered(6, 5, 1, 5)
@@ -1176,6 +1186,7 @@ def test_records_nobody_makes_dont_hold_the_opening_up():
 
 TESTS = [
     test_append_read_roundtrip,
+    test_last_number_in_place,
     test_crash_tolerance,
     test_atomic_write,
     test_registry_roundtrip,
@@ -1187,6 +1198,7 @@ TESTS = [
     test_a_missing_record_ends_only_what_stands_on_it,
     test_a_field_of_a_wrong_type_costs_no_step,
     test_steps_after_a_missing_drop_are_kept,
+    test_where_it_stood_counts_a_missing_drop,
     test_a_session_takes_over_a_record_only_at_the_same_save,
     test_replay_keeps_the_saved_state_through_drops,
     test_replay_stops_where_the_saved_state_is_left_behind,
