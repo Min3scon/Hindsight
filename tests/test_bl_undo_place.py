@@ -104,7 +104,7 @@ def chain(everywhere, third=lambda d: another(d, 100), after=driver, keys="zz", 
         d.close()
 
 
-def test_later_steps_that_cannot_be_crossed():
+def later_steps_that_cannot_be_crossed(in_sculpt):
     """Recording goes on: the stroke is a step on what the object has, and it is said that the steps before are shut off"""
     d = Desk(("Cube", NAME), everywhere=False)
     try:
@@ -113,15 +113,52 @@ def test_later_steps_that_cannot_be_crossed():
         another(d, 70)
         stroke(d, 1)
         h = d.hist(NAME)
+        ob = bpy.data.objects[NAME]
+        if in_sculpt:
+            H.enter(ob, "SCULPT")
+            did(d, "Mode")
         runtime.goto(C, 1, True)
         h.off[runtime.obj_uid(bpy.data.objects[NAME])] = {}         # as after an undo to what no step has
-        with mock.patch.object(History, "goto", side_effect=WrongBase("made up")), mock.patch.object(runtime, "tell") as tell:
-            stroke(d, 2)
+        ends, goto = [d.look(NAME)], History.goto
+
+        def halfway(self, pos, states, **kw):                       # it breaks off with the states played, the cursor not moved
+            was = self.cursor
+            goto(self, pos, states, **kw)
+            self.cursor = was
+            raise WrongBase("made up")
+        with mock.patch.object(History, "goto", halfway), mock.patch.object(runtime, "tell") as tell:
+            if in_sculpt:                       # the timer finds it, before anything asks for a change of the object
+                H.fake_stroke(ob, 2)
+                bpy.ops.ed.undo_push(message="Stroke")
+                C.view_layer.update()
+                runtime._tick_once()
+                H.enter(ob, "OBJECT")
+                did(d, "Mode")
+            else:
+                stroke(d, 2)
         assert tell.called and "can't go back" in tell.call_args_list[0].args[0], tell.call_args_list
         walls = {x.uid: sum(runtime.is_wall(e._bc[0]) for e in x.entries) for x in runtime.reg().all()}
         assert len(walls) > 1 and walls.pop(h.uid) == 1 and not any(walls.values()), f"the wall isn't in the ball's history alone: {walls}"
+        ends.append(d.look(NAME))               # the stroke is measured from what was on screen, the next from it
+        for seed in (3, 4):
+            stroke(d, seed)
+            ends.append(d.look(NAME))
+        n = len(h.entries)
+        after = n - 1 - [runtime.is_wall(e._bc[0]) for e in h.entries].index(True)
+        assert after == 3, f"three strokes after the wall are {after} steps: {[e.label for e in h.entries]}"
+        for p, look in ((n - 1, ends[2]), (n - 2, ends[1]), (n - 3, ends[0]), (n - 2, ends[1]), (n, ends[3])):
+            runtime.goto(C, p, True)
+            assert h.cursor == p and d.look(NAME) == look, f"slider at {h.cursor} of {n}, asked {p}: not what it looked like"
     finally:
         d.close()
+
+
+def test_later_steps_that_cannot_be_crossed():
+    later_steps_that_cannot_be_crossed(False)
+
+
+def test_later_steps_that_cannot_be_crossed_in_sculpt_mode():
+    later_steps_that_cannot_be_crossed(True)
 
 
 for _w, _e in (("own", False), ("global", True)):
