@@ -1,6 +1,7 @@
 """Data adapters: materials and node groups (see ADAPTERS.md)."""
 from __future__ import annotations
 
+import contextlib
 import bpy
 from .. import idmap
 from . import core
@@ -320,26 +321,36 @@ def _socket_value(sock):
         return None
 
 
+def _animated_sockets(nt, anim) -> set:
+    """The sockets an animation or a driver sets, by pointer: a path can name a socket by number or by name."""
+    out = set()
+    for p in anim:
+        if p.endswith(".default_value"):
+            with contextlib.suppress(Exception):        # its node or socket is gone
+                out.add(nt.path_resolve(p.rpartition(".")[0]).as_pointer())
+    return out
+
+
 def capture_tree(nt) -> dict:
     """A node tree: its nodes (name, type), each node's own settings and input values, and its links.
     A node's position isn't part of it (moving a node isn't a step)."""
     nodes = []
     vals = {}
-    anim = animated_paths(nt)       # animated values change with the frame: left out
+    anim = animated_paths(nt)       # animated values change with the frame or with what a driver reads: left out
+    driven = _animated_sockets(nt, anim)
     for n in nt.nodes:
         nodes.append([n.name, n.bl_idname])
-        pre = f'nodes["{bpy.utils.escape_identifier(n.name)}"].' if anim else ""
         rec = {"props": struct_values(n, _NODE_SKIP, anim=anim)}
         ins = []
-        for i, sock in enumerate(n.inputs):
-            if anim and f"{pre}inputs[{i}].default_value" in anim:
+        for sock in n.inputs:
+            if driven and sock.as_pointer() in driven:
                 continue
             v = _socket_value(sock)
             if v is not None:
                 ins.append([sock.identifier, v])
         if ins:
             rec["in"] = ins
-        if n.bl_idname in ("ShaderNodeValue", "ShaderNodeRGB") and n.outputs:
+        if n.bl_idname in ("ShaderNodeValue", "ShaderNodeRGB") and n.outputs and n.outputs[0].as_pointer() not in driven:
             ov = _socket_value(n.outputs[0])
             if ov is not None:
                 rec["out"] = ov

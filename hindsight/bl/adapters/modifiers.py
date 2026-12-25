@@ -4,7 +4,7 @@ from __future__ import annotations
 import bpy
 from ...core.types import MISSING
 from .. import idmap
-from .core import refused, _UI_PROPS, animated_paths, set_struct_values, struct_values
+from .core import ANIMATED, refused, _UI_PROPS, animated_paths, set_struct_values, struct_values
 from .idprops import _gn_inputs, _nested_values, _set_gn_inputs, _set_id_props
 from .particles import _particles, _set_physics_modifier
 from .settings import _id_props
@@ -26,6 +26,9 @@ def modifier_values(ob) -> dict:
     for m in mods:
         try:
             rec = {"values": struct_values(m, _MOD_SKIP, anim=anim)}
+            vals = rec["values"]
+            if m.type == "BEVEL" and ANIMATED in (vals.get("width"), vals.get("width_pct")):
+                vals["width"] = vals["width_pct"] = ANIMATED        # one number in Blender under two names
             nested = _nested_values(m)
             if nested:
                 rec["nested"] = nested
