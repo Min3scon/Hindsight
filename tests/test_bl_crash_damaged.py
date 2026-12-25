@@ -11,6 +11,7 @@ import tests.harness as H
 from hindsight.bl import datarec, persistence, runtime
 from hindsight.core import journal, persist
 from hindsight.core.history import Entry
+from tests import test_bl_crash_attacks as A
 from tests import test_bl_crash_objects as T
 from tests import test_bl_crash_waits as W
 from tests.f5_unknown import as_encoding
@@ -155,6 +156,59 @@ def test_a_join_keeps_the_steps_ahead():
     bpy.ops.hindsight.join()
     left = {e.seq for e in runtime.history_of(a).entries}
     assert before <= left, ("the join cut", len(before - left))
+
+
+def test_short_of_memory_with_a_damaged_step_further_ahead_makes_no_wall():
+    """Steps wait, a later one is damaged (known before, or found on the way), and memory runs short for a moment."""
+    for known in (True, False):
+        BAD.clear()
+        H.fresh()
+        h = A.waiting("A", 1)
+        a = bpy.data.objects["A"]
+        h.stuck = h.waits = h.entries[1]
+        BAD.add(h.entries[3].seq)
+        h.entries[3].step = None
+        if known:
+            h.entries[3].sound, h.unknown = False, h.unknown + 1
+        before = [e.seq for e in h.entries]
+        a.data.vertices[0].co.z += 5
+        a.data.update()
+        said = None
+        met = mock.Mock(side_effect=MemoryError)
+        with mock.patch.object(A.History, "_cross", staticmethod(met)):
+            try:
+                runtime.commit(a)
+            except MemoryError as e:
+                said = str(e)
+        assert met.called and said == runtime.NO_MEMORY_TEXT.format(n=1), (known, met.called, said)
+        assert [e.seq for e in h.entries] == before and h.cursor == 1 and h.waits and h.stuck, (known, "a wall for good", h)
+        now = H.snapshot(a)
+        assert runtime.commit(a) is not None, (known, "not recorded once there is memory")
+        assert [e.seq for e in h.entries][:5] == before and h.cursor == len(h.entries) > 5, (known, h)
+        H.assert_same(H.snapshot(a), now)
+
+
+def test_a_stroke_on_a_mesh_not_read_yet_is_said():
+    for shared in (False, True):
+        H.fresh()
+        a = H.make_mesh(300, name="A")
+        if shared:
+            T.strokes(a, 2)
+            b = a.copy()
+            bpy.context.collection.objects.link(b)
+            a = b
+        bpy.context.view_layer.objects.active = a
+        H.enter(a, "SCULPT")
+        for seen in (False, True):          # without a stroke nothing is said: there is nothing to say
+            runtime._STATES.clear()
+            runtime._TOLD[:] = "", 0.0, False
+            H.fake_stroke(a, 5 + seen)
+            if seen:
+                runtime._STROKE_SEEN.add(runtime.obj_uid(a))
+            assert runtime.commit(a) is None
+            assert runtime._TOLD[0] == (runtime.NOT_READ_YET_TEXT.format(name=a.name) if seen else ""), (shared, seen, runtime._TOLD)
+        H.fake_stroke(a, 9)
+        assert runtime.commit(a) is not None, (shared, "the next stroke")
 
 
 if __name__ == "__main__":

@@ -96,7 +96,7 @@ def _keep_paused_baseline(obj, uid, st) -> bool:
     if not dyntopo_active(obj) or st is None or not st.counts:
         return False
     h = _REG.history_for(uid)
-    if h is None or not h.entries or not h.enabled:
+    if h is not None and not h.enabled:     # without a history yet the visit is its first step (#643)
         return False
     _PAUSED.add(uid)
     return True
@@ -960,6 +960,7 @@ def commit(obj, label: str | None = None, mode: str | None = None, full: bool = 
         return None
     uid = obj_uid(obj, create=True)
     _DIRTY.pop(uid, None)
+    stroked = uid in _STROKE_SEEN
     _STROKE_SEEN.discard(uid)
     if _mr_step is None and multires.active(obj):
         return None      # a Multires object: its step is the visit's (multires.end_visit), never a stroke's
@@ -978,6 +979,8 @@ def commit(obj, label: str | None = None, mode: str | None = None, full: bool = 
             if ou not in _STATES or not _STATES[ou].counts:
                 ensure_state(o, refresh=True)
                 _STATES[uid] = _STATES[ou]
+                if stroked:
+                    tell(NOT_READ_YET_TEXT.format(name=obj.name))
                 return None
             _STATES[uid] = _STATES[ou]
             return commit(o, label=label, mode=mode or obj.mode, full=full)
@@ -993,6 +996,8 @@ def commit(obj, label: str | None = None, mode: str | None = None, full: bool = 
         st = ensure_state(obj, refresh=True)      # the state held a Multires snapshot: read the mesh again
     if st is None or not st.counts:          # no mesh baseline yet (or data values only)
         ensure_state(obj, refresh=True)
+        if stroked:
+            tell(NOT_READ_YET_TEXT.format(name=obj.name))
         return None
     if _blocking(obj) and not _pause_end:
         if not _keep_paused_baseline(obj, uid, st):
@@ -2319,6 +2324,7 @@ def tell_refusal() -> None:
         flash_status("Hindsight: " + _TOLD[0], TOLD_SECONDS)
 
 
+NOT_READ_YET_TEXT = "This stroke on '{name}' isn't a step: its mesh hadn't been read before it. The next stroke is recorded"
 HELD_TEXT = "{why}. The steps from there on stay in the file, and your change is recorded after them"
 
 

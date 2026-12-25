@@ -175,6 +175,30 @@ def paused_session(big):
     return ob, h, states
 
 
+def test_a_paused_visit_on_an_object_without_steps_is_its_first_step():
+    """#643: the sidebar says the visit is one step when it ends; without a history before it, it was none."""
+    for leave in (False, True):
+        ob = setup()
+        prefs.FORCE["record_dyntopo"] = None
+        before = state(ob)
+        dyntopo(ob)
+        runtime._tick_once()
+        in_object_mode(ob, subdivide)
+        assert runtime.commit(ob) is None
+        if leave:
+            H.enter(ob, "OBJECT")
+        else:
+            dyntopo(ob, False)
+        runtime._tick_once()
+        h = runtime.history_of(ob)
+        assert h is not None and len(h.entries) == 1, (leave, h)
+        after = state(ob)
+        runtime._goto_history(h, 0, True)
+        assert str(state(ob)) == str(before), leave
+        runtime._goto_history(h, 1, True)
+        assert str(state(ob)) == str(after) != str(before), leave
+    print("PASS test_a_paused_visit_on_an_object_without_steps_is_its_first_step")
+
 def test_paused_visit_becomes_one_step():
     """D153: a Dyntopo visit that pauses recording is one step when it ends (Dyntopo off, Sculpt Mode left, a
     jump, a save), from the mesh before it to the mesh after; going back over it gives the mesh before it
@@ -226,7 +250,8 @@ def test_paused_visit_becomes_one_step():
 if __name__ == "__main__":
     for t in (test_off_by_default_pauses_as_before, test_each_change_is_a_step_and_exact,
               test_a_change_after_going_back_replaces_the_later_steps, test_big_mesh_still_pauses,
-              test_dyntopo_layers_are_not_recorded, test_paused_visit_becomes_one_step):
+              test_dyntopo_layers_are_not_recorded, test_paused_visit_becomes_one_step,
+              test_a_paused_visit_on_an_object_without_steps_is_its_first_step):
         H.run(t)
     prefs.FORCE["record_dyntopo"] = None
     H.finish()
