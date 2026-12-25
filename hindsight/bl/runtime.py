@@ -129,7 +129,7 @@ _DIRTY: dict = {}           # object uid -> time of last geometry update
 _STROKE_SEEN: set = set()   # object uids changed while a stroke operator was running
 _TRACK = {"name": None, "uid": None, "mode": None}
 _SUSPEND = [0]
-IN_HANDLER = [False]          # True while Movie Mode applies a step from a frame-change handler
+IN_HANDLER = [False]          # True while a jump runs inside a handler (Movie Mode's frame change, or a script's)
 _WAITS: dict = {}             # uid -> (state, timer): written by the timer; until then the mesh on screen isn't its place's
 _LAST_UNDO_MATCH = [0.0]
 # Objects whose next commit may be a Blender undo/redo landing on a recorded neighbour. Set by the
@@ -617,7 +617,7 @@ def ensure_state(obj, refresh: bool = False, force: bool = False) -> MeshState:
     if st is None or refresh or not st.counts:
         if dyntopo_active(obj) and not stroke_running():
             _flush_dyntopo(obj)          # D145: the mesh as Dyntopo has it, not as it was last written back
-        snap = datarec._AS_IT_CAME.get(uid) or read_mesh_snapshot(obj)
+        snap = read_mesh_snapshot(obj)
         st = MeshState(snap.counts, snap.arrays, st.values if st is not None else None)
         _STATES[uid] = st
         _DYN_LAST[uid] = dyntopo_active(obj)
@@ -1047,11 +1047,10 @@ def commit(obj, label: str | None = None, mode: str | None = None, full: bool = 
         return None
     came = None
     if is_paused(uid):                       # the change of mesh comes first, else this step is of the old mesh
+        _NATIVE_PENDING.discard(uid)
         came = _CAME.get(uid)
-        if came is None or came[0] != obj.data.as_pointer() or uid in _NATIVE_PENDING:
-            _NATIVE_PENDING.discard(uid)
-            _CAME[uid] = obj.data.as_pointer(), read_mesh_snapshot(obj)
-            return None
+        if came is None or came[0] != obj.data.as_pointer():    # given in this mode: how it came nobody saw, so one step
+            return h.step(len(h.entries) - 1) if commit_paused(h, datarec.CHANGES_WHILE_OFF, True) else None
         st = MeshState(came[1].counts, came[1].arrays, st.values)
     if h is not None and h.waits:            # only a real change goes after them, entering a mode is none
         return h.step(len(h.entries) - 1) if _changed_while_paused(obj, uid) and after_recovered(h, label, True) else None
@@ -1137,8 +1136,9 @@ def commit(obj, label: str | None = None, mode: str | None = None, full: bool = 
         if step is None:
             return None
     if h is not None:
-        if came is not None and h.future_count() and commit_paused(h, datarec.CHANGES_WHILE_OFF, stop=True):
-            came, st = None, _STATES[uid]       # the change of mesh nobody recorded went after them, so does this
+        if came is not None:                # the mesh as it was found goes after the later steps, so does this
+            commit_paused(h, datarec.CHANGES_WHILE_OFF, True)
+            st = _STATES[uid]
             step = _mr_step or _observe(obj, st, full, label, mode, deep=_deep)
             if step is None:
                 return None
@@ -1156,14 +1156,6 @@ def commit(obj, label: str | None = None, mode: str | None = None, full: bool = 
         h = _REG.create(uid)
         _journal("META", {"hist": h.uid, "members": list(h.members), "enabled": True,
                           "morph_target": None})
-    if came is not None:
-        del _CAME[uid]
-        if not datarec.record_new_mesh(obj, uid, came[1]):
-            return None
-        st = _STATES[uid]
-        step = _mr_step or _observe(obj, st, full, label, mode, deep=_deep)
-        if step is None:
-            return None
     _number(step)
     at = h.cursor
     if uid not in h.sums:
@@ -1359,7 +1351,10 @@ def _enter(obj) -> None:
         refresh_extras(obj, st)
     if h is not None and st is not None and h.enabled and uid not in _REG.disabled:
         # Anything changed while the object was not being tracked becomes one step.
-        commit(obj, label="Changes Outside History", mode=obj.mode, full=True)
+        if datarec.mesh_unrecorded(uid):
+            _CAME[uid] = obj.data.as_pointer(), read_mesh_snapshot(obj)
+        else:
+            commit(obj, label="Changes Outside History", mode=obj.mode, full=True)
     else:
         ensure_state(obj, refresh=True)
     if not is_paused(uid):
@@ -1974,7 +1969,7 @@ def _of_other_mesh(h, uid: str, pos: int, ob, moves: list | None = None) -> bool
         return False
     # a copy that only ob uses, with the shape of the cursor's place: nothing of anybody else is written over. An
     # excluded object only if no change of mesh is on the way: that one would lead it to another mesh
-    if ob.data.users - ob.data.use_fake_user > 1 or not h.seen(uid) or not h.enabled and any(
+    if ob.data.users > 1 or not h.seen(uid) or not h.enabled and any(
             e.target == uid and (e.meta.get("extra") or {}).get("mesh")
             for e in h.entries[min(h.cursor, pos):max(h.cursor, pos)]):
         return True
@@ -2152,7 +2147,7 @@ def _jump(h, pos: int, final: bool, acc: dict | None, at: dict) -> dict:
                 with suspended(), bpy.context.temp_override(object=editor, active_object=editor):
                     bpy.ops.object.mode_set(mode="OBJECT")
             # in every mode: without it any undo that left the values alone was taken for this jump's (#446)
-            fp = pushing and ob.type == "MESH" and target in datarec.tracked_uids()
+            fp = pushing and ob.type == "MESH"        # tracked or not: each jump is on Blender's undo (#500)
             if fp and target not in meshes:
                 meshes[target] = [mesh_fingerprint(ob), None, ob.data.session_uid]     # D205: the mesh written
             if ob.type == "MESH":
@@ -2269,14 +2264,27 @@ def commit_waiting(hidden: bool = False) -> bool | None:
     return datarec.flush_pending()
 
 
+def _in_a_handler() -> bool:
+    """A handler, ours or a script's, is on the call stack: Blender is in the middle of its own work, and an operator
+    there (the undo push at the end of a jump, a mode switch) ends the process in 4.2."""
+    lists = (getattr(bpy.app.handlers, n) for n in dir(bpy.app.handlers))
+    codes = {getattr(fn, "__code__", None) for hl in lists if isinstance(hl, list) for fn in hl}
+    f = sys._getframe(1)
+    while f is not None and f.f_code not in codes:
+        f = f.f_back
+    return f is not None
+
+
 def goto(context, pos: int, final: bool = True, compared: bool = False, failed: set | None = None) -> None:
     """compared: a later frame of a drag, whose first frame compared the paused objects (bridge_paused).
     failed: see global_goto."""
     global _DRAGGED
-    last = datarec._JUMPS[-1:]
+    last, was = datarec._JUMPS[-1:], IN_HANDLER[0]
+    IN_HANDLER[0] = was or _in_a_handler()
     try:
         _goto(context, pos, final, compared, failed)
     finally:
+        IN_HANDLER[0] = was
         if final:
             _DRAGGED = None
         if datarec.TOUCHED[0] is not None and _DRAGGED is None:     # not where a jump gave up: it left nothing
@@ -3868,44 +3876,24 @@ def after_recovered(h, label: str | None = None, force: bool = False) -> int:
     return n
 
 
-def _left_as(found, states) -> bool:
-    """The mesh that an object left with the slider in the middle, brought to the last position, as if it had been left
-    there: going back over the change shows it. False, and nothing written, where that isn't the history's to do."""
-    todo = []
-    for m, o in found.items():
-        was = states[m].values.get(("rna", "data")) if m in states else None
-        if not isinstance(was, str) or (me := idmap.find(was)) == o.data or not states[m].counts:
-            continue
-        if (not isinstance(me, bpy.types.Mesh) or me.library is not None or me.is_editmode or me.shape_keys is not None
-                or me.users - me.use_fake_user > 0):
-            return False
-        here, then = meshio.read_snapshot(me), states[m].to_snapshot()
-        if here.counts != then.counts or not all(np.array_equal(here.arrays.get(k), then.arrays.get(k)) for k in meshio.TOPO_KEYS):
-            return False
-        todo += [(me, k, a) for k, a in then.arrays.items() if k not in meshio.TOPO_KEYS and not meshio.is_extra(k)
-                 and not np.array_equal(here.arrays.get(k), a)]
-    with suspended():
-        for me, k, a in todo:
-            meshio.write_channel(me, k, a)
-    return True
-
-
-def commit_paused(h, label="Changes While Off", always=False, stop=False) -> int:
+def commit_paused(h, label="Changes While Off", always=False) -> int:
     """What was changed on h's objects while its recording was paused becomes one step per object (D46: values and
     mesh together). #308: in the middle of the history nothing goes: the step leads from the last state to the
     object as it is now, so the later steps stay before it (always: also when nothing was changed). Returns the number of
-    steps made. stop: none, and no move, where the mesh that was left can't be brought there (_left_as)."""
+    steps made. #500: another mesh is no change of its own: the step says how the object's shape changed, the mesh it
+    left isn't touched."""
     waits, h.waits = h.waits, False     # while the change goes after them it is no change that waits itself
     try:
-        return _commit_paused(h, label, always, waits, stop)
+        return _commit_paused(h, label, always, waits)
     finally:
         if h.future_count():
             h.waits = waits
 
 
-def _commit_paused(h, label, always, waits, stop) -> int:
+def _commit_paused(h, label, always, waits) -> int:
     found = {m: o for m in h.members if (o := find_object(m)) is not None}
-    news = {m for m in found if datarec.mesh_unrecorded(m) and is_paused(m)}
+    news = {m for m, o in found.items() if m in _STATES and datarec.other_mesh(o, _STATES[m])
+            and (h.future_count() or datarec.mesh_unrecorded(m))}
     n = 0
     if h.future_count() and not h.held() and (always or news or any(_changed_while_paused(o, m) for m, o in found.items())):
         from . import joinsep
@@ -3942,10 +3930,6 @@ def _commit_paused(h, label, always, waits, stop) -> int:
                 _journal("META", {"hist": h.uid, "file_at": h.cursor})
             if h.future_count():        # a step there can't be read: recording now would cut the later ones
                 raise MemoryError(NO_MEMORY_TEXT.format(n=h.cursor))
-            if not _left_as(found, states) and stop:
-                back()
-                h.stuck, h._span = stuck, None
-                return 0
         except Exception:
             back()
             h.stuck, h._span = stuck, None
@@ -3960,9 +3944,12 @@ def _commit_paused(h, label, always, waits, stop) -> int:
     for m, o in found.items():
         _NATIVE_PENDING.discard(m)     # a Ctrl+Z made while paused is part of what changed, never a move in the history
         if m in news:
-            n += datarec.record_new_mesh(o, m, came[1] if (came := _CAME.pop(m, (0,)))[0] == o.data.as_pointer()
-                                         else read_mesh_snapshot(o))
-            continue
+            came, st = _CAME.pop(m, (0,)), _STATES[m]
+            snap = came[1] if came[0] == o.data.as_pointer() else read_mesh_snapshot(o)
+            _own_mesh(o, st)
+            if not h.fits(m, h.cursor, MeshState(snap.counts, snap.arrays)):
+                n += commit(o, label=label, mode="OBJECT", _mr_step=Step(
+                    seq=0, label=label, mode="OBJECT", target=m, time=time.time(), kind=TOPO, before=st.to_snapshot(), after=snap)) is not None
         if o.type == "MESH" and (multires.active(o) or multires.changed(o)):   # changed: applied while paused
             n += multires.end_visit(o, label) is not None
         # #104: in Sculpt Mode the mesh is the sculpt history's even with Record everything
@@ -3973,15 +3960,29 @@ def _commit_paused(h, label, always, waits, stop) -> int:
     return n
 
 
-def bridge_paused(hists) -> int:
+def _own_mesh(ob, st) -> None:
+    """#500: a history is its object's: from here on its steps go on on the mesh ob uses now."""
+    st.values[("rna", "data")] = idmap.claim(ob.data)
+    datarec._MESH_OF[obj_uid(ob)] = ob.data.as_pointer()
+
+
+def bridge_paused(hists, save=False) -> int:
     """commit_paused for the paused ones of hists, which stay paused: before a save, and before a jump writes over
     the objects."""
     n = 0
     for h in hists:
         if h.waits and h.enabled and any(_changed_while_paused(o, m) for m in h.members if (o := find_object(m))):
             n += after_recovered(h)
-        if h.enabled and not h.held() and any(datarec.mesh_unrecorded(m) and is_paused(m) for m in h.members):
-            n += commit_paused(h, datarec.CHANGES_WHILE_OFF, stop=True)
+        for m in h.members if h.enabled else ():
+            if datarec.mesh_unrecorded(m) and is_paused(m):     # the same content is no change; else _of_other_mesh refuses
+                ob = find_object(m)
+                if save:                # the shape at the slider's place isn't in the file: a stroke after opening would tear
+                    n += commit_paused(h, datarec.CHANGES_WHILE_OFF, True)
+                    continue
+                idmap.claim(ob.data)            # a copy has its original's id until then
+                snap = read_mesh_snapshot(ob)
+                if ob.data.users == 1 and h.fits(m, h.cursor, MeshState(snap.counts, snap.arrays)):
+                    _own_mesh(ob, _STATES[m])
         if h.enabled or not h.entries:
             continue
         h.enabled = True

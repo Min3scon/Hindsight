@@ -136,6 +136,45 @@ def test_a_jump_made_in_edit_mode_is_undone():
         u.close()
 
 
+def test_undo_of_a_jump_takes_the_cursor_along_with_nothing_tracked():
+    """#500: Record everything is off, Object Mode: Ctrl+Z and Ctrl+Shift+Z of a slider jump take the slider along,
+    and the next jump starts from the mesh on screen."""
+    import numpy as np
+    import tests.harness as H
+    from hindsight.bl.meshio import POSITION_KEY
+    was = prefs.FORCE.get("record_scope")
+    H.fresh()
+    prefs.FORCE["record_scope"] = "SCULPT"
+    C.view_layer.objects.active = H.make_mesh(60, "A")
+    C.view_layer.update()
+    runtime._tick_once()
+    u, looks = RealUndo(), []
+
+    def shape():
+        return runtime.read_mesh_snapshot(bpy.data.objects["A"]).arrays[POSITION_KEY].copy()
+    try:
+        for i in range(4):
+            ob = bpy.data.objects["A"]
+            H.enter(ob, "SCULPT")
+            H.fake_stroke(ob, i, n=30)
+            runtime.commit(ob)
+            H.enter(ob, "OBJECT")
+            looks.append(shape())
+        u.push("strokes")
+        for p in (2, 3):
+            runtime.goto(C, p)
+        for d in ("undo", "undo", "redo", "redo", "undo"):
+            label, problems = u.move(d)
+            assert not problems, f"{d} to '{label}': {problems}"
+        assert np.array_equal(shape(), looks[1])
+        for p in (1, 4):
+            runtime.goto(C, p)
+            assert np.array_equal(shape(), looks[p - 1]), p
+    finally:
+        u.close()
+        prefs.FORCE["record_scope"] = was
+
+
 def test_undo_after_a_reload_and_jumps_there_and_back():
     """The last three operations of every row are done after a save and reopen (Blender's undo starts anew
     there), then the slider goes to the start and back: Ctrl+Z takes all of it back, Ctrl+Shift+Z redoes it,
@@ -195,6 +234,6 @@ def test_real_undo_and_redo_for_every_row():
 
 for fn in (test_an_added_object_keeps_its_id, test_an_object_switched_on_keeps_its_id, test_a_jump_made_in_edit_mode_is_undone,
            test_new_collection_and_duplicate_keep_their_ids, test_real_undo_and_redo_for_every_row,
-           test_undo_after_a_reload_and_jumps_there_and_back):
+           test_undo_after_a_reload_and_jumps_there_and_back, test_undo_of_a_jump_takes_the_cursor_along_with_nothing_tracked):
     H.run(fn)
 H.finish()

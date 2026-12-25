@@ -254,7 +254,7 @@ def catch_up(idb, label: str = CHANGES_WHILE_OFF) -> list:
     rt = _rt()
     h = rt.reg().history_for(uid)
     if h is not None and h.enabled and h.future_count() and rt.find_object(uid) and rt._changed_while_paused(idb, uid):
-        n = rt.commit_paused(h, label, True, stop=True)     # after the later steps
+        n = rt.commit_paused(h, label, True)     # after the later steps
         if n:
             return h.entries[len(h.entries) - n:]
     refresh_mesh_users()
@@ -282,36 +282,20 @@ def one_step(ob) -> bool:
         or mesh_owned_elsewhere(ob) or rt.dyntopo_active(ob) and rt.stroke_running())
 
 
-_AS_IT_CAME: dict = {}       # uid -> Snapshot of its new mesh before the stroke that is recorded next (record_new_mesh)
-
-
-def record_new_mesh(ob, uid: str, came) -> bool:
-    """Record everything is off and the first stroke on another mesh is to be recorded: the change of mesh is a step of
-    its own before it, with the mesh as it came."""
-    reg = _rt().reg()
-    _AS_IT_CAME[uid] = came
-    reg.everything.add(uid)
-    try:
-        if ob.mode == "EDIT":       # a save in Edit Mode
-            return bool(catch_up(ob))
-        refresh_mesh_users()
-        _MESH_DIRTY.discard(uid)
-        return bool(commit(label=CHANGES_WHILE_OFF, uids={uid}, mesh=False))
-    finally:
-        reg.everything.discard(uid)
-        del _AS_IT_CAME[uid]
-
-
 def mesh_unrecorded(uid: str) -> bool:
     """Did the object get another mesh while Record everything is off for it? Sculpting is still recorded then, but
     not on a mesh its history doesn't know."""
     rt = _rt()
     st = rt._STATES.get(uid)
-    was = st.values.get(("rna", "data")) if st is not None else None
-    if not isinstance(was, str) or uid in rt.reg().everything or not scope_everything():
+    if st is None or uid in rt.reg().everything or not scope_everything():
         return False
-    ob = idmap.find(uid)
-    return isinstance(ob, bpy.types.Object) and ob.type == "MESH" and idmap.find(was) != ob.data     # (a copy still has its id)
+    return other_mesh(idmap.find(uid), st)
+
+
+def other_mesh(ob, st) -> bool:
+    """Does ob use another mesh than its state names? (a copy still has its original's id)"""
+    was = st.values.get(("rna", "data"))
+    return isinstance(was, str) and isinstance(ob, bpy.types.Object) and ob.type == "MESH" and idmap.find(was) != ob.data
 
 
 def tracked_uids() -> set:
@@ -1385,7 +1369,7 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
                 except Exception as e:                  # an extra: the step is recorded without it
                     log.error_once(("mesh_now", str(e)), f"could not keep the mesh an object changed to: {e}", e)
                 if kept is not None:
-                    extra.setdefault("_snapshots", {})[now] = _AS_IT_CAME.get(uid) or kept[0]
+                    extra.setdefault("_snapshots", {})[now] = kept[0]
                     extra["mesh_now"] = [now, idb.data.name, *kept[1]]
         records = [DataChange(a, uid, ch) for a, ch in sorted(by_adapter.items())]
         if h is not None and (not h.enabled or h.held()):
@@ -2095,11 +2079,9 @@ def _on_undo(direction: str):
             seen[uid] = capture(idb)
         elif _scene_deleted(uid):
             seen[uid] = {}        # #110: Blender's undo took a scene away (its making, or a jump's)
-    if not seen:
-        return moved
     # Blender's undo reaches the newest jump not undone yet, its redo the oldest undone one; it
     # counts only while the histories are where that jump left them and the data (values and
-    # meshes) is exactly the state on its other side.
+    # meshes) is exactly the state on its other side. Also when nothing is tracked: that jump is on Blender's undo too (#500).
     j = _jump_candidate(direction)
     if j is not None and _jump_matches(j, seen):
         for hid, (cb, ca, *_ids) in j["hists"].items():
@@ -2123,6 +2105,8 @@ def _on_undo(direction: str):
                 owner = rt.find_object(ou) if ou and ou != m else None
                 if owner is not None:
                     rt.refresh_state_any_mode(owner)    # D204: the jump wrote into its state too
+                if m not in seen and rt._STATES[m].values:      # not tracked: nobody reads its values below
+                    rt._STATES[m].values = _values_here(h, m, h._id(was), rt._STATES[m].values) or rt._STATES[m].values
         j["undone"] = not j["undone"]
     jumped, todo, stray = set(moved), {}, {}
     for uid, vals in seen.items():
