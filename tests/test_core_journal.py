@@ -6,6 +6,7 @@ Uses the real core.step / core.history / core.registry when importable; otherwis
 HS_STANDINS=1 / --standins) installs simple stand-ins so this layer is testable on its own.
 """
 import base64
+import io
 import json
 import pickle
 import shutil
@@ -475,7 +476,12 @@ def test_a_damaged_end_is_no_half_written_one():
         old = journal._HEAD.pack(b"HSJ1", 1, len(plain), len(step)) + plain + step     # as written before "len"
         old += journal._CRC.pack(journal.crc32(old) & 0xFFFFFFFF)
 
-        def end(data):
+        def end(data, file=False):
+            """What Journal() finds in data and keeps of it. Thousands of files take a minute: file for a few."""
+            if not file:
+                recs = []
+                ends = [r[1] for r in journal._records(journal._scan(io.BytesIO(data), len(data), True), recs)]
+                return [r[0] for r in recs][1:], ends[-1]
             with open(path, "wb") as fh:
                 fh.write(data)
             j = journal.Journal(path, keep=True)
@@ -496,7 +502,12 @@ def test_a_damaged_end_is_no_half_written_one():
             j.close()
             with open(path, "rb") as fh:
                 data = fh.read() + (b"" if last else old)
-            assert end(data) == ([what.split()[-1].upper()], len(data)), what
+            assert end(data) == end(data, True) == ([what.split()[-1].upper()], len(data)), what
+            assert end(data[:at + 9], True) == ([], at) and os.path.getsize(path) == at, what
+            hurt = bytearray(data)
+            hurt[at + 5] ^= 0xFF
+            hurt[-9] ^= 0xFF
+            assert end(hurt, True) == (["DAMAGED"], len(data)) and os.path.getsize(path) == len(data), what
             for cut in range(at + 1, len(data)):
                 # an old one that stops in its payload: nobody can tell, so it is kept and said
                 if end(data[:cut]) != ([], at) and (last or cut < at + journal._HEAD.size + len(plain)):

@@ -146,6 +146,20 @@ def test_a_record_that_cannot_be_read_now_brings_its_steps_back_next_time():
         assert not opened(path, shapes, {R.NAME: 3, OTHER: 3}), how
 
 
+def test_a_file_that_cannot_be_looked_at_keeps_its_record():
+    """Saved without a step, its size and time say which save it is: without them nobody knows whose the steps are."""
+    path, _reg, at = _beside(("own",))
+    bpy.ops.wm.read_homefile(use_empty=True)
+    bpy.ops.wm.save_as_mainfile(filepath=path)
+    with open(at["own"], "rb") as fh:
+        data = fh.read()
+    with mock.patch.object(persistence, "_bare_file", return_value=None):
+        bpy.ops.wm.open_mainfile(filepath=path)
+    with open(at["own"], "rb") as fh:
+        assert data and fh.read() == data
+    assert persistence.NOT_NOW_TEXT in R.notes(), R.notes()
+
+
 def _beside(names=("own", "beside", "window", "kept")):
     """Records with one unsaved step each, of another session: (path, registry of their save, {name: record})"""
     persistence._close_journal()

@@ -235,8 +235,8 @@ def _others_steps(p: str) -> bool:
     that can't be read may."""
     try:
         recs = journal.headers(p)
-    except OSError:
-        return os.path.isfile(p)
+    except OSError as e:
+        return not isinstance(e, FileNotFoundError) or os.path.isfile(p)
     return bool(_since_save(recs)) and recs[-1][1].get("s") != _J["sid"]
 
 
@@ -1446,10 +1446,12 @@ def on_load_post(*args) -> None:
     if path and text is None:
         if _same_path(_handler_path(args), path):
             _J["bare"] = _bare_file(path)
-        else:
-            _J["unsaved"] = True        # Blender's autosave of the file: later than the save its crash record goes with
+        if not _J["bare"]:
+            # Blender's autosave of the file: later than the save its crash record goes with. Or nobody can say now
+            # which save this is
+            _J["unsaved"] = True
             if any(os.path.isfile(p) for p in _names(path)):
-                _note("WARNING", NO_PARTS_TEXT)
+                _note(*(("ERROR", NOT_NOW_TEXT) if _same_path(_handler_path(args), path) else ("WARNING", NO_PARTS_TEXT)))
     elif path and _same_path(_handler_path(args), path):
         _J["named"] = _named_file(path)
     by_v2 = text is not None and (PARTS_PROP in text or SAVE_ID_PROP in text)     # read before the parts go
