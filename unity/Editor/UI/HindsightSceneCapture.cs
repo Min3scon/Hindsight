@@ -1795,28 +1795,36 @@ namespace Hindsight.Editor
             var shorter = new List<(string Elements, int Size)>();
             var replaced = new List<(string Path, string Id)>();
             using var serialized = new SerializedObject(target);
+            bool longer = false;
             foreach (PropertyModification modification in previous)
                 foreach (string path in ReadPaths(serialized, values, modification.propertyPath))
                 {
+                    // #822: an array that had more elements gets their places back in this SerializedObject, which is never applied.
+                    if (path.EndsWith(".Array.size", StringComparison.Ordinal) && int.TryParse(modification.value, out int had)
+                        && (values.TryGetValue(path, out string left) ? had > int.Parse(left, CultureInfo.InvariantCulture) : longer))
+                        longer |= HindsightPropertyValues.TryWrite(serialized, path, modification.value, null, out _);
                     SerializedProperty property = serialized.FindProperty(path);
                     if (property != null && property.propertyType == SerializedPropertyType.ManagedReference
                         && modification.value != property.managedReferenceId.ToString(CultureInfo.InvariantCulture)) replaced.Add((path, modification.value));
-                    if (values.ContainsKey(path) && HindsightPropertyValues.TryReadPrevious(property, modification, out string value))
+                    if ((longer || values.ContainsKey(path)) && HindsightPropertyValues.TryReadPrevious(property, modification, out string value))
                     {
                         values[path] = value;
                         if (path.EndsWith(".Array.size", StringComparison.Ordinal) && int.TryParse(value, out int size))
                             shorter.Add((path.Substring(0, path.Length - 4) + "data[", size));
                     }
                 }
+            if (longer) // what Unity did not report is as the new places have it
+                foreach (KeyValuePair<string, string> pair in HindsightPropertyValues.Read(serialized)) if (!values.ContainsKey(pair.Key)) values[pair.Key] = pair.Value;
+            // Before #187's: an object that moved down the list (#784) is still found at its new place.
+            Dictionary<string, string> now = replaced.Count == 0 ? null : new Dictionary<string, string>(values, StringComparer.Ordinal);
             // #187: the elements an array grew by were not there before, so the step records their values (a list element's
             // m_Active, say), and a jump forward writes them instead of leaving a new element's defaults.
             if (shorter.Count > 0)
                 foreach (string path in new List<string>(values.Keys))
                     foreach ((string elements, int size) in shorter)
                         if (path.StartsWith(elements, StringComparison.Ordinal) && ElementIndex(path, elements.Length) >= size) { values.Remove(path); break; }
-            if (replaced.Count == 0) return values;
+            if (replaced.Count == 0 && !longer) return values;
             // After #187's: the sizes above are those of the object that is there now, not of the one put back.
-            var now = new Dictionary<string, string>(values, StringComparer.Ordinal);
             foreach ((string path, string id) in replaced) PutBack(serialized, values, now, previous, path, id);
             // As Read has them: an object before what is in it, an array's size before its elements.
             return System.Linq.Enumerable.ToDictionary(System.Linq.Enumerable.OrderBy(values, p => p.Key.Length), p => p.Key, p => p.Value, StringComparer.Ordinal);

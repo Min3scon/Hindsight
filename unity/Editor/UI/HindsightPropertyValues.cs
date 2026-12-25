@@ -26,18 +26,20 @@ namespace Hindsight.Editor
 
         public static Dictionary<string, string> Read(UnityEngine.Object target)
         {
+            using (var serialized = new SerializedObject(target)) return Read(serialized);
+        }
+
+        public static Dictionary<string, string> Read(SerializedObject serialized)
+        {
             var values = new Dictionary<string, string>(StringComparer.Ordinal);
-            using (var serialized = new SerializedObject(target))
+            SerializedProperty property = serialized.GetIterator();
+            bool enter = true;
+            while (property.Next(enter))
             {
-                SerializedProperty property = serialized.GetIterator();
-                bool enter = true;
-                while (property.Next(enter))
-                {
-                    enter = false;
-                    if (property.depth == 0 && Skipped.Contains(property.name)) continue;
-                    string value = ValueOf(property, out enter);
-                    if (value != null) values[property.propertyPath] = value;
-                }
+                enter = false;
+                if (property.depth == 0 && Skipped.Contains(property.name)) continue;
+                string value = ValueOf(property, out enter);
+                if (value != null) values[property.propertyPath] = value;
             }
             return values;
         }
