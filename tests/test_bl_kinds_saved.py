@@ -168,6 +168,20 @@ def test_saved_in_the_middle():
     all_kinds(["middle"])
 
 
+def test_saved_after_deleting():
+    wrong = {}
+    for kind in KINDS:
+        _low, top, was = begin(kind)
+        D.objects.remove(C.object); tick(); L.tick_like("Delete"); tick()
+        assert length() == top + 1 and not look(), (kind, length(), top)
+        save_open("deleted")
+        go(top)
+        if look() != was:
+            wrong[kind] = "GONE" if not look() else str(O.diff(was, look())[:2])[-170:]
+            print("RESULT", bpy.app.version_string[:4], kind, "| deleted |", wrong[kind], flush=True)
+    assert not wrong, f"{len(wrong)} of {len(KINDS)} wrong"
+
+
 def bones():
     return [a.name for a in D.armatures]
 
@@ -198,6 +212,6 @@ def test_what_no_step_needs_leaves_the_file():
 
 if __name__ == "__main__":
     for t in (test_saved_before_the_step, test_saved_at_the_start_twice, test_saved_in_the_middle,
-              test_a_copy_leaves_the_session_as_it_was, test_what_no_step_needs_leaves_the_file):
+              test_saved_after_deleting, test_a_copy_leaves_the_session_as_it_was, test_what_no_step_needs_leaves_the_file):
         H.run(t)
     H.finish()
