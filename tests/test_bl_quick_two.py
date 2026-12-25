@@ -6,6 +6,7 @@ import bpy
 import tests.harness as H
 from tests import t1_gate_lib as L
 from hindsight.bl import datarec, idmap, runtime
+from hindsight.core import globaltl
 
 clock = [100.0]
 
@@ -353,6 +354,32 @@ def test_an_operation_and_its_redo_panel():
     got = places(ob, first, lambda: plain(ob.location))
     print(f"RESULT {bpy.app.version_string[:3]} redo panel: {len(got) - 1} steps", got, flush=True)
     assert got[-3:] == [(1, 1, 1), (2, 1, 1), (2, 3, 1)]
+
+
+def test_a_change_right_after_a_slider_move_is_a_step_of_its_own():
+    """#500: the slider goes one back and to the end again, all within CONTINUE of the step. The next change of the same
+    setting is a new edit, and the place the slider just showed stays. A pause without a slider move continues the step."""
+    for whole in (False, True):
+        for moves in (True, False):
+            ob = fresh()
+            made(ob)
+            bpy.context.view_layer.objects.active = ob
+            bpy.context.scene.hindsight.use_global = whole
+            first = len(hist(ob).entries) if hist(ob) else 0
+            for v in (1.0, 2.0) if moves else (1.0,):
+                drag(setter(lambda: ob, "location", 0), [v])
+                wait(2 if v == 1.0 and moves else 0.4)
+            if moves:
+                end = globaltl.global_length(runtime.reg(), runtime._visible_uids()) if whole else len(hist(ob).entries)
+                runtime.goto(bpy.context, end - 1)
+                assert ob.location.x == 1.0, ob.location.x
+                runtime.goto(bpy.context, end)
+                assert ob.location.x == 2.0, ob.location.x
+            drag(setter(lambda: ob, "location", 0), [2.5])
+            wait(2)
+            got = places(ob, first, lambda: ob.location.x)
+            print(f"RESULT {bpy.app.version_string[:3]} after the slider, whole scene {whole}, moves {moves}:", got, flush=True)
+            assert got[1:] == ([1.0, 2.0, 2.5] if moves else [2.5]), got
 
 
 if __name__ == "__main__":
