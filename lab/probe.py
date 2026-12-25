@@ -11,6 +11,7 @@ if sys.argv[1] == "HS_BASE": sys.path.insert(0, os.environ["HS_BASE_ENG"])
 W = os.environ[sys.argv[1]]; sys.path.insert(0, W); sys.path.insert(0, W + "/tests")
 s = importlib.util.spec_from_file_location("t", W + "/tests/test_bl_dyntopo.py"); m = importlib.util.module_from_spec(s); s.loader.exec_module(m)
 import bpy
+from hindsight.bl import datarec; m.datarec = datarec
 rt, C = m.runtime, bpy.context
 def subdivide(me):
     import bmesh
