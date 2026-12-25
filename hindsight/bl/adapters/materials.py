@@ -308,9 +308,9 @@ def material_record(m, owner=None) -> dict:
     if rec is not None:
         return rec
     vals = struct_values(m, _MAT_SKIP)
-    for p in animated_paths(m):     # (a Material has no path_from_id: struct_values can't mark them)
+    for p, idx in animated_paths(m).items():     # (a Material has no path_from_id: struct_values can't mark them)
         if p in vals:
-            vals[p] = ANIMATED
+            vals[p] = core.without_driven(vals[p], idx)
     rec = {"values": vals}
     if nt is not None:
         rec["tree"] = capture_tree(nt)

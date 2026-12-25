@@ -14,6 +14,7 @@ TARGETS = {          # what is driven -> datablock, path, item
     "input": (NODES, 'nodes["Math"].inputs[0].default_value'),
     "input by name": (NODES, 'nodes["Math"].inputs["Value"].default_value'),
     "one item of RGB by name": (NODES, 'nodes["RGB"].outputs["Color"].default_value', 1),
+    "one item of an input": (NODES, 'nodes["Vec"].inputs[0].default_value', 1),
     "Bevel": (lambda: D.objects["A"], 'modifiers["Bevel"].width'),
     "Bevel in percent": (lambda: D.objects["A"], 'modifiers["Bevel"].width_pct'),
     "Solidify": (lambda: D.objects["A"], 'modifiers["Solidify"].thickness'),
@@ -23,7 +24,8 @@ TARGETS = {          # what is driven -> datablock, path, item
 KNOWN = {"roughness": 716}            # the material's own values
 BESIDE = {           # a value nobody drives, next to the driven one
     "Value node": 'nodes["Math"].inputs[1].default_value', "input": 'nodes["Math"].inputs[1].default_value',
-    "one item of RGB by name": 'nodes["RGB"].outputs[0].default_value[0]', "Bevel": 'modifiers["Bevel"].segments',
+    "one item of RGB by name": 'nodes["RGB"].outputs[0].default_value[0]',
+    "one item of an input": 'nodes["Vec"].inputs[0].default_value[0]', "Bevel": 'modifiers["Bevel"].segments',
     "Solidify": 'modifiers["Solidify"].offset', "Geometry Nodes input": GN % 2,
 }
 
@@ -90,7 +92,8 @@ def scene(use_global=False):
     a.modifiers.new("GN", "NODES").node_group = g
     m = D.materials.new("Paint")
     m.use_nodes = True
-    for t, n in (("ShaderNodeValue", "Value"), ("ShaderNodeMath", "Math"), ("ShaderNodeRGB", "RGB")):
+    for t, n in (("ShaderNodeValue", "Value"), ("ShaderNodeMath", "Math"), ("ShaderNodeRGB", "RGB"),
+                 ("ShaderNodeVectorMath", "Vec")):
         m.node_tree.nodes.new(t).name = n
     a.data.materials.append(m)
     datarec.set_file_tracked(True)
@@ -175,18 +178,12 @@ def test_what_the_person_changes_beside_a_driver_is_a_step():
     assert not bad, bad
 
 
-if __name__ == "__main__":
-    H.run(test_what_a_driver_reads_moves_and_the_driven_object_gets_no_step)
-    H.run(test_what_the_person_changes_beside_a_driver_is_a_step)
-    H.finish()
-
-
 def test_a_file_from_before_715_loses_no_step():
     """Its steps hold the numbers the drivers had set: read as then, walked as now."""
     from hindsight.bl.adapters import materials, modifiers
     now = materials._driven_sockets, modifiers.driven_slots
     bad = []
-    for name in ("Value node", "input", "Bevel", "Geometry Nodes input"):
+    for name in ("Value node", "input", "one item of an input", "Bevel", "Geometry Nodes input"):
         scene()
         materials._driven_sockets, modifiers.driven_slots = lambda nt: {}, lambda ob: {}
         materials._MAT_CACHE.clear()
@@ -203,3 +200,72 @@ def test_a_file_from_before_715_loses_no_step():
         if steps("A") != want or abs(value(name) - 1) > 1e-6:
             bad.append((name, want, steps("A"), value(name)))
     assert not bad, bad
+
+
+LISTS = {            # a value that is a list or stands in one -> its datablock, the driven item, the one the person changes
+    "constraint": (lambda: D.objects["A"], ("constraints[0].min_x", -1), "constraints[0].max_x"),
+    "next constraint": (lambda: D.objects["A"], ("constraints[0].min_x", -1), "constraints[1].influence"),
+    "bone": (lambda: D.objects["Rig"], ('pose.bones["Bone"].location', 0), 'pose.bones["Bone"].location[1]'),
+    "bone's constraint": (lambda: D.objects["Rig"], ('pose.bones["Bone"].constraints[0].min_x', -1),
+                          'pose.bones["Bone"].constraints[0].max_x'),
+    "modifier": (lambda: D.objects["A"], ('modifiers["Array"].relative_offset_displace', 0),
+                 'modifiers["Array"].relative_offset_displace[1]'),
+    "scene": (lambda: C.scene, ("gravity", 0), "gravity[1]"),
+    "scene, another value": (lambda: C.scene, ("audio_volume", -1), "gravity[1]"),
+    "world": (lambda: C.scene.world, ("color", 0), "color[1]"),
+    "light": (lambda: D.objects["Lamp"].data, ("color", 0), "color[1]"),
+}
+
+
+def test_what_the_person_changes_in_a_list_with_a_driven_item_is_a_step():
+    bad = []
+    for use_global in (False, True):
+        for name, (get, slot, path) in LISTS.items():
+            scene(use_global)
+            bpy.ops.object.light_add(type="POINT", location=(0, 5, 0))
+            C.object.name = "Lamp"
+            bpy.ops.object.armature_add(location=(0, 9, 0))
+            C.object.name = "Rig"
+            for owner in (D.objects["A"], D.objects["Rig"].pose.bones["Bone"]):
+                for _ in range(2):
+                    owner.constraints.new("LIMIT_LOCATION")
+            D.objects["A"].modifiers.new("Array", "ARRAY")
+            C.scene.world = C.scene.world or D.worlds.new("World")
+            do("Start", lambda: None)
+
+            def driver():
+                f = get().driver_add(*slot)
+                v = f.driver.variables.new()
+                v.name, v.type = "far", "TRANSFORMS"
+                v.targets[0].id = D.objects["E"]
+                f.driver.expression = "far*0.25"
+            do("Add driver", driver)
+            for i, val in enumerate((0.25, 0.75)):       # alone, and in the tick in which the driver sets its item anew
+                t = total()
+
+                def change():
+                    if i:
+                        D.objects["E"].location[0] += 1
+                    exec(f"x.{path} = {val}", {"x": get()})
+                do("Beside", change)
+                if total() - t != 1 + i:
+                    bad.append((name, "Global" if use_global else "own", i, total() - t))
+            if use_global:                               # back over the last and forward again: both values come back
+                vis = runtime._visible_uids()
+                end, t, seen = runtime._gpos(vis, runtime._groups(vis)), total(), []
+                for k in (end - 1, end):
+                    runtime.goto(C, k)
+                    timer()
+                    seen.append(eval(f"x.{path}", {"x": get()}))
+                if [round(x, 4) for x in seen] != [0.25, 0.75] or total() != t:
+                    bad.append((name, "walked", seen, total() - t))
+    print("RESULT lists", 4 * len(LISTS) - len(bad), "of", 4 * len(LISTS))
+    assert not bad, bad
+
+
+if __name__ == "__main__":
+    H.run(test_what_a_driver_reads_moves_and_the_driven_object_gets_no_step)
+    H.run(test_what_the_person_changes_beside_a_driver_is_a_step)
+    H.run(test_a_file_from_before_715_loses_no_step)
+    H.run(test_what_the_person_changes_in_a_list_with_a_driven_item_is_a_step)
+    H.finish()

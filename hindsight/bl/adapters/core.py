@@ -129,10 +129,10 @@ def animated_slots(idb) -> dict:
     return out
 
 
-def animated_paths(idb) -> set:
-    """RNA paths an animation, an NLA strip or a driver sets (any index of them) on this datablock.
+def animated_paths(idb) -> dict:
+    """RNA paths an animation, an NLA strip or a driver sets on this datablock -> which items of them.
     Their values change with the frame, not with the user (Tier 4 records the animation itself)."""
-    return set(animated_slots(idb))
+    return animated_slots(idb)
 
 
 def normalise(v):
@@ -355,9 +355,15 @@ def _without_animated(a, b) -> bool:
         return False
     if isinstance(a, dict) and isinstance(b, dict) and a.keys() == b.keys():
         return any(_without_animated(a[k], b[k]) for k in a)
-    if isinstance(a, list) and isinstance(b, list) and len(a) == len(b):
-        return any(map(_without_animated, a, b))
+    if isinstance(a, list) and isinstance(b, list):
+        if len(a) != len(b):        # a step from before #715 has no row for a node's input with one driven item
+            a, b = ([x for x in rows if not _partly_driven(x)] for rows in (a, b))
+        return len(a) != len(b) or any(map(_without_animated, a, b))
     return True
+
+
+def _partly_driven(row) -> bool:
+    return isinstance(row, list) and len(row) == 2 and isinstance(row[1], list) and ANIMATED in row[1]
 
 
 _SIMPLE_PATH: dict = {}      # RNA path -> True when it is one attribute name (no dot, no index)
@@ -490,16 +496,16 @@ def _anim_base(st, anim):
 def struct_values(st, skip=_UI_PROPS, skip_prefix: tuple = (), anim=None) -> dict:
     """Every editable value of an RNA struct (a constraint, a modifier, ...) as JSON values. ID
     pointers become Hindsight ids. Nested structs and collections are left out. Values in `anim`
-    (RNA paths an animation or driver sets) are recorded as ANIMATED."""
+    (RNA paths an animation or driver sets -> which items) are recorded as ANIMATED."""
     out = {}
     base = _anim_base(st, anim)
     for ident, ptype, is_flag in _props(st, skip, skip_prefix):
-        if base is not None and f"{base}.{ident}" in anim:
-            out[ident] = ANIMATED
-            continue
         try:
             v = getattr(st, ident)
         except Exception:
+            continue
+        if base is not None and f"{base}.{ident}" in anim:
+            out[ident] = ANIMATED if is_flag else without_driven(normalise(v), anim[f"{base}.{ident}"])
             continue
         if ptype == "POINTER":
             if v is None or isinstance(v, bpy.types.ID):
@@ -525,6 +531,7 @@ def set_struct_values(st, values: dict, owner=None, prefix: str = "", apath: str
         cur = getattr(st, ident)
         if cur is v:
             return                # (most are bools and small numbers)
+        v = with_current(v, cur)
         if isinstance(v, dict) and "ref" in v:
             ref = v["ref"]
             v = idmap.find(ref) if ref else None
