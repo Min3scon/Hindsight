@@ -303,8 +303,8 @@ def enabled_kinds():
     return None if kinds is None else {k.lower() for k in kinds}
 
 
-def capture(idb) -> dict:
-    """(adapter, path) -> value for every adapter that handles this datablock and is switched on."""
+def capture(idb, only=()) -> dict:
+    """(adapter, path) -> value for every adapter (or only these) that handles this datablock and is switched on."""
     fc = idmap.frame_cache()
     if fc is None:
         adapters.ENABLED_KINDS[0] = enabled_kinds()
@@ -320,7 +320,7 @@ def capture(idb) -> dict:
             ads = fc[key] = adapters.for_datablock(idb)
     out = {}
     for a in ads:
-        if not adapter_ok(a.id):
+        if not adapter_ok(a.id) or only and a.id not in only:
             continue
         try:
             vals = a.capture(idb)
@@ -1465,6 +1465,37 @@ NOT_SHOWN_TEXT = "Could not show this step on '{}': it stays as it was. No step 
 NOT_ALL_SHOWN_TEXT = "Could not show all of this step on '{}': what is missing stays as it was. No step is lost."
 
 
+_PLAYED: dict = {}      # datablock whose keyframes or drivers this jump wrote -> its recorded values, did it write a driver?
+
+
+def let_drivers_run() -> None:
+    """The end of a jump that wrote keyframes or drivers. A step made before #681 or #715 doesn't hold the value its
+    driver took over: what the driver left is no change the person made, so the value goes back to the last one
+    recorded. Blender runs a broken driver once before it calls it invalid, and that writes 0 (#715): first let it,
+    once for all of them."""
+    played = sorted(_PLAYED.items(), key=lambda kv: kv[1][1])
+    _PLAYED.clear()
+    ran = False
+    with _rt().suspended():
+        for uid, (st, driver) in played:
+            if driver and not ran:      # (only then, and after the others: else 4.2 plays the keyframes over them)
+                ran = True
+                with contextlib.suppress(Exception):
+                    bpy.context.view_layer.update()
+            idb = idmap.find(uid)
+            if idb is None:
+                continue
+            back = {}
+            for (aid, p), (a, b) in _diff(st.values, capture(idb, ("rna", "object"))).items():
+                if aid in ("rna", "object") and MISSING not in (a, b):
+                    back.setdefault(aid, {})[p] = a
+            for aid, vals in back.items():
+                try:
+                    adapters.ADAPTERS[aid].write(idb, vals, lambda path, aid=aid: _recorded(st, aid, path))
+                except Exception as e:
+                    _adapter_failed(aid, e, "apply")
+
+
 def write(idb, st: MeshState, data_keys: dict, shape: bool = False) -> None:
     """Write the recorded values of the given paths back to the datablock."""
     rt = _rt()
@@ -1491,21 +1522,8 @@ def write(idb, st: MeshState, data_keys: dict, shape: bool = False) -> None:
                 if (len(adapters.REFUSED), adapters.NEAREST[0]) != before:
                     failed[aid] = set(adapters.REFUSED[before[0]:])
         if any(_plays(p) for ps in data_keys.values() for p in ps):
-            # A step made before #681 or #715 doesn't hold the value its driver took over: what the driver left is no
-            # change the person made, so the value goes back to the last one recorded. Blender runs a broken driver once
-            # before it calls it invalid, and that writes 0 (#715): first let it
-            if adapters.core.DRIVERS_WRITTEN[0] != drivers:     # (only then: else 4.2 plays the keyframes over it)
-                with contextlib.suppress(Exception):
-                    bpy.context.view_layer.update()
-            back = {}
-            for (aid, p), (a, b) in _diff(st.values, capture(idb)).items():
-                if aid in ("rna", "object") and MISSING not in (a, b):
-                    back.setdefault(aid, {})[p] = a
-            for aid, vals in back.items():
-                try:
-                    adapters.ADAPTERS[aid].write(idb, vals, lambda path, aid=aid: _recorded(st, aid, path))
-                except Exception as e:
-                    _adapter_failed(aid, e, "apply")
+            uid = idmap.uid_of(idb)
+            _PLAYED[uid] = (st, adapters.core.DRIVERS_WRITTEN[0] != drivers or _PLAYED.get(uid, (0, False))[1])
     with contextlib.suppress(Exception):
         idb.update_tag()
     sync_taken_names()
@@ -1689,6 +1707,7 @@ def resolve_missing_refs() -> None:
     """D37: an object a restore couldn't refer to is back (the global history brought it back): put
     the recorded references in now, so Blender matches the history again. D55: then collections
     Hindsight made again that the jump took out and left empty are removed."""
+    let_drivers_run()
     resolve_taken_names()
     _sync_hidden_keys()
     if adapters.flush_loose_removals():       # D152: datablocks the jump went back over the making of
@@ -1718,6 +1737,7 @@ def resolve_missing_refs() -> None:
             write(owner, st, todo)
         elif owner is None:
             adapters.MISSING_REFS.pop(ou, None)
+    let_drivers_run()
     adapters.drop_recreated_orphans()
 
 
