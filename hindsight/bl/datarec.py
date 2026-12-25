@@ -1441,6 +1441,15 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
 _LEAVING = [False]
 
 
+def _undone_on_shared(h) -> bool:
+    """Do h's undone steps concern a mesh another recorded object uses too? Its way back would take an object off that
+    mesh and put it back, and what it kept meanwhile isn't what the other one has: such steps stay ahead."""
+    return any(map(mesh_shared, h.members)) or any(
+        r.adapter == "scene" and k.startswith("body:") and mesh_shared(k[5:])
+        for i in range(h.cursor, len(h.entries)) if (step := h.step(i)) is not None for r in step.records
+        for k in r.changes)
+
+
 def leave_undone(steps: list) -> None:
     """#532, #573: with Global history on, steps that were undone don't stand between the timeline and the change just
     recorded: every other history behind its end keeps its steps, and its way back to what is on screen is recorded
@@ -1455,7 +1464,7 @@ def leave_undone(steps: list) -> None:
         return
     visible, back = rt._visible_uids(), []
     for h in ahead:
-        if visible.isdisjoint(h.members):
+        if visible.isdisjoint(h.members) or _undone_on_shared(h):
             continue
         if rt._plays_alone(h, h.cursor, len(h.entries), True) and all(
                 getattr(idmap.find(u), "mode", "OBJECT") == "OBJECT" for u in h.members) and rt.keep_later(h):
