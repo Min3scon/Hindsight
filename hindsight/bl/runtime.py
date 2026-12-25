@@ -2495,15 +2495,19 @@ def global_goto(context, g: int, final: bool = True, compared: bool = False) -> 
         pre = _recorded_values()
     if _DRAGGED is not None:
         _DRAGGED.update(acc=acc, pre=pre)
-    moves = globaltl.transition(_REG, g, vis, groups, _plan_index(groups))
+
+    def planned():
+        moves = globaltl.transition(_REG, g, vis, groups, _plan_index(groups))
+        going = {hid for hid, _cur in moves}
+        # an object whose mesh isn't its cursor's is written too when its own cursor doesn't move
+        return [*moves, *((h.uid, h.cursor) for h in globaltl._visible_histories(_REG, vis)
+                          if (h.away() or h.half) and h.uid not in going)]
+
+    moves = planned()
     if _keep_open_edits({m for hid, _cur in moves for m in _REG.histories[hid].members}):
         groups = _groups(vis)
         old = _gpos(vis, groups)
-        moves = globaltl.transition(_REG, g, vis, groups, _plan_index(groups))
-    # an object whose mesh isn't its cursor's is written too when its own cursor doesn't move
-    going = {hid for hid, _cur in moves}
-    moves = [*moves, *((h.uid, h.cursor) for h in globaltl._visible_histories(_REG, vis)
-                       if (h.away() or h.half) and h.uid not in going)]
+        moves = planned()
     if not _bases_right([(_REG.histories[hid], cur) for hid, cur in moves if hid in _REG.histories], final):
         _reenter_edit(context, held)
         return

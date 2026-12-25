@@ -5,7 +5,7 @@ import itertools, os, sys; sys.path.insert(0, os.path.join(os.path.dirname(__fil
 import bpy
 import bmesh
 import tests.harness as H
-from hindsight.bl import meshio, morph, runtime
+from hindsight.bl import datarec, meshio, morph, runtime
 
 C = bpy.context
 
@@ -182,6 +182,30 @@ def test_edits_of_an_object_not_active_are_a_step_before_the_jump():
         runtime.log.error_once = real
 
 
+def test_an_open_edit_that_only_joins_the_jump_is_a_step_too():
+    """Blender's undo left A as no step has it, so a jump over Z's step alone writes A as well: its open edit is kept first."""
+    for follow in (True, False):
+        a, b, z = scene()
+        C.scene.hindsight.preserve_modes = follow
+        datarec.set_file_tracked(True)
+        bpy.ops.ed.undo_push(message="Recorded")
+        runtime.tick()
+        H.enter(z, "SCULPT")
+        H.fake_stroke(z, 5)
+        runtime.commit(z)
+        H.enter(z, "OBJECT")
+        a.data.vertices[0].co.z += 5
+        a.data.update()
+        C.view_layer.update()
+        runtime.on_undo()
+        assert runtime.history_of(a).away(), "the scene of this test doesn't leave A away"
+        want, n = typing(a, z), runtime.scrub_info(C)["len"]
+        runtime.goto(C, n - 1)
+        assert runtime.scrub_info(C)["len"] == n + 1, (follow, n, runtime.scrub_info(C)["len"])
+        runtime.goto(C, n + 1)
+        assert abs(corner(a) - want) < 1e-5, (follow, corner(a), want)
+
+
 def test_edits_in_another_scene_stop_the_jump_with_a_message():
     """B shares A's mesh and is in Edit Mode in a scene that isn't open here: nothing is moved, and the person is told."""
     a, b, z = scene()
@@ -211,5 +235,6 @@ if __name__ == "__main__":
     H.run(test_a_stroke_of_morph_never_writes_with_two)
     H.run(test_a_jump_leaves_edit_mode_of_the_right_object)
     H.run(test_edits_of_an_object_not_active_are_a_step_before_the_jump)
+    H.run(test_an_open_edit_that_only_joins_the_jump_is_a_step_too)
     H.run(test_edits_in_another_scene_stop_the_jump_with_a_message)
     H.finish()
