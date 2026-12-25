@@ -96,7 +96,7 @@ def _keep_paused_baseline(obj, uid, st) -> bool:
     if not dyntopo_active(obj) or st is None or not st.counts:
         return False
     h = _REG.history_for(uid)
-    if h is not None and not h.enabled:     # without a history yet the visit is its first step (#643)
+    if h is None or not h.entries or not h.enabled:
         return False
     _PAUSED.add(uid)
     return True
@@ -3338,10 +3338,14 @@ def commit_paused(h, label="Changes While Off", always=False) -> int:
 
 def _commit_paused(h, label, always, waits) -> int:
     found = {m: o for m in h.members if (o := find_object(m)) is not None}
+    scenes = {m: idmap.find(m) for m in h.members if datarec.is_scene_state(m)}       # None: deleted
+
+    def touched():
+        return any(o is None or _changed_while_paused(o, m) for m, o in {**found, **scenes}.items())
     n = 0
-    if h.future_count() and not h.held() and (always or any(_changed_while_paused(o, m) for m, o in found.items())):
+    if h.future_count() and not h.held() and (always or touched()):
         from . import joinsep
-        states = {m: ensure_state(o) for m, o in found.items()}
+        states = {**{m: ensure_state(o) for m, o in found.items()}, **{m: _STATES[m] for m in scenes}}
         was, kept = h.cursor, {m: (st, st.to_snapshot(), dict(st.values)) for m, st in states.items()}
 
         def back():
@@ -3364,7 +3368,7 @@ def _commit_paused(h, label, always, waits) -> int:
             if h.future_count() and waits:      # not in memory either: a wall keeps them, unless memory was short for a moment
                 no_memory = NO_MEMORY_TEXT.format(n=h.cursor)
                 back()
-                if not any(_changed_while_paused(o, m) for m, o in found.items()):
+                if not touched():
                     h.stuck, h._span = stuck, None
                     return 0                    # another object was changed (global history): these go on waiting
                 if short:
@@ -3379,7 +3383,7 @@ def _commit_paused(h, label, always, waits) -> int:
             h.stuck, h._span = stuck, None
             if not h.held():
                 raise
-            if not any(_changed_while_paused(o, m) for m, o in found.items()):
+            if not touched():
                 return 0
             keep_ahead(h)               # one on the way there turned out to be damaged (#643)
         _journal("CURSOR", {"hist": h.uid, "cursor": h.cursor})

@@ -188,6 +188,45 @@ def test_short_of_memory_with_a_damaged_step_further_ahead_makes_no_wall():
         H.assert_same(H.snapshot(a), now)
 
 
+def test_a_scene_changed_or_deleted_while_its_steps_wait_keeps_them():
+    """Steps of a scene wait after a crash; the person changes or deletes it. They were cut without a word."""
+    for deleted in (False, True):
+        for bad in (False, True):          # one of them turns out damaged when it is played
+            BAD.clear()
+            H.fresh()
+            H.make_mesh(300, name="A")
+            datarec.set_tracked(bpy.context.scene, True)
+            datarec.finish_operation("Start")
+            sc = bpy.data.scenes.new("Two")
+            datarec.finish_operation("New")
+            for i in range(4):
+                sc.frame_end = 100 + i
+                datarec.finish_operation("End")
+            h = runtime.reg().history_for(runtime.idmap.uid_of(sc))
+            n, before = len(h.entries), [e.seq for e in h.entries]
+            runtime._goto_history(h, n - 2, True)
+            assert sc.frame_end == 101 and h.future_count() == 2, (sc.frame_end, h)
+            h.waits = h.entries[n - 2]
+            if bad:
+                BAD.add(before[-1])
+                h.entries[-1].step = None
+            runtime._TOLD[:] = "", 0.0, False
+            if deleted:
+                bpy.data.scenes.remove(sc)
+            else:
+                sc.frame_end = 200
+            datarec.finish_operation("Mine")
+            why = (deleted, bad, h, runtime._TOLD[0])
+            assert [e.seq for e in h.entries][:n] == before, ("steps cut", why)
+            assert h.step(len(h.entries) - 1).label == "Mine" and h.cursor == len(h.entries) and not h.waits, why
+            assert bool(runtime._TOLD[0]) == bad, why
+            end = h.cursor
+            runtime._goto_history(h, end - 1, True)
+            assert bpy.data.scenes["Two"].frame_end == (101 if bad else 103), why
+            runtime._goto_history(h, end, True)
+            assert ("Two" not in bpy.data.scenes) if deleted else bpy.data.scenes["Two"].frame_end == 200, why
+
+
 def test_a_stroke_on_a_mesh_not_read_yet_is_said():
     for shared in (False, True):
         H.fresh()

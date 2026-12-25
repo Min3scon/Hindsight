@@ -1080,7 +1080,7 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
     for u in targets:
         h = rt.reg().history_for(u)
         if h is not None and h.waits and h.enabled and not h.held():
-            rt.after_recovered(h, label)
+            rt.after_recovered(h, label, force=is_scene_state(u) and idmap.find(u) is None)     # deleted: its steps stay
     steps = []
     group = rt.OP_GROUP[0]   # set while one operator's changes are recorded (shared with Edit Mode steps)
     op_first = group[0] if group else None   # this operation's first step (global timeline: one position)
@@ -1105,7 +1105,7 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
         if uid not in tracked:
             continue
         idb = idmap.find(uid)
-        gone = idb is None and _scene_deleted(uid)      # #110: every value of the scene goes with it
+        gone = idb is None and is_scene_state(uid)      # #110: every value of the scene goes with it
         if (idb is None and not gone) or (idb is not None and is_linked(idb)):
             continue
         if isinstance(idb, bpy.types.Object) and rt.is_excluded(idb):
@@ -1310,9 +1310,9 @@ def _scenes_made(targets: list) -> None:
             targets.append(u)
 
 
-def _scene_deleted(uid: str) -> bool:
-    """A recorded scene that isn't there any more, though its values say it is (a jump that removed it
-    leaves none)."""
+def is_scene_state(uid: str) -> bool:
+    """Is it a recorded scene whose values say it is there? With no such scene in the file it was deleted (a jump that
+    removed it leaves no values)."""
     st = _rt()._STATES.get(uid)
     return st is not None and ("scene", adapters.SCENE_NAME) in st.values
 
@@ -1786,7 +1786,7 @@ def _on_undo(direction: str):
         idb = idmap.find(uid)
         if idb is not None:
             seen[uid] = capture(idb)
-        elif _scene_deleted(uid):
+        elif is_scene_state(uid):
             seen[uid] = {}        # #110: Blender's undo took a scene away (its making, or a jump's)
     if not seen:
         return set()
