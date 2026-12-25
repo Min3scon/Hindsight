@@ -239,14 +239,12 @@ def _write_group(g, want: dict, owner=None) -> None:
 
 
 def write_id_props(idb, values: dict) -> None:
-    if IDPROPS_KEY in values and values[IDPROPS_KEY] is not MISSING:
+    # MISSING: a file of beta 2 doesn't hold them, so what is set now stays (none at all is recorded as {})
+    if values.get(IDPROPS_KEY, MISSING) is not MISSING:
         _write_group(idb, values[IDPROPS_KEY])
-    elif IDPROPS_KEY in values:          # recorded as none: remove what is set now
-        _write_group(idb, {})
-    if SYSPROPS_KEY in values:
-        want = values[SYSPROPS_KEY]
-        g = _sys_group(idb, create=want is not MISSING and bool(want))
-        _write_group(g, {} if want is MISSING else want, idb)
+    want = values.get(SYSPROPS_KEY, MISSING)
+    if want is not MISSING:
+        _write_group(_sys_group(idb, create=bool(want)), want, idb)
 
 
 def _gn_inputs(m):
@@ -328,7 +326,7 @@ def _hidden(ob) -> dict:
     for sc in bpy.data.scenes:
         for vl in sc.view_layers:
             try:
-                out[f"{sc.name}/{vl.name}"] = bool(ob.hide_get(view_layer=vl))
+                out[f"{idmap.claim(sc) or sc.name}/{vl.name}"] = bool(ob.hide_get(view_layer=vl))
             except Exception:
                 continue
     return out
@@ -343,7 +341,7 @@ def _set_hidden(ob, hidden) -> None:
         return
     for key, h in (hidden or {}).items():
         sc_name, _sep, vl_name = key.partition("/")
-        sc = bpy.data.scenes.get(sc_name)
+        sc = idmap.find(sc_name) or bpy.data.scenes.get(sc_name)      # (by name: recorded before #792)
         vl = sc.view_layers.get(vl_name) if sc is not None else None
         if vl is not None:
             try:

@@ -979,11 +979,26 @@ def _fast_diff_ok() -> bool:
     return True
 
 
+def _align_scenes(old: dict, new: dict) -> None:
+    """#792, #777: scenes and view layers come and go with the scene's steps, never with an object's: what only one side
+    can know of them is put into the other one too, so it is no change of the object (and is there when they are back)."""
+    hide, colls = ("object", "hide"), ("object", "collections")
+    if isinstance(old.get(hide), dict) and isinstance(new.get(hide), dict) and old[hide].keys() != new[hide].keys():
+        ids = {sc.name: idmap.uid_of(sc) for sc in bpy.data.scenes}      # (recorded before #792: by the scene's name)
+        old[hide] = {f"{ids.get(k.partition('/')[0]) or k.partition('/')[0]}/{k.partition('/')[2]}": h for k, h in old[hide].items()}
+        was, now = ({k.partition("/")[0] for k in d[hide]} for d in (old, new))
+        if colls in old and colls in new:
+            for a, b, there in ((old, new, now), (new, old, was)):
+                b[colls] = sorted({*b[colls], *(r for r in a[colls] if r.startswith("scene:") and r[6:] not in there)})
+        old[hide], new[hide] = {**new[hide], **old[hide]}, {**old[hide], **new[hide]}
+
+
 def _diff(old: dict, new: dict) -> dict:
     """(adapter, path) -> (old, new) for every value that differs (MISSING on a side it lacks). An
     adapter that is switched off (after an error) is left out: its values aren't read any more,
     which isn't a removal."""
     out, hidden = {}, {}
+    _align_scenes(old, new)
     failed = set()
     exact = _fast_diff_ok()
     dumps = marshal.dumps
@@ -1263,7 +1278,7 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
             if snaps:
                 extra["_snapshots"] = snaps
             _BODY_DIRTY.clear()
-        if is_scene and MISSING in by_adapter.get("scene", {}).get(adapters.SCENE_NAME, ()):
+        if is_scene and (gone or made) and MISSING in by_adapter.get("scene", {}).get(adapters.SCENE_NAME, ()):
             extra["scene"] = "deleted" if gone else "made"     # runtime: the history of a scene that can be gone
         if "data" in by_adapter.get("rna", ()):
             was = by_adapter["rna"]["data"][0]
@@ -1371,6 +1386,8 @@ def scene_here(uid: str, sc, st):
     name = st.values.get(("scene", adapters.SCENE_NAME))
     if sc is not None and not isinstance(sc, bpy.types.Scene):
         return sc
+    if name is None and sc is not None and (("scene", "objects") in st.values or ("scene", "collections") in st.values):
+        return sc          # #765: beta 2 didn't note the name. Not known, never "not made yet": that has no values at all
     try:
         if name is None:
             if sc is not None:
@@ -1564,7 +1581,23 @@ def write(idb, st: MeshState, data_keys: dict, shape: bool = False) -> None:
             st.values.pop(k, None)
             if b is not MISSING:
                 st.values[k] = b
+    lacks = [(aid, p) for aid, ps in data_keys.items() for p in ps if (aid, p) not in st.values]
+    if any(p in (adapters.IDPROPS_KEY, adapters.SYSPROPS_KEY) for _aid, p in lacks):
+        # Only a place from beta 2 (or 4.2, opened in 5) lacks these ({} when there are none). Its steps can't take away what
+        # it doesn't hold: what is still there is the baseline, or the next look records it and cuts every step ahead
+        # But not what is taken away when the jump is done (flush_loose_removals)
+        waits = adapters._LOOSE_GONE
+        now = {k: v for k, v in capture(idb).items() if k[1].rpartition(":")[2] not in waits}
+        dna = {adapters.keys.DNA_PREFIX + v[1] for k, v in now.items() if k[1].startswith(adapters.keys.SNAP_PREFIX)}
+        for k in lacks:
+            if k in now and (k[1] in dna or not k[1].startswith(adapters.keys.DNA_PREFIX)):
+                inv = k[1] in (adapters.INV_LOOSE, adapters.INV_GROUPS)
+                st.values[k] = [u for u in now[k] if u not in waits] if inv else now[k]
     _DIRTY.pop(idmap.uid_of(idb), None)
+    if not {"objects", "settings"}.isdisjoint(data_keys.get("scene", ())):
+        for u in tracked_uids():        # #792: a scene or view layer that is back: what is hidden in it is too
+            if isinstance(ob := idmap.find(u), bpy.types.Object):
+                adapters._set_hidden(ob, _state(u).values.get(("object", "hide")))
     objects = st.values.get(("scene", "objects")) if "objects" in data_keys.get("scene", ()) else None
     if isinstance(objects, (list, tuple, set, frozenset)):
         # #623: an object that wasn't in the file when it was opened (prime): what it is made with is its baseline, or
@@ -1675,17 +1708,6 @@ def sync_taken_names() -> None:
 _NAME_KEYS = (("rna", "name"), ("scene", adapters.SCENE_NAME))     # a scene's name is its own key (#110)
 
 
-def _sync_hidden_keys() -> None:
-    """#123: an object's Hidden is keyed by scene name ("Made/ViewLayer"), so while a scene made again can't
-    have its recorded name, every object's recorded Hidden is what Blender has (as D47 does for the name)."""
-    if not any(isinstance(idmap.find(u), bpy.types.Scene) for u in adapters.NAME_TAKEN):
-        return
-    for u in tracked_uids():
-        st, ob = _rt()._STATES.get(u), idmap.find(u)
-        if st is not None and isinstance(ob, bpy.types.Object) and ("object", "hide") in st.values:
-            st.values[("object", "hide")] = adapters._hidden(ob)
-
-
 _ID_DATA = {"OBJECT": "objects", "MESH": "meshes", "MATERIAL": "materials", "COLLECTION": "collections",
             "NODETREE": "node_groups", "WORLD": "worlds", "SCENE": "scenes", "CAMERA": "cameras",
             "LIGHT": "lights", "IMAGE": "images", "TEXT": "texts", "ACTION": "actions"}
@@ -1732,7 +1754,6 @@ def resolve_missing_refs() -> None:
     the recorded references in now, so Blender matches the history again. D55: then collections
     Hindsight made again that the jump took out and left empty are removed."""
     resolve_taken_names()
-    _sync_hidden_keys()
     if adapters.flush_loose_removals():       # D152: datablocks the jump went back over the making of
         # #116: one that stays (something unrecorded uses it) is the position's own, or the next operation
         # counts it as made there: a step at the jump's position that throws every later step away

@@ -10,6 +10,10 @@ Still to come in this section as their tickets land: the history always inside t
 
 Going back over 10 or more steps and then sculpting, painting or changing the mesh in Edit Mode no longer takes the change away: it is recorded after the later steps, and all of them stay. With Global history on, Ctrl+Z after it stays in the same mode with the same object, and redo brings the change back.
 
+Making, copying, renaming or deleting a scene, or adding or removing a view layer, is one step of the scene now, not one of every object too. Before, an object's own slider at its start lost its later steps when a scene had been made since, and the scene's slider gave every object a step "Change" that nobody made. What is hidden in a scene or a view layer is hidden again when a slider brings it back (#792, #777).
+
+A file recorded with Record everything in beta 2 keeps its later steps when a slider, an object's or the scene's, goes back to a step from beta 2: before, the next update or save cut them. With a second scene in such a file, the scene's slider at its start took the scene out of the file: it stays now. An object's custom properties, which beta 2 didn't record, stay as they are at those steps.
+
 Two different changes made quickly after each other (Location X then Y, two settings of a constraint or modifier, two shape keys) are two steps, with the value in between on the slider; a drag is still one step, also one that moves several settings (#719).
 
 A driver stays when you go back over it and forward again, and the value it took over is what it was at the places before it; files with such steps no longer lose any (#681, #682).
