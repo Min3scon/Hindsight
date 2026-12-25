@@ -2163,6 +2163,11 @@ def _on_undo(direction: str):
             moved.add(h.uid)
         for uid, (st, vals, mesh_step, read, me) in found.items():
             # the state is always the cursor's: it takes over what is on screen only with a position that fits
+            if p is None and uid in reread and me is None and was[uid].counts:      # no step has this mesh (#500)
+                rt._STATES[uid] = was[uid]
+                h.loose.add(uid)
+                h.off[uid] = vals
+                continue
             off = _off(st, vals) if p is None else None
             if off and not (direction == "redo" and set(off) == {("rna", "data")}):   # redone: the person's other mesh stays (#500)
                 h.off[uid] = vals
