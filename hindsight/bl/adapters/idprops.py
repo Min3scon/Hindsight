@@ -60,8 +60,8 @@ def owned_path(adapter_id: str, path: str) -> bool:
 
 
 def _owns_data(ob, d) -> bool:
-    """The object that records its data's properties: the only user, for a shared mesh the object that
-    records the mesh (D39) once that is known, for other shared data the first user by name, as for a material (#780)."""
+    """The object that records its data's properties: the only user, or for a shared mesh the object
+    that records the mesh (D39), else the first user by name, as for a material (#780)."""
     if d.users <= 1 + bool(getattr(d, "use_fake_user", False)):
         return True
     from .. import datarec

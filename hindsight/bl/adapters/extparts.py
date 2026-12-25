@@ -41,11 +41,10 @@ def _put(out: dict, key: str, what: str, fn, *args) -> None:
 
 def _ext_part(idb) -> dict:
     sid = idb.session_uid
-    d = idb.data
-    own = d is not None and d.library is None and _owns_data(idb, d)
-    e, owned = _EXT_CACHE.get(sid, (None, None))
-    if e is not None and owned == own:      # #780: one that starts to record shared data reads it
-        return e
+    own = idb.data is not None and idb.data.library is None and _owns_data(idb, idb.data)
+    e = _EXT_CACHE.get(sid)
+    if e is not None and e[1] == own:       # #780: one that starts to record shared data reads it
+        return e[0]
     e = {}
     deps = []
     groups = _part("node groups", owned_groups, idb)                        # D126
@@ -61,7 +60,7 @@ def _ext_part(idb) -> dict:
     _put(e, SETTINGS_KEY, "settings", settings.settings_of, idb, _OBJ_SETTINGS_SKIP)  # D117
     if idb.type == "ARMATURE":
         _put(e, POSE_KEY, "pose", pose_values, idb)                          # D119
-        if own:
+        if idb.data is not None and idb.data.library is None and _owns_data(idb, idb.data):
             _put(e, DATA_PREFIX + BONES, "bones", bones_of, idb.data)        # D129
     _put(e, ANIM_KEY, "animation", anim_values, idb)                         # D120
     ad = idb.animation_data
@@ -69,7 +68,8 @@ def _ext_part(idb) -> dict:
         _upd(e, "the action", owned_action, idb)
         if ad.action is not None:
             deps.append(ad.action)
-    if own:
+    d = idb.data
+    if d is not None and d.library is None and _owns_data(idb, d):
         _MAT_OWNER_OF[d.session_uid] = idmap.uid_of(idb)
         deps.append(d)
         nested = DATA_STRUCTS.get(d.bl_rna.identifier)

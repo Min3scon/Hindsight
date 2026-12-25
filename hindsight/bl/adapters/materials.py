@@ -212,8 +212,8 @@ def write_group(gu: str, rec) -> None:
 
 
 def material_owner_map() -> dict:
-    """material (or object data, #780) pointer -> uid of the tracked object that records it: the first by name
-    among the tracked objects that use it (as for shared meshes, D39). Kept for one recorder frame."""
+    """material or object data (#780) pointer -> uid of the tracked object that records it: the first by name among the
+    tracked objects that use it (as for shared meshes, D39). Kept for one recorder frame."""
     fc = idmap.frame_cache()
     if fc is not None and "mat_owner" in fc:
         return fc["mat_owner"]
