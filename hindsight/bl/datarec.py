@@ -62,6 +62,7 @@ _JUMPS: list = []            # Hindsight jumps pushed onto Blender's undo stack 
 _WAITS: set = set()          # #309: those a lack of memory kept from being recorded (_commit)
 _MESH_DIRTY: set = set()     # tracked mesh objects whose mesh got a geometry update in Object Mode
 _MESH_USERS: dict = {}       # mesh pointer -> [the tracked object that records it (its owner)]
+_MESH_NEW: set = set()       # pointers of meshes that got an update and had no owner yet (#643)
 _MESH_OWNER: dict = {}       # mesh pointer -> owner uid (kept while it uses the mesh, D39)
 _MESH_OF: dict = {}          # owner uid -> pointer of the mesh its state was read from (D44)
 _SWITCHES: dict = {}         # uid -> its mesh state (a Snapshot) before it started recording another mesh (#157)
@@ -463,10 +464,12 @@ def _refresh_mesh_users(read=None, kept=()) -> None:
         ob = next(o for _n, u, o in us if u == uid)
         if uid in kept:
             _MESH_OF[uid] = ptr
-        elif _MESH_OF.get(uid) != ptr and ob.mode != "EDIT":
+        elif _MESH_OF.get(uid) != ptr and (ob.mode != "EDIT" or uid not in _MESH_OF):
+            # #643: in Edit Mode too: the operator that leaves it may change the mesh before it is looked at again
+            live = read is None and ob.mode != "EDIT"
             mine, h = rt._STATES.get(uid), rt.reg().history_for(uid)
-            ahead = next_switch(h, uid, h.cursor) if h is not None and read is None else None
-            if ahead is None and read is None and mine is not None and mine.counts and h is not None \
+            ahead = next_switch(h, uid, h.cursor) if h is not None and live else None
+            if ahead is None and live and mine is not None and mine.counts and h is not None \
                     and (_of_another_mesh(h) or _left_now(h, mine, ob)):
                 # #157: its history holds another mesh's steps (before a change of mesh): the switch of its mesh state
                 # is a step of this operation (_commit), so going back past it plays them on that mesh's state
@@ -487,16 +490,24 @@ def _refresh_mesh_users(read=None, kept=()) -> None:
             else:
                 # D44: it records a mesh it didn't before (Make Single User, a duplicate that was never
                 # an owner): its state starts from that mesh as it is
-                rt.ensure_state(ob, refresh=True)
+                if ob.mode == "EDIT" and not rt.is_paused(uid):
+                    rt.refresh_state_any_mode(ob)
+                else:
+                    rt.ensure_state(ob, refresh=True)
                 if read is not None:
                     read.add(uid)
             _MESH_OF[uid] = ptr
+        elif ptr in _MESH_NEW and _MESH_OF.get(uid) == ptr and ob.mode == "OBJECT":
+            # #643: an object a jump brought back: its mesh was changed before anything looked who records it
+            _MESH_DIRTY.add(uid)
+            _DIRTY.setdefault(uid, _now())
         owners[ptr] = uid
     owned = set(owners.values())
     # D190: a user whose mesh another object records has a stale state of it, so owning it again (D187) reads it
     # (D44, D189). A deleted or untracked object keeps its entry: D189 and Changes While Off start from its state
     for u in [u for u in _MESH_OF if u in in_use and u not in owned]:
         del _MESH_OF[u]
+    _MESH_NEW.clear()
     _MESH_OWNER.clear()
     _MESH_OWNER.update(owners)
     _MESH_USERS.clear()
@@ -576,6 +587,8 @@ def on_update(depsgraph) -> None:
         if uid in uids:
             _DIRTY[uid] = now
         if isinstance(orig, bpy.types.Mesh) and u.is_updated_geometry:
+            if orig.as_pointer() not in _MESH_USERS:
+                _MESH_NEW.add(orig.as_pointer())
             for ou in _MESH_USERS.get(orig.as_pointer(), ()):
                 if ou in uids:
                     _MESH_DIRTY.add(ou)
@@ -842,6 +855,7 @@ def tick(flush: bool = False) -> None:
             _DIRTY.clear()
             _MESH_OWNER.clear()
             _MESH_USERS.clear()
+            _MESH_NEW.clear()
             return
         if finished:
             kind = _last_op_kind(prev)
@@ -2073,6 +2087,7 @@ def forget() -> None:
     _JUMPS.clear()
     _MESH_DIRTY.clear()
     _MESH_USERS.clear()
+    _MESH_NEW.clear()
     _MESH_OWNER.clear()
     _MESH_OF.clear()
     _EXCLUDED.clear()

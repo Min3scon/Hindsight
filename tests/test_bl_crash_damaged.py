@@ -8,7 +8,7 @@ from zlib import crc32
 
 import bpy
 import tests.harness as H
-from hindsight.bl import datarec, persistence, runtime
+from hindsight.bl import datarec, persistence, prefs, runtime
 from hindsight.core import journal, persist
 from hindsight.core.history import Entry, History
 from tests import test_bl_crash_attacks as A
@@ -280,6 +280,116 @@ def test_a_stroke_on_a_mesh_not_read_yet_is_said():
             assert runtime._TOLD[0] == (runtime.NOT_READ_YET_TEXT.format(name=a.name) if seen else ""), (shared, seen, runtime._TOLD)
         H.fake_stroke(a, 9)
         assert runtime.commit(a) is not None, (shared, "the next stroke")
+
+
+class OBJECT_OT_hs_apply_all(bpy.types.Operator):
+    """What add-ons that apply modifiers do: leave Edit Mode, then change the mesh."""
+    bl_idname, bl_label, bl_options = "object.hs_apply_all", "Apply All", {"REGISTER", "UNDO"}
+
+    def execute(self, context):
+        obs = [o for o in context.view_layer.objects if o.mode == "EDIT"]
+        bpy.ops.object.mode_set(mode="OBJECT")
+        for o in obs:
+            with context.temp_override(object=o, active_object=o, selected_objects=[o]):
+                bpy.ops.object.modifier_add(type="SOLIDIFY")
+                bpy.ops.object.modifier_apply(modifier=o.modifiers[0].name)
+        return {"FINISHED"}
+
+
+def test_an_operator_that_leaves_edit_mode_and_changes_the_mesh_is_a_step():
+    """The first thing done with an object that was opened (one, two at once) or added in Edit Mode, or got its mesh to
+    itself there: its mesh was read only when it had left Edit Mode, with what the operator had changed already in it."""
+    bpy.utils.register_class(OBJECT_OT_hs_apply_all)
+    try:
+        for way in ("opened", "two opened", "added", "switched on", "left the mesh"):
+            H.fresh()
+            with mock.patch.dict(prefs.FORCE, record_scope="EVERYTHING"):
+                if way in ("added", "left the mesh"):
+                    datarec.set_tracked(bpy.context.scene, True)
+                    datarec.finish_operation("Start")
+                bpy.ops.mesh.primitive_cube_add(enter_editmode=way == "added")
+                if way == "two opened":
+                    bpy.ops.mesh.primitive_cube_add(location=(3, 0, 0))
+                    bpy.ops.object.select_all(action="SELECT")
+                if way == "left the mesh":      # Alt+D, and the object that recorded their mesh is deleted (Outliner)
+                    first = bpy.context.object
+                    datarec.finish_operation("Add Cube")
+                    bpy.ops.object.duplicate(linked=True)
+                    datarec.finish_operation("Duplicate Linked")
+                    first.data.vertices[0].co.x -= 1
+                    first.data.update()
+                    datarec.finish_operation("Move")
+                if way != "added":
+                    bpy.ops.object.mode_set(mode="EDIT")
+                if "opened" in way:
+                    path = os.path.join(T.TMP, "edit.blend")
+                    bpy.ops.wm.save_as_mainfile(filepath=path)
+                    H.fresh()
+                    bpy.ops.wm.open_mainfile(filepath=path)
+                elif way == "added":
+                    datarec.finish_operation("Add Cube")
+                elif way == "left the mesh":
+                    bpy.data.objects.remove(first)
+                    datarec.finish_operation("Delete")
+                else:
+                    datarec.set_tracked(bpy.context.object, True)
+                obs = sorted((o for o in bpy.data.objects if o.mode == "EDIT"), key=lambda o: o.name)
+                assert len(obs) == 1 + (way == "two opened"), (way, obs)
+                was = [sorted(tuple(v.co) for v in o.data.vertices) for o in obs if o.update_from_editmode() or True]
+                bpy.ops.object.hs_apply_all()
+                datarec.finish_operation("Apply All")
+                for a, mesh in zip(obs, was):
+                    now, h = look(a), runtime.history_of(a)
+                    assert len(a.data.vertices) == 16, (way, a.name)
+                    assert h is not None and [e.step.label for e in h.entries] == ["Apply All"], (way, a.name, h and [e.step.label for e in h.entries])
+                    runtime._goto_history(h, 0, True)
+                    assert sorted(tuple(v.co) for v in a.data.vertices) == mesh, (way, a.name, "back")
+                    runtime._goto_history(h, 1, True)
+                    same(a, now, (way, a.name, "forward"))
+                datarec.finish_operation("Nothing")
+                assert all(len(runtime.history_of(a).entries) == 1 for a in obs), (way, "a step nobody made")
+    finally:
+        bpy.utils.unregister_class(OBJECT_OT_hs_apply_all)
+
+
+def test_the_first_mesh_change_of_an_object_the_slider_brought_back_is_a_step():
+    """An operator given the object by name (an add-on's button), or a quick click on it first: nothing had looked yet
+    who records the mesh that came back."""
+    for steps in (0, 2):
+        for selected in (False, True):
+            H.fresh()
+            with mock.patch.dict(prefs.FORCE, record_scope="EVERYTHING"):
+                datarec.set_tracked(bpy.context.scene, True)
+                bpy.context.scene.hindsight.use_global = True
+                datarec.finish_operation("Start")
+                bpy.ops.mesh.primitive_cube_add()
+                name = bpy.context.object.name
+                datarec.finish_operation("Add Cube")
+                for op in (bpy.ops.object.shade_smooth, bpy.ops.object.shade_flat)[:steps]:
+                    op()
+                    datarec.finish_operation("Shade")
+                bpy.ops.object.delete()
+                datarec.finish_operation("Delete")
+                runtime.goto(bpy.context, 1 + steps)
+                a = bpy.data.objects[name]
+                was = look(a)
+                if selected:
+                    a.select_set(True)
+                    bpy.context.view_layer.objects.active = a
+                    bpy.ops.object.shade_smooth()
+                else:
+                    with bpy.context.temp_override(object=a, active_object=a, selected_objects=[a], selected_editable_objects=[a]):
+                        bpy.ops.object.shade_smooth()
+                now = look(a)
+                datarec.finish_operation("Mine")
+                h = runtime.history_of(a)
+                assert h is not None and [e.step.label for e in h.entries] == ["Shade"] * steps + ["Mine"], (steps, selected, h)
+                runtime._goto_history(h, steps, True)
+                same(a, was, (steps, selected, "back"))
+                runtime._goto_history(h, steps + 1, True)
+                same(a, now, (steps, selected, "forward"))
+                datarec.finish_operation("Nothing")
+                assert len(h.entries) == steps + 1, "a step nobody made"
 
 
 if __name__ == "__main__":

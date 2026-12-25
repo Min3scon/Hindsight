@@ -608,6 +608,8 @@ def ensure_state(obj, refresh: bool = False, force: bool = False) -> MeshState:
         st = MeshState(snap.counts, snap.arrays, st.values if st is not None else None)
         _STATES[uid] = st
         _DYN_LAST[uid] = dyntopo_active(obj)
+        if obj.mode == "EDIT" and not _mesh_owned_elsewhere(obj):
+            datarec._MESH_OF.setdefault(uid, obj.data.as_pointer())     # #643: not read again once it left Edit Mode
     return st
 
 
