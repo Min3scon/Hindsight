@@ -187,7 +187,7 @@ def test_first_save_after_a_v1_journal_starts_it_again():
         bpy.ops.wm.save_mainfile(filepath=blend)
         recs = persistence.current_journal().read()
         sid = H.stored_registry(blend).save_id
-        assert sid and [(t, h.get("save_id")) for t, h, _p in recs] == [("SAVE", sid)], recs
+        assert sid and [(t, h.get("save_id")) for t, h, _p in recs if "last" not in h] == [("SAVE", sid)], recs     # "last": Journal.room_for_last
     finally:
         SETTINGS.crash_recovery = "LAST_SAVED"
 

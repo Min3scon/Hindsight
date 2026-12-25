@@ -82,6 +82,9 @@ def forget(path):
 def kill(process, path=None):
     process.kill()
     process.wait(60)
+    ours = persistence.current_journal()
+    if path and ours and os.path.samefile(ours.path, persistence.journal_path(path, False)):
+        return          # this process holds it, not the dead one
     end = time.monotonic() + 30
     while path and journal.held(persistence.journal_path(path, False)):      # Windows frees a dead process's lock a moment later
         assert time.monotonic() < end, "the record is still held"
