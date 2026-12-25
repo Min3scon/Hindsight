@@ -1606,6 +1606,8 @@ def let_drivers_run() -> None:
                 ran = True
                 with contextlib.suppress(Exception):
                     bpy.context.view_layer.update()
+                for c in (adapters._VAL_CACHE, adapters._MAT_CACHE, adapters._OBMAT_CACHE, adapters._EXT_CACHE, adapters._BONES_CACHE, adapters._GEOM_CACHE):
+                    c.clear()       # (write() has read them since #729: 4.2 tells nobody what a broken driver wrote)
             idb = idmap.find(uid)
             if idb is None:
                 continue
