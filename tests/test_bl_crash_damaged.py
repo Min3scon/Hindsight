@@ -731,6 +731,44 @@ def test_the_first_mesh_change_of_an_object_the_slider_brought_back_is_a_step():
                 assert len(h.entries) == steps + 1, "a step nobody made"
 
 
+def test_an_edit_made_while_off_on_a_mesh_taken_over_in_edit_mode_is_a_step():
+    """#643: a linked copy that isn't recorded is in Edit Mode when the other object gets another mesh: what was
+    edited while it was off is a step once it is recorded again, and going back shows the mesh from before"""
+    with mock.patch.dict(prefs.FORCE, record_scope="EVERYTHING"):
+        H.fresh()
+        a = H.make_mesh(300, name="A")
+        b = a.copy()
+        bpy.context.collection.objects.link(b)
+        other = H.make_mesh(400, name="C")
+        bpy.ops.hindsight.record_file(on=True)
+        looked()
+        bpy.ops.object.select_all(action="DESELECT")
+        b.select_set(True)
+        bpy.context.view_layer.objects.active = b
+        b.location.x += 1
+        datarec.finish_operation("Move")
+        runtime.turn_off(bpy.context, b)
+        was = look(b)
+        bpy.ops.object.mode_set(mode="EDIT")
+        for lift in (.5, .25):
+            bpy.ops.mesh.select_all(action="SELECT")
+            bpy.ops.transform.translate(value=(0, 0, lift))
+            looked()
+            a.data = other.data
+            looked()
+        bpy.ops.object.mode_set(mode="OBJECT")
+        looked()
+        now = look(b)
+        runtime.turn_on(bpy.context, b)
+        looked()
+        h = runtime.history_of(b)
+        assert [e.step.label for e in h.entries] == ["Move", "Changes While Off"], h.entries
+        runtime._goto_history(h, 1, True)
+        same(b, was, "back")
+        runtime._goto_history(h, 2, True)
+        same(b, now, "forward")
+
+
 if __name__ == "__main__":
     only = sys.argv[1] if sys.argv[0].endswith(".py") and len(sys.argv) > 1 else ""
     try:
