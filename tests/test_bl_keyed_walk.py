@@ -103,7 +103,30 @@ def test_what_the_person_changes_is_a_step():
     assert not bad, bad
 
 
+def test_a_jump_shows_what_the_curve_gives_now():
+    """The person's own 0.9 at frame 6 stays theirs; one step back the curve's value is shown, at the frame shown then."""
+    bad = []
+    for scope in ("own", "Global"):
+        for kind in ("Bevel", "Bevel in percent", "Geometry Nodes input"):
+            scene(kind, scope); path = KINDS[kind][1]; get = lambda: round(A().path_resolve(path), 3); seen = []
+            do("Own", lambda: put(A(), path, 0.9))
+
+            def go(d):
+                if scope == "Global":
+                    runtime.global_goto(C, len(runtime._groups(runtime._visible_uids())) - (d < 0), True)
+                else:
+                    runtime.goto(C, runtime.history_of(A()).cursor + d, True)
+                seen.append(get()); was = steps(); do("Select", lambda: bpy.ops.object.select_all(action="SELECT"))
+                seen.append(get()); assert steps() == was, (scope, kind, "a step nobody made")
+            go(-1); go(1); C.scene.frame_set(8); at8 = get(); go(-1); go(1)
+            if at8 in (0.5, 0.9) or seen != [0.5, 0.5, 0.9, 0.9, at8, at8, 0.9, 0.9]:
+                bad.append((scope, kind, seen))
+    print("RESULT jumps", 6 - len(bad), "of 6", bad)
+    assert not bad, bad
+
+
 if __name__ == "__main__":
     H.run(test_what_a_curve_gives_is_no_step)
     H.run(test_what_the_person_changes_is_a_step)
+    H.run(test_a_jump_shows_what_the_curve_gives_now)
     H.finish()

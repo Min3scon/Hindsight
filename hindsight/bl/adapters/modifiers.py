@@ -4,7 +4,7 @@ from __future__ import annotations
 import bpy
 from ...core.types import MISSING
 from .. import idmap
-from .core import ANIMATED, refused, _UI_PROPS, animated_paths, driven_slots, on_curve, Keyed, set_struct_values, struct_values, without_driven
+from .core import ANIMATED, refused, _UI_PROPS, animated_paths, driven_slots, at_curve, Keyed, set_struct_values, struct_values, without_driven
 from .idprops import _gn_inputs, _nested_values, _set_gn_inputs, _set_id_props
 from .particles import _particles, _set_physics_modifier
 from .settings import _id_props
@@ -54,24 +54,28 @@ def modifier_values(ob) -> dict:
     return out
 
 
+def _slots(m, rec: dict, paths, put) -> dict:
+    """The record with put(path, value) for a Bevel's width and the Geometry Nodes inputs that are in paths."""
+    base, out = m.path_from_id(), dict(rec)
+    for k in ("width", "width_pct") if m.type == "BEVEL" else ():       # (one number under two names)
+        if f"{base}.{k}" in paths:
+            out["values"] = {**rec["values"], **dict.fromkeys(("width", "width_pct"), put(f"{base}.{k}", m.width))}
+    for k, v in (rec.get("custom") or {}).items():
+        if (p := f'{base}["{bpy.utils.escape_identifier(k)}"]') in paths:
+            out["custom"] = {**out["custom"], k: put(p, v)}
+    for k, r in (rec.get("gn") or {}).items():
+        if (p := f"{base}.properties.inputs.{k}.value") in paths and "value" in r:
+            out["gn"] = {**out["gn"], k: {**r, "value": put(p, r["value"])}}
+    return out
+
+
 def _keyed(ob, m, rec: dict, anim) -> dict:
     """The record, Keyed where a curve gives a Bevel's width or a Geometry Nodes input at this frame."""
-    base, marked = m.path_from_id(), dict(rec)
-    for k in ("width", "width_pct") if m.type == "BEVEL" else ():       # (one number under two names)
-        if f"{base}.{k}" in anim and on_curve(ob, f"{base}.{k}", m.width):
-            marked["values"] = {**rec["values"], "width": ANIMATED, "width_pct": ANIMATED}
-    for k, v in rec.get("custom", {}).items():
-        p = f'{base}["{bpy.utils.escape_identifier(k)}"]'
-        if p in anim and (on := on_curve(ob, p, v)):
-            marked["custom"] = {**marked["custom"], k: without_driven(v, on)}
-    for k, r in (rec.get("gn") or {}).items():
-        p = f"{base}.properties.inputs.{k}.value"
-        if p in anim and "value" in r and (on := on_curve(ob, p, r["value"])):
-            marked["gn"] = {**marked["gn"], k: {**r, "value": without_driven(r["value"], on)}}
-    if marked == rec:
-        return rec
-    rec = Keyed(rec)
-    rec.marked = marked
+    on = {}
+    marked = _slots(m, rec, anim, lambda p, v: without_driven(v, on.setdefault(p, at_curve(ob, p, v))))
+    if any(on.values()):
+        rec = Keyed(rec)
+        rec.marked, rec.on = marked, {p: i for p, i in on.items() if i}
     return rec
 
 
@@ -118,6 +122,8 @@ def write_modifiers(ob, values: dict, recorded=None) -> None:
 
 
 def _set_modifier(ob, m, rec: dict) -> None:
+    if isinstance(rec, Keyed):          # after a jump too a keyed value is what its curve gives now (#723)
+        rec = _slots(m, rec, rec.on, lambda p, v: at_curve(ob, p, v, rec.on[p]))
     vals = rec.get("values") or {}
     if "node_group" in vals:                    # the node group first: the inputs are its sockets
         set_struct_values(m, {"node_group": vals["node_group"]}, ob, f'modifiers["{m.name}"].')

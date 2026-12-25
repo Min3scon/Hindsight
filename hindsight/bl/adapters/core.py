@@ -129,24 +129,23 @@ def animated_slots(idb) -> dict:
     return out
 
 
-def on_curve(idb, path: str, v) -> set:
-    """The items of a value that are what the F-curves of the action played give at the scene's frame (#723)."""
-    ad, out, items = idb.animation_data, set(), v if isinstance(v, list) else [v]
+def at_curve(idb, path: str, v, on=None):
+    """The items of a value that are what the F-curves of the action played give at the scene's frame (#723); with `on`:
+    the value to write, those items as their curve gives them now (what a driver sets stays as it is: with_current)."""
+    ad, items, hit = idb.animation_data, list(v) if isinstance(v, list) else [v], set()
     # shortcut: what NLA strips give isn't worked out (evaluate has no strips), when a keyed strip is reported
-    for f in _fcurves(ad.action, getattr(ad, "action_slot", None)) if ad.action is not None else ():
+    for f in _fcurves(ad.action, getattr(ad, "action_slot", None)) if ad is not None and ad.action is not None else ():
         i = f.array_index
-        if f.data_path == path and _live(f) and i < len(items) and isinstance(items[i], (int, float)):
-            y = f.evaluate(bpy.context.scene.frame_current_final)
-            if isinstance(items[i], int):                   # as Blender sets a switch or a whole number
-                y = y > 0.999999 if isinstance(items[i], bool) else int(y)
-            if math.isclose(items[i], y, rel_tol=1e-6, abs_tol=1e-6):
-                out.add(i)
-    return out
+        if f.data_path == path and _live(f) and i < len(items) and isinstance(items[i], (int, float)) and (on is None or i in on):
+            y, was = f.evaluate(bpy.context.scene.frame_current_final), items[i]
+            items[i] = y if isinstance(was, float) else y > 0.999999 if isinstance(was, bool) else int(y)
+            if math.isclose(items[i], was, rel_tol=1e-6, abs_tol=1e-6):
+                hit.add(i)
+    return hit if on is None else items if isinstance(v, list) else items[0]
 
 
 class Keyed(dict):
-    """A record with values that their curves give now. `marked`: the same record with ANIMATED for those."""
-    marked = None
+    """A record with values that their curves gave. `marked`: it with ANIMATED for those; `on`: path -> which items."""
 
 
 def animated_paths(idb) -> dict:

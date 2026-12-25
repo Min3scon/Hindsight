@@ -1185,6 +1185,8 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
         else:
             new = capture(idb)
             changes = {} if fast and _same_values(st.values, new) else _diff(st.values, new)
+            # #723: what a curve gives now is no step, but it is what the next step starts from
+            st.values.update((k, v) for k, v in new.items() if isinstance(v, adapters.Keyed) and k in st.values and k not in changes)
         if changes and not (made or gone):
             _owner_moves(st, changes)         # (made or deleted: everything comes or goes with it)
         if changes:
