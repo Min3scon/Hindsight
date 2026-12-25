@@ -363,11 +363,10 @@ def take_hooks(step) -> None:
     """#773: that renumbering goes with the step of the mesh (runtime._apply_to_state: made or matched)."""
     for o, st in hook_users(idmap.find(step.target)).items():
         for m in o.modifiers:
-            k = "object", adapters.MOD_PREFIX + m.name
-            old, new = st.values.get(k), m.type == "HOOK" and {"nested": adapters._nested_values(m)}
-            if new and old and old.get("nested") != new["nested"]:
-                step.records.append(DataChange(k[0], idmap.uid_of(o), {k[1]: (old, {**old, **new})}))
-                st.values[k] = {**old, **new}
+            old = st.values.get(k := ("object", adapters.MOD_PREFIX + m.name))
+            if m.type == "HOOK" and old and (new := {**old, "nested": adapters._nested_values(m)}) != old:
+                step.records.append(DataChange(k[0], idmap.uid_of(o), {k[1]: (old, new)}))
+                st.values[k] = new
 
 
 # adapter -> path -> the (adapter, path) key: every object's recorded values share the same key

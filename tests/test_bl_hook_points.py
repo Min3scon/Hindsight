@@ -363,28 +363,28 @@ def test_one_mesh_two_hooks():
 
 def test_undo_redo_in_edit_mode():
     """F2: Ctrl+Z and Ctrl+Shift+Z of a deletion in Edit Mode renumber the Hook again: no step."""
-    datarec.PUSH_IN_BACKGROUND[0] = True
-    try:
-        a, b = _one_mesh(False)
-        bpy.ops.ed.undo_push(message="start")
-        bpy.ops.object.mode_set(mode="EDIT")
-        L.tick_like("Tab")
-        bpy.ops.ed.undo_push(message="Tab")
-        _pick(a, [0])
-        bpy.ops.mesh.delete(type="VERT")
-        L.tick_like("Delete")
-        bpy.ops.ed.undo_push(message="Delete")
-        want = _steps()
-        bpy.ops.ed.undo()
-        L.tick_like("undo")
-        bpy.ops.ed.redo()
-        L.tick_like("redo")
-        bpy.ops.object.mode_set(mode="OBJECT")
-        L.tick_like("Tab")
+    def did(label, fn, push=True):
+        fn()
+        if push:
+            bpy.ops.ed.undo_push(message=label)      # Blender's own first, then Hindsight looks
+            datarec.finish_operation(label)
         for _ in range(2):
             C.view_layer.update()
             runtime._tick_once()
             datarec.tick(flush=True)
+
+    datarec.PUSH_IN_BACKGROUND[0] = True
+    try:
+        a, b = _one_mesh(False)
+        bpy.data.objects.remove(b)
+        did("start", lambda: None)
+        did("Tab", lambda: bpy.ops.object.mode_set(mode="EDIT"))
+        did("Select", lambda: _pick(a, [0]))
+        did("Delete", lambda: bpy.ops.mesh.delete(type="VERT"))
+        want = _steps()
+        did("undo", bpy.ops.ed.undo, False)
+        did("redo", bpy.ops.ed.redo, False)
+        did("Tab", lambda: bpy.ops.object.mode_set(mode="OBJECT"))
         h = runtime.history_of(bpy.data.objects["A"])
         assert _steps() == want and h.cursor == len(h.entries), (want, _steps(), h.cursor)
     finally:
