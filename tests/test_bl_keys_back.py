@@ -80,6 +80,21 @@ def test_global_history():
     walk(True)
 
 
+def test_an_action_gone_from_the_file_is_made_again():
+    H.fresh()
+    bpy.ops.mesh.primitive_cube_add()
+    ob = C.object
+    ob.keyframe_insert("location", index=0, frame=1)
+    (key, rec), = adapters.owned_action(ob).items()
+    D.actions.remove(ob.animation_data.action)
+    adapters.write_action(key, rec)
+    a, = D.actions
+    ob.animation_data.action = a
+    if hasattr(a, "slots"):
+        ob.animation_data.action_slot = a.slots[0]
+    assert keys(ob) == (rec["name"], [("location", 0, [(1.0, 0.0)])]), keys(ob)
+
+
 def test_movie_mode_finds_its_key_in_a_shared_action():
     H.fresh()
     bpy.ops.mesh.primitive_cube_add()
@@ -93,6 +108,7 @@ def test_movie_mode_finds_its_key_in_a_shared_action():
 
 
 if __name__ == "__main__":
-    for test in (test_own_history, test_global_history, test_movie_mode_finds_its_key_in_a_shared_action):
+    for test in (test_own_history, test_global_history, test_an_action_gone_from_the_file_is_made_again,
+                 test_movie_mode_finds_its_key_in_a_shared_action):
         H.run(test)
     H.finish()
