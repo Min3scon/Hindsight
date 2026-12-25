@@ -223,7 +223,8 @@ def look(who, z_shapes, shapes, everywhere, first):
 def test_the_other_mesh_is_never_written():
     both = (False, True)
     every = [c for c in itertools.product(WAYS, both, both, both, both, both, ("", "off")) if not c[6] or not c[4] and not c[5]]
-    part, parts = [int(a) for a in sys.argv[1:] if a.isdigit()][:2] or (0, 1)      # (in the binary argv is Blender's)
+    own = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []       # before "--" they are Blender's in its binary
+    part, parts = map(int, own) if len(own) == 2 and all(a.isdigit() for a in own) else (0, 1)
     every = every[part::parts]
     wrong, older = [], []
     for c in every:

@@ -129,7 +129,7 @@ _DIRTY: dict = {}           # object uid -> time of last geometry update
 _STROKE_SEEN: set = set()   # object uids changed while a stroke operator was running
 _TRACK = {"name": None, "uid": None, "mode": None}
 _SUSPEND = [0]
-IN_HANDLER = [False]          # True while Movie Mode applies a step from a frame-change handler
+IN_HANDLER = [False]          # True while a jump runs inside a handler (Movie Mode's frame change, or a script's)
 _WAITS: dict = {}             # uid -> (state, timer): written by the timer; until then the mesh on screen isn't its place's
 _LAST_UNDO_MATCH = [0.0]
 # Objects whose next commit may be a Blender undo/redo landing on a recorded neighbour. Set by the
@@ -2264,14 +2264,27 @@ def commit_waiting(hidden: bool = False) -> bool | None:
     return datarec.flush_pending()
 
 
+def _in_a_handler() -> bool:
+    """A handler, ours or a script's, is on the call stack: Blender is in the middle of its own work, and an operator
+    there (the undo push at the end of a jump, a mode switch) ends the process in 4.2."""
+    lists = (getattr(bpy.app.handlers, n) for n in dir(bpy.app.handlers))
+    codes = {getattr(fn, "__code__", None) for hl in lists if isinstance(hl, list) for fn in hl}
+    f = sys._getframe(1)
+    while f is not None and f.f_code not in codes:
+        f = f.f_back
+    return f is not None
+
+
 def goto(context, pos: int, final: bool = True, compared: bool = False, failed: set | None = None) -> None:
     """compared: a later frame of a drag, whose first frame compared the paused objects (bridge_paused).
     failed: see global_goto."""
     global _DRAGGED
-    last = datarec._JUMPS[-1:]
+    last, was = datarec._JUMPS[-1:], IN_HANDLER[0]
+    IN_HANDLER[0] = was or _in_a_handler()
     try:
         _goto(context, pos, final, compared, failed)
     finally:
+        IN_HANDLER[0] = was
         if final:
             _DRAGGED = None
         if datarec.TOUCHED[0] is not None and _DRAGGED is None:     # not where a jump gave up: it left nothing
