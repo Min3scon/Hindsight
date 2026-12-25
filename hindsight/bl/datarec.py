@@ -1804,11 +1804,8 @@ def settle_jump(uids, before: dict) -> None:
     adapters.forget_loose_data()
     for u, diff in unrecorded(uids, before).items():
         rest = {k: v for k, (_was, v) in diff.items() if k not in before.get(u, ())}
-        for k, v in rest.items():
-            _state(u).values.pop(k, None)
-            if v is not MISSING:
-                _state(u).values[k] = v
         if rest:
+            _state(u).values = {k: v for k, v in {**_state(u).values, **rest}.items() if v is not MISSING}
             log.info(f"{idmap.find(u).name}: left by a jump, no step: {', '.join(sorted(p for _a, p in rest))[:200]}")
 
 
