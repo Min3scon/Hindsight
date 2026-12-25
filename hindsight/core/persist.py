@@ -822,7 +822,7 @@ def _said(raw):
     try:
         said = json.JSONDecoder().raw_decode(raw[raw.index(b'{"'):].decode("utf-8", "replace"))[0]
         tied, op = _names(said), said.get("op", 0)
-        return said if all(type(t) is str for t in tied) and type(op) is int else None
+        return said if all(type(t) is str for t in tied) and {type(said.get(k, [])) for k in ("tied", "was")} == {list} and type(op) is int else None
     except (ValueError, RecursionError, TypeError):
         return None
 
