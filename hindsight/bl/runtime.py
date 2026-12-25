@@ -1725,7 +1725,7 @@ def _jump(h, pos: int, final: bool, acc: dict | None, at: dict) -> dict:
                 with suspended():
                     bpy.ops.object.mode_set(mode="EDIT")
             states[m] = ensure_state(ob)
-    tracked = [m for m in h.members if datarec.is_tracked(m)]
+    tracked = [m for m in h.members if datarec.uid_tracked(m)]
     vb = {m: dict(states[m].values) for m in tracked if m in states}
     before = h.cursor
     changes = {}

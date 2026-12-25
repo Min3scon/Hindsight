@@ -251,7 +251,7 @@ def catch_up(idb, label: str = CHANGES_WHILE_OFF) -> list:
     """D46: record what changed on a recorded datablock while its history was paused, as one step
     (values and mesh)."""
     uid = idmap.uid_of(idb)
-    if uid is None or not is_tracked(uid) or not _state(uid).values:
+    if uid is None or not uid_tracked(uid) or not _state(uid).values:
         return []
     refresh_mesh_users()
     if isinstance(idb, bpy.types.Object) and idb.type == "MESH" and idb.mode == "OBJECT":
@@ -267,10 +267,12 @@ def tracked_uids() -> set:
     return r.everything - r.disabled
 
 
-def is_tracked(uid) -> bool:
+def uid_tracked(uid) -> bool:
     """uid in tracked_uids(), without building the set (a jump asks for each of its objects)."""
+    if not scope_everything():
+        return False
     r = _rt().reg()
-    return scope_everything() and uid in r.everything and uid not in r.disabled
+    return uid in r.everything and uid not in r.disabled
 
 
 def any_tracked() -> bool:
