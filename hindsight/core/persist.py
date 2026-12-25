@@ -823,7 +823,8 @@ def _said(raw):
     """The header of a damaged record if it can still be read, else None."""
     try:
         said = json.JSONDecoder().raw_decode(raw[raw.index(b'{"'):].decode("utf-8", "replace"))[0]
-        return said if isinstance(said.get("tied", ()), (list, tuple)) else None
+        tied, op = said.get("tied", []), said.get("op", 0)
+        return said if type(tied) is list and all(type(t) is str for t in tied) and type(op) is int else None
     except (ValueError, RecursionError):
         return None
 
@@ -1258,8 +1259,8 @@ def replay(reg, records: list) -> int:
                 continue
             seen.add(entry.seq)
             max_seq = entry.seq if max_seq is None else max(max_seq, entry.seq)
-            fresh, ties[uid] = uid not in ties, header.get("tied", ())
-            if fresh if uid in damaged else not severed.isdisjoint((uid, *ties[uid])):
+            ties[uid] = header.get("tied", ())
+            if not severed.issuperset(ties[uid]) if uid in damaged else not severed.isdisjoint((uid, *ties[uid])):
                 hurt(uid, header)
             uncut.pop(uid, None)
             for u in [u for u, names in uncut.items() if not names.isdisjoint((uid, *ties[uid]))]:

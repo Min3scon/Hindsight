@@ -492,10 +492,12 @@ def _tied(uid, op) -> list:
             continue
         if ob.data is not None and ob.data.users > 1:
             out.add(f"data {ob.data.session_uid}")
+        if ob.parent is None:
+            continue
         while ob.parent is not None:
             ob = ob.parent
-        top = runtime.obj_uid(ob)
-        if top and top != m:
+        out.add(f"object {ob.session_uid}")        # also one without an id
+        if top := runtime.obj_uid(ob) or idmap.uid_of(ob):
             out.add(getattr(runtime.reg().history_for(top), "uid", top))
     if _J.get("scene_op") == op:
         out.add(f"op {op}")
@@ -536,8 +538,12 @@ def _on_journal(rtype, header, payload_fn=None) -> None:
         if rtype in ("STEP", "TRUNC"):
             at = header["at" if rtype == "STEP" else "keep"]
             header["after"] = h.entries[at - 1].seq if at else h.below      # the step it stands on
-    if rtype == "STEP" and (tied := _tied(header["hist"], payload_fn.op)):
-        header.update(tied=tied, op=payload_fn.op)
+    if rtype == "STEP":
+        try:
+            if tied := _tied(header["hist"], payload_fn.op):
+                header.update(tied=tied, op=payload_fn.op)
+        except Exception as e:          # the step is written all the same
+            log.error_once(("ties", str(e)), f"crash-recovery ties error: {e}", e)
     q = _JW["q"]
     if getattr(payload_fn, "on_main", False):
         drain_journal_writer()                 # the records stay in order
