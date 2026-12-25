@@ -519,6 +519,9 @@ def set_curve_values(cv, want: dict) -> None:
     cv.id_data.update_tag()     # (a point's own values tell the depsgraph nothing)
 
 
+_FIELD_SAME = (("strength", "linear_drag", "guide_minimum"), ("harmonic_damping", "quadratic_drag"), ("size", "rest_length"))
+
+
 def struct_values(st, skip=_UI_PROPS, skip_prefix: tuple = (), anim=None, at=None) -> dict:
     """Every editable value of an RNA struct (a constraint, a modifier, ...) as JSON values. ID
     pointers become Hindsight ids. Structs in it (_NO_STRUCT aside) are dicts of their own, collections are left out. Values in `anim`
@@ -542,6 +545,9 @@ def struct_values(st, skip=_UI_PROPS, skip_prefix: tuple = (), anim=None, at=Non
                 out[ident] = {"type": "NONE"}
             elif v is not None:
                 out[ident] = struct_values(v, _DEEP_SKIP, (), anim, None if base is None else f"{base}{ident}.")
+                for names in _FIELD_SAME if is_flag and anim else ():       # one value under more names: keyed as one, keyed as all
+                    if any(out[ident].get(n) == ANIMATED for n in names):
+                        out[ident].update(dict.fromkeys(names, ANIMATED))
             continue
         if ptype == "POINTER":
             if v is None or isinstance(v, bpy.types.ID):
