@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import bpy
 import contextlib
+import math
 import struct
 from ...core.types import MISSING
 from .. import idmap, log
@@ -120,7 +121,7 @@ def normalise(v):
     if t in _PLAIN:
         return v
     if t in _MATH_SEQ:
-        return list(v)                                        # their items are always floats
+        return list(v[:])            # their items are always floats (the slice asks Blender once, not for each)
     if v is None or isinstance(v, (bool, int, float, str)):
         return v
     if isinstance(v, bpy.types.ID):
@@ -151,10 +152,77 @@ except Exception:
 def to_rna(v):
     """A recorded value ready to assign: matrices go back as mathutils.Matrix (Blender reads a plain
     nested list assigned to a matrix property column by column, which would transpose it)."""
-    if isinstance(v, list) and len(v) in (2, 3, 4) and all(isinstance(r, list) and len(r) == len(v) for r in v):
+    if isinstance(v, list) and len(v) in (2, 3, 4) and isinstance(v[0], list) and all(isinstance(r, list) and len(r) == len(v) for r in v):
         import mathutils
         return mathutils.Matrix(v)
     return v
+
+
+NEAREST = [0]        # how many values can only be near what was recorded (put_value): no message, its state all the same
+REFUSED = []         # the paths of values Blender didn't take (None: not known which): datarec.write looks what the object really has
+
+
+def refused(key=None, text: str = "", exc=None, path=None) -> None:
+    """#653: a recorded value Blender doesn't take. Every catch in a write calls this, or the next look makes a step of it."""
+    REFUSED.append(path)
+    if key is not None:
+        log.error_once(key, text, exc)
+
+
+_COMPUTED = {"order_u", "order_v", "active_textbox"}     # their limit is a count of points or boxes, a new one is over it
+
+
+def _nearest(owner, attr: str, now, v) -> bool:
+    """Did Blender only round v to now, or can nobody set v: a number under the property's own least, which Blender
+    itself gives some new items (the seed of a Build modifier is 0, its least is 1)? Over its most is refused: the most
+    can be too much for this computer (a Subdivision Surface of 11 levels crashed 4.2)."""
+    if isinstance(v, list):
+        return isinstance(now, list) and len(now) == len(v) and all(map(_nearest, [owner] * len(v), [attr] * len(v), now, v))
+    if type(now) is not type(v) or type(v) not in (int, float) or not math.isfinite(v):
+        return False
+    p = owner.bl_rna.properties[attr]
+    return math.isclose(now, v, rel_tol=1e-6, abs_tol=1e-6) or attr in _COMPUTED or v < p.hard_min
+
+
+_FREE = {"location", "rotation_euler", "scale"}      # of an object: no limits, and Blender only stores them
+_F32 = struct.Struct("<3f")
+
+
+def put_value(owner, attr: str, v, was=None) -> None:
+    """Set a recorded value. A number that Blender sets to another one, though it is in its limits, is refused too: as
+    it was, and an error (see put_each). was: what it is now, from a caller that just read it."""
+    if not isinstance(v[0] if isinstance(v, list) and v else v, (int, float, list)):
+        setattr(owner, attr, v)
+        return
+    if attr in _FREE and type(owner) is bpy.types.Object and all(map(math.isfinite, v)) and _F32.unpack(_F32.pack(*v)) == tuple(v):
+        setattr(owner, attr, v)      # it takes exactly these: no need to read before and after (1,000 objects: 5 %)
+        return
+    if was is None:
+        was = normalise(getattr(owner, attr))
+    setattr(owner, attr, to_rna(v))
+    if not same(now := normalise(getattr(owner, attr)), v):
+        if _nearest(owner, attr, now, v):
+            NEAREST[0] += 1
+            return
+        setattr(owner, attr, to_rna(was))
+        raise ValueError(f"{attr} is out of its limits")
+
+
+def put_each(items, put, failed) -> None:
+    """put(item) for each, and again for what Blender refused as long as that helps: values can limit each other (a
+    start that can't be after the end). What it never takes goes to failed(item, error)."""
+    while items:
+        left = []
+        for item in items:
+            try:
+                put(item)
+            except Exception as e:
+                left.append((item, e))
+        if len(left) == len(items):
+            for item, e in left:
+                failed(item, e)
+            return
+        items = [item for item, _e in left]
 
 
 def same(a, b) -> bool:
@@ -163,9 +231,9 @@ def same(a, b) -> bool:
     if type(a) is not type(b):
         return False
     if isinstance(a, float):
-        return _F64.pack(a) == _F64.pack(b)
+        return a == b != 0.0 or _F64.pack(a) == _F64.pack(b)      # (equal and not zero: the bits are the same)
     if isinstance(a, list):
-        return len(a) == len(b) and all(same(x, y) for x, y in zip(a, b))
+        return len(a) == len(b) and all(map(same, a, b))
     if isinstance(a, dict):
         return a.keys() == b.keys() and all(same(a[k], b[k]) for k in a)
     return a == b
@@ -330,29 +398,26 @@ class RNAAdapter(Adapter):
                 for dep in DEPENDENTS.get(path, ()):
                     if dep not in values:
                         values[dep] = recorded(dep)
-        for path, kind, _cat in self.rows(idb):
-            if path not in values:
-                continue
+
+        def put(row):
+            path, kind, _cat = row
             v = values[path]
-            if v is MISSING or v == ANIMATED:
-                continue
-            try:
-                owner, attr = _split(idb, path)
-                if isinstance(v, list) and ANIMATED in v:
-                    cur = getattr(owner, attr)            # only the items the animation doesn't set
-                    for i, x in enumerate(v):
-                        if x != ANIMATED and i < len(cur):
-                            cur[i] = x
-                    continue
-                if kind == "ref":
-                    ref = v
-                    v = idmap.find(v) if v else None
-                    _note_ref(idb, path, ref, v, self.id, path)
-                setattr(owner, attr, to_rna(v))
-                if path == "name":
-                    note_name(idb, v)
-            except Exception as e:
-                log.error_once(("rna_write", path, str(e)), f"could not restore {path}: {e}", e)
+            owner, attr = _split(idb, path)
+            if isinstance(v, list) and ANIMATED in v:
+                cur = getattr(owner, attr)            # only the items the animation doesn't set
+                for i, x in enumerate(v):
+                    if x != ANIMATED and i < len(cur):
+                        cur[i] = x
+                return
+            if kind == "ref":
+                ref = v
+                v = idmap.find(v) if v else None
+                _note_ref(idb, path, ref, v, self.id, path)
+            put_value(owner, attr, v)
+            if path == "name":
+                note_name(idb, v)
+        put_each([r for r in self.rows(idb) if r[0] in values and values[r[0]] is not MISSING and values[r[0]] != ANIMATED],
+                 put, lambda row, e: refused(("rna_write", row[0], str(e)), f"could not restore {row[0]}: {e}", e, row[0]))
 
 
 def _split(idb, path: str):
@@ -429,24 +494,28 @@ def set_struct_values(st, values: dict, owner=None, prefix: str = "", apath: str
     owner and prefix: the object the struct belongs to and its path there (for D37); apath: the object's
     recorded path that writes them again once a missing datablock is back."""
     items = sorted(values.items(), key=lambda kv: 0 if isinstance(kv[1], dict) else 1)
-    for ident, v in items:
+
+    def put(item):
+        ident, v = item
         if v == ANIMATED:
-            continue
-        try:
-            cur = getattr(st, ident)
-            if isinstance(v, dict) and "ref" in v:
-                ref = v["ref"]
-                v = idmap.find(ref) if ref else None
-                _note_ref(owner, prefix + ident, ref, v, "object", apath)
-                if cur == v:
-                    continue          # unchanged: no write (Blender reports some writes as errors)
-            elif isinstance(v, list) and getattr(st.bl_rna.properties.get(ident), "is_enum_flag", False):
-                if sorted(cur) == sorted(v):
-                    continue
-                v = set(v)
-            elif same(normalise(cur), v):
-                continue
-            setattr(st, ident, to_rna(v))
-        except Exception:
-            continue
+            return
+        cur = getattr(st, ident)
+        if cur is v:
+            return                # (most are bools and small numbers)
+        if isinstance(v, dict) and "ref" in v:
+            ref = v["ref"]
+            v = idmap.find(ref) if ref else None
+            _note_ref(owner, prefix + ident, ref, v, "object", apath)
+            if cur == v:
+                return            # unchanged: no write (Blender reports some writes as errors)
+        elif isinstance(v, list) and getattr(st.bl_rna.properties.get(ident), "is_enum_flag", False):
+            if sorted(cur) == sorted(v):
+                return
+            v = set(v)
+        elif same(cur := normalise(cur), v):
+            return
+        put_value(st, ident, v, cur)
+    put_each(items, put, lambda _item, _e: refused())
+
+
 _F64 = struct.Struct("<d")

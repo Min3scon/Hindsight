@@ -351,7 +351,7 @@ def test_step_in_an_unknown_encoding_is_kept_and_saved_back():
     _check_opened(_open(path))
     rep = runtime.reg().load_report
     assert [(d["n"], d["held"]) for d in rep["unknown"]] == [(1, True)], rep["unknown"]
-    assert any("F5U" in t and "newer Hindsight" in t for _sev, t in runtime.load_notes), runtime.load_notes
+    assert any("F5U" in t and "newer Hindsight" in t and "is recorded after" in t for _sev, t in runtime.load_notes), runtime.load_notes
     ob = bpy.data.objects["F5U"]
     h = runtime.history_of(ob)
     assert (len(h.entries), h.cursor, h.reach()) == (5, 2, (0, 3)), (len(h.entries), h.cursor, h.reach())
