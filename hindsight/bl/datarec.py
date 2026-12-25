@@ -1120,11 +1120,11 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
     began = _CLOCK["batch"]          # when the changes recorded now began (D147)
     _CLOCK["batch"] = None
     _scenes_made(targets)
-    # the scene first: a collection or object it brings back gets the lower step number, so it
+    # first the steps that may be continued: what joins a drag shares their place in Global (#731);
+    # then the scene: a collection or object it brings back gets the lower step number, so it
     # exists before an object's own step from the same operation is replayed (and is removed last)
     scenes = set(_scene_uids_in(targets))
-    # then the steps that may be continued: what joins a drag shares their place in Global (#731)
-    targets.sort(key=lambda u: (u not in scenes, u not in _RECENT, u))
+    targets.sort(key=lambda u: (u not in _RECENT, u not in scenes, u))
     for u in targets:
         h = rt.reg().history_for(u)
         if h is not None and h.waits and h.enabled and not h.held():

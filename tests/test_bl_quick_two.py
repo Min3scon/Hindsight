@@ -462,6 +462,25 @@ def test_another_object_joins_the_drag():
         assert own == [1, 1] and got == [live[0], live[-1]], f"{own} {got}"
 
 
+def test_a_scene_setting_joins_the_drag():
+    """The scene is recorded first, but not before the step that goes on: one step, one place."""
+    ob, _one = two_objects()
+    scene = bpy.context.scene
+    scene.gravity[2] = 0
+    made(ob)
+    first, g0 = steps_of("B"), globaltl.global_length(runtime.reg())
+    for x, gravity in ((1.0, 0.0), (2.0, -2.0), (3.0, -3.0)):
+        ob.location.x, scene.gravity[2] = x, gravity
+        scene.update_tag()
+        bpy.context.view_layer.update()
+        wait(0.5)
+    wait(2)
+    own = steps_of("B")[0] - first[0]
+    got = global_places(g0, lambda: (plain(ob.location.x), plain(scene.gravity[2])))
+    print(f"RESULT {bpy.app.version_string[:3]} a scene setting joins: own steps {own} Global {got}", flush=True)
+    assert own == 1 and got == [(0, 0), (3, -3)], f"{own} {got}"
+
+
 def test_a_third_object_joins_the_second():
     """Two at once share a place; the second of them goes on with a third: all three share it."""
     two_objects()
