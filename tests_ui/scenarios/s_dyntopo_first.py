@@ -134,13 +134,16 @@ def _play(d, clicks, look, out):
 
 def _not_one_step(clicks, got, n):
     """The keys after a visit that lose or make a step: each has to move the place in the list by one, or stay at its end,
-    and show the mesh and place the clicks made there. Before the first click (Global history) the object can be gone."""
+    and show the mesh and place the clicks made there. Global history goes back past the making of the object: judged up
+    to there, the keys after it were wrong before #579 too."""
     made = {}
     for state, (pos, _names) in got[:n]:
         made.setdefault(pos, state[2:])
     bad = []
     for k in range(n, len(got)):
         (mode, *_), (was, _names) = got[k - 1]
+        if mode == "NONE":
+            break
         state, (pos, _names) = got[k]
         want = min(max(was + (1 if clicks[k] == "r" else -1), 0), got[n - 1][1][0])
         # in Object Mode Ctrl+Z is Blender's own: it can go back into Sculpt Mode only, at the same step
@@ -176,11 +179,12 @@ def _undo_rows(d):
             if record:                       # each stroke is a step: Ctrl+Z goes through them, not through the modes
                 d.check(f"{what}, {name}: each key at most one step, to a mesh it had",
                         all(abs(b[1][0] - a[1][0]) <= 1 and b[0][2] >= 0 for a, b in zip(got, got[1:])), table)
-            elif "O" in clicks[:n] or clicks[:n].count("D") > 1:
+            elif not (got[n - 1][0][1] and clicks[n - 1] in "1fy"):
                 # the visit is left and a step of the list: until #579 was done these rows went through its strokes
                 bad = _not_one_step(clicks, got, n)
                 d.check(f"{what}, {name}: after the visit one key is one step of the list", not bad, (bad, table))
-            else:                            # the visit runs: its strokes are in Blender's undo only
+            else:                            # the visit runs: its strokes are in Blender's undo only. From Blender 5.2 on
+                #                              the second one too: Dyntopo is on again with Sculpt Mode
                 d.check(f"{what}, {name}: each key as in Blender alone",
                         [a[0] for a in alone[name]] == [b[0] for b in got],
                         [(k, *t) for k, t in enumerate(table) if t[1:5] != t[5:9]])

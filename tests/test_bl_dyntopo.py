@@ -936,6 +936,16 @@ def test_the_keys_at_the_edges_of_a_visit():
     assert not runtime.undo_is_blenders(C.active_object)
 
 
+def test_once_hindsight_wrote_the_mesh_the_keys_are_its_own():
+    """#579: Blender's sculpt undo doesn't know what Hindsight wrote: over it, it would tear the mesh."""
+    one_undo_list()
+    for c in "SxDs":
+        click(c)
+    assert runtime.undo_is_blenders(C.active_object)
+    runtime.mark_written(C.active_object)
+    assert not runtime.undo_is_blenders(C.active_object)
+
+
 def test_a_visit_that_changes_nothing_leaves_nothing():
     """#579: who only looks (a mesh of triangles, Dyntopo on and off, or everything taken back with Ctrl+Z) gets no
     step, with or without earlier ones, and an undone step stays. Blender 4.2 gives the vertices back in another
@@ -1063,6 +1073,7 @@ if __name__ == "__main__":
               test_global_undo_off_in_a_running_visit_one_key_is_one_step,
               test_the_keys_at_the_edges_of_a_visit,
               test_a_visit_that_changes_nothing_leaves_nothing, test_a_stroke_in_a_visit_is_known_without_reading_the_mesh,
+              test_once_hindsight_wrote_the_mesh_the_keys_are_its_own,
               test_changed_with_dyntopo_while_recording_is_off):
         H.run(t)
     prefs.FORCE["record_dyntopo"] = None
