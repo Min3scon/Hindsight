@@ -129,21 +129,28 @@ def set_file_tracked(on: bool) -> int:
     """Switch Record everything on (or off) for every local scene and object. Returns how many
     objects that is. Objects added later are recorded while a scene is (D36)."""
     with idmap.frame():
-        r, every = _rt().reg(), file_candidates()
-        todo = [x for x in every if is_tracked(x) != on]
-        if on:      # those with a history first: they take in what changed on shared data they recorded
-            old = {u: x for x in todo if (u := idmap.claim(x)) is not None and (h := r.history_for(u)) and h.entries}
-            r.everything.update(old)    # all of them before the first is read: who records what is worked out once
-            refresh_mesh_users()
-            for u, x in old.items():
-                r.everything.discard(u)     # (it was off: set_tracked puts it back)
-                set_tracked(x, True, _refresh=False)
-            idmap.frame_cache().clear()     # who records shared data is worked out anew with the others
-            # then all others before the first is read: who records a shared material is worked out once
-            r.everything.update(u for u in map(idmap.claim, todo) if u is not None)
+        r, every, fc = _rt().reg(), file_candidates(), idmap.frame_cache()
+        todo, old, own = [x for x in every if is_tracked(x) != on], {}, []
+        if on:      # who records shared data (not meshes): first worked out from those with a history, then from all
+            new, was = {u: x for x in todo if (u := idmap.claim(x)) is not None}, set(r.everything)
+            old = {u: x for u, x in new.items() if (h := r.history_for(u)) and h.entries}
+            for some in (old, new):
+                fc.clear()
+                r.everything.update(some)
+                for f in (adapters.material_owner_map, adapters.group_owner_map, adapters.action_owner_map,
+                          adapters.particle_owner_map):
+                    f()
+                own.append(dict(fc))
+            r.everything.intersection_update(was)
         for x in todo:
-            adapters.value_changed(x)       # who records its shared data may be another one now: nothing kept of it
+            if on:      # one with a history takes in what changed on the data it recorded
+                fc.update(own[idmap.uid_of(x) not in old])
             set_tracked(x, on, _refresh=False)
+        if on and own[0] != own[1]:
+            fc.update(own[1])
+            for u, x in old.items():    # another one may record that data now: nothing kept of it
+                adapters.value_changed(x)
+                _state(u).values = capture(x)
         n = sum(isinstance(x, bpy.types.Object) for x in every)
         refresh_mesh_users()            # once for all (per object it was one walk each)
     _rt()._journal("META_EVERYTHING", {"unnamed": bool(on)})    # #104: also objects a crash loses the id of
@@ -195,8 +202,14 @@ def set_tracked(idb, on: bool, _refresh: bool = True) -> None:
         if not was_on and h is not None and h.entries and _state(uid).values:
             # D46: switched on again: what changed while it was off becomes one step, so every
             # position of its history is a state that existed
-            if _refresh:        # (set_file_tracked did, once for all)
+            me, fc, n = getattr(idb, "data", None), idmap.frame_cache(), len(rt.reg().everything)
+            if (_refresh or fc.get("meshes") != n - 1 or not uid_tracked(uid) or me is None or me.users > 1
+                    or _MESH_OF.get(uid) != me.as_pointer()):
                 refresh_mesh_users()
+            else:       # only this one came since, with a mesh of its own: that walk would find just this
+                _MESH_OWNER[me.as_pointer()], _MESH_USERS[me.as_pointer()] = uid, [uid]
+            if fc is not None:
+                fc["meshes"] = n
             if isinstance(idb, bpy.types.Object) and idb.type == "MESH" and idb.mode == "OBJECT":
                 _MESH_DIRTY.add(uid)
             commit(label=CHANGES_WHILE_OFF, uids={uid}, mesh=True)
