@@ -244,6 +244,18 @@ def third_with_later_steps(d):
     assert [e.seq for e in h.entries][:len(was)] == was, "a stroke dropped later steps"
 
 
+def slide_everywhere(d):
+    h, end = d.hist(NAME), d.look(NAME)
+    was = [e.seq for e in h.entries]
+    n = len(was)
+    for p in (*range(n - 1, -1, -1), n, 0, n):
+        runtime.goto(C, p, True)
+        C.view_layer.update()
+        seen = d.truth.get((NAME, _id(h, h.cursor)))
+        assert h.cursor == p and (seen is None or d.look(NAME) == seen), f"slider at {h.cursor} of {n}, asked {p}"
+    assert d.look(NAME) == end and [e.seq for e in h.entries] == was
+
+
 def slider_over_a_picked_mesh(then, everywhere):
     """A mesh picked with Record everything off belongs to the next step: the slider crosses it place by place and in one jump"""
     d = Desk((NAME, "Cube"), everywhere=everywhere)
@@ -252,17 +264,46 @@ def slider_over_a_picked_mesh(then, everywhere):
         stroke(d, 1)
         datarec.set_file_tracked(False)
         then(d)
-        h, end = d.hist(NAME), d.look(NAME)
-        was = [e.seq for e in h.entries]
-        n = len(was)
-        for p in (*range(n - 1, -1, -1), n, 0, n):
-            runtime.goto(C, p, True)
-            C.view_layer.update()
-            seen = d.truth.get((NAME, _id(h, h.cursor)))
-            assert h.cursor == p and (seen is None or d.look(NAME) == seen), f"slider at {h.cursor} of {n}, asked {p}"
-        assert d.look(NAME) == end and [e.seq for e in h.entries] == was
+        slide_everywhere(d)
     finally:
         d.close()
+
+
+def slider_with_a_copy_no_step_has(everywhere):
+    """Make Single User with Record everything off, then only the slider: no step has the copy, so the slider stops before
+    the change of mesh and the object keeps the copy, never in a wrong shape. After a stroke on it the slider goes everywhere"""
+    d = Desk((NAME, "Cube"), everywhere=everywhere)
+    try:
+        another(d, 70)
+        stroke(d, 1)
+        datarec.set_file_tracked(False)
+        another(d, 100)
+        came = d.look(NAME)
+        stroke(d, 2)
+        h, ob, end = d.hist(NAME), bpy.data.objects[NAME], d.look(NAME)
+        was = [e.seq for e in h.entries]
+        n = len(was)
+        ob.data = ob.data.copy()
+        did(d, "Change Mesh")
+        copy = ob.data.name
+        for p, at in ((n - 1, n - 1), (0, n - 1), (n, n), (0, n), (n, n)):
+            runtime.goto(C, p, True)
+            C.view_layer.update()
+            assert (h.cursor, bpy.data.objects[NAME].data.name) == (at, copy), f"slider at {h.cursor} of {n}, asked {p}"
+            assert d.look(NAME) == (end if at == n else came), f"wrong shape at {at}"
+        assert [e.seq for e in h.entries] == was, "the slider made or cut a step"
+        stroke(d, 3)
+        slide_everywhere(d)
+    finally:
+        d.close()
+
+
+def test_picked_off_copy_and_no_stroke_own():
+    slider_with_a_copy_no_step_has(False)
+
+
+def test_picked_off_copy_and_no_stroke_global():
+    slider_with_a_copy_no_step_has(True)
 
 
 for _f in (same_content, other_content, saved_and_opened, third_with_later_steps):

@@ -2150,6 +2150,9 @@ def _taken(h, uid: str, pos: int, ob, me) -> bool:
 def _on_another_mesh(h, pos: int, moves: list | None = None):
     """The first object that h's way to pos can't show, as it uses another mesh now (_of_other_mesh), or None"""
     span = h.entries[min(h.cursor, pos):max(h.cursor, pos)]
+    for u in {e.meta["target"] for e in span if (e.meta.get("extra") or {}).get("mesh")}:
+        if datarec.mesh_unrecorded(u):      # #500: over a change of mesh its mesh, which no step has, would be lost
+            return find_object(u)
     obs = (find_object(u) for u in {e.meta["target"] for e in span if e.meta.get("kind") != DATA} | h.loose | h.half)
     return next((o for o in obs if o is not None and _of_other_mesh(h, idmap.uid_of(o), pos, o, moves)), None)
 
@@ -4237,8 +4240,8 @@ def bridge_paused(hists, save=False) -> int:
                     continue
                 idmap.claim(ob.data)            # a copy has its original's id until then
                 snap = read_mesh_snapshot(ob)
-                if ob.data.users == 1 and h.fits(m, h.cursor, MeshState(snap.counts, snap.arrays)):
-                    _own_mesh(ob, _STATES[m])
+                if h.fits(m, h.cursor, MeshState(snap.counts, snap.arrays)):
+                    _DIRTY.pop(m, None)         # or the jump makes a step of it
         if h.enabled or not h.entries:
             continue
         h.enabled = True
