@@ -1027,8 +1027,8 @@ def share_mesh(ob, uid) -> None:
     for o in bpy.data.objects:
         u = obj_uid(o) if o != ob and o.data == ob.data else None
         mine = _STATES.get(u) if u else None
-        if mine is None:
-            continue
+        if mine is None or idmap.find(mine.values.get(("rna", "data")) or "") not in (None, ob.data):
+            continue                        # its change of mesh has no step yet: its state is of the mesh it leaves
         datarec._MESH_OF[u] = ptr
         if mine.counts != st.counts or mine._arrays.keys() != st._arrays.keys() or any(
                 mine._arrays[k] is not a for k, a in st._arrays.items()):
