@@ -1009,8 +1009,9 @@ def _diff(old: dict, new: dict) -> dict:
                     continue    # identical (see _same_values): the adapter would find no change
             except Exception:
                 pass
-        if (whole := known(a, b, k[1])) is not a:
-            a = old[k] = whole      # what a record from an older version doesn't hold: known from now on, no change
+        if (whole := known(a, b, k[1])) is not a or a is not MISSING and b is not MISSING:
+            # what a record from an older version doesn't hold: known from now on, no change. Nor is a struct that is gone, alone
+            a = old[k] = b if whole != b and known(b, whole, k[1]) == whole else whole
         try:
             changed = a is MISSING or b is MISSING or adapters.ADAPTERS[aid].changed(k[1], a, b)
         except Exception as e:
