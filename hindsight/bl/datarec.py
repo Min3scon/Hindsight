@@ -1149,22 +1149,29 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
         else:
             step.extra = dict(step.extra or {}, op=op_first)
         at = h.cursor
-        if dropped := h.push(step):
+        dropped = h.push(step)
+        steps.append(step)
+        if step.kind != DATA:        # its state follows only a step that is in the history: else it is tried again
+            rt._apply_to_state(_state(step.target), step)
+        for r in step.records or ():
+            _state(step.target).apply_record(r, True)
+        if dropped:
             rt._journal("TRUNC", {"hist": h.uid, "keep": at})
             rt.drop_back(dropped)
         rt._journal("STEP", {"hist": h.uid, "at": at}, rt.step_payload(h.entries[-1]))
         rt._enforce(h)
-        steps.append(step)
-    for uid in targets:
+
+    def one(uid):
+        nonlocal op_first, tracked
         if uid not in tracked:
-            continue
+            return
         idb = idmap.find(uid)
         gone = idb is None and is_scene_state(uid)      # #110: every value of the scene goes with it
         if (idb is None and not gone) or (idb is not None and is_linked(idb)):
-            continue
+            return
         if isinstance(idb, bpy.types.Object) and rt.is_excluded(idb):
             _EXCLUDED.add(uid)       # D54: nothing is recorded for it (caught up when it's back)
-            continue
+            return
         mesh_step = None
         if mesh and uid in _MESH_DIRTY and not (isinstance(idb, bpy.types.Object) and idb.type == "MESH"
                                                 and idb.mode == "OBJECT" and _mesh_busy(idb)):
@@ -1186,7 +1193,7 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
             if is_scene:
                 refresh_bodies(idb)
             if mesh_step is None:
-                continue
+                return
         if gone:
             changes = {k: (v, MISSING) for k, v in st.values.items() if not k[1].startswith("body:")}
             new = {}
@@ -1219,7 +1226,7 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
                     _MESH_DIRTY.add(uid)
                 _WAITS.add(uid)
                 rt.tell(rt.WAITS_TEXT)
-                continue
+                return
         switch = None
         if sw is not None and h is not None and h.enabled and not h.held():
             # #157: before, its mesh state was of another mesh; after, of this one as it was (a visit D189 compares is
@@ -1232,7 +1239,7 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
         if not changes and mesh_step is None:
             if is_scene:
                 _BODY_DIRTY.clear()
-            continue
+            return
         by_adapter: dict = {}
         for (a, path), ch in changes.items():
             by_adapter.setdefault(a, {})[path] = ch
@@ -1300,7 +1307,7 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
                         extra["mesh_left"] = [was, me.name, *_mesh_rest(me, None if keeps else snap, through)]
         records = [DataChange(a, uid, ch) for a, ch in sorted(by_adapter.items())]
         if h is not None and not h.enabled:
-            continue
+            return
         if h is not None:
             rt.keep_ahead(h)
         if h is None:
@@ -1318,17 +1325,13 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
             if settled and label == "Change" and not extra and group is None:
                 cont = _continue(h, uid, records, began)
                 if cont is not None:
-                    _apply_continued(h, st, uid, cont, records)
                     if op_first is None:     # #731: what else changed now shares its place in Global
                         op_first = (cont.extra or {}).get("op", cont.seq)
+                    _apply_continued(h, st, uid, cont, records)
                     steps.append(cont)
-                    continue
+                    return
             step = Step(seq=rt.reg().new_seq(), label=label, mode=mode, target=uid, time=_now(),
                         kind=DATA, records=records, extra=extra)
-        if mesh_step is not None:
-            rt._apply_to_state(st, mesh_step)
-        for r in records:
-            st.apply_record(r, True)
         st.snaps.update(extra.get("_snapshots") or {})
         place(h, step)
         if settled and label == "Change" and not extra and group is None:
@@ -1336,6 +1339,16 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
         if switch is not None:
             switch.seq = rt.reg().new_seq()
             place(h, switch)
+    for uid in targets:
+        n, kept = len(steps), ({uid} & _MESH_DIRTY, {uid} & _MADE, {k: v for k, v in _SWITCHES.items() if k == uid})
+        try:
+            one(uid)
+        except Exception as e:       # #731: the others' changes are recorded; this one is read again at the next tick
+            log.error_once(("commit", str(e)), f"could not record a change, it is tried again: {e}", e)
+            rt.tell(guard.LOST_TEXT.format(guard.LABELS["datarec"]))
+            _DIRTY[uid] = _now()
+            for was, k in zip((_MESH_DIRTY, _MADE, _SWITCHES), kept) if len(steps) == n else ():
+                was.update(k)
     _CLOCK["next"] = rt.reg().next_seq
     if steps:
         drop_undone_jumps()   # a new step: Blender can no longer redo the jumps it undid

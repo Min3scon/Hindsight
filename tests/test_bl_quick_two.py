@@ -9,6 +9,7 @@ import tests.harness as H
 from tests import t1_gate_lib as L
 from hindsight.bl import datarec, idmap, runtime
 from hindsight.core import globaltl
+from hindsight.core.history import History
 
 clock = [100.0]
 
@@ -654,6 +655,80 @@ def test_a_drag_right_after_a_far_stroke_in_global():
     finally:
         runtime.set_global(bpy.context, False)
         bpy.ops.object.mode_set(mode="OBJECT")
+
+
+def fail_once(uid, where):
+    """An error while one object is recorded: before its step is made, as it goes into the history, or right after."""
+    owner, name, hit = {"before": (datarec, "_owner_moves", lambda a: a[0] is runtime._STATES.get(uid)),
+                        "push": (History, "push", lambda a: uid in a[0].members),
+                        "after": (runtime, "_enforce", lambda a: a and a[0] is not None and uid in a[0].members)}[where]
+    real, hits = getattr(owner, name), []
+
+    def bad(*a):
+        if not hits and hit(a):
+            hits.append(1)
+            raise MemoryError("planted")
+        return real(*a)
+    setattr(owner, name, bad)
+    return hits, lambda: setattr(owner, name, real)
+
+
+def test_an_error_with_one_object_leaves_the_others():
+    """One is dragged, two join: an error with the first, the second or the last one recorded takes nothing of the
+    others, and its own change is recorded at the next tick."""
+    for i, where in [(i, w) for i in range(3) for w in ("before", "push", "after") if i or w != "push"]:
+        two_objects()
+        o = bpy.data.objects
+        bpy.context.scene.collection.objects.link(o.new("Three", None))
+        made(o["Three"])
+        ids = by_id("B", "One", "Three")
+        order = [ids[2], *ids[:2]]           # the one that is dragged is recorded first
+        read = lambda: tuple(plain(o[n].location.x) for n in order)
+        for n in order:                      # each has a history
+            o[n].location.y = 1
+        bpy.context.view_layer.update()
+        wait(3)
+        g0, first = globaltl.global_length(runtime.reg()), steps_of(*order)
+        o[order[0]].location.x = 1
+        bpy.context.view_layer.update()
+        wait(0.5)
+        hits, over = fail_once(idmap.uid_of(o[order[i]]), where)
+        try:
+            for n in order:
+                o[n].location.x = 2
+            bpy.context.view_layer.update()
+            wait(2)
+        finally:
+            over()
+        own, got = [b - a for a, b in zip(first, steps_of(*order))], global_places(g0, read)
+        print(f"RESULT {bpy.app.version_string[:3]} error {where}, object {i}: own {own} Global {got}", flush=True)
+        if where == "after":
+            want = [(0, 0, 0), (2, 2, 2)]
+        elif i == 0:
+            want = [(0, 0, 0), (1, 0, 0), (1, 2, 2), (2, 2, 2)]
+        else:
+            want = [(0, 0, 0), tuple(0 if k == i else 2 for k in range(3)), (2, 2, 2)]
+        assert hits and own == [len(want) // 2, 1, 1] and got == want, f"{where} {i}: {own} {got}"
+
+
+def test_an_error_with_a_mesh_change():
+    """Its mesh and its place changed at once: tried again, both are in one step, and the way back has both."""
+    ob, _one = two_objects()
+    read = lambda: (plain(ob.location.x), plain(ob.data.vertices[0].co.x))
+    was, first = read(), steps_of("B")[0]
+    hits, over = fail_once(idmap.uid_of(ob), "push")
+    try:
+        ob.data.vertices[0].co.x += 1
+        ob.data.update()
+        ob.location.x = 2
+        bpy.context.view_layer.update()
+        now = read()
+        wait(2)
+    finally:
+        over()
+    got = places(ob, first, read)
+    print(f"RESULT {bpy.app.version_string[:3]} error with a mesh change: {got}", flush=True)
+    assert hits and got == [was, now], got
 
 
 if __name__ == "__main__":
