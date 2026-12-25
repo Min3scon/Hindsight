@@ -187,10 +187,31 @@ def test_operator_plain_join_and_keymap():
     assert bpy.types.HINDSIGHT_OT_join.bl_label == "Join"
 
 
+def test_a_join_blender_refuses_keeps_the_later_steps():
+    H.fresh()
+    a, b = H.make_mesh(60, "A"), H.make_mesh(60, "B")
+    for i, ob in enumerate((a, b, a, b, a)):
+        H.enter(ob, "SCULPT")
+        H.fake_stroke(ob, i)
+        H.commit(ob)
+        bpy.ops.object.mode_set(mode="OBJECT")
+    for ob in (b, a):
+        bpy.context.view_layer.objects.active = ob
+        runtime.goto(bpy.context, 1)
+    a.select_set(False)                     # active but not selected: Blender doesn't join
+    b.select_set(True)
+    before = [(h.cursor, [e.seq for e in h.entries]) for h in map(runtime.history_of, (a, b))]
+    assert [(at, len(es)) for at, es in before] == [(1, 3), (1, 2)], before
+    assert bpy.ops.hindsight.join() == {"CANCELLED"} and "B" in bpy.data.objects, "joined: proves nothing"
+    after = [(h.cursor, [e.seq for e in h.entries]) for h in map(runtime.history_of, (a, b))]
+    assert after == before, f"{before} before, {after} after"
+
+
 if __name__ == "__main__":
     H.run(test_join_unmerge_remerge)
     H.run(test_join_packed_entries)
     H.run(test_unmerged_object_active_remerge)
     H.run(test_join_materials_restored)
     H.run(test_operator_plain_join_and_keymap)
+    H.run(test_a_join_blender_refuses_keeps_the_later_steps)
     H.finish()

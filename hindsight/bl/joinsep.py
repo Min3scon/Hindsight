@@ -113,12 +113,11 @@ def join_with_history(context) -> bool:
             runtime.after_recovered(h, force=True)
         if h is not None:
             runtime.keep_ahead(h)
-        if h is not None and h.future_count():
-            at = h.cursor
-            h.truncate_future()     # the join is a new action: redo steps go, like any new step
-            runtime._journal("TRUNC", {"hist": h.uid, "keep": at})
         if uid in runtime._STATES and h is not None:
+            runtime._PENDING_TRUNCATE.pop(uid, None)
             runtime.commit(o, label="Changes Outside History", mode=o.mode, full=True)
+            if uid in runtime._PENDING_TRUNCATE:    # the user is asked about the later steps first
+                return False
 
     # (2) uids, baselines and info for every member
     a_uid = runtime.obj_uid(A, create=True)
@@ -173,6 +172,11 @@ def join_with_history(context) -> bool:
         hb = R.history_for(info["uid"])
         if hb is not None and hb is not hist and hb not in absorbed:
             absorbed.append(hb)
+    for h in (hist, *absorbed):     # redo steps go, like at any new step: only now, a join that isn't made cuts none
+        if h.future_count():
+            at = h.cursor
+            h.truncate_future()
+            runtime._journal("TRUNC", {"hist": h.uid, "keep": at})
     all_members = list(hist.members)
     entries = list(hist.entries)
     for hb in absorbed:
