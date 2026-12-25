@@ -363,7 +363,7 @@ def test_a_parent_of_any_kind_ties_its_family():
     ua, ub = runtime.history_of(a).uid, runtime.history_of(b).uid
     for kind in ("EMPTY", "ARMATURE", "LATTICE", "CURVE", "LIGHT", "CAMERA"):
         a.parent, b.parent = leader(kind), a
-        assert persistence._tied(ua, 1) and persistence._tied(ua, 1) == persistence._tied(ub, 1), kind
+        assert persistence._tied(ua, 1) and set(persistence._tied(ua, 1)) < set(persistence._tied(ub, 1)), kind      # b hangs on a too
         b.parent = leader(kind)
         assert set(persistence._tied(ua, 1)).isdisjoint(persistence._tied(ub, 1)), kind
 
