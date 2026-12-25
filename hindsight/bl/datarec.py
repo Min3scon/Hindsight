@@ -1125,11 +1125,13 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
     # exists before an object's own step from the same operation is replayed (and is removed last)
     scenes = set(_scene_uids_in(targets))
     targets.sort(key=lambda u: (u not in _RECENT, u not in scenes, u))
+    steps = []
     for u in targets:
         h = rt.reg().history_for(u)
         if h is not None and h.waits and h.enabled and not h.held():
+            n = len(h.entries)
             rt.after_recovered(h, label, force=is_scene_state(u) and idmap.find(u) is None)     # deleted: its steps stay
-    steps = []
+            steps += [h.step(i) for i in range(n, len(h.entries))]      # the change is recorded there
     group = rt.OP_GROUP[0]   # set while one operator's changes are recorded (shared with Edit Mode steps)
     op_first = group[0] if group else None   # this operation's first step (global timeline: one position)
     if _CLOCK["next"] != rt.reg().next_seq:
@@ -1147,8 +1149,9 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
         else:
             step.extra = dict(step.extra or {}, op=op_first)
         at = h.cursor
-        if h.push(step):
+        if dropped := h.push(step):
             rt._journal("TRUNC", {"hist": h.uid, "keep": at})
+            rt.drop_back(dropped)
         rt._journal("STEP", {"hist": h.uid, "at": at}, rt.step_payload(h.entries[-1]))
         rt._enforce(h)
         steps.append(step)
@@ -1489,6 +1492,20 @@ def _apply_continued(h, st, uid, step, records) -> None:
         h.cursor = len(h.entries)
         _RECENT.pop(uid, None)
     rt.tag_redraw_all()
+
+
+def one_step(h, step, data) -> bool:
+    """step (the mesh) and data (the values), the last two of h, are one change: one step holds both, as in _commit."""
+    if [e.seq for e in h.entries[-2:]] != [step.seq, data.seq] or data.kind != DATA or set(data.extra or ()) - {"op"}:
+        return False
+    step.records = data.records
+    del h.entries[-2:]
+    h.entries.append(Entry(step))
+    h.cursor = len(h.entries)
+    rt = _rt()
+    rt._journal("TRUNC", {"hist": h.uid, "keep": h.cursor - 1})
+    rt._journal("STEP", {"hist": h.uid, "at": h.cursor - 1}, rt.step_payload(h.entries[-1]))
+    return True
 
 
 # ----------------------------------------------------------------------------- playback

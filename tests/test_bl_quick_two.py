@@ -4,6 +4,7 @@ several (a constraint stack, a modifier, a vector). A colour is one value: its w
 import os, sys; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import bpy
 import bmesh
+import numpy as np
 import tests.harness as H
 from tests import t1_gate_lib as L
 from hindsight.bl import datarec, idmap, runtime
@@ -586,6 +587,73 @@ def test_an_operation_and_its_redo_panel():
     got = places(ob, first, lambda: plain(ob.location))
     print(f"RESULT {bpy.app.version_string[:3]} redo panel: {len(got) - 1} steps", got, flush=True)
     assert got[-3:] == [(1, 1, 1), (2, 1, 1), (2, 3, 1)]
+
+
+def test_values_typed_after_a_far_stroke():
+    """#647: a stroke with 12 later steps goes after them. A value typed 0.8 s later is a step of its own, also when the
+    stroke's step holds a value too (`along`), and the stroke's step stays as it was made."""
+    for along in (None, 5.0):
+        for typed, want in (([(0, 1.0)], [1.0]), ([(0, 1.0), (1, 4.0)], [1.0, (1.0, 4.0)]), ([(0, 1.0), (0, 3.0)], [3.0])):
+            ob, what = fresh(), (along, typed)
+            H.enter(ob, "SCULPT")
+            for i in range(13):
+                H.fake_stroke(ob, i, n=3)
+                assert runtime.commit(ob) is not None, what
+            h = hist(ob)
+            n = len(h.entries)
+            runtime.goto(bpy.context, n - 12)
+            if along:
+                ob.location.x = along
+            H.fake_stroke(ob, 90, n=3)
+            shape = H.snapshot(ob)
+            step = runtime.commit(ob)
+            assert (h.cursor, len(h.entries)) == (n + 1, n + 1), (what, h.cursor, len(h.entries), n)
+            assert bool(step.records) == bool(along), (what, "the stroke's step holds the value made with it")
+            seq, far = step.seq, tuple(ob.location)
+            for axis, value in typed:
+                wait(0.8)
+                ob.location[axis] = value
+                bpy.context.view_layer.update()
+            wait(3)
+            assert h.entries[n].seq == seq, what
+            shown = [far] + [(w if isinstance(w, tuple) else (w, far[1])) + far[2:] for w in want]
+            got = places(ob, n + 1, lambda: (plain(tuple(ob.location)), H.assert_same(H.snapshot(ob), shape, what)))
+            assert [g[0] for g in got] == [plain(x) for x in shown], (what, got, shown)
+
+
+def test_a_drag_right_after_a_far_stroke_in_global():
+    """#647, #731: the far stroke is one place, with One back as it was on screen then; a slow drag of One straight after
+    it is one step and one place of its own."""
+    ob, one = two_objects()
+    runtime.set_global(bpy.context, True)
+    try:
+        def read():
+            return {**H.snapshot(ob), "One": np.array([one.location.x], np.float32)}
+        H.enter(ob, "SCULPT")
+        for i in range(13):
+            H.fake_stroke(ob, i, n=3)
+            assert runtime.commit(ob) is not None
+        one.location.x = 1.0
+        bpy.context.view_layer.update()
+        wait(3)
+        n = globaltl.global_length(runtime.reg())
+        runtime.goto(bpy.context, n - 13)
+        assert one.location.x == 0
+        H.fake_stroke(ob, 90, n=3)
+        assert runtime.commit(ob) is not None
+        shown, first = [read()], steps_of("One")[0]
+        drag(setter(lambda: one, "location", 0), [2.0, 3.0, 4.0], 0.5)
+        shown.append(read())
+        wait(3)
+        own, g = steps_of("One")[0] - first, globaltl.global_length(runtime.reg())
+        print(f"RESULT {bpy.app.version_string[:3]} a drag right after a far stroke: own {own}, places {g - n}", flush=True)
+        assert (own, g) == (1, n + 2), (own, g, n)
+        for i, want in ((n + 1, shown[0]), (n + 2, shown[1]), (n + 1, shown[0])):
+            runtime.goto(bpy.context, i)
+            H.assert_same(read(), want, f"place {i} of {n + 2}")
+    finally:
+        runtime.set_global(bpy.context, False)
+        bpy.ops.object.mode_set(mode="OBJECT")
 
 
 if __name__ == "__main__":
