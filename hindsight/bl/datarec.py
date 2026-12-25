@@ -1564,6 +1564,13 @@ def write(idb, st: MeshState, data_keys: dict, shape: bool = False) -> None:
             st.values.pop(k, None)
             if b is not MISSING:
                 st.values[k] = b
+    lacks = [(aid, p) for aid, ps in data_keys.items() for p in ps
+             if (aid, p) not in st.values and not p.startswith("body:")]
+    if lacks:
+        # A file of beta 2 doesn't hold these, so its steps can't take them away: what is still there is the baseline,
+        # or the next look records it as a change and cuts every step ahead
+        now = capture(idb)
+        st.values.update({k: now[k] for k in lacks if k in now})
     _DIRTY.pop(idmap.uid_of(idb), None)
     objects = st.values.get(("scene", "objects")) if "objects" in data_keys.get("scene", ()) else None
     if isinstance(objects, (list, tuple, set, frozenset)):

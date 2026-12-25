@@ -10,6 +10,8 @@ Still to come in this section as their tickets land: the history always inside t
 
 Going back over 10 or more steps and then sculpting, painting or changing the mesh in Edit Mode no longer takes the change away: it is recorded after the later steps, and all of them stay.
 
+A file recorded with Record everything in beta 2 keeps its later steps when an object's slider goes back to a step from beta 2: before, the next update or save cut them.
+
 Two different changes made quickly after each other (Location X then Y, two settings of a constraint or modifier, two shape keys) are two steps, with the value in between on the slider; a drag is still one step, also one that moves several settings (#719).
 
 A driver stays when you go back over it and forward again, and the value it took over is what it was at the places before it; files with such steps no longer lose any (#681, #682).
