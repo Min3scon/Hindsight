@@ -304,11 +304,12 @@ namespace Hindsight.Editor
             int step = info.isRedo ? jump.to : jump.from;
             HashSet<string> touched = LeaveOut(writer.ObjectsBetween(jump.scene, writer.BranchOf(jump.scene), writer.Position(jump.scene), branch, step), scene);
             touched.UnionWith(jump.ids);
-            var instances = new Dictionary<string, int>(StringComparer.Ordinal);
-            for (int i = 0; i < jump.ids.Count; i++) instances[jump.ids[i]] = jump.instances[i];
+            var instances = new Dictionary<string, SessionId>(StringComparer.Ordinal);
+            for (int i = 0; i < jump.ids.Count; i++)
+                if (SessionId.TryParse(jump.instances[i], out SessionId noted)) instances[jump.ids[i]] = noted;
             HindsightSceneCapture.Adopt(scene, touched, id =>
             {
-                GameObject g = instances.TryGetValue(id, out int instance) ? EditorUtility.InstanceIDToObject(instance) as GameObject : null;
+                GameObject g = instances.TryGetValue(id, out SessionId instance) ? SessionId.Find(instance) as GameObject : null;
                 return g != null ? g : HindsightSceneCapture.FindLive(id, scene);
             });
             string nowBranch = writer.BranchOf(jump.scene);
@@ -382,12 +383,12 @@ namespace Hindsight.Editor
             public string scene, fromBranch, toBranch;
             public int from, to;
             public List<string> ids = new List<string>();
-            public List<int> instances = new List<int>();
+            public List<string> instances = new List<string>(); // SessionIds as text: JsonUtility leaves the struct out
 
             public void Note(string id, GameObject gameObject)
             {
                 ids.Add(id);
-                instances.Add(gameObject.GetInstanceID());
+                instances.Add(SessionId.Of(gameObject).ToString());
             }
         }
     }

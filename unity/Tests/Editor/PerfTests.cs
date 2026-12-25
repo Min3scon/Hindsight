@@ -111,7 +111,7 @@ namespace Hindsight.Editor.Tests
             var clock = new Stopwatch();
             try
             {
-                var ids = new Dictionary<int, string>();
+                var ids = new Dictionary<SessionId, string>();
                 var all = new List<GameObject>();
                 for (int i = 0; i < objects; i++)
                 {
@@ -120,12 +120,12 @@ namespace Hindsight.Editor.Tests
                     SceneManager.MoveGameObjectToScene(go, scene);
                     if (i % 10 != 0) go.transform.SetParent(all[i - i % 10].transform, false);
                     go.transform.localPosition = new Vector3(i % 71, i % 13, i % 29);
-                    ids[go.GetInstanceID()] = "o" + i;
+                    ids[SessionId.Of(go)] = "o" + i;
                     all.Add(go);
                 }
 
                 clock.Restart();
-                SceneState baseline = SceneState.Read(scene, go => ids[go.GetInstanceID()]);
+                SceneState baseline = SceneState.Read(scene, go => ids[SessionId.Of(go)]);
                 double read = clock.Elapsed.TotalMilliseconds;
 
                 double baselineMs, worst = 0, save, open, decode, pack;

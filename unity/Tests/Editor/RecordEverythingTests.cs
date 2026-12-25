@@ -147,6 +147,24 @@ namespace Hindsight.Editor.Tests
 
         // ---- Changes made without Undo (by scripts and tools)
 
+        /// <summary>A tool can write to several selected objects without Undo: each of them is watched, not only the first.</summary>
+        [UnityTest]
+        public IEnumerator AChangeWithoutUndoOnAnyOfTheSelectedObjectsIsRecorded()
+        {
+            GameObject first = null, second = null;
+            yield return Existing("HS_NoUndoFirst", g => first = g, typeof(BoxCollider));
+            yield return Existing("HS_NoUndoSecond", g => second = g, typeof(BoxCollider));
+            for (int i = 0; i < 40; i++) new GameObject("HS_Later" + i); // now the two are not among the last changed, which are watched too
+            yield return Quiet();
+            Selection.objects = new UnityEngine.Object[] { first, second };
+            yield return Quiet();
+            foreach (GameObject go in new[] { first, second })
+            {
+                yield return Step(() => go.GetComponent<BoxCollider>().size = new Vector3(2, 1, 1));
+                Assert.AreEqual("2", Find(OnlyObject(go), Box, "m_Size.x").after);
+            }
+        }
+
         [UnityTest]
         public IEnumerator ChangesWithoutUndoAreRecorded()
         {

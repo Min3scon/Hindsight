@@ -1216,7 +1216,7 @@ namespace Hindsight.Editor.Tests
                 looks.Add(Look());
             }
             int total = Jumps.Length(id);
-            Assert.AreEqual(first + 4, total, "a step each");
+            Assert.AreEqual(first + 4, total, "a step each: " + string.Join(" ", Kinds(id)));
             string steps = string.Join(",", Ids(id));
             var wrong = new List<string>();
             for (int press = 1; press <= 8; press++)
@@ -1251,6 +1251,24 @@ namespace Hindsight.Editor.Tests
                         if (t.name.StartsWith("HS_", StringComparison.Ordinal)) there.Add(t.name + "<" + (t.parent != null ? t.parent.name : "") + " " + t.localPosition.x);
                 there.Sort(StringComparer.Ordinal);
                 return string.Join(" ", there);
+            }
+        }
+
+        // Dragged in the Hierarchy: under another object, on to a third, and out to the scene again.
+        [UnityTest]
+        public IEnumerator AnObjectGivenAnotherParentIsAStepOfItsOwn()
+        {
+            yield return NewUntitled();
+            foreach (string name in new[] { "HS_A", "HS_B", "HS_Moved" }) yield return MakeObject(name);
+            string id = HindsightSceneCapture.GetSceneIdForHistory(scene);
+            Transform moved = GameObject.Find("HS_Moved").transform;
+            foreach (string parent in new[] { "HS_A", "HS_B", null })
+            {
+                int before = Jumps.Length(id);
+                Undo.IncrementCurrentGroup();
+                Undo.SetTransformParent(moved, parent == null ? null : GameObject.Find(parent).transform, "Parent");
+                yield return Quiet();
+                Assert.AreEqual(before + 1, Jumps.Length(id), "to " + (parent ?? "the scene") + ": " + string.Join(" ", Kinds(id)));
             }
         }
 

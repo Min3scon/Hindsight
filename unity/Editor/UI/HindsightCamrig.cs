@@ -159,8 +159,7 @@ namespace Hindsight.Editor
         {
             GameObject gameObject = EditorUtility.CreateGameObjectWithHideFlags(NamePrefix + role, HideFlags.HideAndDontSave, components);
             EditorSceneManager.MoveGameObjectToScene(gameObject, scene);
-            var ids = new List<int>(SessionState.GetIntArray(RigKey, Array.Empty<int>())) { gameObject.GetInstanceID() };
-            SessionState.SetIntArray(RigKey, ids.ToArray());
+            SessionState.SetString(RigKey, SessionState.GetString(RigKey, string.Empty) + SessionId.Of(gameObject) + ",");
             return gameObject;
         }
 
@@ -202,11 +201,11 @@ namespace Hindsight.Editor
         [InitializeOnLoadMethod]
         internal static void RemoveAll()
         {
-            foreach (int id in SessionState.GetIntArray(RigKey, Array.Empty<int>()))
-                if (EditorUtility.InstanceIDToObject(id) is GameObject gameObject && gameObject.hideFlags == HideFlags.HideAndDontSave
+            foreach (string text in SessionState.GetString(RigKey, string.Empty).Split(','))
+                if (SessionId.TryParse(text, out SessionId id) && SessionId.Find(id) is GameObject gameObject && gameObject.hideFlags == HideFlags.HideAndDontSave
                     && gameObject.name.StartsWith(NamePrefix, StringComparison.Ordinal))
                     UnityEngine.Object.DestroyImmediate(gameObject);
-            SessionState.EraseIntArray(RigKey);
+            SessionState.EraseString(RigKey);
         }
     }
 }

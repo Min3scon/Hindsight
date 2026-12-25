@@ -25,6 +25,14 @@ Run from the repository root, where `<Unity>` is the Unity 6 editor executable (
 The first command compiles the package; search `compile.log` for `error CS` and `warning CS`. The time-lapse video tests render frames, so `-nographics` skips them (Ignored): on a PC with a GPU, run the second command without `-nographics` to include them. Their size and quality checks use an `ffmpeg` on PATH when there is one. `TimelapseVideoBench` (explicit, about 5 minutes per case) holds the A/B rounds of the video size: run it alone with `-testFilter TimelapseVideoBench`; it appends its table to `%TEMP%/hindsight-video-bench.txt`. The second runs the tests and exits with 0 when all pass and 2 when any fail; the results are NUnit XML in `results.xml`. The tests write a history journal to `unity/.TestProject/.hindsight/`, which git ignores, as it does Unity's `Library`, `Temp`, `Logs` and `UserSettings` folders.
 
 
+### Smoke test on any Unity 6 version
+
+`python tools/unity_smoke.py <version>` (with a GPU) checks one installed editor version in a new project that has only this package: it compiles, records, walks back and forward, saves, exports a video, reopens, and is removed without breaking the scene. The run adds a row to `.tmp/results/unity/smoke.tsv`. It uses only editors that are already in the Unity Hub folder. `--from <version>` opens what that version's run saved in a second project that gets only the scene, its `.meta` and its `.hindsight` file, as when somebody passes a scene on.
+
+Only `Editor/UI/SessionId.cs` checks the Unity version (#305): object and scene ids are ints up to 6000.3 and 8 bytes from 6000.4 (from 6000.5 the int calls no longer compile). Use `SessionId` for them everywhere else.
+
+Tested on 6000.0.56f1 and 6000.7.1f1. The versions between them (6000.1 to 6000.6) were checked against Unity's upgrade guides, not run. Some fields exist in only one version, for example a Light's `m_CookieSize` or a MeshRenderer's `m_ForceMeshLod`. A scene opened in another version gets one step for them.
+
 ### Package harness
 
 `Tests/Packages` (#187) runs in `.TestProject` (Built-in), `.TestProjectURP` and `.TestProjectHDRP`, whose manifests list the packages. Run each from a copy outside `unity/`: in place, the project's `Library` sits inside the package folder and Unity imports the packages' scripts without their classes, so what the harness saves comes back with missing scripts (its `ThePackagesScriptsAreBound` check stops the run with that message). A `Library` that is a junction does the same, so keep it a real folder. Copy `Assets`, `Packages` and `ProjectSettings`, point `com.hindsight` at this folder by its full path, open the copy once to import it, then run the harness with graphics (TextMeshPro needs them):

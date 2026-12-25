@@ -326,7 +326,8 @@ namespace Hindsight.Editor
 
         private void ProcessStepChunk()
         {
-            if (records == null || activePreview != this || !sceneCloneComplete)
+            // Closed earlier in this same update, this still runs once; Unity's own != says a destroyed preview is null.
+            if (records == null || !ReferenceEquals(activePreview, this) || !sceneCloneComplete)
             {
                 EditorApplication.update -= ProcessStepChunk;
                 return;

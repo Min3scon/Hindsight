@@ -622,6 +622,7 @@ namespace Hindsight.Editor
                 if (busy || !HindsightSceneCapture.IsRecording) return paths;
                 foreach (string saved in paths)
                 {
+                    if (string.IsNullOrEmpty(saved)) continue; // Unity 6000.0 to 6000.2 can name a null path (its UUM-122775)
                     string path = saved.EndsWith(".meta", StringComparison.OrdinalIgnoreCase) ? saved.Substring(0, saved.Length - 5) : saved;
                     if (!Recordable(path)) continue;
                     Baseline(path);

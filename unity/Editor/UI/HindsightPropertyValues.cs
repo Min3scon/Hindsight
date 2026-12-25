@@ -104,7 +104,7 @@ namespace Hindsight.Editor
                 case SerializedPropertyType.Character:
                     return property.longValue.ToString(CultureInfo.InvariantCulture);
                 case SerializedPropertyType.ObjectReference:
-                    return "ref:" + property.objectReferenceInstanceIDValue.ToString(CultureInfo.InvariantCulture);
+                    return "ref:" + SessionId.OfReference(property);
                 case SerializedPropertyType.ManagedReference:
                     enterChildren = property.hasChildren;
                     return "type:" + property.managedReferenceFullTypename;
@@ -228,7 +228,7 @@ namespace Hindsight.Editor
         }
 
         private static string Reference(UnityEngine.Object target)
-            => "ref:" + (ReferenceEquals(target, null) ? 0 : target.GetInstanceID()).ToString(CultureInfo.InvariantCulture);
+            => "ref:" + (ReferenceEquals(target, null) ? default : SessionId.Of(target));
 
         public static bool IsReference(string value) => value != null && value.StartsWith("ref:", StringComparison.Ordinal);
 
@@ -237,8 +237,8 @@ namespace Hindsight.Editor
         public static string ForHistory(string value, Func<GameObject, string> sceneObjectId)
         {
             if (!IsReference(value)) return value ?? string.Empty;
-            if (!int.TryParse(value.Substring(4), NumberStyles.Integer, CultureInfo.InvariantCulture, out int id) || id == 0) return "null";
-            UnityEngine.Object target = EditorUtility.InstanceIDToObject(id);
+            if (!SessionId.TryParse(value.Substring(4), out SessionId id) || id.IsNone) return "null";
+            UnityEngine.Object target = SessionId.Find(id);
             if (target == null) return "missing";
             if (EditorUtility.IsPersistent(target) && AssetDatabase.TryGetGUIDAndLocalFileIdentifier(target, out string guid, out long fileId))
                 return "asset:" + guid + ":" + fileId.ToString(CultureInfo.InvariantCulture) + ":" + target.name;
