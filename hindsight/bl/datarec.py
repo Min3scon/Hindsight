@@ -1391,6 +1391,8 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
         if mesh_step is not None:
             step = mesh_step
             step.seq = rt.reg().new_seq()
+            if extra.get("mesh") != LEFT:
+                step.extra = dict(step.extra or {}, on=idmap.uid_of(idb.data, create=True))   # #500: the mesh it is of
             step.records = records
             if extra:
                 step.extra = dict(step.extra or {}, **extra)

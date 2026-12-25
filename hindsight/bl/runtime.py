@@ -1156,7 +1156,6 @@ def commit(obj, label: str | None = None, mode: str | None = None, full: bool = 
         if step is None:
             return None
     _number(step)
-    step.extra = dict(step.extra or {}, on=idmap.uid_of(obj.data, create=True))   # #500: the mesh it is of
     at = h.cursor
     if uid not in h.sums:
         h.note(uid, st)
@@ -1899,19 +1898,26 @@ def _of_other_mesh(h, uid: str, pos: int, ob) -> bool:
     if ob is None or ob.type != "MESH":
         return False
     here = idmap.uid_of(ob.data) or ""      # none: it is no mesh a step was made on
-    for i in range(h.cursor - 1, -1, -1) if pos <= h.cursor else range(h.cursor, pos):
+    need = here if uid in h.loose or uid in h.half else None    # the mesh the state below must be of
+    back = pos <= h.cursor
+    for i in range(h.cursor - 1, -1, -1) if back else range(h.cursor, pos):
         x = h.entries[i].meta
         if h.entries[i].target != uid:
             continue
-        if datarec.is_switch(x) or (x.get("extra") or {}).get("mesh") and (s := h.step(i)) is not None and any(
-                r.target == uid and r.adapter == "rna" and "data" in r.changes for r in s.records or ()):
-            here = None
-        elif on := (x.get("extra") or {}).get("on"):
-            if here is not None and on != here:
+        ex, crossed = x.get("extra") or {}, not back or i >= pos
+        kind, on = ex.get("mesh"), ex.get("on") if x.get("kind") != DATA else None
+        if on:
+            if need not in (None, on) or crossed and here not in (None, on):
                 break
-            here = on
-            if i < pos <= h.cursor:         # the step it lands on
+            if not crossed:
                 return False
+            need = here = on
+        if kind and crossed:                # the jump gives it its other mesh itself
+            here = None
+        if kind in ("switched", datarec.READ):      # and its state goes along
+            need = None
+        if not crossed and need is None:
+            return False
     else:
         return False
     # a copy that only ob uses, with the shape of the cursor's place: nothing of anybody else is written over
@@ -2795,6 +2801,9 @@ def refusal(context, pos: int) -> str:
 
 def _number(step) -> Step:
     step.seq = _REG.new_seq()
+    ob = find_object(step.target)
+    if ob is not None and ob.type == "MESH":
+        step.extra = dict(step.extra or {}, on=idmap.uid_of(ob.data, create=True))   # #500: the mesh it is of
     group = OP_GROUP[0]
     if group is not None:                    # D52: one operator's steps are one global position
         if group[0] is None:
