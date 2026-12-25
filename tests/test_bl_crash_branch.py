@@ -11,7 +11,7 @@ from hindsight.bl import persistence, runtime
 from hindsight.core import journal
 from tests import test_bl_first_crash as F
 from tests import test_bl_recovery as R
-from tests.test_bl_two_blenders import kill, say, wait_for
+from tests.test_bl_two_blenders import forget, kill, say, wait_for
 
 NAMES = "A", "B"
 
@@ -97,8 +97,7 @@ def child(path, ops):
 def crashes(tag, *sessions):
     path = F.new(tag)
     for ops in sessions:
-        if os.path.exists(path + ".ready"):
-            os.remove(path + ".ready")
+        forget(path + ".ready")
         p = F.python(os.path.abspath(__file__), "child", path, ops)
         wait_for(path + ".ready", p)
         kill(p)
@@ -286,6 +285,41 @@ def test_no_room_on_the_disk_for_the_record_that_the_branch_was_taken():
         for i in range(len(h.entries), 0, -1):
             runtime._goto_history(h, i, True)
             H.assert_same(H.snapshot(ob), known[h.entries[i - 1].seq], f"{tag}: step {h.entries[i - 1].seq}")
+
+
+def test_a_step_nobody_could_write_is_told_at_that_moment_and_once():
+    path = crashes("told", "sA save sA")
+    opened(path)
+    ob, append, bar = bpy.data.objects["A"], journal.Journal.append, []
+    bpy.context.view_layer.objects.active = ob
+    H.enter(ob, "SCULPT")
+
+    def full(*_a, **_k):
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    def stroke(seed, room):
+        journal.Journal.append = append if room else full
+        R.stroke(ob, seed, {})
+        q = persistence._JW["q"]
+        if q is not None:
+            q.join()                        # not drain_journal_writer: nobody saves here
+        runtime.tick()
+        return [t for t in bar if "crash record (" in t]
+    was, big = runtime.flash_status, persistence.BIG_RECORD[0]
+    runtime.flash_status = lambda text, *_a: bar.append(text)
+    try:
+        for who, size in ("Blender itself", big), ("the helper", 1):
+            persistence.BIG_RECORD[0] = size
+            bar.clear()
+            assert not stroke(1, True), f"{who}: told with room on the disk: {bar}"
+            told = stroke(2, False)
+            assert len(told) == 1 and "No space left on device" in told[0] and "Save the file" in told[0], f"{who}: {bar}"
+            assert len(stroke(3, False)) == 1, f"{who}: told twice: {bar}"
+            stroke(4, True)
+            assert len(stroke(5, False)) == 2, f"{who}: full again after there was room, and nobody is told: {bar}"
+            stroke(6, True)
+    finally:
+        runtime.flash_status, persistence.BIG_RECORD[0], journal.Journal.append = was, big, append
 
 
 if __name__ == "__main__":

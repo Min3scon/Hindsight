@@ -17,7 +17,7 @@ from hindsight.bl import cleanup, datarec, idmap, persistence, prefs, runtime
 from hindsight.core import journal, persist
 from hindsight.core.types import SETTINGS
 from tests import test_bl_recovery as R
-from tests.test_bl_two_blenders import kill, say, wait_for
+from tests.test_bl_two_blenders import forget, kill, say, wait_for
 
 TMP = R.TMP
 PLAIN = """import sys, bpy
@@ -148,8 +148,7 @@ def python(script, *args):
 
 def session(path, n, role="plain"):
     """A Blender that has made n strokes in path and still runs."""
-    if os.path.exists(path + ".ready"):
-        os.remove(path + ".ready")
+    forget(path + ".ready")
     p = python(os.path.abspath(__file__), "child", role, path, str(n))
     wait_for(path + ".ready", p)
     return p

@@ -65,6 +65,19 @@ def start(role, path):
     return subprocess.Popen([*cmd, "child", role, path])
 
 
+def forget(path):
+    """Windows holds a file of a killed process a moment longer (WinError 32)."""
+    for left in range(50, -1, -1):
+        try:
+            return os.remove(path)
+        except FileNotFoundError:
+            return None
+        except PermissionError:
+            if not left:
+                raise
+            time.sleep(0.1)
+
+
 def kill(process):
     process.kill()
     process.wait(60)

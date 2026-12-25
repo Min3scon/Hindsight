@@ -250,6 +250,7 @@ def _writer_loop(q) -> None:
             _write(*item)
         except Exception as e:
             _JW["error"] = e
+            runtime.unwritten(e)
         finally:
             q.task_done()
 
@@ -518,6 +519,7 @@ def _write(j: Journal, rtype, header, payload_fn) -> None:
             lost[header["hist"]] = min(at, lost.get(header["hist"], at))
         raise
     lost.clear()
+    runtime.UNWRITTEN["fails"] = False
 
 
 def _new_session() -> None:
@@ -526,6 +528,7 @@ def _new_session() -> None:
     records of the session that saved or opened it last (core.persist.replay)."""
     _J["sid"], _J["lost"], _J["left"] = uuid.uuid4().hex[:12], {}, False
     _J["no"], _J["on"] = 0, None
+    runtime.UNWRITTEN.update(fails=False, why=None)
 
 
 def _mark_saved(j: Journal, blend_path: str, save_id=None) -> None:

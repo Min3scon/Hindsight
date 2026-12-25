@@ -223,12 +223,23 @@ def step_payload(entry):
     return fn
 
 
+UNWRITTEN = {"fails": False, "why": None}      # a record nobody could write: said by tick, once until one is written again
+UNWRITTEN_TEXT = "Your last change could not be written to the crash record ({}). Save the file: until then a crash would lose it."
+
+
+def unwritten(e) -> None:
+    """From any thread: the person hears of it at the next tick."""
+    if not UNWRITTEN["fails"]:
+        UNWRITTEN["fails"], UNWRITTEN["why"] = True, str(e) or type(e).__name__
+
+
 def _journal(rtype, header, payload_fn=None):
     if journal_hook is not None:
         try:
             journal_hook(rtype, header, payload_fn)
         except Exception as e:  # never break recording because of IO
             log.error_once(("journal", str(e)), f"crash-recovery journal error: {e}", e)
+            unwritten(e)
 
 
 _FRESH_UIDS: set = set()     # ids given out for recording that may never happen (see drop_unused_uids)
@@ -1424,6 +1435,9 @@ def tick() -> float:
     """Commits each stroke as it ends (or once updates settle). Never raises."""
     busy = False
     try:
+        if UNWRITTEN["why"] is not None:
+            why, UNWRITTEN["why"] = UNWRITTEN["why"], None
+            _tell("WARNING", UNWRITTEN_TEXT.format(why))
         busy = _tick_once()
         ensure_handlers()
     except Exception as e:

@@ -833,6 +833,41 @@ def _seqs(h):
     return [e.meta["seq"] for e in h.entries]
 
 
+def _numbered(seq, at, no, after, s="s1", **more):
+    rtype, header, payload = _step_rec(seq, at)
+    return rtype, dict(header, s=s, no=no, after=after, **more), payload
+
+
+def _replayed(*records):
+    from hindsight.core.persist import replay
+    reg, h = _saved_history(5, 5)
+    reg.save_id = "X"
+    replay(reg, [("SAVE", {"save_id": "X", "s": "s1"}, b""), *records])
+    return _seqs(h)
+
+
+def test_a_missing_record_ends_only_what_stands_on_it():
+    """#637: record 2 (step 7) is missing. Step 8 stood on it and stays out; from step 6, where the person went back to, it goes on."""
+    six, eight = _numbered(6, 5, 1, 5), _numbered(8, 7, 3, 7)
+    assert _replayed(six, eight) == [1, 2, 3, 4, 5, 6], _replayed(six, eight)
+    on = _replayed(six, eight, _numbered(9, 6, 4, 6), _numbered(10, 7, 5, 9))
+    assert on == [1, 2, 3, 4, 5, 6, 9, 10], on
+
+
+def test_steps_after_a_missing_drop_are_kept():
+    """#637: Delete earlier steps took three away and its record is missing: the next steps count from the new start and stand on step 5."""
+    got = _replayed(_numbered(6, 2, 2, 5), _numbered(7, 3, 3, 6))
+    assert got == [1, 2, 3, 4, 5, 6, 7], got
+
+
+def test_a_session_takes_over_a_record_only_at_the_same_save():
+    """#637: two Blenders, one record. The other one's steps count when it went on from this session at this save, not at another."""
+    mine = _numbered(6, 5, 1, 5)
+    for save, want in ("X", [1, 2, 3, 4, 5, 6, 7]), ("Y", [1, 2, 3, 4, 5, 6]):
+        got = _replayed(mine, _numbered(7, 6, 1, 6, s="s2", on=["s1", save]))
+        assert got == want, (save, got)
+
+
 def test_replay_keeps_the_saved_state_through_drops():
     """D77: the session dropped more of the oldest steps than lie before the saved state. The file's
     mesh is the state at the saved cursor, so the steps after it must stay."""
