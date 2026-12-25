@@ -151,7 +151,7 @@ def lost_one(tag, ops, glob):
             n += 1
             what = "wrong" if any("step" in b for b in bad) else "silent" if bad else "said" if C.state() != was else "right"
             print(f"CASE {tag}{' global' if glob else ''}|{'full' if full else 'gone'}|{i - first} {kind}{' LAST' if i == len(recs) - 1 else ''}|{what}")
-            if bad and (issue := known(tag, kind, i == len(recs) - 1, what)):
+            if bad and (issue := known(tag, kind, i == len(recs) - 1 and not full, what)):
                 print(f"KNOWN {issue}: {tag}, {i - first} {kind}")
             elif bad:
                 red.append(f"{tag}{' global' if glob else ''}, {'full' if full else 'gone'}, {i - first} {kind}: {bad} {text}")

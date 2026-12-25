@@ -523,6 +523,9 @@ def _write(j: Journal, rtype, header, payload_fn) -> None:
         if rtype in ("STEP", "DROP", "RESET") or "branch" in header or "file_at" in header:
             at = header["at"] if rtype == "STEP" else -2 if "file_at" in header else 10**9 if "branch" in header else -1
             lost[header["hist"]] = min(at, lost.get(header["hist"], at))
+        if rtype == "STEP":
+            with contextlib.suppress(Exception), _JLOCK:
+                j.last(header["no"])            # there may be no next record
         raise
     lost.clear()
     runtime.UNWRITTEN["fails"] = False
@@ -541,7 +544,8 @@ def _mark_saved(j: Journal, blend_path: str, save_id=None) -> None:
     """Start the journal again at a save point: SAVE names the save of the history it follows
     (``save_id``, as the saved history holds it) and the session writing it."""
     drain_journal_writer()
-    header = {"blend": os.path.abspath(blend_path) if blend_path else "", "save_id": save_id or None, "s": _J["sid"]}
+    header = {"blend": os.path.abspath(blend_path) if blend_path else "", "save_id": save_id or None, "s": _J["sid"],
+              "last": "000000"}
     if _J["bare"]:
         header["file"], _J["told"] = [*_J["bare"]["file"], _sample(blend_path)], False
     j.append("SAVE", header)
@@ -1441,7 +1445,8 @@ def on_load_post(*args) -> None:
                     # This session goes on from the recovered state and owns the journal from here:
                     # a second recovery starts again at this record.
                     _J["from"] = [getattr(reg, "journal_owner", None), getattr(reg, "save_id", None)]     # not after another save
-                    j.append("META", {"resync": True, "s": _J["sid"], "had": getattr(reg, "journal_no", 0)})
+                    j.append("META", {"resync": True, "s": _J["sid"], "had": getattr(reg, "journal_no", 0),
+                                      "last": "000000"})
                     j.flush(fsync=False)
                     kept = True
                     _report_replay(reg)

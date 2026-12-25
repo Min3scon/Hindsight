@@ -322,6 +322,34 @@ def test_append_read_roundtrip():
         shutil.rmtree(d, ignore_errors=True)
 
 
+def test_last_number_in_place():
+    """#637: the number of a step there was no room for goes into a record that is there: no byte more, the others whole,
+    and a file that isn't as this journal wrote it stays as it is."""
+    from hindsight.core.journal import Journal, headers
+    d = _tmp()
+    try:
+        p = os.path.join(d, "j")
+        with Journal(p) as j:
+            j.append("SAVE", {"s": "a", "last": "000000"})
+            j.append("STEP", {"no": 1}, b"x" * 5000)
+            j.flush()
+            size = os.path.getsize(p)
+            for no in (2, 31):
+                j.last(no)
+            assert os.path.getsize(p) == size
+            j.append("STEP", {"no": 32}, b"y")
+            j.flush()
+            assert [(r[0], r[1], bytes(r[2])) for r in headers(p, True)] == [
+                ("SAVE", {"s": "a", "last": "000031"}, b""), ("STEP", {"no": 1}, b"x" * 5000), ("STEP", {"no": 32}, b"y")]
+            with open(p, "r+b") as fh:
+                fh.write(b"other")
+            there = open(p, "rb").read()
+            j.last(33)
+            assert open(p, "rb").read() == there
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+
 def test_open_keeping_records():
     """R065: Journal(path, keep=True) reads the records in the scan that opens it; the first read() gives
     exactly what a fresh read of the file gives (a cut-off last record and a header that isn't JSON
