@@ -563,6 +563,21 @@ def test_one_damaged_byte_costs_one_object():
         shutil.rmtree(d, ignore_errors=True)
 
 
+def test_a_damaged_history_key_is_not_taken_for_the_last_number():
+    """{"hist": with one wrong byte can be as near to {"last": as to itself: it is still that object's record."""
+    d = tempfile.mkdtemp(prefix="hs_faults_")
+    try:
+        errors, tried = [], 0
+        for s, data, _one, _more in damage_cases(d).values():
+            places = [[(m.start() + 3, b"a")] for m in re.finditer(rb'{"hist":', data)]
+            tried += len(places)
+            errors += _damaged_all(s, data, places, True)
+        assert tried > 20, tried
+        assert not errors, f"{len(errors)} places:\n" + "\n".join(errors[:12])
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+
 def test_a_step_nobody_can_read_costs_its_object_or_the_whole_join():
     """#646: every record whole, a byte of a step's own data wrong (the record's checksum matches it): the other
     objects keep their steps, those of the same operation too, a join comes back whole or not at all, it is said, and

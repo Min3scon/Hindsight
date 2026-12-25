@@ -903,7 +903,7 @@ def replay(reg, records: list) -> int:
     - A whole record whose step can't be read (damaged before it was written) counts as one. A newer version's step is no
       damage: UnknownEncoding, and the caller keeps the whole record for that version (reg may be half changed then).
     - Both rules at once: a step plays when no damage stopped its history and the step it names is there. A step whose record's
-      header is damaged names none: it is left out and said.
+      header is damaged names none: it is left out and said. It stops the others only if its header may have named ties.
     A changed record can have anything in these fields: what no Hindsight writes there reads as a missing record
     (``_WRITTEN``), and what is there plays.
     A META record with "resync" and no history (written when a recovered file is opened) says that the
@@ -1198,6 +1198,8 @@ def replay(reg, records: list) -> int:
             crc = crc32(header["raw"], crc)
             head = header["head"] or b""
             key = _starts(head, _KEYS)
+            if key == b'{"last":' and not head.startswith(key) and b'"end":' not in head:
+                key = None                             # {"hist": with one wrong byte can look the same
             uid = None if key else _names_one(header, uids)
             left = None
             if key == _KEYS[0]:
@@ -1217,7 +1219,8 @@ def replay(reg, records: list) -> int:
                     uncut[uid] = {uid, *ties.get(uid, ())}
             elif uid:
                 number += b'"no"' in head or not _said(header["raw"])       # it had one: not missing too
-                hurt(uid, _said(header["raw"]) or ({} if payload == b"" else None))
+                untied = b"tied" not in head and b'"op"' not in head        # both are there or neither: one wrong byte hides one
+                hurt(uid, _said(header["raw"]) or ({} if payload == b"" or untied else None))
                 damaged[uid] += bool(payload)
             elif not key:
                 number += 1
