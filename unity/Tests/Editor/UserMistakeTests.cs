@@ -424,6 +424,61 @@ namespace Hindsight.Editor.Tests
             Assert.IsNull(HindsightSceneCapture.LastError);
         }
 
+        /// <summary>#661: when two changes come close together, the first step's end is read from Unity's record of the second.</summary>
+        [UnityTest]
+        public IEnumerator ATextLikeAReferenceStaysThatTextWhenTheObjectIsSwitchedOffAtOnce([Values("name", "tag", "text")] string what,
+            [Values("ref:0", "text:a")] string text, [Values(0, 3)] int frames)
+        {
+            yield return Make("a");
+            string id = Id(Get("a"));
+            if (what == "tag") UnityEditorInternal.InternalEditorUtility.AddTag(text);
+            try
+            {
+                var made = new GameObject("HS_text");
+                TextMesh mesh = made.AddComponent<TextMesh>();
+                mesh.text = "before";
+                Undo.RegisterCreatedObjectUndo(made, "Create");
+                yield return Quiet(Own, id);
+                string objectId = HindsightSceneCapture.GetObjectIdForHistory(made);
+                int before = Jumps.Position(id);
+                Undo.IncrementCurrentGroup();
+                Undo.RecordObject(what == "text" ? (Object)mesh : made, "Text");
+                if (what == "name") made.name = text;
+                else if (what == "tag") made.tag = text;
+                else mesh.text = text;
+                Undo.FlushUndoRecordObjects();
+                for (int i = 0; i < frames; i++) yield return null;
+                Undo.IncrementCurrentGroup();
+                Undo.RecordObject(made, "Off");
+                made.SetActive(false);
+                Undo.FlushUndoRecordObjects();
+                yield return WaitUntil(() => Jumps.Position(id) > before + 1, "both changes as steps");
+                yield return Quiet(Own, id);
+                Assert.AreEqual(before + 2, Jumps.Position(id), "the steps of the two changes");
+
+                string old = what == "name" ? "HS_text" : what == "tag" ? "Untagged" : "before";
+                void Walk(string when)
+                {
+                    foreach (int step in new[] { 1, 2, 1, 0, 1, 2, 0, 2 })
+                    {
+                        Jumps.JumpTo(id, before + step);
+                        GameObject g = Get("a").GetRootGameObjects().Single(o => o.GetComponent<TextMesh>() != null);
+                        Assert.AreEqual(step == 0 ? old : text, what == "name" ? g.name : what == "tag" ? g.tag : g.GetComponent<TextMesh>().text, "step " + step + when);
+                        Assert.AreEqual(step < 2, g.activeSelf, "on or off, step " + step + when);
+                        Assert.AreEqual(g.name, Own.StateAt(id, before + step, out _).Objects[objectId].State.name, "the recorded name, step " + step + when);
+                    }
+                }
+                Walk("");
+                yield return Quiet(Own, id);
+                EditorSceneManager.SaveScene(Get("a"));
+                Reopen("a");
+                yield return Quiet(Own, id);
+                Walk(", after opening again");
+                Assert.IsNull(HindsightSceneCapture.LastError);
+            }
+            finally { if (what == "tag") UnityEditorInternal.InternalEditorUtility.RemoveTag(text); }
+        }
+
         [Test]
         public void AHistoryFileOfAnyVersionWithWrongBytesNeverStopsOpening([Values("6000.0.56f1", "6000.7.1f1")] string version)
         {
