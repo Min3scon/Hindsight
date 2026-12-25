@@ -355,9 +355,9 @@ def capture_tree(nt) -> dict:
         ins = []
         for i, sock in enumerate(n.inputs):
             idx = driven and driven.get(sock.as_pointer())
-            if anim and not idx and f"{pre}inputs[{i}].default_value" in anim:
-                continue
             v = core.without_driven(_socket_value(sock), idx)
+            if anim and (not idx or v == ANIMATED) and f"{pre}inputs[{i}].default_value" in anim:
+                continue                        # (left out in the steps of older files too)
             if v is not None:
                 ins.append([sock.identifier, v])
         if ins:

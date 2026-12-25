@@ -1473,7 +1473,6 @@ def write(idb, st: MeshState, data_keys: dict, shape: bool = False) -> None:
         items.sort(key=lambda kv: kv[0] != "rna")   # #163: the data first: the slots, shape keys, ... are of it
     failed = {}         # adapter -> the paths Blender refused (None: not known which), empty: it set the nearest (#653)
     whole = False       # did one fail as a whole?
-    driven = adapters.animated_slots(idb) if any(_plays(p) for ps in data_keys.values() for p in ps) else {}
     adapters.REFUSED.clear()
     with rt.suspended():
         for aid, paths in items:
@@ -1490,15 +1489,18 @@ def write(idb, st: MeshState, data_keys: dict, shape: bool = False) -> None:
             else:
                 if (len(adapters.REFUSED), adapters.NEAREST[0]) != before:
                     failed[aid] = set(adapters.REFUSED[before[0]:])
-        if driven and adapter_ok("rna"):
-            # A step made before #681 doesn't hold the value its driver took over: what the driver left is no change
-            # the person made, so the value goes back to the last one recorded
-            now = adapters.animated_slots(idb)
-            back = {p: st.values[("rna", p)] for p, i in driven.items() if i != now.get(p) and ("rna", p) in st.values}
-            try:
-                adapters.ADAPTERS["rna"].write(idb, back)
-            except Exception as e:
-                _adapter_failed("rna", e, "apply")
+        if any(_plays(p) for ps in data_keys.values() for p in ps):
+            # A step made before #681 or #715 doesn't hold the value its driver took over: what the driver left is no
+            # change the person made, so the value goes back to the last one recorded
+            back = {}
+            for (aid, p), (a, b) in _diff(st.values, capture(idb)).items():
+                if aid in ("rna", "object") and MISSING not in (a, b):
+                    back.setdefault(aid, {})[p] = a
+            for aid, vals in back.items():
+                try:
+                    adapters.ADAPTERS[aid].write(idb, vals, lambda path, aid=aid: _recorded(st, aid, path))
+                except Exception as e:
+                    _adapter_failed(aid, e, "apply")
     with contextlib.suppress(Exception):
         idb.update_tag()
     sync_taken_names()

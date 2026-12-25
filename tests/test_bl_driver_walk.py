@@ -179,3 +179,27 @@ if __name__ == "__main__":
     H.run(test_what_a_driver_reads_moves_and_the_driven_object_gets_no_step)
     H.run(test_what_the_person_changes_beside_a_driver_is_a_step)
     H.finish()
+
+
+def test_a_file_from_before_715_loses_no_step():
+    """Its steps hold the numbers the drivers had set: read as then, walked as now."""
+    from hindsight.bl.adapters import materials, modifiers
+    now = materials._driven_sockets, modifiers.driven_slots
+    bad = []
+    for name in ("Value node", "input", "Bevel", "Geometry Nodes input"):
+        scene()
+        materials._driven_sockets, modifiers.driven_slots = lambda nt: {}, lambda ob: {}
+        materials._MAT_CACHE.clear()
+        try:
+            do("Add driver", lambda: drive(name))
+            do("Move E", lambda: D.objects["E"].location.__setitem__(0, 4))
+            do("Move A", lambda: D.objects["A"].location.__setitem__(2, 2))
+        finally:
+            materials._driven_sockets, modifiers.driven_slots = now
+            materials._MAT_CACHE.clear()
+        want = steps("A")
+        for k in [*range(len(want), -1, -1), *range(1, len(want) + 1)]:
+            go("A", k)
+        if steps("A") != want or abs(value(name) - 1) > 1e-6:
+            bad.append((name, want, steps("A"), value(name)))
+    assert not bad, bad

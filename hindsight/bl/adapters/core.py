@@ -89,14 +89,16 @@ def driven_slots(idb) -> dict:
 
 
 def without_driven(v, idx):
-    """A value without what a driver sets: those items as ANIMATED, or None where that is all of it."""
+    """A value without what a driver sets: those items as ANIMATED, or ANIMATED where that is all of it."""
     if idx and isinstance(v, list) and not idx.issuperset(range(len(v))):
         return [ANIMATED if i in idx else x for i, x in enumerate(v)]
-    return None if idx else v
+    return ANIMATED if idx else v
 
 
 def with_current(v, cur):
-    """A recorded value to write: its ANIMATED items stay what they are now."""
+    """A recorded value to write: what is ANIMATED in it stays what it is now."""
+    if v == ANIMATED:
+        return cur
     return [c if x == ANIMATED else x for x, c in zip(v, cur)] if isinstance(v, list) and ANIMATED in v else v
 
 
@@ -342,17 +344,20 @@ class Adapter:
         raise NotImplementedError
 
     def changed(self, path: str, old, new) -> bool:
-        """True if a recorded value differs from the one read now (exact by default)."""
-        return not same(old, new)
+        """True if a recorded value differs from the one read now, outside what an animation or driver sets
+        (a step from before #715 holds the number a driver had set)."""
+        return _without_animated(old, new)
 
 
 def _without_animated(a, b) -> bool:
-    """True if a and b differ outside what an animation sets (ANIMATED, whole or per item)."""
-    if a == ANIMATED or b == ANIMATED:
+    """True if a and b differ outside what an animation sets (ANIMATED, at any depth)."""
+    if a == ANIMATED or b == ANIMATED or same(a, b):
         return False
-    if isinstance(a, list) and isinstance(b, list) and len(a) == len(b) and (ANIMATED in a or ANIMATED in b):
-        return any(not same(x, y) for x, y in zip(a, b) if x != ANIMATED and y != ANIMATED)
-    return not same(a, b)
+    if isinstance(a, dict) and isinstance(b, dict) and a.keys() == b.keys():
+        return any(_without_animated(a[k], b[k]) for k in a)
+    if isinstance(a, list) and isinstance(b, list) and len(a) == len(b):
+        return any(map(_without_animated, a, b))
+    return True
 
 
 _SIMPLE_PATH: dict = {}      # RNA path -> True when it is one attribute name (no dot, no index)

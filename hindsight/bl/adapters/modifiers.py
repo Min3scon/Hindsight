@@ -36,15 +36,11 @@ def modifier_values(ob) -> dict:
             custom = _id_props(m)
             if driven:                      # a Geometry Nodes input that a driver sets
                 base = m.path_from_id()
-                for k in list(custom):
+                for k in custom:
                     custom[k] = without_driven(custom[k], driven.get(f'{base}["{bpy.utils.escape_identifier(k)}"]'))
-                    if custom[k] is None:
-                        del custom[k]
                 for k, r in (gn or {}).items():
                     if "value" in r:
                         r["value"] = without_driven(r["value"], driven.get(f"{base}.properties.inputs.{k}.value"))
-                        if r["value"] is None:
-                            del r["value"]
             if gn is not None:
                 rec["gn"] = gn
             if custom:
