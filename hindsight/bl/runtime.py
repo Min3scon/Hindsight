@@ -1143,6 +1143,12 @@ def commit(obj, label: str | None = None, mode: str | None = None, full: bool = 
             if step is None:
                 return None
         fut = h.future_count()
+        if fut > 0 and label in KEEPS_LATER:
+            commit_paused(h, datarec.CHANGES_WHILE_OFF, True, acted=True)
+            fut = h.future_count()
+            step = _mr_step or _observe(obj, st, True, label, mode, deep=_deep)
+            if step is None:
+                return None
         if fut > 0:
             replace = fut == 1 and time.time() - _LAST_UNDO_MATCH[0] < 3.0
             thr = SETTINGS.truncation_threshold
@@ -3876,28 +3882,60 @@ def after_recovered(h, label: str | None = None, force: bool = False) -> int:
     return n
 
 
-def commit_paused(h, label="Changes While Off", always=False) -> int:
+# #491: these actions take much away at once: the steps ahead of the slider stay, the action goes after them
+KEEPS_LATER = frozenset({"Join", "Separate", "Apply Modifier", "Convert To"})
+
+
+def commit_paused(h, label="Changes While Off", always=False, acted=False) -> int:
     """What was changed on h's objects while its recording was paused becomes one step per object (D46: values and
     mesh together). #308: in the middle of the history nothing goes: the step leads from the last state to the
     object as it is now, so the later steps stay before it (always: also when nothing was changed). Returns the number of
     steps made. #500: another mesh is no change of its own: the step says how the object's shape changed, the mesh it
-    left isn't touched."""
+    left isn't touched. acted (#491): an action has changed the objects already and is recorded next: the step leads to
+    the states as the slider showed them."""
     waits, h.waits = h.waits, False     # while the change goes after them it is no change that waits itself
     try:
-        return _commit_paused(h, label, always, waits)
+        return _commit_paused(h, label, always, waits, acted)
     finally:
         if h.future_count():
             h.waits = waits
 
 
-def _commit_paused(h, label, always, waits) -> int:
-    found = {m: o for m in h.members if (o := find_object(m)) is not None}
+def _as_found(h, kept, label) -> int:
+    n = len(h.entries)
+    for m, (st, snap, values) in kept.items():
+        by: dict = {}
+        for (a, path), ch in datarec._diff(st.values, values).items():
+            by.setdefault(a, {})[path] = ch
+        mesh = bool(snap.counts) and not h.fits(m, h.cursor, MeshState(snap.counts, snap.arrays))
+        if not mesh and not by:
+            continue
+        snaps = {u: st.snaps[u] for p in by.get("scene", ()) if p.startswith("body:") and (u := p[5:]) in st.snaps}
+        step = Step(seq=_REG.new_seq(), label=label, mode="OBJECT", target=m, time=time.time(), kind=TOPO if mesh else DATA,
+                    before=st.to_snapshot() if mesh else None, after=snap if mesh else None,
+                    extra={"_snapshots": snaps} if snaps else {}, records=[DataChange(a, m, c) for a, c in sorted(by.items())])
+        ob = find_object(m)
+        if mesh and ob is not None:
+            step.on = idmap.claim(ob.data) or ""
+        at = h.cursor
+        h.push(step)
+        st.set_snapshot(snap)
+        st.values = dict(values)
+        if snap.counts:
+            h.note(m, st)
+        _journal("STEP", {"hist": h.uid, "at": at}, step_payload(h.entries[-1]))
+    return len(h.entries) - n
+
+
+def _commit_paused(h, label, always, waits, acted=False) -> int:
+    find = idmap.find if acted else find_object
+    found = {m: o for m in h.members if (o := find(m)) is not None and (not acted or m in _STATES)}
     news = {m for m, o in found.items() if m in _STATES and datarec.other_mesh(o, _STATES[m])
             and (h.future_count() or datarec.mesh_unrecorded(m))}
     n = 0
     if h.future_count() and not h.held() and (always or news or any(_changed_while_paused(o, m) for m, o in found.items())):
         from . import joinsep
-        states = {m: ensure_state(o) for m, o in found.items()}
+        states = {m: _STATES[m] if acted else ensure_state(o) for m, o in found.items()}
         was, kept = h.cursor, {m: (st, st.to_snapshot(), dict(st.values)) for m, st in states.items()}
 
         def back():
@@ -3940,6 +3978,8 @@ def _commit_paused(h, label, always, waits) -> int:
         for m, st in states.items():
             if multires.MR_KEY in st.light:
                 multires.rebase(m, st.light[multires.MR_KEY])
+        if acted:
+            return _as_found(h, kept, label)
         n += joinsep.record_members(h, found, states, label)
     for m, o in found.items():
         _NATIVE_PENDING.discard(m)     # a Ctrl+Z made while paused is part of what changed, never a move in the history

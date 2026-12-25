@@ -115,9 +115,9 @@ def join_with_history(context) -> bool:
         if h is not None and h.away() and not runtime.keep_later(h):
             return False
         if h is not None and h.future_count():
-            at = h.cursor
-            h.truncate_future()     # the join is a new action: redo steps go, like any new step
-            runtime._journal("TRUNC", {"hist": h.uid, "keep": at})
+            runtime.commit_paused(h, runtime.datarec.CHANGES_WHILE_OFF, True)   # #491: the join goes after the later steps
+            if h.future_count():
+                return False        # one of them can't be read: joining would cut it
         if uid in runtime._STATES and h is not None:
             runtime.commit(o, label="Changes Outside History", mode=o.mode, full=True)
 

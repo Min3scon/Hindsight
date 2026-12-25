@@ -1191,6 +1191,9 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
         h = rt.reg().history_for(u)
         if h is not None and h.waits and h.enabled and not h.held():
             rt.after_recovered(h, label)
+        elif label in rt.KEEPS_LATER and h is not None and h.future_count() and h.enabled and not (h.held() or h.away()) \
+                and (idb := idmap.find(u)) is not None and rt._changed_while_paused(idb, u):
+            rt.commit_paused(h, CHANGES_WHILE_OFF, True, acted=True)
     steps = []
     group = rt.OP_GROUP[0]   # set while one operator's changes are recorded (shared with Edit Mode steps)
     op_first = group[0] if group else None   # this operation's first step (global timeline: one position)
