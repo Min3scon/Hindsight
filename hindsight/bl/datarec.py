@@ -587,11 +587,9 @@ def _refresh_mesh_users(read=None, kept=()) -> None:
             _MESH_DIRTY.add(uid)
             _DIRTY.setdefault(uid, _now())
         owners[ptr] = uid
-    owned = set(owners.values())
-    # D190: a user whose mesh another object records has a stale state of it, so owning it again (D187) reads it
-    # (D44, D189). A deleted or untracked object keeps its entry: D189 and Changes While Off start from its state
-    for u in [u for u in _MESH_OF if u in in_use and u not in owned]:
-        del _MESH_OF[u]
+    for ptr, us in users.items():
+        if len(us) > 1:                     # #722: a user that came to this mesh has its old one's state until here
+            rt.share_mesh(next(o for _n, u, o in us if u == owners[ptr]), owners[ptr])
     _MESH_NEW.clear()
     _MESH_OWNER.clear()
     _MESH_OWNER.update(owners)

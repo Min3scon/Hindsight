@@ -1013,6 +1013,28 @@ def _take_mesh(uid, owner) -> None:
     mine, st = _STATES.get(uid), _STATES[owner]
     new = _STATES[uid] = MeshState(st.counts, st._arrays, mine.values if mine is not None else None)
     new._topo = st._topo
+    for a in st._arrays.values():
+        a.flags.writeable = False           # each writes into a copy of its own
+
+
+def share_mesh(ob, uid) -> None:
+    """#722: a mesh has one recorded state, whatever object it is changed through: the other users of ob's mesh take
+    uid's, so none of them records the change again."""
+    st, ptr = _STATES.get(uid), ob.data.as_pointer()
+    if st is None or not st.counts or ob.type != "MESH" or ob.data.users < 2:
+        return
+    datarec._MESH_OF[uid] = ptr
+    for o in bpy.data.objects:
+        u = obj_uid(o) if o != ob and o.data == ob.data else None
+        mine = _STATES.get(u) if u else None
+        if mine is None:
+            continue
+        datarec._MESH_OF[u] = ptr
+        if mine.counts != st.counts or mine._arrays.keys() != st._arrays.keys() or any(
+                mine._arrays[k] is not a for k, a in st._arrays.items()):
+            _take_mesh(u, uid)
+            if (h := _REG.history_for(u)) is not None:
+                h.note(u, _STATES[u])
 
 
 def _leave_shared(obj, uid) -> None:
@@ -1262,6 +1284,7 @@ def commit(obj, label: str | None = None, mode: str | None = None, full: bool = 
     removed = h.push(step)
     _apply_to_state(st, step)
     h.note(uid, st)
+    share_mesh(obj, uid)
     if step.kind != DELTA and obj.mode == "TEXTURE_PAINT" and texture_on():
         refresh_images(obj, st)      # a rebuilt mesh dropped the image baselines
     if step.kind == DELTA and getattr(obj.data, "shape_keys", None) is not None:
@@ -2317,6 +2340,8 @@ def _jump(h, pos: int, final: bool, acc: dict | None, at: dict) -> dict:
             if merged is not False:
                 alone = multires.MR_KEY in st.light
                 _write_state(ob, merged or st, mesh_keys, final)
+                if merged is None:
+                    share_mesh(ob, target)
                 acc["written"].add(target)
                 if datarec.TOUCHED[0] is not None:
                     datarec.TOUCHED[0].add(target)
