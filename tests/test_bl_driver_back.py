@@ -247,13 +247,20 @@ def rows(only=None):
                 yield label, s.check()
 
 
-# Not right yet, and the same before #681: a light's last keyframe taken off isn't recorded with the value it leaves, and a
-# driver's variable doesn't get its object back when that object comes back (every source_goes row)
-KNOWN = ("keyed, light",)
+# Not right yet, and no better before #681: the rows that start so -> their issue. They run too, and one that is right fails
+# the test until it is off this list
+KNOWN = {"source_goes, ": 697}
+KNOWN.update({"keyed, ": 694, "life, light": 695} if bpy.app.version[:2] == (4, 2) else {"keyed, light": 696})
 
 
 def right(what):
-    bad = [f"{label}: {w}" for label, wrong in rows([what + ","]) if not label.startswith(KNOWN) for w in wrong[:2]]
+    bad = []
+    for label, wrong in rows([what + ","]):
+        issue = next((n for start, n in KNOWN.items() if label.startswith(start)), None)
+        if issue:
+            print(f"KNOWN #{issue} {label}: {wrong[:1]}")
+            wrong = [] if wrong else [f"right now: take it off KNOWN (#{issue})"]
+        bad += [f"{label}: {w}" for w in wrong[:2]]
     assert not bad, f"{len(bad)}:\n" + "\n".join(bad)
 
 
@@ -267,6 +274,10 @@ def test_a_driver_changed_muted_and_removed():
 
 def test_a_driver_on_a_keyed_channel():
     right("keyed")
+
+
+def test_a_driver_whose_source_is_deleted():
+    right("source_goes")
 
 
 def test_a_step_from_before_681_is_not_cut():
@@ -288,6 +299,7 @@ if __name__ == "__main__":
         sys.stdout.flush()
         os._exit(0)
     for test in (test_a_driver_that_is_the_last_step, test_a_driver_changed_muted_and_removed,
-                 test_a_driver_on_a_keyed_channel, test_a_step_from_before_681_is_not_cut):
+                 test_a_driver_on_a_keyed_channel, test_a_driver_whose_source_is_deleted,
+                 test_a_step_from_before_681_is_not_cut):
         H.run(test)
     H.finish()
