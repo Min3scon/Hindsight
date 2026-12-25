@@ -4,10 +4,10 @@ from __future__ import annotations
 import bpy
 import contextlib
 from ...core.types import MISSING
-from .. import idmap, log
+from .. import idmap
 from . import core
 from .animation import action_record, anim_values, write_action, write_anim
-from .core import struct_values, to_rna
+from .core import refused, struct_values, to_rna
 from .keys import (
     ACT_PREFIX, ANIMATED, ANIM_KEY, COMP_TREE, DATA_PREFIX, IDPROPS_KEY, INV_GROUPS, INV_LOOSE, MATA_PREFIX,
     MATP_PREFIX, MAT_PREFIX, NGA_PREFIX, NG_PREFIX, PART_PREFIX, REF_KEY, SK_PREFIX, SYSPROPS_KEY,
@@ -235,7 +235,7 @@ def _write_group(g, want: dict, owner=None) -> None:
                 del g[k]                 # Blender won't store a dict over an existing group
             g[k] = val
         except Exception as e:
-            log.error_once(("idprop", k, str(e)), f"could not put back the property {k}: {e}", e)
+            refused(("idprop", k, str(e)), f"could not put back the property {k}: {e}", e)
 
 
 def write_id_props(idb, values: dict) -> None:
@@ -307,7 +307,7 @@ def _set_gn_inputs(m, recs) -> None:
             try:
                 setattr(x, a, to_rna(v) if not isinstance(v, bpy.types.ID) else v)
             except Exception as e:
-                log.error_once(("gn_input", ident, a, str(e)), f"could not restore input {ident}.{a}: {e}", e)
+                refused(("gn_input", ident, a, str(e)), f"could not restore input {ident}.{a}: {e}", e)
 
 
 def _set_id_props(owner, props: dict) -> None:
@@ -319,7 +319,7 @@ def _set_id_props(owner, props: dict) -> None:
         try:
             owner[k] = v
         except Exception:
-            pass
+            refused()
 
 
 def _hidden(ob) -> dict:
@@ -350,7 +350,7 @@ def _set_hidden(ob, hidden) -> None:
                 if ob.hide_get(view_layer=vl) != bool(h):
                     ob.hide_set(bool(h), view_layer=vl)
             except Exception:
-                pass
+                refused()
 
 
 # Settings a physics modifier keeps in structs of its own (struct_values leaves nested structs out).

@@ -54,7 +54,7 @@ DAMAGED_ALL_TEXT = ("The history of '{obj}' is damaged before the step it was sa
                     "kept ({lost} step{s}). '{obj}' itself is as you saved it")
 UNKNOWN_TEXT = ("{n} step{s} of '{obj}' {were} saved by a newer Hindsight, so {they} kept untouched. Update "
                 "Hindsight to go back past {them}")
-HELD_TEXT = ". Until then '{obj}' isn't recorded, as recording would cut {them}"
+HELD_TEXT = ". What you change on '{obj}' is recorded after {them}"
 LEFT_OUT_TEXT = ("{n} step{s} of '{obj}' from the interrupted session could not be brought back. "
                  "They were made after going back past the last save. '{obj}' is as you saved it")
 UNREADABLE_PROP = "hindsight_data_unreadable"
@@ -627,7 +627,13 @@ def _bridge_paused(reg) -> int:
     saved, the step Turn On would make (the history stays paused). Without it the file holds a mesh
     that isn't the history's state: opened again, that mesh is taken as the state at the cursor, and
     going back plays the steps onto a mesh they weren't made on."""
-    return runtime.bridge_paused(list(reg.histories.values()), save=True)
+    n = 0
+    for h in list(reg.histories.values()):
+        try:
+            n += runtime.bridge_paused([h], save=True)
+        except Exception as e:              # the ones after it still get their step
+            guard.fail("saving", e, f"could not record the changes made to {runtime._name_of(h)} while it was paused")
+    return n
 
 
 @bpy.app.handlers.persistent

@@ -11,7 +11,7 @@ from ...core import codec
 from ...core.types import MISSING
 from .. import idmap, log
 from . import core, materials
-from .core import note_name
+from .core import refused, note_name
 from .idprops import _ID_EMPTY4, _ID_EMPTY5, id_props, write_id_props
 from .keys import (
     COLL_NAMES, DNA_PREFIX, IDPROPS_KEY, INV_GROUPS, INV_LOOSE, LMAT_PREFIX, LOOSE_PREFIXES, LPROPS_PREFIX,
@@ -330,7 +330,7 @@ def _snapshots_back(values: dict, recorded=None, replace: bool = False, colls: b
             _SNAPS[uid] = _take(rec[0], new, None, bool(c is not None and c[3]))
             _SNAPS[uid][1] = rec
         except Exception as e:
-            log.error_once(("snap_load", uid, str(e)), f"could not make {rec[3]} again: {e}", e)
+            refused(("snap_load", uid, str(e)), f"could not make {rec[3]} again: {e}", e)
 
 
 def scene_loose(sc) -> dict:
@@ -407,7 +407,7 @@ def write_loose(path: str, v) -> None:
         else:
             write_material(uid, v)
     except Exception as e:
-        log.error_once(("loose", path, str(e)), f"could not put back {getattr(idb, 'name', uid)}: {e}", e)
+        refused(("loose", path, str(e)), f"could not put back {getattr(idb, 'name', uid)}: {e}", e)
 
 
 _LOOSE_COLL = {"tx": "texts", "lm": "materials", "lw": "worlds", "ng": "node_groups"}
@@ -447,7 +447,7 @@ def _make_loose_again(values: dict, recorded=None) -> None:
                 if meta[2]:
                     idb.use_fake_user = True
             except Exception as e:
-                log.error_once(("loose_new", kind, str(e)), f"could not make {meta[1]} again: {e}", e)
+                refused(("loose_new", kind, str(e)), f"could not make {meta[1]} again: {e}", e)
     _snapshots_back(values, recorded)
 
 

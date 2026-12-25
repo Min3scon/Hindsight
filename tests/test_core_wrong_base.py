@@ -182,10 +182,32 @@ def two_meshes():
     print("ok  " if ok == [True, True, False] else "FAIL", "either mesh is recorded data at the place of a change of mesh", ok)
 
 
+
+def named():
+    """A state kept from before (a deleted object's) says which step it is of; no checksum was noted for that step."""
+    global failed
+    key = KEYS[0]
+    at = shapes(key)
+    h = History("u")
+    h.note("u", MeshState({"POINT": N}, {key: at[0].copy()}))
+    for i in range(3):
+        h.push(Step(seq=i + 1, label="Stroke", mode="SCULPT", target="u", deltas=[D.diff(key, at[i], at[i + 1])]))
+    st = MeshState({"POINT": N}, {key: at[2].copy()})
+    st.at, h.cursor = ("u", 2), 0                             # the object comes back where the cursor went without it
+    try:
+        h.check("u", st)
+        ok = bool(np.array_equal(st.light[key], at[0]))
+    except WrongBase:
+        ok = False
+    failed += not ok
+    print("ok  " if ok else "FAIL", "a state that names its step is taken to the cursor from there")
+
+
 raising()
 half_way()
 damaged()
 two_meshes()
+named()
 for key in KEYS:
     for start, goal in ((1, 3), (1, 0), (3, 2)):
         for packed in (False, True):
