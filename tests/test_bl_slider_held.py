@@ -1,5 +1,6 @@
 """#500 with #643: the slider on a history that has a step ahead no build can read, where Blender's own undo or a value it
-refuses meets the move: no step made or cut, the refused move is said, and the next change goes after all the steps."""
+refuses meets the move: no step made or cut, the refused move is said, and the next change goes after all the steps. So does
+a stroke on another mesh, where the slider refuses the steps ahead."""
 import os, sys; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import tempfile
 from unittest import mock
@@ -7,7 +8,7 @@ from unittest import mock
 import bpy
 
 import tests.harness as H
-from hindsight.bl import adapters, datarec, runtime
+from hindsight.bl import adapters, datarec, prefs, runtime
 from tests import t1_gate_lib as L
 from tests.f5_unknown import as_encoding
 from tests.test_bl_linked_mesh import C, ball, damaged, linked, look, stroke, tick
@@ -124,6 +125,39 @@ def not_kept(kind, how):
         H.fresh()
 
 
+def picked(everywhere, asked):
+    """Four strokes, the slider at 2, another mesh in the object's mesh menu (a copy that was changed), a stroke."""
+    H.fresh()
+    prefs.FORCE["record_scope"] = "SCULPT"      # Record everything off: the pick itself is no step
+    try:
+        ob = ball()
+        runtime.set_global(C, everywhere)
+        for i in range(4):
+            stroke(ob, i)
+        h = runtime.history_of(ob)
+        seqs = [e.seq for e in h.entries]
+        assert len(seqs) == 4, len(seqs)
+        to(2)
+        mesh = ob.data.copy()
+        mesh.vertices[0].co.z += 2
+        ob.data.use_fake_user = mesh.use_fake_user = True
+        ob.data = mesh
+        tick("Mesh")
+        if asked:
+            to(4)
+        runtime._TOLD[:] = "", 0.0, False
+        stroke(ob, 9)
+        now, shape = [e.seq for e in h.entries], look(ob)
+        assert now[:4] == seqs, ("steps cut", len(set(seqs) - set(now)))
+        assert len(now) > 4 and h.cursor == len(now), ("the stroke is no step", len(now), h.cursor)
+        assert asked or "recorded after" in runtime._TOLD[0], ("not said", runtime._TOLD[0])     # asked: the slider has said it
+        assert to(3) and look(ob) == shape and [e.seq for e in h.entries] == now, "the slider wrote into the other mesh"
+    finally:
+        del prefs.FORCE["record_scope"]
+        runtime.set_global(C, False)
+        H.fresh()
+
+
 def every(rows):
     bad = []
     datarec.PUSH_IN_BACKGROUND[0] = True        # the slider's own undo entries, as with a window
@@ -143,6 +177,10 @@ def test_a_change_after_the_slider_on_a_history_that_cannot_be_read_to_its_end()
 
 def test_what_blender_cannot_keep_is_no_step_there():
     every([(not_kept, k, how) for k in ("unknown", "damaged") for how in ("value", "mesh")])
+
+
+def test_a_stroke_on_another_mesh_cuts_no_step_the_slider_refuses():
+    every([(picked, everywhere, asked) for everywhere in (False, True) for asked in (False, True)])
 
 
 if __name__ == "__main__":
