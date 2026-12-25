@@ -29,7 +29,7 @@ def records(data):
         at = end
 
 
-def two_objects(tag):
+def two_objects(tag, before_saving=lambda: None):
     """A saved file with two objects, and two unsaved strokes on each: (path, {name: shapes})."""
     H.fresh()
     R.setup()
@@ -40,6 +40,7 @@ def two_objects(tag):
         H.enter(ob, "SCULPT")
         R.stroke(ob, 1, {})
         H.enter(ob, "OBJECT")
+    before_saving()
     bpy.ops.wm.save_as_mainfile(filepath=path)
     for name in (R.NAME, OTHER):
         ob = bpy.data.objects[name]
@@ -320,13 +321,74 @@ def test_a_step_says_what_its_object_is_tied_to_now():
         return said.get("tied", [])
     assert tied(a) == [] and tied(b) == []
     b.parent = a
-    assert tied(b) == [runtime.history_of(a).uid] and tied(a) == []
+    assert tied(b) == [runtime.history_of(a).uid, f"object {a.session_uid}"] and tied(a) == []
     b.parent = None
     assert tied(b) == []
     own, b.data = b.data, a.data
     assert tied(a) == [f"data {a.data.session_uid}"]
     b.data = own
     assert tied(a) == []
+
+
+def leader(kind):
+    """A new object that is no mesh, in the scene."""
+    data = {"EMPTY": lambda: None, "ARMATURE": lambda: bpy.data.armatures.new("d"), "LATTICE": lambda: bpy.data.lattices.new("d"),
+            "CURVE": lambda: bpy.data.curves.new("d", "CURVE"), "LIGHT": lambda: bpy.data.lights.new("d", "POINT"),
+            "CAMERA": lambda: bpy.data.cameras.new("d")}[kind]()
+    ob = bpy.data.objects.new(kind, data)
+    bpy.context.scene.collection.objects.link(ob)
+    return ob
+
+
+def test_a_parent_of_any_kind_ties_its_family():
+    two_objects("kinds")
+    a, b = bpy.data.objects[R.NAME], bpy.data.objects[OTHER]
+    ua, ub = runtime.history_of(a).uid, runtime.history_of(b).uid
+    for kind in ("EMPTY", "ARMATURE", "LATTICE", "CURVE", "LIGHT", "CAMERA"):
+        a.parent, b.parent = leader(kind), a
+        assert persistence._tied(ua, 1) and persistence._tied(ua, 1) == persistence._tied(ub, 1), kind
+        b.parent = leader(kind)
+        assert set(persistence._tied(ua, 1)).isdisjoint(persistence._tied(ub, 1)), kind
+
+
+def test_a_family_under_an_empty_or_an_armature_stops_together():
+    def chain():
+        bpy.data.objects[R.NAME].parent, bpy.data.objects[OTHER].parent = leader("EMPTY"), bpy.data.objects[R.NAME]
+
+    def rig():
+        bpy.data.objects[R.NAME].parent = bpy.data.objects[OTHER].parent = leader("ARMATURE")
+    for family in (chain, rig):
+        for bad, left in enumerate(((1, 1), (2, 1), (3, 1), (3, 2))):
+            path, shapes = two_objects(f"{family.__name__}{bad}", family)
+
+            def how(data):
+                step = [r for r in records(data) if r[0] == "STEP"][bad]
+                data[(step[2] + step[3]) // 2] ^= 0xFF
+            change(path, how)
+            opened(path, shapes, dict(zip((R.NAME, OTHER), left)))
+
+
+def test_a_step_is_written_when_its_ties_cannot_be_told():
+    two_objects("raises")
+    ob, real, emit, said = bpy.data.objects[R.NAME], persistence._tied, persistence.log._emit, []
+
+    def steps():
+        persistence.drain_journal_writer()
+        return [x for t, x, *_p in headers(persistence.current_journal().path) if t == "STEP"]
+
+    def broken(*_a):
+        raise RuntimeError("planted")
+    n = len(steps())
+    persistence._tied, persistence.log._emit = broken, lambda level, text, *a: said.append(text)
+    try:
+        H.enter(ob, "SCULPT")
+        for seed in (50, 51):
+            R.stroke(ob, seed, {})
+    finally:
+        persistence._tied, persistence.log._emit = real, emit
+    new = steps()[n:]
+    assert len(new) == 2 and not any("tied" in x for x in new), new
+    assert len([t for t in said if "ties error: planted" in t]) == 1, said
 
 
 def test_the_steps_of_an_operation_that_changed_the_scene_are_tied():

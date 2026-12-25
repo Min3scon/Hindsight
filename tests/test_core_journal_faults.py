@@ -22,6 +22,7 @@ drops, Delete earlier steps, Clear, recording off and on, morph targets, joins, 
 objects at once and two interruptions in a row. Seeds that once failed are kept in REGRESSION_SEEDS.
 """
 import io
+import json
 import random
 import re
 import shutil
@@ -32,7 +33,7 @@ import zlib
 
 import numpy as np
 
-from hindsight.core import persist
+from hindsight.core import journal, persist
 from hindsight.core.journal import RTYPE_NAMES, Journal, _scan
 from hindsight.core.registry import Registry
 from hindsight.core.step import UnknownEncoding, step_to_bytes, with_encoding
@@ -597,6 +598,32 @@ def test_tied_objects_stop_together_the_others_go_on():
     for bad in (2, 3):
         assert left(apart, bad) == {"A": [1], "C": [4]}, (bad, left(apart, bad))
     assert left(apart, 5) == {"A": [1, 3], "Scene": [2], "C": [4]}, left(apart, 5)
+    later = [(1, "A", None, []), (2, "A", None, []), (3, "A", None, ["P"]), (4, "P", None, []), (5, "C", None, [])]
+    assert left(later, 2) == {"A": [1], "C": [5]}, left(later, 2)       # a tie that a stopped object got after the damage
+
+
+def test_a_damaged_header_with_other_types_counts_as_unread():
+    def raw(**more):
+        return b"...." + json.dumps({"hist": "abcdefabcdef", "s": "S", **more}).encode()
+    for bad in ({"tied": [[7]]}, {"tied": [7]}, {"tied": 7}, {"tied": {"a": 1}}, {"tied": None}, {"tied": "data 7"},
+                {"tied": [], "op": [3]}, {"tied": [], "op": None}, {"tied": [], "op": 1.5}):
+        assert persist._said(raw(**bad)) is None, bad
+        persist.replay(Registry(), [("SAVE", {"s": "S", "ties": 1}, b""), ("DAMAGED", {"head": raw(**bad)[4:], "raw": raw(**bad)}, b"y")])
+    assert persist._said(raw(tied=["data 7"], op=3))["op"] == 3 and persist._said(raw())["s"] == "S"
+
+
+def test_many_damaged_pieces_are_read_within_the_limit():
+    '''Every piece looks like the head of a record that reaches almost to the end of the file.'''
+    size, read = 2 ** 21, [0]
+    heads = b"".join(journal._HEAD.pack(journal.MAGIC, 1, 2, size - 2 ** 14) for _ in range(400))
+
+    class Counted(io.BytesIO):
+        def read(self, n=-1):
+            out = super().read(n)
+            read[0] += len(out)
+            return out
+    list(journal._scan(Counted(heads.ljust(size, b"x")), size, False))
+    assert 2 ** 28 < read[0] < 2 ** 28 + 12 * size, read[0]
 
 
 def test_a_damaged_key_of_a_position_costs_nothing():
@@ -1018,6 +1045,8 @@ TESTS = [
     test_one_damaged_byte_costs_one_object, test_a_damaged_key_of_a_position_costs_nothing,
     test_a_step_nobody_can_read_costs_its_object_or_the_whole_join,
     test_tied_objects_stop_together_the_others_go_on,
+    test_a_damaged_header_with_other_types_counts_as_unread,
+    test_many_damaged_pieces_are_read_within_the_limit,
     test_half_a_join_never_comes_back,
     test_every_record_type_last,
     test_crash_between_file_written_and_journal_reset,
