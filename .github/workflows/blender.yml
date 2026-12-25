@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include: [{"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 0, "args": ""}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 0, "args": ""}]
+        include: [{"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 0, "args": "0 10"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 1, "args": "1 10"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 2, "args": "2 10"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 3, "args": "3 10"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 4, "args": "4 10"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 5, "args": "5 10"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 6, "args": "6 10"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 7, "args": "7 10"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 8, "args": "8 10"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 9, "args": "9 10"}]
     env:
       PIP_DISABLE_PIP_VERSION_CHECK: "1"
       PYTHONHASHSEED: "0"
@@ -28,7 +28,7 @@ jobs:
       - uses: actions/checkout@v4
         with: {ref: "11479b69580f372808240260439e7239cf7291cb", path: product, persist-credentials: false}
       - uses: actions/checkout@v4
-        with: {ref: "be5d276ea9a67c7c26ec4809f2f7842a1ec55a60", path: base, persist-credentials: false}
+        with: {ref: "11479b69580f372808240260439e7239cf7291cb", path: base, persist-credentials: false}
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.py }}
@@ -43,7 +43,7 @@ jobs:
           unzip -q base/hindsight/wheels/*manylinux*x86_64.whl -d base-eng
       - name: The part
         env:
-          SCRIPT: "lspeed.py"
+          SCRIPT: "instr.py"
           ARGS: ${{ matrix.args }}
           PYTHONPATH: ${{ github.workspace }}/product:${{ github.workspace }}/eng
         run: |
