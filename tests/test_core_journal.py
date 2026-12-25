@@ -486,6 +486,30 @@ def test_atomic_write():
         shutil.rmtree(d, ignore_errors=True)
 
 
+def test_the_mesh_a_step_is_of_outlives_a_save_and_a_crash():
+    """#500: kept beside the steps, as the engine crosses no step with an extra; also where a step between is damaged"""
+    from hindsight.core.persist import _hist_doc, _put_history, registry_from_bytes, registry_to_bytes, replay
+    from hindsight.core.registry import Registry
+    from hindsight.core.step import step_to_bytes
+    rng = np.random.default_rng(3)
+    reg = Registry()
+    records = [("STEP", {"hist": "H1", "at": i, **({"on": on} if on else {})}, step_to_bytes(_delta_step(i + 1, "objA", rng)))
+               for i, on in enumerate((None, "m1", "m1", "m2", "m2", None, "m1"))]
+    assert replay(reg, records) == 7
+    want = [None, "m1", "m1", "m2", "m2", None, "m1"]
+
+    def on(r):
+        return [e.meta.get("on") for e in r.histories["H1"].entries]
+    assert on(reg) == want
+    assert on(registry_from_bytes(registry_to_bytes(reg))) == want
+    h, hurt = reg.histories["H1"], Registry()
+    h.cursor = 7
+    slots = [Entry(blob=e.blob, meta={k: v for k, v in e.meta.items() if k != "on"}) for e in h.entries]
+    slots[1] = None
+    _put_history(hurt, type(h)("H1", ["objA"]), _hist_doc(h), slots, {"damaged": []})
+    assert on(hurt) == want[2:]
+
+
 def test_registry_roundtrip():
     from hindsight.core.persist import registry_to_bytes, registry_from_bytes
     reg, originals = _build_registry()

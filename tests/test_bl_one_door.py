@@ -213,6 +213,8 @@ def test_a_short_lack_of_memory_is_no_damage():
         h, n = runtime.history_of(obj()), len(truth) - 1
         for e in h.entries:
             e.pack()
+            if not topo:
+                e.meta["extra"] = None      # as in an older file: a step that names its mesh isn't handed to the engine
         back = once(Entry, "load", MemoryError("planted"), lambda e: e is h.entries[step]) if topo else \
             once(ENGINE, "apply_steps", MemoryError("planted"))        # the engine crosses packed strokes by itself
         failing(back, runtime.goto, C, 0)

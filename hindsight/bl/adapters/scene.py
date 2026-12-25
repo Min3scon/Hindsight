@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import bpy
 from ...core.types import MISSING
-from .. import idmap, log, rigmark
+from .. import addresses, idmap, log, rigmark
 from . import materials
 from .colls import _write_collection_tree, collection_settings, collection_tree, write_collection_settings
 from .core import Adapter, _UI_PROPS, animated_paths, kind_on, set_struct_values, struct_values, to_rna
@@ -96,10 +96,11 @@ class SceneAdapter(Adapter):
             _queue_left_action(have[uid], recorded)
             _remove_object(have[uid])
         made = []
-        for uid in sorted(want - set(have)):
-            ob = _recreate_object(idb, uid, recorded(f"body:{uid}"), recorded(f"snapshot:{uid}"))
-            if ob is not None:
-                made.append((ob, recorded(f"body:{uid}")))
+        with addresses.together():
+            for uid in sorted(want - set(have)):
+                ob = _recreate_object(idb, uid, recorded(f"body:{uid}"), recorded(f"snapshot:{uid}"))
+                if ob is not None:
+                    made.append((ob, recorded(f"body:{uid}")))
         for ob, body in made:                       # parents after every object exists
             if isinstance(body, dict) and body.get("parent"):
                 par = idmap.find(body["parent"])

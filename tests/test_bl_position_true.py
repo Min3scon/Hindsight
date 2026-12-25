@@ -739,9 +739,7 @@ def test_a_real_change_right_after_a_jump_is_a_step():
                 finally:
                     H.enter(bpy.data.objects["Ball"], "OBJECT")
                     d.close()
-    # expected to fail, #499: a script's change of the mesh right after a jump over a change of mesh gets no step
-    known = ["another_mesh jump OBJECT pushed: AssertionError: made at 2 of 6: 6 steps"]
-    assert bad == known, "not what #499 says (right now? then off the list): " + " ## ".join(bad)
+    assert not bad, " ## ".join(bad)
 
 
 def test_undo_after_the_sidebar_slider():

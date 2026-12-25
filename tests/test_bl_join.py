@@ -16,12 +16,14 @@ def _select(active, others):
     C.view_layer.objects.active = active
 
 
-def _setup():
-    """A1, A2, B1, B2, A3 -> join -> A4. Returns objects, uids and expected states per cursor."""
+def _setup(user=False):
+    """A1, A2, B1, B2, A3 -> join -> A4. Returns objects, uids and expected states per cursor. user: K uses B's mesh too"""
     H.fresh()
     A = H.make_mesh(1500, name="A", location=(0, 0, 0))
     B = H.make_mesh(1200, name="B", location=(3, 1, 0))
     B.rotation_euler = (0.3, 0.2, 0.1)
+    if user:
+        C.scene.collection.objects.link(bpy.data.objects.new("K", B.data))
     bpy.context.view_layer.update()
     a_s, b_s = [H.snapshot(A)], [H.snapshot(B)]
     H.enter(A, "SCULPT")
@@ -103,6 +105,18 @@ def test_join_unmerge_remerge():
     for k in list(range(6, -1, -1)) + list(range(1, 8)):
         assert runtime.step(C, -1 if k < h.cursor else 1)
         _check(k, a_uid, b_uid, b_matrix, h, exp)
+
+
+def test_unmerge_while_the_mesh_has_another_user():
+    """#500: the mesh of B's steps lives on in K, so B comes back with one of its own; no jump writes into K's"""
+    A, a_uid, b_uid, b_matrix, h, exp = _setup(user=True)
+    K = bpy.data.objects["K"]
+    mesh, was = K.data, H.snapshot(K)
+    for k in (5, 3, 0, 4, 7, 2, 6, 1, 7):
+        runtime.goto(C, k)
+        _check(k, a_uid, b_uid, b_matrix, h, exp)
+        assert K.data == mesh, f"K uses another mesh at {k}"
+        H.assert_same(H.snapshot(K), was, f"K at {k}")
 
 
 def test_join_packed_entries():
@@ -189,6 +203,7 @@ def test_operator_plain_join_and_keymap():
 
 if __name__ == "__main__":
     H.run(test_join_unmerge_remerge)
+    H.run(test_unmerge_while_the_mesh_has_another_user)
     H.run(test_join_packed_entries)
     H.run(test_unmerged_object_active_remerge)
     H.run(test_join_materials_restored)

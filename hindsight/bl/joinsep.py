@@ -19,7 +19,7 @@ from mathutils import Matrix
 from ..core.history import MeshState, TOPO_MARK
 from ..core.step import SNAPSHOTS_KEY
 from ..core.types import JOIN, Step, split_key
-from . import log, meshio, runtime
+from . import addresses, idmap, log, meshio, runtime
 
 MAP_ATTR = "_hs_src"
 CONFIRM_MESSAGE = "Join these objects and merge their histories?"
@@ -81,7 +81,8 @@ def _any_history(objs) -> bool:
 def _info(o, uid) -> dict:
     return {"uid": uid, "name": o.name, "matrix": _matrix_list(o),
             "collections": [c.name for c in o.users_collection],
-            "materials": _mat_names(o.data), "mesh_name": o.data.name}
+            "materials": _mat_names(o.data), "mesh_name": o.data.name,
+            "mesh": idmap.uid_of(o.data, create=True)}
 
 
 # ----------------------------------------------------------------------------- join
@@ -263,14 +264,23 @@ def _recreate(info, snap):
     meshio.write_snapshot(me, snap)
     for n in info.get("materials") or ():
         me.materials.append(bpy.data.materials.get(n) if n else None)
-    ob = bpy.data.objects.new(info.get("name") or me.name, me)
+    ob = addresses.new(info.get("name") or me.name, me)
     _link(ob, info.get("collections"))
     m = info.get("matrix")
     if m and len(m) == 16:
         ob.matrix_world = Matrix([m[0:4], m[4:8], m[8:12], m[12:16]])
     ob[runtime.UID_PROP] = uid
-    from . import idmap
     idmap.note(ob, uid)
+    mu = info.get("mesh")       # #500: the mesh its steps were made on, made again (not in older files)
+    if (old := idmap.find(mu)) is not None and old.users == 0:      # what Blender's join left of it
+        del old[idmap.UID_PROP]
+        idmap.unnote(old)
+        old = None
+    if mu and old is None:
+        me[idmap.UID_PROP] = mu
+        idmap.note(me, mu)
+    elif mu:                    # another object uses that mesh still
+        me[idmap.STANDS_PROP] = f"{uid}:{mu}"
     runtime._UID_CACHE[uid] = ob.name
     return ob
 
@@ -285,7 +295,7 @@ def _remove(uid, target_uid) -> None:
         _set_mode("OBJECT")
     me = ob.data
     with runtime.suspended():
-        bpy.data.objects.remove(ob, do_unlink=True)
+        addresses.remove(ob)
         if me is not None and me.users == 0:
             bpy.data.meshes.remove(me)
     runtime._UID_CACHE.pop(uid, None)

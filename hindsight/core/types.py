@@ -180,6 +180,7 @@ class Step:
     after: Optional[Snapshot] = None              # TOPO / JOIN
     extra: dict = field(default_factory=dict)     # JSON-serialisable metadata
     records: list = field(default_factory=list)  # list[DataChange] (any kind; DATA steps have only these)
+    on: str = ""                  # id of the mesh it is of (#500): in the entry's meta, saved beside the steps (persist)
 
     def freeze(self) -> None:
         """What a step holds never changes once it is recorded (#497): its arrays are read-only, so a write in place
@@ -204,7 +205,7 @@ class Step:
     def meta(self) -> dict:
         return {"seq": self.seq, "label": self.label, "mode": self.mode,
                 "target": self.target, "time": self.time, "kind": self.kind,
-                "extra": self.extra}
+                "extra": self.extra, **({"on": self.on} if self.on else {})}
 
 
 _NO_BLOB = (None, None)

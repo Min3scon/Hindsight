@@ -66,7 +66,34 @@ def test_ctrl_z_of_a_jump_made_while_a_linked_copy_was_open():
         d.close()
 
 
+def test_redo_of_a_change_of_mesh_ends_after_both_its_steps():
+    """D231: the operation recorded two steps. Ended between them, the next stroke would replace the second (#500)"""
+    d = Desk(("Blob", "Cube"), everywhere=True)
+    try:
+        o = bpy.data.objects
+        stroked(o["Blob"])
+        H.enter(o["Blob"], "OBJECT")
+        bpy.ops.ed.undo_push(message="Object Mode")
+        me = o["Cube"].data.copy()
+        me.use_fake_user = True
+        o["Blob"].data = me
+        C.view_layer.update()
+        bpy.ops.ed.undo_push(message="Change Mesh")
+        datarec.finish_operation("Change Mesh")
+        seqs = [e.seq for e in d.hist("Blob").entries]
+        assert len(seqs) == 3, seqs
+        bpy.ops.ed.undo()
+        assert d.hist("Blob").cursor == 1, d.hist("Blob").cursor
+        bpy.ops.ed.redo()
+        C.view_layer.update()
+        h = stroked(bpy.data.objects["Blob"])
+        assert [e.seq for e in h.entries][:3] == seqs, f"the stroke replaced a step: {seqs}, now {[e.seq for e in h.entries]}"
+    finally:
+        d.close()
+
+
 if __name__ == "__main__":
     H.run(test_an_undo_that_leaves_the_mesh_does_not_undo_a_jump_made_in_sculpt_mode)
     H.run(test_ctrl_z_of_a_jump_made_while_a_linked_copy_was_open)
+    H.run(test_redo_of_a_change_of_mesh_ends_after_both_its_steps)
     H.finish()

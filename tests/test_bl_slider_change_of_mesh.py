@@ -1,0 +1,333 @@
+"""#632: the slider over a change of mesh after a Delete or Ctrl+Z: no recorded step goes, and what is on screen is what
+the position looked like."""
+import os, sys; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+import contextlib
+import tempfile
+from unittest import mock
+
+import bpy
+import numpy as np
+
+import tests.harness as H
+from hindsight.bl import datarec, idmap, runtime
+from hindsight.bl.meshio import POSITION_KEY
+from tests.test_bl_position_cases import Desk, _id, another_mesh, delete_ball
+
+C = bpy.context
+
+
+def seqs():
+    return {e.seq for h in runtime._REG.histories.values() for e in h.entries}
+
+
+@contextlib.contextmanager
+def desk(names=("Ball",), everywhere=True):
+    d = Desk(names, everywhere=everywhere)
+    try:
+        yield d
+    finally:
+        d.close()
+
+
+def quiet(d, what, do):
+    """Something that records nothing, and what the timer does after it: every step stays, the picture is its place's"""
+    was = seqs()
+    do()
+    C.view_layer.update()
+    runtime._tick_once()
+    datarec.finish_operation("Select")
+    ob, h = bpy.data.objects.get("Ball"), d.hist("Ball")
+    at = f"{what}, now at {h.cursor if h else None} of {len(h.entries) if h else 0}"
+    assert seqs() == was, f"{at}: steps lost {sorted(was - seqs())}, new {sorted(seqs() - was)}"
+    if ob is not None and h is not None:
+        seen = d.truth.get(("Ball", _id(h, h.cursor)))      # (none between the two steps of a change of mesh)
+        assert seen is None or d.look("Ball") == seen, f"{at}: not what it looked like"
+        now = idmap.uid_of(ob.data)
+        assert datarec._state(idmap.uid_of(ob)).values[("rna", "data")] == now, f"{at}: the state is of another mesh"
+
+
+def undo(d, n):
+    for i in range(n):
+        quiet(d, f"Ctrl+Z {i + 1}", bpy.ops.ed.undo)
+
+
+def slide(d, *places):
+    for p in places:
+        C.view_layer.objects.active = bpy.data.objects.get("Ball") or C.view_layer.objects.active
+        quiet(d, f"slider to {p}", lambda: (runtime.global_goto if d.everywhere else runtime.goto)(C, p, True))
+
+
+def size():
+    return len(runtime._groups(runtime._visible_uids()))
+
+
+def back_over_the_delete(kinds):
+    """Delete, Ctrl+Z, a change of mesh (and more), the slider to the end (deleted again), to the start (back) and on"""
+    with desk(("Ball", "Cube")) as d:
+        delete_ball()
+        bpy.ops.ed.undo()
+        for k in kinds:
+            d.change(k)
+        n = size()
+        slide(d, n, 0, *range(n + 1), *range(n, -1, -1), n, 0)
+
+
+def test_a_change_of_mesh_after_an_undone_delete():
+    back_over_the_delete(("swap",))
+
+
+def test_a_change_of_mesh_and_a_stroke_after_an_undone_delete():
+    back_over_the_delete(("swap", "stroke"))
+
+
+def as_an_older_version_recorded_it():
+    """its steps don't say what the mesh they came to is"""
+    for h in runtime._REG.histories.values():
+        for e in h.entries:
+            (e.meta.get("extra") or {}).pop("mesh_now", None)
+
+
+def forward_past_an_undone_change(kinds, undos, everywhere, older=False):
+    """Blender's undo takes the new mesh out of the file: the slider goes on, and makes it again. A step from before that
+    was kept has nothing to make it from: only as far as there is a mesh for it"""
+    with desk(everywhere=everywhere) as d:
+        for k in kinds:
+            d.change(k)
+        n = size() if everywhere else len(d.hist("Ball").entries)
+        undo(d, undos)
+        if older:
+            as_an_older_version_recorded_it()
+        runtime._TOLD[0] = None
+        slide(d, n, 0, *range(n + 1), *range(n, -1, -1), n)
+        at, end = d.hist("Ball").cursor, len(d.hist("Ball").entries)
+        if older:
+            assert at < end and runtime._TOLD[0] == runtime.GONE_TEXT.format(way="forward", n=at), (at, runtime._TOLD)
+        else:
+            assert at == end and runtime._TOLD[0] is None, (at, end, runtime._TOLD)
+
+
+def both_sliders(kinds, undos):
+    for everywhere in (False, True):
+        for older in (False, True):
+            forward_past_an_undone_change(kinds, undos, everywhere, older)
+
+
+def test_strokes_around_an_undone_change_of_mesh():
+    both_sliders(("stroke", "swap", "stroke"), 2)
+
+
+def test_an_undone_first_change_of_mesh():
+    both_sliders(("swap",), 1)
+
+
+def test_an_undone_first_change_of_mesh_and_a_stroke():
+    both_sliders(("swap", "stroke"), 2)
+
+
+def step(d, label, do):
+    do()
+    C.view_layer.update()
+    bpy.ops.ed.undo_push(message=label)
+    datarec.finish_operation(label)
+    d.learn()
+
+
+def a_dressed_mesh(ob):
+    """another mesh, with everything a mesh has"""
+    another_mesh(ob)
+    me = ob.data
+    me.name, me["glow"] = "Dressed", 0.4
+    me.materials.append(bpy.data.materials["Red"])
+    ob.shape_key_add(name="Basis")
+    up = ob.shape_key_add(name="Up")
+    up.data[1].co.z += 2
+    up.value = 0.7
+    ob.vertex_groups.new(name="Arm").add([0, 2], 0.25, "REPLACE")
+
+
+def dress(ob):
+    me = ob.data
+    keys = me.shape_keys.key_blocks if me.shape_keys else ()
+    co = [np.empty(len(me.vertices) * 3, np.float32) for _ in keys]
+    for k, c in zip(keys, co):
+        k.data.foreach_get("co", c)
+    return (idmap.uid_of(me), me.name, me.get("glow"), [m and m.name for m in me.materials],
+            [(k.name, round(k.value, 4), c.tobytes()) for k, c in zip(keys, co)], [g.name for g in ob.vertex_groups],
+            [[(g.group, round(g.weight, 4)) for g in v.groups] for v in me.vertices])
+
+
+def test_the_mesh_made_again_has_everything_it_had():
+    for first in (False, True):
+        with desk() as d:
+            bpy.data.materials.new("Red").use_fake_user = True
+            if first:
+                step(d, "Stroke", lambda: d.change("stroke"))
+            step(d, "Dress", lambda: a_dressed_mesh(bpy.data.objects["Ball"]))
+            want, n = dress(bpy.data.objects["Ball"]), size()
+            undo(d, 1)
+            assert bpy.data.meshes.get("Dressed") is None
+            slide(d, n)
+            assert dress(bpy.data.objects["Ball"]) == want, (first, dress(bpy.data.objects["Ball"])[:4], want[:4])
+
+
+def test_two_objects_that_got_the_same_new_mesh():
+    with desk(("Ball", "Cube")) as d:
+        def both():
+            another_mesh(bpy.data.objects["Ball"])
+            bpy.data.objects["Cube"].data = bpy.data.objects["Ball"].data
+        step(d, "Both", both)
+        me, n = idmap.uid_of(bpy.data.objects["Ball"].data), size()
+        undo(d, 1)
+        assert idmap.find(me) is None
+        meshes = len(bpy.data.meshes)
+        slide(d, n)
+        ball, cube = bpy.data.objects["Ball"], bpy.data.objects["Cube"]
+        assert ball.data == cube.data and ball.data.users == 2 and idmap.uid_of(ball.data) == me
+        assert len(bpy.data.meshes) == meshes + 1 and d.look("Cube") == d.truth[("Cube", _id(d.hist("Cube"), 1))]
+
+
+def test_a_new_mesh_the_saved_file_does_not_have():
+    for everywhere in (False, True):
+        for older in (False, True):
+            with desk(everywhere=everywhere) as d:
+                for k in ("stroke", "swap", "stroke"):
+                    d.change(k)
+                n = size() if everywhere else len(d.hist("Ball").entries)
+                me = idmap.uid_of(bpy.data.objects["Ball"].data)
+                undo(d, 2)
+                if older:
+                    as_an_older_version_recorded_it()
+                path = os.path.join(tempfile.mkdtemp(prefix="hs_mesh_now_"), "scene.blend")
+                bpy.ops.wm.save_as_mainfile(filepath=path)
+                bpy.ops.wm.open_mainfile(filepath=path)
+                assert idmap.find(me) is None
+                slide(d, n, 0, n)
+                h = d.hist("Ball")
+                assert (h.cursor == len(h.entries)) != older, (everywhere, older, h.cursor, len(h.entries))
+                assert (idmap.uid_of(bpy.data.objects["Ball"].data) == me) != older
+
+
+def test_a_change_of_mesh_is_recorded_when_the_mesh_it_came_to_cannot_be_kept():
+    H.fresh()
+    ob = H.make_mesh(60, "A")
+    datarec.set_file_tracked(True)
+    C.view_layer.update()
+    datarec.finish_operation("Add")
+    ob.data = ob.data.copy()
+    C.view_layer.update()
+    with mock.patch.object(datarec, "_mesh_snapshot", side_effect=MemoryError("planted")) as asked:
+        datarec.finish_operation("Mesh")
+    assert asked.called
+    h = runtime.history_of(ob)
+    assert h is not None and len(h.entries) == 1, "the change of mesh was not recorded"
+
+
+def found_in_the_middle(everywhere, change, then):
+    """Four strokes, Record everything off, the slider back 2, a change nobody records, then what finds it: the strokes
+    stay in front of it, and the slider still shows each of them."""
+    H.fresh()
+    ob = H.make_mesh(60, "A")
+    C.view_layer.objects.active = ob
+    tick("Add")
+    datarec.set_tracked(ob, True)
+    looks = []
+    for i in range(4):
+        H.enter(ob, "SCULPT")
+        H.fake_stroke(ob, i, n=30)
+        tick("Stroke")
+        H.enter(ob, "OBJECT")
+        tick("Mode")
+        looks.append(shape(ob))
+    h = runtime.history_of(ob)
+    strokes = [e.seq for e in h.entries]
+    assert [(e.meta["on"], e.meta["extra"]) for e in h.entries] == [(idmap.uid_of(ob.data), {})] * 4, "not for the engine's batch"
+    first = len(strokes) - 4
+    runtime.set_global(C, everywhere)
+    datarec.set_tracked(ob, False)
+    end = size() if everywhere else len(strokes)
+    runtime.goto(C, end - 2)
+    H.enter(ob, "OBJECT")
+    tick("Mode")
+    if change == "move":
+        ob.location.x += 1
+    else:
+        ob.data = ob.data.copy() if change == "single" else H.make_mesh(90, "Z").data
+        C.view_layer.objects.active = ob        # (Z was made active)
+    tick("Mesh")
+    now = shape(ob)
+    if then == "slider":
+        runtime.goto(C, end - 1)
+        assert np.array_equal(shape(ob), looks[2]), "the slider's place doesn't show its stroke"
+    elif then == "save":
+        bpy.ops.wm.save_as_mainfile(filepath=os.path.join(tempfile.mkdtemp(), "m.blend"))
+    elif then == "on":
+        datarec.set_tracked(ob, True)
+    else:
+        H.enter(ob, "SCULPT")
+        tick("Mode")
+        H.fake_stroke(ob, 9, n=30)
+        tick("Stroke")
+        H.enter(ob, "OBJECT")
+        tick("Mode")
+        now = shape(ob)
+    kept = [e.seq for e in h.entries]
+    assert kept[:len(strokes)] == strokes, f"cut: {[e.meta['label'] for e in h.entries]}"
+    assert len(kept) > len(strokes), "the change is recorded nowhere"
+    if everywhere:
+        return
+    for p, look in enumerate(looks, first + 1):
+        runtime.goto(C, p)
+        assert np.array_equal(shape(ob), look), f"slider to {p}: not that stroke"
+    runtime.goto(C, len(kept))
+    assert np.array_equal(shape(ob), now), "the slider to the end: not the change"
+    assert [e.seq for e in h.entries] == kept, "the slider made or cut a step"
+
+
+def shape(ob):
+    return runtime.read_mesh_snapshot(ob).arrays[POSITION_KEY].copy()
+
+
+def tick(what):
+    bpy.ops.ed.undo_push(message=what)
+    C.view_layer.update()
+    runtime._tick_once()
+    runtime._tick_once()
+
+
+def test_a_change_found_in_the_middle_goes_after_the_later_steps():
+    bad = []
+    for case in [(g, c, t) for g in (False, True) for c in ("single", "other") for t in ("slider", "save", "stroke", "on")] + [
+            (False, "move", "on")]:
+        try:
+            found_in_the_middle(*case)
+        except Exception as e:
+            bad.append(f"{case}: {type(e).__name__} {e}"[:220])
+    assert not bad, f"{len(bad)} wrong: " + " | ".join(bad)
+
+
+def test_a_mesh_with_a_vertex_that_is_no_number_goes_back_and_forward():
+    H.fresh()
+    ob = H.make_mesh(60, "A")
+    C.view_layer.objects.active = ob
+    ob.data.vertices[5].co.x = float("nan")
+    tick("Add")
+    datarec.set_tracked(ob, True)
+    looks = [shape(ob)]
+    bpy.ops.object.mode_set(mode="EDIT")
+    tick("Mode")
+    bpy.ops.mesh.select_all(action="SELECT")
+    bpy.ops.mesh.subdivide()
+    bpy.ops.object.mode_set(mode="OBJECT")
+    tick("Mode")
+    looks.append(shape(ob))
+    n = len(runtime.history_of(ob).entries)
+    for p, look in ((n - 1, looks[0]), (n, looks[1])):
+        runtime.goto(C, p)
+        assert np.array_equal(shape(ob), look, equal_nan=True), f"slider to {p}"
+
+
+if __name__ == "__main__":
+    for name, test in list(globals().items()):
+        if name.startswith("test_"):
+            H.run(test)
+    H.finish()

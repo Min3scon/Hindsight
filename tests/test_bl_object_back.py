@@ -349,8 +349,9 @@ def test_a_deleted_mesh_is_read_when_the_state_is_not_of_it():
         assert round(float(weights[0]), 4) == (0.75 if change == "another mesh" else 0.25), change
 
 
-def test_weights_changed_in_the_operation_that_deletes():
+def test_weights_changed_in_the_operation_that_deletes(same_address=False):
     """#497: the state is older than the mesh then: the step has the weights the mesh had when it was deleted."""
+    from hindsight.bl import datarec, idmap, meshio
     L.fresh_scene()
     L.track_all()
     runtime.set_global(C, True)
@@ -361,13 +362,35 @@ def test_weights_changed_in_the_operation_that_deletes():
     a.vertex_groups["g"].add([0, 1], 0.75, "REPLACE")
     a.data.update()
     C.view_layer.update()
+    uid = idmap.uid_of(a)
     T.delete(["A"]).run()
     L.tick_like("delete")
     bpy.data.orphans_purge()        # else the mesh itself is still there and comes back with its own weights
     n = globaltl.global_length(runtime.reg(), runtime._visible_uids())
-    runtime.global_goto(C, n - 1)
+    real, made = meshio.write_snapshot, []
+
+    def write(me, *args, **kw):     # the mesh made again gets the address of the one that is gone
+        real(me, *args, **kw)
+        if not made:
+            made.append(me.as_pointer())
+            datarec._MESH_OF[uid] = me.as_pointer()
+            datarec._MESH_OWNER[me.as_pointer()] = uid
+    if same_address:
+        meshio.write_snapshot = write
+    try:
+        runtime.global_goto(C, n - 1)
+    finally:
+        meshio.write_snapshot = real
     a = bpy.data.objects["A"]
+    assert not same_address or made and a.data.as_pointer() == made[0] and idmap.uid_of(a) == uid
     assert [round(a.vertex_groups["g"].weight(i), 4) for i in (0, 1)] == [0.75, 0.75]
+    assert round(float(runtime._STATES[uid].arrays[meshio.vg_key("g")][0]), 4) == 0.75       # the next step starts from it
+
+
+def test_a_mesh_made_again_at_the_address_of_the_one_that_is_gone():
+    """#500: Blender gives a new mesh the address of a removed one now and then: what was recorded of that one (its
+    weights are older) isn't written over it."""
+    test_weights_changed_in_the_operation_that_deletes(same_address=True)
 
 
 def test_linked_copies_keep_their_steps():
@@ -489,6 +512,7 @@ for fn in (test_every_array_a_step_holds_is_read_only, test_a_state_made_from_a_
            test_a_deleted_mesh_is_read_when_the_state_is_not_of_it,
            test_the_step_keeps_what_the_state_changes_later, test_linked_copies_keep_their_steps,
            test_what_a_deleted_mesh_leaves_in_the_step_is_read_only, test_weights_changed_in_the_operation_that_deletes,
+           test_a_mesh_made_again_at_the_address_of_the_one_that_is_gone,
            test_a_crash_right_after_the_delete,
            test_a_deleted_object_comes_back_whole, test_a_duplicate_ahead_of_the_saved_position_comes_whole):
     H.run(fn)

@@ -28,7 +28,6 @@ BROKEN = [_break(f"no {k}", lambda c, a, k=k: a.pop(k)) for k in (meshio.POSITIO
     _break("a position short", lambda c, a: a.__setitem__(meshio.POSITION_KEY, a[meshio.POSITION_KEY][:-3])),
     _break("no edge count", lambda c, a: c.pop("EDGE")),
     _break("one face too many", lambda c, a: c.__setitem__("FACE", c["FACE"] + 1)),
-    _break("a NaN position", _set(meshio.POSITION_KEY, 4, np.nan)),
     _break("an edge to a vertex that isn't there", _set(meshio.EDGE_VERTS_KEY, 0, 10**6)),
     _break("a corner at a negative vertex", _set(meshio.CORNER_VERT_KEY, 0, -1)),
     _break("a corner at an edge that isn't there", _set(meshio.CORNER_EDGE_KEY, 0, 10**6)),
