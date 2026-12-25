@@ -1751,13 +1751,6 @@ namespace Hindsight.Editor
                         serialized.Update();
                     }
                 Apply(serialized);
-                // #822: an array's new element is the last one's object. Where the recorded values differ, the later place gets its own.
-                var first = new Dictionary<long, string>();
-                bool Differs(string path, string held) => new List<string>(values.Keys).Exists(key => key.StartsWith(path + ".", StringComparison.Ordinal)
-                    && (!values.TryGetValue(held + key.Substring(path.Length), out string value) || value != values[key]));
-                foreach (string path in new List<string>(values.Keys).FindAll(IsType))
-                    if (serialized.FindProperty(path) is SerializedProperty at && at.propertyType == SerializedPropertyType.ManagedReference && at.managedReferenceId >= 0
-                        && !first.TryAdd(at.managedReferenceId, path) && Differs(path, first[at.managedReferenceId])) { at.managedReferenceValue = null; Apply(serialized); Write(target, values, null); return; }
             }
         }
 
