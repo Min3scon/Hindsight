@@ -88,6 +88,19 @@ def driven_slots(idb) -> dict:
     return out
 
 
+_DRIVEN_OF: dict = {}        # a cache and its key -> what drivers set on the datablock when its record was read
+
+
+def kept(cache: dict, k, idb):
+    """The kept record, unless drivers set other values of `idb` now than when it was read: 4.2 tells nobody that one is
+    removed."""
+    now = driven_slots(idb)
+    if _DRIVEN_OF.get((id(cache), k), now) != now:
+        cache.pop(k, None)
+    _DRIVEN_OF[id(cache), k] = now
+    return cache.get(k)
+
+
 def without_driven(v, idx):
     """A value without what a driver sets: those items as ANIMATED, or ANIMATED where that is all of it."""
     if idx and isinstance(v, list) and not idx.issuperset(range(len(v))):

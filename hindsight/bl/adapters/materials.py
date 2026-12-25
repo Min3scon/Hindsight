@@ -4,7 +4,7 @@ from __future__ import annotations
 import bpy
 from .. import idmap
 from . import core
-from .core import refused, _UI_PROPS, _note_ref, animated_paths, driven_slots, driven_sockets, set_struct_values, struct_values, to_rna
+from .core import refused, _UI_PROPS, _note_ref, animated_paths, driven_sockets, set_struct_values, struct_values, to_rna
 from .idprops import anim_of, id_props
 from .keys import (
     ANIMATED, ANIM_KEY, MATA_PREFIX, MATP_PREFIX, MAT_PREFIX, NGA_PREFIX, NG_PREFIX, _ACT_CACHE,
@@ -21,7 +21,6 @@ _NODE_SKIP = frozenset(_UI_PROPS | {"location", "location_absolute", "width", "h
                                     "bl_width_min", "bl_width_max", "bl_height_default", "bl_height_min",
                                     "bl_height_max", "type"})
 _MAT_OWNER_OF: dict = {}     # material session_uid -> uid of the object that records it
-_DRIVEN_OF: dict = {}        # material or group session_uid -> what drivers set on its nodes when its record was read
 _TREE_MAT: dict = {}         # node tree session_uid -> material session_uid
 
 
@@ -134,7 +133,7 @@ def group_record(ng, owner=None) -> dict:
     k = ng.session_uid
     if owner is not None:
         _MAT_OWNER_OF[k] = owner
-    rec = _cached_record(k, ng)
+    rec = core.kept(_MAT_CACHE, k, ng)
     if rec is None:
         rec = _MAT_CACHE[k] = {"tree": capture_tree(ng), "iface": interface_items(ng)}
     return rec
@@ -289,21 +288,12 @@ def material_props(refs) -> dict:
     return out
 
 
-def _cached_record(k, nt):
-    """The kept record, unless drivers set other node values now than when it was read: 4.2 tells nobody that one is removed."""
-    now = driven_slots(nt)
-    if _DRIVEN_OF.get(k, now) != now:
-        _MAT_CACHE.pop(k, None)
-    _DRIVEN_OF[k] = now
-    return _MAT_CACHE.get(k)
-
-
 def material_record(m, owner=None) -> dict:
     k = m.session_uid
     if owner is not None:
         _MAT_OWNER_OF[k] = owner
     nt = getattr(m, "node_tree", None)
-    rec = _cached_record(k, nt)
+    rec = core.kept(_MAT_CACHE, k, nt)
     if rec is not None:
         return rec
     vals = struct_values(m, _MAT_SKIP)

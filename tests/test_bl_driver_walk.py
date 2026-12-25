@@ -390,6 +390,26 @@ def test_a_broken_or_muted_driver_leaves_the_value_to_the_person():
     assert not bad, bad
 
 
+def test_the_value_set_after_a_light_loses_its_driver_is_a_step():
+    """4.2 tells nobody that a driver is removed: the light's kept record still called the value driven, and what the
+    person set next was no step."""
+    for use_global in (False, True):
+        scene(use_global)
+        light = bpy.data.lights.new("Lamp", "POINT")
+        bpy.context.scene.collection.objects.link(bpy.data.objects.new("Lamp", light))
+        do("Light", lambda: None)
+
+        def add():
+            light.driver_add("energy").driver.expression = "0.375"
+            light.update_tag()
+        do("Add", add)
+        do("Remove", lambda: light.driver_remove("energy"))
+        n = total()
+        do("By hand", lambda: setattr(light, "energy", 0.5))
+        assert total() == n + 1, ("Global" if use_global else "own", total() - n)
+    print("RESULT light 2 of 2")
+
+
 if __name__ == "__main__":
     H.run(test_what_a_driver_reads_moves_and_the_driven_object_gets_no_step)
     H.run(test_what_the_person_changes_beside_a_driver_is_a_step)
@@ -397,4 +417,5 @@ if __name__ == "__main__":
     H.run(test_what_the_person_changes_in_a_list_with_a_driven_item_is_a_step)
     H.run(test_what_the_person_changes_in_a_list_with_a_keyed_item_is_a_step)
     H.run(test_a_broken_or_muted_driver_leaves_the_value_to_the_person)
+    H.run(test_the_value_set_after_a_light_loses_its_driver_is_a_step)
     H.finish()
