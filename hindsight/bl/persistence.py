@@ -1528,7 +1528,7 @@ def on_load_post(*args) -> None:
             runtime.show_recovered(back)
         elif back:
             if crashed is False and on_it & back:       # what the script made itself stays ahead
-                runtime.show_recovered(on_it & back, back - on_it)
+                runtime.show_recovered(on_it & back)
                 back -= on_it
             if back:
                 runtime.say_left(back, crashed is None)

@@ -836,8 +836,8 @@ def replay(reg, records: list) -> int:
     RESET of a history left out (the fingerprints its later steps start from), "file_at" for a history
     that got a step for changed values (the file's state is after that step), "saved" for the values.
 
-    ``reg.replay_report`` is {"stopped": {history uid: steps left out}}. The last journaled cursor of a
-    history is kept in ``h.recovered_cursor``."""
+    ``reg.replay_report`` is {"stopped": {history uid: steps left out}}. ``h.stood``: the number of the step
+    a history stood on when the session crashed, 0 before the first; None: the session didn't touch it."""
     from .history import History
     from .step import step_from_bytes
 
@@ -870,6 +870,7 @@ def replay(reg, records: list) -> int:
     resets = {}      # uid -> [was the session at the saved state?, steps put back, sources replayed
                      #         in full?, numbers of the file's steps that must come back]
     home = {}        # step number -> (part of the file's state?, from a history replayed in full?)
+    stood = {}       # uid -> h.stood, of the last session that crashed (#671)
     absorbed = []    # (history, replayed in full?, file's steps) of those a join cleared just before
     left_ops = set()  # operations (global positions) that lost a step
     cuts = {}        # uid -> steps to keep, of the cuts no step has followed yet
@@ -979,11 +980,25 @@ def replay(reg, records: list) -> int:
             h.cursor = 0
         _clamp_hist(h)
 
+    def stand():
+        """Where the session that ends here stood. A script that ended leaves the crash before it as it was."""
+        if left:
+            if not left.get("script"):
+                stood.clear()
+            return
+        for u, n in live.items():
+            if u in stopped:
+                stood[u] = -1                        # its steps don't all fit: nobody can say
+            elif u not in offered:                   # a branch it hadn't gone back to yet: as before
+                entries = reg.histories[u].entries
+                stood[u] = entries[min(n, len(entries)) - 1].seq if n > 0 and entries else 0
+
     def resync():
         """The session went on from the recovered state."""
         nonlocal holes
         for u in list(resets):
             settle(reg.histories[u])
+        stand()
         if left:
             leave()
         skew.clear(); stopped.clear(); live.clear(); cuts.clear(); lost.clear(); gaps.clear(); sure.clear()
@@ -1092,8 +1107,7 @@ def replay(reg, records: list) -> int:
             if not uid:
                 continue
             h = get_hist(uid)
-            h.recovered_cursor = int(header.get("cursor", 0))
-            live[uid] = h.recovered_cursor + skew.get(uid, 0)
+            live[uid] = int(header.get("cursor", 0)) + skew.get(uid, 0)
         elif rtype == "TRUNC":
             if not uid:
                 continue
@@ -1195,6 +1209,8 @@ def replay(reg, records: list) -> int:
             h = get_hist(uid)
             if header.get("branch") and uid in offered:
                 take(h)
+            if "branch" in header or "stuck" in header:       # on the way to where it stood: that still counts
+                live.pop(uid, None)
             if "file_at" in header and uid not in stopped:
                 # a step made when the file was opened, for changes the file already holds
                 settle(h)
@@ -1216,6 +1232,7 @@ def replay(reg, records: list) -> int:
         applied += 1
     for u in list(resets):
         settle(reg.histories[u])
+    stand()
     if left:
         leave()
     # A crash in the middle of a join can leave an object pointing at a history that no longer lists
@@ -1263,6 +1280,8 @@ def replay(reg, records: list) -> int:
         entries, _cursor, mt, unknown = view(reg.histories[u])
         show(reg.histories[u], v)
         reg.histories[u].branch = (at, entries, mt, unknown)
+    for u, h in reg.histories.items():
+        h.stood = stood.get(u)
     reg.replay_report ={"stopped": {u: n for u, n in stopped.items() if n}}
     if max_seq is not None and reg.next_seq <= max_seq:
         reg.next_seq = int(max_seq) + 1

@@ -798,7 +798,7 @@ def test_replay_after_save():
         expect = steps + tail
         assert all(_steps_equal(e.load(), s) for e, s in zip(hr.entries, expect))
         assert hr.cursor == 5, "cursor must stay at the saved value"
-        assert hr.recovered_cursor == 6
+        assert hr.stood == hr.entries[5].seq
         assert rec.next_seq > 8
         assert rec.by_object == {"objA": "H1"}
     finally:

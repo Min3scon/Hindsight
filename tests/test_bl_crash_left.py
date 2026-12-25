@@ -35,6 +35,10 @@ def now():
 
 def work(what, known):
     for name in what:
+        if name == "+":              # the slider of B to its last step
+            h = runtime.history_of(bpy.data.objects["B"])
+            runtime._goto_history(h, len(h.entries), True)
+            continue
         ob = bpy.data.objects[name]
         if bpy.context.object is not None and bpy.context.object.mode != "OBJECT":
             bpy.ops.object.mode_set(mode="OBJECT")
@@ -103,6 +107,7 @@ def first(tag):
     for name, n in zip(NAMES, (3, 1)):
         ob = H.make_mesh(400, name=name)
         H.enter(ob, "SCULPT")
+        known.setdefault(0, H.snapshot(ob))
         for i in range(n):
             R.stroke(ob, 10 + 10 * len(known), known)
         bpy.ops.object.mode_set(mode="OBJECT")
@@ -134,28 +139,56 @@ def test_sessions_that_crashed_were_left_or_saved_in_every_order():
     assert not wrong, "\n".join(wrong[:12])
 
 
-def test_global_history_plays_only_what_the_crash_left():
-    """What a script made and didn't save stays ahead on the slider, not played along with the crash's branch."""
-    (path, known), timers = first("left_global"), []
-    runtime._scene_props(bpy.context).use_global = True
-    bpy.ops.wm.save_mainfile()
-    try:
-        for how, what in ("C", "A"), ("S", "B"):
-            begin(path, how == "S")
-            work(what, known)
-            end(path, how)
-        with mock.patch.object(bpy.app.timers, "register", lambda fn, **_k: timers.append(fn)):
-            begin(path, False)
-            assert [fn() for fn in timers if fn.__name__ == "later"] == [None]
-    finally:
-        persistence.bpy = bpy
-    a, b = (runtime.history_of(bpy.data.objects[n]) for n in NAMES)
-    assert now() == {"A": [1, 5], "B": [4, 6]} and (a.cursor, b.cursor) == (2, 1), (now(), a.cursor, b.cursor)
-    H.assert_same(H.snapshot(bpy.data.objects["A"]), known[5], "the crash's branch")
-    H.assert_same(H.snapshot(bpy.data.objects["B"]), known[4], "as saved")
+def test_each_object_stands_where_it_stood_at_the_crash():
+    """Also when Blender ends again before that is shown. A step discarded or saved ahead stays ahead on the slider (#671,
+    #680), one the slider was moved onto is shown, and what a script made and didn't save stays ahead."""
+    wrong = []
+    for case, (everyone, order, works, want) in enumerate((
+            (False, "LC", "B/A", {"A": ([1, 6], 2), "B": ([4, 5], 1)}),                  # #671
+            (False, "LC", "B/+A", {"A": ([1, 6], 2), "B": ([4, 5], 2)}),
+            (False, "LCS", "B/A/", {"A": ([1, 6], 2), "B": ([4, 5], 1)}),
+            (False, "CC", "B/A", {"A": ([1, 6], 2), "B": ([4, 5], 2)}),
+            (True, "VC", "A/A", {"A": ([1, 6], 2), "B": ([4], 0)}),                      # #680
+            (True, "LCS", "B/A/", {"A": ([1, 6], 2), "B": ([4, 5], 0)}),
+            (True, "CS", "A/B", {"A": ([1, 5], 2), "B": ([4, 6], 0)}))):
+        path, known = first(f"left_place{case}")
+        runtime._scene_props(bpy.context).use_global = everyone
+        bpy.ops.wm.save_mainfile()
+        timers = []
+
+        def show():
+            with mock.patch.object(bpy.app.timers, "register", lambda fn, **_k: timers.append(fn)):
+                begin(path, False)
+                assert all(fn() is None for fn in timers if fn.__name__ == "later")
+            timers.clear()
+        try:
+            for how, what in zip(order, works.split("/")):
+                if how == "S":
+                    begin(path, True)
+                else:
+                    show()
+                work(what, known)
+                end(path, how)
+            for again in (False, True):
+                if again:
+                    with mock.patch.object(bpy.app.timers, "register", lambda fn, **_k: None):
+                        begin(path, False)
+                    end(path, "C")
+                show()
+                hs = {n: runtime.history_of(bpy.data.objects[n]) for n in NAMES}
+                got = {n: ([e.seq for e in h.entries], h.cursor) for n, h in hs.items()}
+                if got != want:
+                    wrong.append(f"global {everyone} {order} {works} again {again}: {got}, not {want}")
+                    continue
+                for n, h in hs.items():
+                    H.assert_same(H.snapshot(bpy.data.objects[n]), known[h.entries[h.cursor - 1].seq if h.cursor else 0], f"{order} {n}")
+                end(path, "C")
+        finally:
+            persistence.bpy = bpy
+    assert not wrong, "\n".join(wrong)
 
 
 if __name__ == "__main__":
     H.run(test_sessions_that_crashed_were_left_or_saved_in_every_order)
-    H.run(test_global_history_plays_only_what_the_crash_left)
+    H.run(test_each_object_stands_where_it_stood_at_the_crash)
     H.finish()

@@ -198,6 +198,7 @@ class History:
         self.enabled = True
         self.morph_target = None
         self._span = None       # reach(), kept: (first, last, the steps that bound it, steps, unknown)
+        self.stood = None       # persist.replay: the step it stood on when the session crashed (#671)
         self.branch = None      # (position, entries, morph target, unknown) the session went on with below the file's state (#637)
         self.waits = False      # the first recovered step ahead that nobody was shown (its entry): a change goes after them all (#496)
         self.stuck = None       # the first step that couldn't be shown after a crash (its entry): reach() ends there (#628)

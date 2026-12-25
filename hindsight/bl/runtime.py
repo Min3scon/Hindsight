@@ -2598,20 +2598,29 @@ def _leave_as_saved(h, at: int) -> None:
         h.stuck = h.waits = h.entries[h.cursor]
         h._span = None
         _GROUPS.clear()
+        _journal("META", {"hist": h.uid, "stuck": True})     # after another crash it is tried again
     else:                               # it can't go back either
         _wall_off(h, h.members[0])
         _journal("META", {"hist": h.uid, "file_at": h.cursor})
 
 
-def show_recovered(seqs: set, left=()) -> None:
-    """#496: after a crash the steps that were brought back (their numbers) are played, so the newest work is on screen
-    and the next change goes after them. In a timer: Blender's undo starts again after the load handlers, so Ctrl+Z
+def show_recovered(seqs: set) -> None:
+    """#496: after a crash the steps that were brought back (their numbers) are played, each history up to
+    where it stood (#671), and the next change goes after them. In a timer: Blender's undo starts again after the load handlers, so Ctrl+Z
     leads back to the last save."""
-    reg = _REG
+    reg, first, to = _REG, _REG.next_seq, {}
     _wait_for(seqs)             # another add-on can change the mesh, or save, before the timer runs (#572)
 
     def ahead():
-        return [h for h in reg.all() if any(e.seq in seqs for e in h.entries[h.cursor:])]
+        return [h for h in reg.all() if any(e.seq in seqs for e in h.entries[h.cursor:to.get(h, len(h.entries))])]
+
+    def place(h):
+        if h.stood is None or any(e.seq >= first for e in h.entries):       # not touched, or changed since the file was opened
+            return h.cursor
+        if not h.stood:
+            return 0
+        end = len(h.entries) if any(e.seq in seqs for e in h.entries[h.cursor:]) else h.cursor
+        return next((i for i, e in enumerate(h.entries, 1) if e.seq == h.stood), end)
 
     def play():
         context = bpy.context
@@ -2621,9 +2630,11 @@ def show_recovered(seqs: set, left=()) -> None:
         finally:
             for h in ahead():           # only these: another one can wait since the file was saved (#628)
                 h.waits = False         # from here on it is Hindsight's own playback, never a change (#572)
-        saved = {h: h.cursor for h in ahead()}      # each history on its own: one that fails costs no other (#628)
-        # Global history plays the file's own steps too (they can bring the object back), but not those of `left`: no crash's (#637)
-        failed = {h for h in reg.all() if h not in saved and any(e.seq in left for e in h.entries[h.cursor:])}
+        to.update((h, place(h)) for h in reg.all())
+        saved = {h: h.cursor for h in to if h.cursor != to[h]}      # each history on its own: one that fails costs no other (#628)
+        # Global history plays those that stood at their last step together (one can bring another's object back)
+        apart = {h for h in to if to[h] != len(h.entries)}
+        failed = set(apart)
         if use_global(context) and not any(h.held() for h in saved):
             groups = _groups(_visible_uids())
             try:
@@ -2631,19 +2642,20 @@ def show_recovered(seqs: set, left=()) -> None:
                 goto(context, len(groups), failed=failed)
             except Exception as e:
                 log.error_once(("recovered", str(e)), f"could not show the steps that were brought back together: {e}", e)
-        for h in ahead():
-            if h.held():
+        failed -= apart
+        for h in saved:
+            if h.held() or h.cursor == to[h]:
                 continue
             if h not in failed:
                 try:
                     if h is history_of(_ctx_active(context)) and not use_global(context):
-                        goto(context, len(h.entries))
+                        goto(context, to[h])
                     else:
-                        _goto_history(h, len(h.entries), True)
+                        _goto_history(h, to[h], True)
                 except Exception as e:
                     _not_shown(h, e)
-            if h.future_count() and not h.held():
-                _leave_as_saved(h, saved.get(h, h.cursor))
+            if h.cursor != to[h] and h.future_count() and not h.held():
+                _leave_as_saved(h, saved[h])
 
     def later():
         wm = bpy.context.window_manager
