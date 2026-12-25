@@ -1020,6 +1020,38 @@ def test_a_shared_material_changed_while_off_is_taken_in():
             assert round(bpy.data.materials["M"].roughness, 4) == want, (a, at)
 
 
+def test_a_shared_change_two_recorded_is_taken_in_once():
+    """Two objects share a mesh and its material, and both have a history. What changed on either while both were off
+    is one step in all once the whole file is switched on, whichever of the two went on first."""
+    for a, b in (("A", "B"), ("cube", "Sphere"), ("Sphere", "cube")):
+        for kind in ("mesh", "material"):
+            H.fresh()
+            prefs.FORCE["record_scope"] = "EVERYTHING"
+            m, me = bpy.data.materials.new("M"), bpy.data.meshes.new("X")
+            me.from_pydata([(0, 0, 0), (1, 0, 0), (0, 1, 0)], [], [(0, 1, 2)])
+            me.materials.append(m)
+
+            def put(v):
+                if kind == "mesh":
+                    me.vertices[0].co.x = v
+                    me.update()
+                else:
+                    m.roughness = v
+                bpy.context.view_layer.update()
+            for n, v in ((a, 0.1), (b, 0.3)):       # one after the other, each alone
+                ob = bpy.data.objects.new(n, me)
+                bpy.context.scene.collection.objects.link(ob)
+                bpy.context.view_layer.objects.active = ob
+                datarec.set_tracked(ob, True)
+                put(v)
+                assert len(datarec.finish_operation("Change")) == 1, (n, kind)
+                datarec.set_tracked(ob, False)
+            put(0.77)
+            datarec.set_file_tracked(True)
+            took = [h.step(i).label for h in runtime.reg().all() for i in range(len(h.entries))]
+            assert took.count(datarec.CHANGES_WHILE_OFF) == 1, (a, b, kind, took)
+
+
 def test_next_change_of_a_shared_action_is_one_step():
     """Two objects play one action and share a material; only one has a history, and the action changes while that is
     off. Once the whole file is switched on, the action's next change is one step, whichever records it now."""
@@ -1080,6 +1112,7 @@ if __name__ == "__main__":
               test_another_object_that_was_played_already_is_as_on_screen,
               test_first_change_of_a_shared_material_is_a_step,
               test_a_shared_material_changed_while_off_is_taken_in,
+              test_a_shared_change_two_recorded_is_taken_in_once,
               test_next_change_of_a_shared_action_is_one_step):
         H.run(t)
     H.finish()
