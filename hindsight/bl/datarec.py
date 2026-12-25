@@ -1558,6 +1558,8 @@ def write(idb, st: MeshState, data_keys: dict, shape: bool = False) -> None:
         # what it really has is its baseline now: the next look at it doesn't record the difference as a step
         wrote = {(aid, p) for aid in failed for q in data_keys[aid] for p in (q, *adapters.DEPENDENTS.get(q, ()))}
         left = {k: b for k, (_a, b) in _diff(st.values, capture(idb)).items() if k in wrote}
+        if adapters._LOOSE_GONE:        # #538: what the jump is about to take away (flush_loose_removals) isn't its baseline
+            left = {k: b for k, b in left.items() if k[1][:1] != "@" or k[1] in failed[k[0]]}
         bad = [k for k in left if failed[k[0]] & {None, k[1]}]
         if bad or whole:
             part = shape or any(isinstance(st.values.get(k), dict) for k in bad) or 0 < len(bad) < sum(map(len, data_keys.values()))
@@ -1579,6 +1581,8 @@ def write(idb, st: MeshState, data_keys: dict, shape: bool = False) -> None:
                 inv = k[1] in (adapters.INV_LOOSE, adapters.INV_GROUPS)
                 st.values[k] = [u for u in now[k] if u not in waits] if inv else now[k]
     _DIRTY.pop(idmap.uid_of(idb), None)
+    _WROTE.setdefault(idmap.uid_of(idb), set()).update(
+        (aid, p) for aid, ps in data_keys.items() for p in ps if isinstance(st.values.get((aid, p)), dict))
     objects = st.values.get(("scene", "objects")) if "objects" in data_keys.get("scene", ()) else None
     if isinstance(objects, (list, tuple, set, frozenset)):
         # #623: an object that wasn't in the file when it was opened (prime): what it is made with is its baseline, or
@@ -1755,9 +1759,6 @@ def resolve_missing_refs() -> None:
             if st is not None and st.values:
                 with contextlib.suppress(Exception):      # (as capture's _upd: a failed read changes nothing)
                     st.values.update({("scene", p): v for p, v in adapters.scene_loose(sc).items()})
-    if not adapters.MISSING_REFS:
-        adapters.drop_recreated_orphans()
-        return
     for ou, d in list(adapters.MISSING_REFS.items()):
         todo = {}
         for _path, (ref, aid, apath) in list(d.items()):
@@ -1775,6 +1776,33 @@ def resolve_missing_refs() -> None:
         elif owner is None:
             adapters.MISSING_REFS.pop(ou, None)
     adapters.drop_recreated_orphans()
+    _settle_other_blender()
+
+
+_WROTE: dict = {}       # uid -> the settings (dicts) the jump under way wrote
+
+
+def _other_settings(a, b) -> bool:
+    return isinstance(a, dict) and isinstance(b, dict) and (
+        a.keys() != b.keys() or any(_other_settings(a[k], b[k]) for k in a))
+
+
+def _as_read(a, b):
+    if isinstance(a, dict) and isinstance(b, dict):     # (a reference stays as recorded: D37 puts it in later)
+        return {k: a[k] if k == "ref" and k in a else _as_read(a.get(k), v) for k, v in b.items()}
+    return b
+
+
+def _settle_other_blender() -> None:
+    """#538: end of a jump: settings noted by another Blender version (it has others than this one) are, as Blender reads them
+    now, what the next look compares with. Else it records the difference as a step and cuts every step ahead."""
+    for u, keys in _WROTE.items():
+        idb, st = idmap.find(u), _rt()._STATES.get(u)
+        now = capture(idb) if keys and idb is not None and st is not None else {}
+        for k in keys & now.keys():
+            if _other_settings(st.values.get(k), now[k]):
+                st.values[k] = _as_read(st.values[k], now[k])
+    _WROTE.clear()
 
 
 def _recorded(st: MeshState, aid: str, path: str):
