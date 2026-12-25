@@ -2,9 +2,9 @@
 from __future__ import annotations
 
 import bpy
-from .. import idmap, log
+from .. import idmap
 from . import core
-from .core import _UI_PROPS, _note_ref, animated_paths, set_struct_values, struct_values, to_rna
+from .core import refused, _UI_PROPS, _note_ref, animated_paths, set_struct_values, struct_values, to_rna
 from .idprops import anim_of, id_props
 from .keys import (
     ANIMATED, ANIM_KEY, MATA_PREFIX, MATP_PREFIX, MAT_PREFIX, NGA_PREFIX, NG_PREFIX, _ACT_CACHE,
@@ -177,14 +177,14 @@ def write_interface(ng, rows) -> None:
             it = iface.new_socket(r[2], in_out=r[1], socket_type=r[3])
             have[r[4]] = it              # (a socket made again gets a new identifier: Blender's)
         except Exception as e:
-            log.error_once(("iface", str(e)), f"could not restore a group input or output: {e}", e)
+            refused(("iface", str(e)), f"could not restore a group input or output: {e}", e)
     order = [have[r[4]] for r in rows if r[0] == "SOCKET" and r[4] in have]
     for pos, it in enumerate(order):
         try:
             if it.position != pos:
                 iface.move(it, pos)
         except Exception:
-            pass
+            refused()
     for r in rows:
         it = have.get(r[4]) if r[0] == "SOCKET" else None
         if it is None:
@@ -194,7 +194,7 @@ def write_interface(ng, rows) -> None:
                 it.name = r[2]
             set_struct_values(it, r[5] or {})
         except Exception:
-            pass
+            refused()
 
 
 def write_group(gu: str, rec) -> None:
@@ -207,7 +207,7 @@ def write_group(gu: str, rec) -> None:
         if rec.get("tree"):
             write_tree(ng, rec["tree"])
     except Exception as e:
-        log.error_once(("group", str(e)), f"could not restore the node group {ng.name}: {e}", e)
+        refused(("group", str(e)), f"could not restore the node group {ng.name}: {e}", e)
     _MAT_CACHE.pop(ng.session_uid, None)
 
 
@@ -402,6 +402,7 @@ def _write_items(node, items: dict) -> None:
                         coll.new(*args)
                         break
                     except Exception:
+                        refused()
                         continue
         for it, w in zip(coll, want):
             set_struct_values(it, {k: x for k, x in w.items() if k not in ("socket_type", "data_type")})
@@ -422,7 +423,7 @@ def _make_again(muid: str, rec: dict, coll: str):
         idmap.note(m, muid)
         return m
     except Exception as e:
-        log.error_once(("mat_new", str(e)), f"could not make the {coll[:-1]} {name} again: {e}", e)
+        refused(("mat_new", str(e)), f"could not make the {coll[:-1]} {name} again: {e}", e)
         return None
 
 
@@ -442,7 +443,7 @@ def write_material(muid: str, rec: dict, make: str = "") -> None:
         if tree and getattr(m, "node_tree", None) is not None:
             write_tree(m.node_tree, tree)
     except Exception as e:
-        log.error_once(("material", str(e)), f"could not restore material {m.name}: {e}", e)
+        refused(("material", str(e)), f"could not restore material {m.name}: {e}", e)
 
 
 def _set_socket(sock, v) -> None:
@@ -472,7 +473,7 @@ def write_tree(nt, tree: dict) -> None:
             try:
                 _write_items(node, rec["items"])
             except Exception as e:
-                log.error_once(("node_items", str(e)), f"could not restore the items of {node.name}: {e}", e)
+                refused(("node_items", str(e)), f"could not restore the items of {node.name}: {e}", e)
         by_id = {s.identifier: s for s in node.inputs}
         for ident, v in rec.get("in") or ():
             sock = by_id.get(ident)
@@ -480,12 +481,12 @@ def write_tree(nt, tree: dict) -> None:
                 try:
                     _set_socket(sock, v)
                 except Exception:
-                    pass
+                    refused()
         if "out" in rec and node.outputs:
             try:
                 _set_socket(node.outputs[0], rec["out"])
             except Exception:
-                pass
+                refused()
     for n, rec in (tree.get("node") or {}).items():     # D130: zones paired once both nodes exist
         node, out = nt.nodes.get(n), nt.nodes.get(rec.get("pair") or "")
         if node is not None and out is not None and hasattr(node, "pair_with_output"):
@@ -494,7 +495,7 @@ def write_tree(nt, tree: dict) -> None:
                 try:
                     node.pair_with_output(out)
                 except Exception:
-                    pass
+                    refused()
     want_links = [tuple(l) for l in tree.get("links") or ()]
     have = [(l.from_node.name, l.from_socket.identifier, l.to_node.name, l.to_socket.identifier,
              _sock_index(l.from_node.outputs, l.from_socket), _sock_index(l.to_node.inputs, l.to_socket))
@@ -573,4 +574,4 @@ def write_material_slots(ob, rec) -> None:
         if 0 <= int(active) < len(ob.material_slots) and ob.active_material_index != int(active):
             ob.active_material_index = int(active)
     except Exception as e:
-        log.error_once(("material_slots", str(e)), f"could not restore the material slots: {e}", e)
+        refused(("material_slots", str(e)), f"could not restore the material slots: {e}", e)

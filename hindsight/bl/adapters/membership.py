@@ -2,8 +2,8 @@
 from __future__ import annotations
 
 import bpy
-from .. import idmap, log
-from .core import set_struct_values
+from .. import idmap
+from .core import refused, set_struct_values
 
 
 _UC_DIRECT = 4      # objects read with Object.users_collection in a frame before the table is built
@@ -64,12 +64,12 @@ def _write_constraints(ob, want: list, holder=None, base: str = "") -> None:
             try:
                 c = st.constraints.new(w["type"])
             except Exception as e:
-                log.error_once(("constraint_new", str(e)), f"could not restore a constraint: {e}", e)
+                refused(("constraint_new", str(e)), f"could not restore a constraint: {e}", e)
                 continue
             try:
                 c.name = w["name"]
             except Exception as e:
-                log.error_once(("constraint_name", str(e)), f"could not name a restored constraint: {e}", e)
+                refused(("constraint_name", str(e)), f"could not name a restored constraint: {e}", e)
             pairs.append((c, w))
     for c, w in pairs:
         set_struct_values(c, w.get("values") or {}, ob, f'{base}constraints["{c.name}"].')

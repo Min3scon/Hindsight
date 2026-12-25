@@ -3,9 +3,9 @@ from __future__ import annotations
 
 import bpy
 from ...core.types import MISSING
-from .. import idmap, log
+from .. import idmap
 from . import core
-from .core import animated_slots, note_name
+from .core import refused, animated_slots, note_name, set_struct_values
 from .keys import ANIMATED, _RECREATED
 
 
@@ -62,12 +62,12 @@ def write_mesh_lists(ob, values: dict) -> None:
         try:
             made += _write_vgroups(ob, vg[:-1], vg[-1])
         except Exception as e:
-            log.error_once(("vgroups", str(e)), f"could not restore the vertex group list: {e}", e)
+            refused(("vgroups", str(e)), f"could not restore the vertex group list: {e}", e)
     if "shapekeys" in values and values["shapekeys"] is not MISSING:
         try:
             made += _write_shapekeys(ob, values["shapekeys"])
         except Exception as e:
-            log.error_once(("shapekeys", str(e)), f"could not restore the shape key list: {e}", e)
+            refused(("shapekeys", str(e)), f"could not restore the shape key list: {e}", e)
     if made:
         _fill_made(ob, made)
     uv = values.get("uvmaps")
@@ -91,7 +91,7 @@ def after_mesh_write(ob) -> None:
             if render and not lay.active_render:
                 lay.active_render = True
     except Exception as e:
-        log.error_once(("uvmaps", str(e)), f"could not restore which UV map is active: {e}", e)
+        refused(("uvmaps", str(e)), f"could not restore which UV map is active: {e}", e)
 
 
 def _write_vgroups(ob, want: list, active: int) -> list:
@@ -152,14 +152,8 @@ def _write_shapekeys(ob, rec) -> list:
         kb = key.key_blocks.get(b[0])
         if kb is None:
             continue
-        for f, v in zip(_SK_FIELDS, b[1:1 + len(_SK_FIELDS)]):
-            if v == ANIMATED:
-                continue                      # D124: the animation sets it
-            try:
-                if getattr(kb, f) != v:
-                    setattr(kb, f, v)
-            except Exception:
-                pass
+        # the value last: Blender keeps it inside the range
+        set_struct_values(kb, dict(sorted(zip(_SK_FIELDS, b[1:1 + len(_SK_FIELDS)]), key=lambda fv: fv[0] == "value")))
         rel = b[1 + len(_SK_FIELDS)] if len(b) > 1 + len(_SK_FIELDS) else ""
         if rel and key.key_blocks.get(rel) is not None and kb.relative_key.name != rel:
             kb.relative_key = key.key_blocks[rel]
