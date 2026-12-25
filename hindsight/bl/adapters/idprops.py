@@ -26,8 +26,8 @@ def anim_of(x) -> dict:
     ad = x.animation_data
     if ad is not None and ad.action is not None and ad.action.library is None:
         a = ad.action
-        if a.users <= 1 + bool(a.use_fake_user):
-            slot = getattr(ad, "action_slot", None)
+        slot = getattr(ad, "action_slot", None)     # #810: a shape key and its object play a slot each of one action
+        if (len(slot.users()) <= 1 if slot is not None else a.users <= 1 + bool(a.use_fake_user)):
             ident = slot.identifier if slot is not None else None
             au = idmap.claim(a)
             if au:

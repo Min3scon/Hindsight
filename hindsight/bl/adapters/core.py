@@ -235,7 +235,7 @@ def same(a, b) -> bool:
     if isinstance(a, list):
         return len(a) == len(b) and all(map(same, a, b))
     if isinstance(a, dict):
-        return a.keys() == b.keys() and all(same(a[k], b[k]) for k in a)
+        return a.keys() == b.keys() and all(same(a[k], b[k]) or k == "slot" and not a[k] and not b[k] for k in a)  # "", None: no slot (#810)
     return a == b
 
 
