@@ -215,6 +215,36 @@ def test_deleting_the_later_steps_then_a_stroke_by_a_script():
     back(path)
 
 
+def test_a_script_goes_back_among_the_files_steps_then_a_stroke():
+    path = crashes("script_jump", "sA sA sA save 1 sA", "2 sA")
+    with open(path + ".state", "rb") as fh:
+        was = pickle.load(fh)[0]["A"]
+    assert was == [1, 4, 5], f"the stroke made before Blender crashed is gone or not in its place: {was}"
+    back(path)
+
+
+def test_the_steps_that_wait_begin_with_the_first_stroke_after_going_back():
+    """A save writes that place down (persist, "waits"): one further on, or none, and a later change cuts off what waits."""
+    bpy.ops.wm.open_mainfile(filepath=crashes("first_waits", "sA sA sA save 1 sA sA"))
+    h = runtime.history_of(bpy.data.objects["A"])
+    runtime.branch_in_memory(h)
+    assert state()["A"] == [1, 4, 5] and h.waits_at() == h.cursor == 1, (state(), h.waits_at(), h.cursor)
+
+
+def test_strokes_that_could_not_come_back_are_not_shown_as_back():
+    path = crashes("not_back", "sA sA sA save 1 sA")
+    jump = runtime._goto_history
+
+    def no_memory(*_a):
+        raise MemoryError("no memory")
+    runtime._goto_history = no_memory
+    try:
+        shown = opened(path)
+    finally:
+        runtime._goto_history = jump
+    assert state()["A"] == [1, 2, 3] and not shown and R.notes(), (state(), shown, R.notes())
+
+
 def test_the_last_step_of_the_session_before_is_gone_since():
     path = crashes("gone_since", "sA save sA")
     assert opened(path) and not R.notes(), R.notes()
