@@ -335,6 +335,15 @@ def test_a_step_with_a_driver_holds_no_value_that_stayed():
     assert not stayed, stayed
 
 
+def test_a_driver_that_cannot_be_recorded_leaves_no_step():
+    """Drivers aren't read once their adapter is switched off after an error: no step with only the value one took over."""
+    s = Session("location", False)
+    ok = datarec.adapter_ok
+    with mock.patch.object(datarec, "adapter_ok", lambda aid: aid != "object" and ok(aid)):
+        s.do("Add Driver", lambda: add("location"), 0)
+    assert not s.wrong, s.wrong
+
+
 def linked_copy(name):
     """Duplicate Linked: the copy plays A's action and uses its mesh and material."""
     for o in C.selected_objects:
@@ -430,6 +439,7 @@ if __name__ == "__main__":
                  test_a_modifier_with_a_keyframe_keeps_what_its_driver_left,
                  test_a_keyed_channel_follows_its_key_beside_a_modifiers_driver,
                  test_a_step_with_a_driver_holds_no_value_that_stayed,
+                 test_a_driver_that_cannot_be_recorded_leaves_no_step,
                  test_only_the_object_that_leaves_a_shared_action_gets_a_step):
         H.run(test)
     H.finish()
