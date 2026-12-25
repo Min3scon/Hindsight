@@ -1899,6 +1899,7 @@ def _of_other_mesh(h, uid: str, pos: int, ob) -> bool:
         return False
     here = idmap.uid_of(ob.data) or ""      # none: it is no mesh a step was made on
     need = here if uid in h.loose or uid in h.half or not h.enabled else None     # the mesh the state below must be of
+    pos = min(pos, len(h.entries))          # a slider dragged past the end
     back = pos <= h.cursor
     for i in range(h.cursor - 1, -1, -1) if back else range(h.cursor, pos):
         x = h.entries[i].meta
