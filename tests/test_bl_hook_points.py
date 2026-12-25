@@ -1,6 +1,6 @@
 """#773: a Hook the slider brings back holds its points, its rest position and its centre."""
 import os, sys, tempfile; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
-import bpy
+import bpy, bmesh
 import numpy as np
 import tests.harness as H
 from tests import t1_gate_lib as L
@@ -294,7 +294,122 @@ def test_older_record():
     assert len(h.entries) == n + 1, "a change after it is recorded"
 
 
+def _hooked(ob, points):
+    e = bpy.data.objects.new("E" + ob.name, None)
+    bpy.context.collection.objects.link(e)
+    m = ob.modifiers.new("Hook", "HOOK")
+    m.object = e
+    m.vertex_indices_set(points)
+
+
+def _one_mesh(use_global):
+    """A and B (a linked duplicate), each with a Hook on points 0 to 3."""
+    L.fresh_scene()
+    a = bpy.data.objects["A"]
+    a.modifiers.clear()
+    for o in [o for o in bpy.data.objects if o != a]:
+        bpy.data.objects.remove(o)
+    b = bpy.data.objects.new("B", a.data)
+    bpy.context.collection.objects.link(b)
+    for o in (a, b):
+        _hooked(o, [0, 1, 2, 3])
+    bpy.context.scene.hindsight.use_global = use_global
+    bpy.context.view_layer.objects.active = a
+    L.track_all()
+    L.tick_like("start")
+    return a, b
+
+
+def _steps():
+    return {n: labels(h) if (h := runtime.history_of(bpy.data.objects[n])) else [] for n in "AB" if n in bpy.data.objects}
+
+
+def _points(n):
+    return tuple(bpy.data.objects[n].modifiers["Hook"].vertex_indices)
+
+
+def _pick(ob, idx):
+    bpy.ops.mesh.select_all(action="DESELECT")
+    bm = bmesh.from_edit_mesh(ob.data)
+    bm.verts.ensure_lookup_table()
+    for i in idx:
+        bm.verts[i].select = True
+    bm.select_flush(True)
+    bmesh.update_edit_mesh(ob.data)
+
+
+def test_one_mesh_two_hooks():
+    """F1: a point deleted on A renumbers B's Hook too: that goes with A's step, B gets none, and it plays with it."""
+    for use_global in (False, True):
+        a, b = _one_mesh(use_global)
+        n, shapes = _steps(), [shape(b)]
+        bpy.ops.object.mode_set(mode="EDIT")
+        _pick(a, [0])
+        bpy.ops.mesh.delete(type="VERT")
+        L.tick_like("Delete")
+        bpy.ops.object.mode_set(mode="OBJECT")
+        L.tick_like("Tab")
+        shapes.append(shape(b))
+        now = _steps()
+        assert len(now["A"]) == len(n["A"]) + 1 and now["B"] == n["B"], (use_global, n, now)
+        h = runtime.history_of(a)
+        for at, want in ((len(h.entries) - 1, (0, 1, 2, 3)), (len(h.entries), (0, 1, 2))) * 2:
+            runtime._goto_history(h, at, True)
+            L.tick_like("look")
+            assert _points("A") == _points("B") == want, (use_global, at, _points("A"), _points("B"))
+            assert np.allclose(shape(b), shapes[want == (0, 1, 2)], atol=1e-4), (use_global, at)
+            assert _steps() == now, (use_global, at, _steps())
+
+
+def test_undo_redo_in_edit_mode():
+    """F2: Ctrl+Z and Ctrl+Shift+Z of a deletion in Edit Mode renumber the Hook again: no step."""
+    datarec.PUSH_IN_BACKGROUND[0] = True
+    try:
+        a, b = _one_mesh(False)
+        bpy.ops.ed.undo_push(message="start")
+        bpy.ops.object.mode_set(mode="EDIT")
+        L.tick_like("Tab")
+        bpy.ops.ed.undo_push(message="Tab")
+        _pick(a, [0])
+        bpy.ops.mesh.delete(type="VERT")
+        L.tick_like("Delete")
+        bpy.ops.ed.undo_push(message="Delete")
+        want = _steps()
+        bpy.ops.ed.undo()
+        L.tick_like("undo")
+        bpy.ops.ed.redo()
+        L.tick_like("redo")
+        bpy.ops.object.mode_set(mode="OBJECT")
+        L.tick_like("Tab")
+        for _ in range(2):
+            C.view_layer.update()
+            runtime._tick_once()
+            datarec.tick(flush=True)
+        h = runtime.history_of(bpy.data.objects["A"])
+        assert _steps() == want and h.cursor == len(h.entries), (want, _steps(), h.cursor)
+    finally:
+        datarec.PUSH_IN_BACKGROUND[0] = False
+
+
+def test_points_in_another_order():
+    """F3: Sort Elements > Reverse leaves the points in falling order, written back they are in rising order: no step."""
+    a, b = _one_mesh(False)
+    bpy.ops.object.mode_set(mode="EDIT")
+    bpy.ops.mesh.select_all(action="SELECT")
+    bpy.ops.mesh.sort_elements(type="REVERSE", elements={"VERT"})
+    L.tick_like("Sort")
+    bpy.ops.object.mode_set(mode="OBJECT")
+    L.tick_like("Tab")
+    h, want = runtime.history_of(a), _steps()
+    for at in (len(h.entries) - 1, len(h.entries)):
+        runtime._goto_history(h, at, True)
+        L.tick_like("look")
+        assert _steps() == want, (at, want, _steps())
+    assert sorted(_points("A")) == [4, 5, 6, 7]
+
+
 if __name__ == "__main__":
-    for t in (test_points_come_back, test_operators_in_edit_mode, test_vertex_group, test_object_comes_back, test_bone, test_deleted_points_are_no_step, test_global_and_file, test_older_record):
+    for t in (test_points_come_back, test_operators_in_edit_mode, test_vertex_group, test_object_comes_back, test_bone, test_deleted_points_are_no_step, test_global_and_file, test_older_record,
+              test_one_mesh_two_hooks, test_undo_redo_in_edit_mode, test_points_in_another_order):
         H.run(t)
     H.finish()

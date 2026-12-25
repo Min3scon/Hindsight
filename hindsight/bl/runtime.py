@@ -814,6 +814,8 @@ def _apply_to_state(st: MeshState, step: Step) -> None:
     else:
         st.set_snapshot(step.after)
         st.removed.clear()
+    if step.kind != DELTA or step.mode == "EDIT":
+        datarec.take_hooks(step)
 
 
 WEIGHTS_CLAMPED: set = set()  # object uids whose last restore put back weights outside 0 to 1 clamped
@@ -1192,12 +1194,10 @@ def commit(obj, label: str | None = None, mode: str | None = None, full: bool = 
     if visit:
         datarec.take_uvmaps(obj, st, step)
         _DYN_NATIVE.discard(uid)
-    if _edit:
-        datarec.take_hooks(obj, st, step)
     _number(step)
     at = h.cursor
-    removed = h.push(step)
     _apply_to_state(st, step)
+    removed = h.push(step)
     if step.kind != DELTA and obj.mode == "TEXTURE_PAINT" and texture_on():
         refresh_images(obj, st)      # a rebuilt mesh dropped the image baselines
     if step.kind == DELTA and getattr(obj.data, "shape_keys", None) is not None:
@@ -1863,7 +1863,8 @@ def _jump(h, pos: int, final: bool, acc: dict | None, at: dict) -> dict:
                 with suspended():
                     bpy.ops.object.mode_set(mode="EDIT")
             states[m] = ensure_state(ob)
-    tracked = [m for m in h.members if datarec.uid_tracked(m)]
+            states.update({u: s for o, s in datarec.hook_users(ob).items() if (u := obj_uid(o)) not in h.members})
+    tracked = [m for m in states if datarec.uid_tracked(m)]
     vb = {m: dict(states[m].values) for m in tracked if m in states}
     before = h.cursor
     changes = {}
@@ -3236,7 +3237,7 @@ def _take_back(h, u, es, st, alone) -> None:
     older than what its own steps start from, so they stay out."""
     was, now = {}, {}
     for i in range(h.cursor, len(h.entries)):
-        for r in h.step(i).records or ():
+        for r in (x for x in h.step(i).records or () if x.target == u):
             for path, (a, b) in r.changes.items():
                 was.setdefault((r.adapter, path), a)
                 now[r.adapter, path] = b

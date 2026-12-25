@@ -353,14 +353,21 @@ def take_uvmaps(obj, st, step) -> None:
         st.values[UVMAPS] = new
 
 
-def take_hooks(obj, st, step) -> None:
-    """#773: a mesh written back from Edit Mode renumbers the points of its Hooks, after the values were read: that goes with its step."""
-    for m in obj.modifiers:
-        k = "object", adapters.MOD_PREFIX + m.name
-        old, new = st.values.get(k), m.type == "HOOK" and {"nested": adapters._nested_values(m)}
-        if new and old and old.get("nested") != new["nested"]:
-            step.records.append(DataChange(k[0], step.target, {k[1]: (old, {**old, **new})}))
-            st.values[k] = {**old, **new}
+def hook_users(ob) -> dict:
+    """The states of all objects with ob's mesh and a Hook: Blender renumbers the points of them all when the mesh changes."""
+    obs = () if getattr(ob, "data", None) is None else bpy.data.objects if ob.data.users > 1 else (ob,)
+    return {o: _state(idmap.uid_of(o)) for o in obs if o.data == ob.data and is_tracked(o) and any(m.type == "HOOK" for m in o.modifiers)}
+
+
+def take_hooks(step) -> None:
+    """#773: that renumbering goes with the step of the mesh (runtime._apply_to_state: made or matched)."""
+    for o, st in hook_users(idmap.find(step.target)).items():
+        for m in o.modifiers:
+            k = "object", adapters.MOD_PREFIX + m.name
+            old, new = st.values.get(k), m.type == "HOOK" and {"nested": adapters._nested_values(m)}
+            if new and old and old.get("nested") != new["nested"]:
+                step.records.append(DataChange(k[0], idmap.uid_of(o), {k[1]: (old, {**old, **new})}))
+                st.values[k] = {**old, **new}
 
 
 # adapter -> path -> the (adapter, path) key: every object's recorded values share the same key
@@ -1330,10 +1337,10 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
                         kind=DATA, records=records, extra=extra)
             if settled and label == "Change" and not extra and group is None:
                 _RECENT[uid] = (step.seq, _now())
-        if mesh_step is not None:
-            rt._apply_to_state(st, mesh_step)
         for r in records:
             st.apply_record(r, True)
+        if mesh_step is not None:
+            rt._apply_to_state(st, mesh_step)
         st.snaps.update(extra.get("_snapshots") or {})
         place(h, step)
         if switch is not None:

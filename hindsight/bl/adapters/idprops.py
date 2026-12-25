@@ -366,7 +366,7 @@ def _nested_values(m) -> dict:
     if m.type == "HOOK":        # #773: its points, which RNA only shows, and the rest position. _set_physics_modifier writes them last
         i = np.empty(len(m.vertex_indices), np.int32)
         m.vertex_indices.foreach_get(i)
-        out["hook"] = {"points": sys.intern(base64.b64encode(np.diff(i, prepend=np.int32(0)).tobytes()).decode("ascii")),
+        out["hook"] = {"points": sys.intern(base64.b64encode(np.diff(np.sort(i), prepend=np.int32(0)).tobytes()).decode("ascii")),
                        "matrix_inverse": core.normalise(m.matrix_inverse)}
     for name in _MOD_STRUCTS.get(m.type, ()):
         st = getattr(m, name, None)

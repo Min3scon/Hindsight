@@ -387,7 +387,8 @@ class History:
         snaps = (step.extra or {}).get(SNAPSHOTS_KEY) if step.kind == DATA else None
         for rec in (step.records if forward else reversed(step.records)):
             rs = states.get(rec.target)
-            if rs is not None:
+            if rs is not None and (rec.target == step.target or all(    # #773: another's Hook, unless its own steps moved on
+                    rs.values.get((rec.adapter, p)) == c[not forward] for p, c in rec.changes.items())):
                 if snaps:
                     rs.snaps.update(snaps)
                 changed.setdefault(rec.target, set()).update(rs.apply_record(rec, forward))
