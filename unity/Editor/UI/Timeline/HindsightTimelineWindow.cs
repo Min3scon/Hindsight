@@ -89,12 +89,19 @@ namespace Hindsight.Editor.Timeline
             var prefs = HindsightSettings.Preferences;
             vm = new TimelineViewModel(TimelineSources.Current)
             {
+                UseGlobal = prefs != null && prefs.globalHistory,
                 RecordingEnabled = prefs == null || prefs.recordingEnabled,
                 Confirm = (title, question) => EditorUtility.DisplayDialog(title, question, title, "Cancel")
             };
             OnSelectionChanged();
             view = new TimelineView(vm, prefs != null ? prefs.colours : null);
             view.ActionRequested += RunAction;
+            vm.Changed += () =>
+            {
+                if (prefs == null || prefs.globalHistory == vm.UseGlobal) return;
+                prefs.globalHistory = vm.UseGlobal;
+                HindsightSettingsStore.Save(prefs, HindsightSettings.StorePath);   // not HindsightSettings.Save: nothing but this window reads it
+            };
             rootVisualElement.Add(view);
             size = HindsightHistoryLimits.ReadoutLabel();   // #273: the scene's steps and the history's size, and the warning near the budget
             rootVisualElement.Add(size);

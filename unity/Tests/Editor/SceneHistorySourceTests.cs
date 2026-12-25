@@ -126,6 +126,40 @@ namespace Hindsight.Editor.Tests
         }
 
         [UnityTest]
+        public IEnumerator TheSceneViewsBarCanBeGrabbedBesideItsTrack()   // #651
+        {
+            int start = source.Read(TimelineScope.Global).Length;
+            new GameObject("HS_Bar");
+            yield return WaitUntil(() => source.Read(TimelineScope.Global).Length > start, "the new object's step");
+            int steps = source.Read(TimelineScope.Global).Length;
+            var window = ScriptableObject.CreateInstance<EditorWindow>();
+            try
+            {
+                window.ShowPopup();
+                window.position = new Rect(50, 50, 1100, 60);
+                var bar = new HindsightTimelineOverlay().CreatePanelContent();
+                window.rootVisualElement.Add(bar);
+                for (int i = 0; i < 5; i++) yield return null;
+                Assert.Greater(bar.worldBound.width, 340, "wide enough for the bar's full layout");
+                void Press(float x)
+                {
+                    foreach (EventType type in new[] { EventType.MouseDown, EventType.MouseUp })
+                        window.SendEvent(new Event { type = type, mousePosition = new Vector2(x, bar.worldBound.y + 12), button = 0, clickCount = 1 });
+                }
+                // After the track: a gap of 6, the count, 15 more. Before it: 5, the button (76 wide in the preview), a gap of 8.
+                Press(bar.worldBound.xMax - 15 - (HindsightSettings.Preferences.showPosition ? 94 : 74) - 3);
+                Assert.IsTrue(HindsightTimelineReplay.IsPreviewing, "a press just past the track's end takes the bar");
+                Assert.AreEqual(steps, HindsightTimelineReplay.SelectedStep, "past the end is the end");
+                Press(bar.worldBound.x + 5 + 76 + 5);
+                Assert.AreEqual(0, HindsightTimelineReplay.SelectedStep, "before the start is the start");
+            }
+            finally
+            {
+                window.Close();
+            }
+        }
+
+        [UnityTest]
         public IEnumerator BranchesAreListedAndAnotherOneCanBeRestored()
         {
             int start = Jumps.Length(sceneId);

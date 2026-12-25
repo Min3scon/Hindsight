@@ -55,6 +55,39 @@ namespace Hindsight.Editor.Tests
             }
         }
 
+        [Test]
+        public void TheGlobalHistoryTickIsKept()   // #652
+        {
+            ITimelineSource was = TimelineSources.Current;
+            TimelineSources.Use(StubTimelineSource.Demo(5));
+            HindsightTimelineWindow window = null;
+            void Reopen()
+            {
+                if (window != null) Object.DestroyImmediate(window);
+                window = ScriptableObject.CreateInstance<HindsightTimelineWindow>();
+                window.CreateGUI();
+            }
+            try
+            {
+                Reopen();
+                bool before = window.View.GlobalToggle.value;
+                foreach (bool tick in new[] { !before, before })
+                {
+                    window.View.GlobalToggle.value = tick;
+                    Reopen();
+                    Assert.AreEqual(tick, window.View.GlobalToggle.value, "the window closed and opened");
+                    Object.DestroyImmediate(HindsightSettings.Preferences);   // a restart: the settings are read from the project's file again
+                    Reopen();
+                    Assert.AreEqual(tick, window.View.GlobalToggle.value, "Unity closed and opened");
+                }
+            }
+            finally
+            {
+                Object.DestroyImmediate(window);
+                TimelineSources.Use(was is SceneHistorySource ? null : was);
+            }
+        }
+
         private static class NotInThePlugin
         {
             [DllImport("hindsight")] internal static extern void hs_no_such_function();

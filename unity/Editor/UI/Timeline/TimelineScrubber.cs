@@ -16,6 +16,7 @@ namespace Hindsight.Editor.Timeline
         private const float TrackHeight = 6f;
         private const float HandleSize = 14f;
         private const float HitHeight = 24f;     // the grab area is taller than the track (Blender's HIT_PAD)
+        private const float HitPad = HandleSize / 2 + 2;     // and wider: the knob stands half outside at either end (#651)
 
         private readonly TimelineViewModel vm;
         private readonly VisualElement hit;
@@ -51,7 +52,7 @@ namespace Hindsight.Editor.Timeline
             name = "hindsight-scrubber";
             focusable = true;
             style.flexShrink = 0;
-            style.marginLeft = style.marginRight = HandleSize / 2 + 2;
+            style.marginLeft = style.marginRight = HitPad;
             style.marginTop = 2;
 
             Color elapsed = colours != null ? colours.elapsed : new Color(1f, 0.53f, 0f, 1f);
@@ -79,6 +80,8 @@ namespace Hindsight.Editor.Timeline
 
             hit = new VisualElement { name = "hit", tooltip = TimelineTexts.TrackTooltip };
             hit.style.height = HitHeight;
+            hit.style.marginLeft = hit.style.marginRight = -HitPad;
+            hit.style.paddingLeft = hit.style.paddingRight = HitPad;
             hit.style.justifyContent = Justify.Center;
             hit.style.flexShrink = 0;
             Add(hit);
@@ -123,7 +126,7 @@ namespace Hindsight.Editor.Timeline
             hover.style.display = DisplayStyle.None;
             Add(hover);
 
-            hit.RegisterCallback<GeometryChangedEvent>(e => TrackWidth = e.newRect.width);
+            Track.RegisterCallback<GeometryChangedEvent>(e => TrackWidth = e.newRect.width);
             hit.RegisterCallback<PointerDownEvent>(OnPointerDown);
             hit.RegisterCallback<PointerMoveEvent>(OnPointerMove);
             hit.RegisterCallback<PointerUpEvent>(OnPointerUp);
@@ -196,16 +199,16 @@ namespace Hindsight.Editor.Timeline
             if (e.button != 0) return;
             hit.CapturePointer(e.pointerId);
             Focus();
-            HandlePointerDown(e.localPosition.x);
+            HandlePointerDown(e.localPosition.x - HitPad);
             e.StopPropagation();
         }
 
-        private void OnPointerMove(PointerMoveEvent e) => HandlePointerMove(e.localPosition.x);
+        private void OnPointerMove(PointerMoveEvent e) => HandlePointerMove(e.localPosition.x - HitPad);
 
         private void OnPointerUp(PointerUpEvent e)
         {
             if (!hit.HasPointerCapture(e.pointerId)) return;
-            HandlePointerUp(e.localPosition.x);
+            HandlePointerUp(e.localPosition.x - HitPad);
             hit.ReleasePointer(e.pointerId);
             e.StopPropagation();
         }
