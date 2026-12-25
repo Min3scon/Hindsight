@@ -3,8 +3,8 @@ from __future__ import annotations
 
 import bpy
 from ...core.types import MISSING
-from .. import idmap, log
-from .core import _UI_PROPS, animated_paths, set_struct_values, struct_values
+from .. import idmap
+from .core import refused, _UI_PROPS, animated_paths, set_struct_values, struct_values
 from .idprops import _gn_inputs, _nested_values, _set_gn_inputs, _set_id_props
 from .particles import _particles, _set_physics_modifier
 from .settings import _id_props
@@ -93,7 +93,7 @@ def write_modifiers(ob, values: dict, recorded=None) -> None:
                 if cur != i:
                     ob.modifiers.move(cur, i)
     except Exception as e:
-        log.error_once(("modifier_stack", str(e)), f"could not restore the modifier stack: {e}", e)
+        refused(("modifier_stack", str(e)), f"could not restore the modifier stack: {e}", e)
     for path, rec in values.items():
         if not path.startswith(MOD_PREFIX) or not isinstance(rec, dict):
             continue
@@ -102,7 +102,7 @@ def write_modifiers(ob, values: dict, recorded=None) -> None:
             try:
                 _set_modifier(ob, m, rec)
             except Exception as e:
-                log.error_once(("modifier_values", str(e)), f"could not restore {m.name}: {e}", e)
+                refused(("modifier_values", str(e)), f"could not restore {m.name}: {e}", e)
 
 
 def _set_modifier(ob, m, rec: dict) -> None:

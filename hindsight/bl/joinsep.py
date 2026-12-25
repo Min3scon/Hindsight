@@ -112,8 +112,10 @@ def join_with_history(context) -> bool:
         h = R.history_for(uid)
         if h is not None and h.waits:
             runtime.after_recovered(h, force=True)
-        if h is not None and h.away() and not runtime.keep_later(h):
-            return False
+        if h is not None:
+            if h.away() and not runtime.keep_later(h):
+                return False
+            runtime.keep_ahead(h)
         if h is not None and h.future_count():
             at = h.cursor
             h.truncate_future()     # the join is a new action: redo steps go, like any new step

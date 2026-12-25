@@ -2,8 +2,7 @@
 from __future__ import annotations
 
 import bpy
-from .. import log
-from .core import _UI_PROPS, animated_slots, set_struct_values, struct_values
+from .core import refused, _UI_PROPS, animated_slots, set_struct_values, struct_values
 from .idprops import _group_json, _write_group
 from .keys import ANIMATED, _BONES_CACHE
 from .membership import _write_constraints
@@ -74,7 +73,7 @@ def write_bones(ob, rec) -> None:
                 if c is not None:
                     c.unassign(b)
     except Exception as e:
-        log.error_once(("bones", str(e)), f"could not restore the bones of {ob.name}: {e}", e)
+        refused(("bones", str(e)), f"could not restore the bones of {ob.name}: {e}", e)
     _BONES_CACHE.pop(arm.session_uid, None)
 
 
@@ -174,4 +173,4 @@ def write_pose(ob, want: dict) -> None:
                                    base=f'pose.bones["{bpy.utils.escape_identifier(pb.name)}"].')
             _write_group(pb, row.get("props") or {})
         except Exception as e:
-            log.error_once(("pose", str(e)), f"could not restore the pose of {pb.name}: {e}", e)
+            refused(("pose", str(e)), f"could not restore the pose of {pb.name}: {e}", e)

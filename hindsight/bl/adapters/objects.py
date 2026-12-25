@@ -9,7 +9,7 @@ from . import settings
 from .animation import write_action, write_anim
 from .bones import write_bones, write_pose
 from .core import (
-    Adapter, _note_ref, animated_paths, kind_on, note_name, set_struct_values, struct_values, to_rna)
+    Adapter, _note_ref, animated_paths, kind_on, note_name, refused, set_struct_values, struct_values, to_rna)
 from .extparts import _FAILED, _ext_part, _part, _put, _upd
 from .geometry import _GEOM_TYPES, geometry_of, write_geometry
 from .idprops import (
@@ -119,7 +119,7 @@ class ObjectAdapter(Adapter):
                     try:
                         have[ref].objects.unlink(idb)
                     except Exception:
-                        pass
+                        refused()
         if "hide" in values and values["hide"] is not MISSING:
             _set_hidden(idb, values["hide"])
         if "constraints" in values and values["constraints"] is not MISSING:
@@ -296,7 +296,7 @@ def _recreate_object(scene, uid, body, snap):
         try:
             data = _remake_data(body)                # D122: its data left the file: made again
         except Exception as e:
-            log.error_once(("remake", str(e)), f"could not make {body.get('name')}'s data again: {e}", e)
+            refused(("remake", str(e)), f"could not make {body.get('name')}'s data again: {e}", e)
             data = None
     if data is None and body.get("type") not in ("EMPTY",):
         log.warn(f"{body.get('name')} can't be brought back: its data is gone")
