@@ -22,6 +22,10 @@ def _fallback(op, context, native, edge_text):
     return {'CANCELLED'}
 
 
+def _step(op, context, delta):
+    return not (op.native_fallback and runtime.undo_is_blenders(_ctx_active(context), delta)) and runtime.step(context, delta)
+
+
 class HINDSIGHT_OT_step_back(bpy.types.Operator):
     bl_idname = "hindsight.step_back"
     bl_label = "Hindsight: Step Back"
@@ -32,7 +36,7 @@ class HINDSIGHT_OT_step_back(bpy.types.Operator):
         description="When there is no earlier step, run Blender's own undo instead")
 
     def execute(self, context):
-        if runtime.step(context, -1):
+        if _step(self, context, -1):
             return {'FINISHED'}
         return _fallback(self, context, bpy.ops.ed.undo, "Start of the history")
 
@@ -47,7 +51,7 @@ class HINDSIGHT_OT_step_forward(bpy.types.Operator):
         description="When there is no later step, run Blender's own redo instead")
 
     def execute(self, context):
-        if runtime.step(context, +1):
+        if _step(self, context, +1):
             return {'FINISHED'}
         return _fallback(self, context, bpy.ops.ed.redo, "End of the history")
 
