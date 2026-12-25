@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import struct
 
 import numpy as np
@@ -256,6 +257,13 @@ def step_from_bytes(b) -> Step:
         raise CorruptStep(f"step blob: damaged ({e})") from e
     return Step(seq=seq, label=label, mode=mode, target=target, time=t, kind=kind, deltas=out,
                 before=before, after=after, extra=extra, records=records)
+
+
+def ids_in(e) -> set:
+    """Every id in the records of an entry's step, their values not read: a save may ask it of all steps."""
+    s = e.step                  # first: the packer sets the blob, then takes the step
+    rec = records_to_bytes(s.records) if s is not None else _N.step_decode(_plain(e.blob))[13]
+    return {u.decode() for u in re.findall(rb'"([0-9a-f]{16})"', rec or b"")}
 
 
 def version_of(b) -> int:

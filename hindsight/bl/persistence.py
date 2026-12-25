@@ -25,12 +25,14 @@ import shutil
 import tempfile
 import threading
 import uuid
+import weakref
 
 import bpy
 
 from ..core import journal, persist
 from ..core.journal import Journal
 from ..core.registry import Registry
+from ..core.step import ids_in
 from ..core.types import SETTINGS
 from . import guard, idmap, log, runtime
 
@@ -734,22 +736,31 @@ def on_save_pre(*args, turning_off=False) -> None:
             guard.fail("saving", e2, "could not put the last save's history back in the .blend")
 
 
+_IDS = weakref.WeakKeyDictionary()     # a recorded step: the ids in it (it never changes)
+
+
 def _hold_unused(text) -> None:
     """Blender leaves data without a user out of a save, also what an object the slider can bring back uses: the Text
     uses it while the file is written. Not meshes: the record holds them whole."""
     if _PROTECT["embed"]:
         return
+    from .adapters import loose
     try:
         text.pop(KEPT_PROP, None)
-        left = {u: d for c in idmap.COLLECTIONS if c != "meshes" for d in getattr(bpy.data, c, ())
+        colls = {*loose._DATA_COLLS, "grease_pencils", "grease_pencils_v3"} - {"meshes"}
+        left = {u: d for c in colls for d in getattr(bpy.data, c, ())
                 if not d.users and d.library is None and (u := idmap.uid_of(d))}
         need = {}
-        for h, i in ((h, i) for h in runtime.reg().all() for i in reversed(range(len(h.entries)))):
+        for e in (e for h in runtime.reg().all() for e in reversed(h.entries) if e.kind == runtime.DATA):
             if not left:
                 break
-            if h.entries[i].kind == runtime.DATA:       # one that can't be read may name any of them
-                named = {m for m, _u, _new in runtime._NAMED.pop(h.entries[i])} if runtime._note_names(h, i) else set(left)
-                need.update((u, left.pop(u)) for u in named & set(left))
+            if e not in _IDS:
+                try:
+                    _IDS[e] = ids_in(e)
+                except Exception:       # one that can't be read may name any of them
+                    need.update(left)
+                    break
+            need.update((u, left.pop(u)) for u in _IDS[e] & left.keys())
         if need:
             text[KEPT_PROP] = need
     except Exception as e:
