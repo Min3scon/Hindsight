@@ -350,17 +350,19 @@ namespace Hindsight.Editor.Tests
             Scene scene = EditorSceneManager.OpenScene(PathOf("old"));
             string id = Id(scene);
             yield return Quiet(Own, id);
-            // One more than the file has: every opening is a scene event of its own ("scene-opened", #183), which changes no object.
-            // Another Unity than the file's also adds the step for the values only one of the two has (OtherVersionTests); the text is put right in it.
+            // Two more than the file has: the text put right, and the scene event of every opening ("scene-opened", #183).
+            // In another Unity than the file's the first also holds the values only one of the two has (OtherVersionTests).
             bool same = Application.unityVersion == "6000.0.56f1";
             int last = Jumps.Length(id);
-            Assert.AreEqual(steps + (same ? 1 : 2), last, "the steps after opening it");
+            Assert.AreEqual(steps + 2, last, "the steps after opening it");
+            using (var history = new HindsightSceneHistory(Own, id))
+                StringAssert.Contains(same ? "\"name\":\"Text Put Right\"" : "\"name\":\"Changes Outside Hindsight\"", System.Text.Encoding.UTF8.GetString(history.ReadAt(steps).CopyPayload()));
             for (int step = steps + 1; step <= last; step++)
                 foreach (string line in Own.StateAt(id, step - 1, out _).Clone().Differences(Own.StateAt(id, step, out _), 1000))
-                    Assert.IsTrue(!same && (line.EndsWith(" != ") || line.Contains(": (absent) != ") || line.EndsWith("/m_Text: null != ref:0")), "step " + step + " changed " + line);
+                    Assert.IsTrue(line.EndsWith("/m_Text: null != ref:0") || (!same && (line.EndsWith(" != ") || line.Contains(": (absent) != "))), "step " + step + " changed " + line);
             Assert.IsEmpty(Own.StateNow(id).Differences(Live(scene), 10), "the history has the text of the scene");
             Assert.AreEqual("ref:0", In(scene, "HS_text").GetComponent<TextMesh>().text, "the scene itself has the right text");
-            Mesh sphere = Resources.GetBuiltinResource<Mesh>("Sphere.fbx"); // its name is another one in each Unity
+            Mesh sphere = Resources.GetBuiltinResource<Mesh>("Sphere.fbx");
             void At(int step, bool body, bool mesh, string text)
             {
                 Jumps.JumpTo(id, step);
@@ -375,7 +377,7 @@ namespace Hindsight.Editor.Tests
             At(steps - 2, true, true, "before");
             At(steps - 1, true, true, "null");
             Jumps.JumpTo(id, steps);
-            Assert.AreEqual(same ? "ref:0" : "null", In(scene, "HS_text").GetComponent<TextMesh>().text, "the last step of the file");
+            Assert.AreEqual("null", In(scene, "HS_text").GetComponent<TextMesh>().text, "the last step of the file");
             Jumps.JumpTo(id, last);
             Assert.AreEqual("ref:0", In(scene, "HS_text").GetComponent<TextMesh>().text, "back at the end");
             yield return Quiet(Own, id);
