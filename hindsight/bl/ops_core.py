@@ -23,7 +23,7 @@ def _fallback(op, context, native, edge_text):
 
 
 def _step(op, context, delta):
-    return not (op.native_fallback and runtime.undo_is_blenders(_ctx_active(context))) and runtime.step(context, delta)
+    return not (op.native_fallback and runtime.undo_is_blenders(_ctx_active(context), delta)) and runtime.step(context, delta)
 
 
 class HINDSIGHT_OT_step_back(bpy.types.Operator):

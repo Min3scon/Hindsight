@@ -87,7 +87,7 @@ def _flush_dyntopo(obj) -> bool:
 
 _PAUSED: set = set()      # D153: uids in a Dyntopo visit that pauses recording (the baseline before it is kept)
 _UNDONE: dict = {}        # uid in _PAUSED -> (mode, mesh) where Blender's undo left its visit: no step until that changes
-_DYN_NATIVE: set = set()  # uids Dyntopo was on for since Hindsight last wrote their mesh: Ctrl+Z is Blender's (undo_is_blenders)
+_DYN_NATIVE: set = set()  # uids with a paused visit since Hindsight last wrote their mesh (undo_is_blenders)
 DYNTOPO_VISIT_LABEL = "Dyntopo"
 
 
@@ -167,10 +167,17 @@ def wrote(obj) -> bool:
     return obj_uid(obj) in _WROTE
 
 
-def undo_is_blenders(obj) -> bool:
-    """In and after a Dyntopo visit Ctrl+Z and redo are Blender's own, one action at a time: the visit is one step
-    however many strokes it has. The history follows (_after_native_undo). Not once Hindsight wrote the mesh."""
-    return obj is not None and obj_uid(obj) in _DYN_NATIVE
+def undo_is_blenders(obj, delta: int = -1) -> bool:
+    """In and after a paused Dyntopo visit Ctrl+Z and redo are Blender's own, one action at a time: the visit is one
+    step however many strokes it has. The history follows (_after_native_undo). Not once Hindsight wrote the mesh, nor
+    over a stroke recorded with Dyntopo on: Blender's undo gives its points back in another order, so it isn't
+    recognised and would become a step."""
+    if obj is None or obj_uid(obj) not in _DYN_NATIVE:
+        return False
+    h = history_of(obj)
+    k = -1 if h is None else h.cursor - 1 if delta < 0 else h.cursor
+    m = h.entries[k].meta if 0 <= k < (len(h.entries) if h else 0) else {}
+    return not (m.get("extra") or {}).get("dyn") or m.get("label") == DYNTOPO_VISIT_LABEL
 _UID_CACHE: dict = {}
 _PENDING_TRUNCATE: dict = {}  # object uid -> number of future steps awaiting confirmation
 missing_message = [None]      # history folder missing for this file, set by persistence
@@ -1016,6 +1023,7 @@ def commit(obj, label: str | None = None, mode: str | None = None, full: bool = 
         ensure_state(obj, refresh=True)
         return None
     if _blocking(obj) and not _pause_end:
+        _NATIVE_PENDING.discard(uid)         # an undo that stays in the visit: what the user does next is no undo
         if not _keep_paused_baseline(obj, uid, st):
             ensure_state(obj, refresh=True)
         return None
@@ -1055,8 +1063,6 @@ def commit(obj, label: str | None = None, mode: str | None = None, full: bool = 
         if not _flush_dyntopo(obj):
             return None
         full = True                          # Dyntopo changes the topology: compare all of it
-        if uid not in _WROTE:
-            _DYN_NATIVE.add(uid)
     elif _DYN_LAST.get(uid):
         full = True                          # 4.2 renumbers the points when Dyntopo ends: positions alone tear the mesh
     src = None

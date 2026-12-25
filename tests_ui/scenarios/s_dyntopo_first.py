@@ -72,20 +72,24 @@ def _shape(d):
 
 def _play(d, clicks, look, out):
     """Generator: the clicks on a new sphere. out gets (mode, Dyntopo, number of the mesh, place) after each and what
-    look returns. The meshes are numbered as the clicks before the first Ctrl+Z made them, any other one is -1."""
+    look returns. The meshes are numbered as the clicks made them, one that only Ctrl+Z or redo shows is -1."""
     win, area, reg, ui, space = d.view3d()
     ob = C.fresh_sphere(d, segments=32, rings=16)
     ts = bpy.context.scene.tool_settings.sculpt
     ts.detail_type_method, ts.detail_size = "RELATIVE", 4.0
-    _push(d, "Add")
+    for _ in range(4):                       # a key too many stays at this sphere
+        _push(d, "Add")
+    C.frame_view(d)
+    d._warmed = False                        # a new object can eat the first press too
     yield 0.4
-    shapes, strokes, first = [_shape(d)], 0, True
+    seen = _shape(d)
+    shapes, strokes = [seen], 0
     for c in clicks:
         if c == "1":
             yield from C.real_stroke(d, strokes)
             strokes += 1
+            d.check("the stroke changed the mesh", _shape(d) != seen, clicks)
         elif c in "ur":
-            first = False
             d.key("Z", ctrl=True, shift=c == "r", x=reg.x + reg.width // 2, y=reg.y + reg.height // 2)
         else:
             with d.override():               # True: with its undo step, as from the menu
@@ -94,10 +98,11 @@ def _play(d, clicks, look, out):
                 elif c == "m":
                     bpy.ops.transform.translate("EXEC_DEFAULT", True, value=(1, 0, 0))
                 else:
-                    bpy.ops.object.mode_set("EXEC_DEFAULT", True, mode={"S": "SCULPT", "O": "OBJECT"}[c])
+                    bpy.ops.object.mode_set("EXEC_DEFAULT", True, mode={"S": "SCULPT", "O": "OBJECT", "E": "EDIT"}[c])
         yield 0.7
         ob, shape = bpy.context.view_layer.objects.active, _shape(d)
-        if first and shape not in shapes:
+        seen = shape
+        if c not in "ur" and shape not in shapes:
             shapes.append(shape)
         out.append(((ob.mode, bool(ob.use_dynamic_topology_sculpting), shapes.index(shape) if shape in shapes else -1,
                      round(ob.location.x)), look(ob)))
@@ -129,8 +134,13 @@ def _undo_rows(d):
             n = min(clicks.index("u"), clicks.index("r"))
             table = [(c, *a[0], *b[0], *b[1]) for c, a, b in zip(clicks, alone[name], got)]
             d.note(f"{what}, {name}", table)
-            d.check(f"{what}, {name}: each key as in Blender alone", [a[0] for a in alone[name]] == [b[0] for b in got],
-                    [(k, *t) for k, t in enumerate(table) if t[1:5] != t[5:9]])
+            if record:                       # each stroke is a step: Ctrl+Z goes through them, not through the modes
+                d.check(f"{what}, {name}: each key at most one step, to a mesh it had",
+                        all(abs(b[1][0] - a[1][0]) <= 1 and b[0][2] >= 0 for a, b in zip(got, got[1:])), table)
+            else:
+                d.check(f"{what}, {name}: each key as in Blender alone",
+                        [a[0] for a in alone[name]] == [b[0] for b in got],
+                        [(k, *t) for k, t in enumerate(table) if t[1:5] != t[5:9]])
             d.check(f"{what}, {name}: Ctrl+Z and redo keep the list, and all redone is the last step",
                     all(b[1][1] == got[n - 1][1][1] for b in got[n:]) and (got[-1][0] != got[n - 1][0]
                                                                           or got[-1][1] == got[n - 1][1]),

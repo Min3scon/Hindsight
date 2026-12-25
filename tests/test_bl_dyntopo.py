@@ -536,6 +536,89 @@ def test_blenders_undo_stops_inside_a_visit():
     assert all(o.endswith(": ok") for o in out), out
 
 
+def test_one_back_in_a_running_visit_is_one_back():
+    """#579: one step back while a visit goes on took the visit before it too: what isn't a step yet becomes one first,
+    and the way back is counted from there."""
+    ob = setup()
+    prefs.FORCE["record_dyntopo"] = False
+    meshes = [state(ob)]
+    for fn in (subdivide, move):
+        dyntopo(ob)
+        runtime.commit(ob)
+        in_object_mode(ob, fn)
+        meshes.append(state(ob))
+        if fn is subdivide:
+            dyntopo(ob, False)
+            runtime._tick_once()
+            meshes[-1] = state(ob)
+    h = runtime.history_of(ob)
+    assert (h.cursor, len(h.entries)) == (1, 1)
+    assert runtime.step(C, -1)
+    assert (h.cursor, len(h.entries)) == (1, 2), (h.cursor, len(h.entries))
+    assert state(ob) == meshes[1]
+    runtime.step(C, 1)
+    assert h.cursor == 2 and state(ob)[:2] == meshes[2][:2]
+
+    # the same for a change still waiting to settle, without Dyntopo
+    ob = setup()
+    for k in range(3):
+        H.fake_stroke(ob, k)
+        if k < 2:
+            runtime.commit(ob)
+    runtime._DIRTY[runtime.obj_uid(ob)] = runtime.time.time()
+    h = runtime.history_of(ob)
+    assert runtime.step(C, -1)
+    assert (h.cursor, len(h.entries)) == (2, 3), (h.cursor, len(h.entries))
+
+
+def test_a_visit_left_after_an_undo_in_it_is_a_step():
+    """#579: one stroke of a visit taken back, then Object Mode: that is no undo any more, the visit is its step."""
+    ob = setup()
+    prefs.FORCE["record_dyntopo"] = False
+    dyntopo(ob)
+    runtime.commit(ob)
+    in_object_mode(ob, move)                     # what is left of the visit after Ctrl+Z
+    runtime.on_undo()
+    runtime._tick_once()
+    runtime._DIRTY.clear()                       # recorded since: only the end of the visit is left to see
+    with runtime.suspended():
+        bpy.ops.object.mode_set(mode="OBJECT")
+    runtime._tick_once()
+    runtime._tick_once()
+    h = runtime.history_of(ob)
+    assert h is not None and [e.load().label for e in h.entries] == ["Dyntopo"]
+
+
+def test_ctrl_z_is_blenders_own_from_a_visit_until_hindsight_writes():
+    """#579: a visit is one step however many strokes it has, so in and after it Ctrl+Z is Blender's undo. Not once
+    Hindsight wrote the mesh, which Blender's undo doesn't know, nor over strokes that are steps of their own."""
+    for record in (False, True):
+        ob = setup()
+        prefs.FORCE["record_dyntopo"] = record
+        H.fake_stroke(ob, 1)
+        runtime.commit(ob)
+        assert not runtime.undo_is_blenders(ob)
+        dyntopo(ob)
+        runtime.commit(ob)
+        assert runtime.undo_is_blenders(ob) != record
+        in_object_mode(ob, subdivide)
+        dyntopo(ob, False)
+        runtime._tick_once()
+        runtime.commit(ob, full=True)
+        assert runtime.undo_is_blenders(ob) != record
+        runtime.step(C, -1)
+        assert not runtime.undo_is_blenders(ob)
+        dyntopo(ob)                              # still in Sculpt Mode: Blender's undo would go back past that jump
+        runtime.commit(ob)
+        assert not runtime.undo_is_blenders(ob)
+        H.enter(ob, "OBJECT")
+        H.enter(ob, "SCULPT")
+        dyntopo(ob)
+        runtime._tick_once()
+        runtime.commit(ob)
+        assert runtime.undo_is_blenders(ob) != record
+
+
 def test_a_visit_that_changes_nothing_leaves_nothing():
     """#579: who only looks (a mesh of triangles, Dyntopo on and off, or everything taken back with Ctrl+Z) gets no
     step, with or without earlier ones, and an undone step stays. Blender 4.2 gives the vertices back in another
@@ -654,7 +737,9 @@ if __name__ == "__main__":
               test_dyntopo_layers_are_not_recorded, test_paused_visit_becomes_one_step,
               test_a_visit_is_one_step_with_or_without_earlier_steps, test_another_object_active_during_the_visit,
               test_the_slider_only_shows_shapes_the_mesh_had, test_a_file_opened_during_a_visit,
-              test_blenders_undo_stops_inside_a_visit,
+              test_blenders_undo_stops_inside_a_visit, test_one_back_in_a_running_visit_is_one_back,
+              test_a_visit_left_after_an_undo_in_it_is_a_step,
+              test_ctrl_z_is_blenders_own_from_a_visit_until_hindsight_writes,
               test_a_visit_that_changes_nothing_leaves_nothing,
               test_changed_with_dyntopo_while_recording_is_off):
         H.run(t)
