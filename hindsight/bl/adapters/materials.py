@@ -339,7 +339,7 @@ def capture_tree(nt) -> dict:
                 ins.append([sock.identifier, v])
         if ins:
             rec["in"] = ins
-        if n.bl_idname in ("ShaderNodeValue", "ShaderNodeRGB") and n.outputs:
+        if n.bl_idname in ("ShaderNodeValue", "ShaderNodeRGB", "ShaderNodeNormal", "CompositorNodeNormal") and n.outputs:
             ov = _socket_value(n.outputs[0])
             if ov is not None:
                 rec["out"] = ov

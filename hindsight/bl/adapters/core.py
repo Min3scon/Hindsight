@@ -447,6 +447,9 @@ def _props(st, skip, skip_prefix):
         rows = []
         for prop in st.bl_rna.properties:
             ident = prop.identifier
+            if ident not in skip and prop.type == "POINTER" and prop.fixed_type.identifier in _CURVE_TYPES:
+                rows.append((ident, "CURVE", False))
+                continue
             if ident in skip or prop.is_readonly or prop.type == "COLLECTION" or ident.startswith(skip_prefix):
                 continue
             rows.append((ident, prop.type, bool(getattr(prop, "is_enum_flag", False))))
@@ -464,9 +467,44 @@ def _anim_base(st, anim):
         return None
 
 
+_CURVE_TYPES = frozenset({"ColorRamp", "CurveMapping", "CurveProfile"})
+_CURVE_SKIP = frozenset(_UI_PROPS | {"select", "alpha"})      # (alpha is the colour's fourth number)
+
+
+def _curve_lists(cv) -> list:
+    """The point lists of a colour ramp (its handles), a curve mapping (one for each curve) or a bevel profile."""
+    if hasattr(cv, "curves"):
+        return [c.points for c in cv.curves]
+    return [cv.elements if hasattr(cv, "elements") else cv.points]
+
+
+def curve_values(cv, anim=None) -> dict:
+    """A colour ramp, a curve mapping or a bevel profile as one value: its settings and its points."""
+    return {"set": struct_values(cv, _CURVE_SKIP, anim=anim),
+            "points": [[struct_values(p, _CURVE_SKIP, anim=anim) for p in pts] for pts in _curve_lists(cv)]}
+
+
+def set_curve_values(cv, want: dict) -> None:
+    if same(curve_values(cv), want):
+        return
+    for _ in range(2):          # twice: a clip minimum can't go over the maximum there is now
+        set_struct_values(cv, want["set"])
+    for i, rows in enumerate(want["points"]):
+        pts = _curve_lists(cv)[i]
+        while len(pts) > len(rows):
+            pts.remove(pts[len(pts) - 1])
+        while len(pts) < len(rows):
+            pts.add(1.0, 1.0) if hasattr(pts, "add") else pts.new(*(1.0,) * (1 if hasattr(cv, "elements") else 2))
+        for p, row in zip(pts, rows):
+            set_struct_values(p, row)
+    if hasattr(cv, "update"):
+        cv.update()
+    cv.id_data.update_tag()     # (a point's own values tell the depsgraph nothing)
+
+
 def struct_values(st, skip=_UI_PROPS, skip_prefix: tuple = (), anim=None) -> dict:
     """Every editable value of an RNA struct (a constraint, a modifier, ...) as JSON values. ID
-    pointers become Hindsight ids. Nested structs and collections are left out. Values in `anim`
+    pointers become Hindsight ids. Nested structs (but a ramp or a curve) and collections are left out. Values in `anim`
     (RNA paths an animation or driver sets) are recorded as ANIMATED."""
     out = {}
     base = _anim_base(st, anim)
@@ -477,6 +515,10 @@ def struct_values(st, skip=_UI_PROPS, skip_prefix: tuple = (), anim=None) -> dic
         try:
             v = getattr(st, ident)
         except Exception:
+            continue
+        if ptype == "CURVE":
+            if v is not None:
+                out[ident] = curve_values(v, anim)
             continue
         if ptype == "POINTER":
             if v is None or isinstance(v, bpy.types.ID):
@@ -490,16 +532,20 @@ def struct_values(st, skip=_UI_PROPS, skip_prefix: tuple = (), anim=None) -> dic
 
 
 def set_struct_values(st, values: dict, owner=None, prefix: str = "", apath: str = "constraints") -> None:
-    """Set recorded values back on a struct: ID pointers first (other values may depend on them).
-    owner and prefix: the object the struct belongs to and its path there (for D37); apath: the object's
+    """Set recorded values back on a struct: ID pointers first (other values may depend on them),
+    curves last (the view's curve is there once its switch is on). owner and prefix: the object the struct belongs to and its path there (for D37); apath: the object's
     recorded path that writes them again once a missing datablock is back."""
-    items = sorted(values.items(), key=lambda kv: 0 if isinstance(kv[1], dict) else 1)
+    items = sorted(values.items(), key=lambda kv: (0 if "ref" in kv[1] else 2) if isinstance(kv[1], dict) else 1)
 
     def put(item):
         ident, v = item
         if v == ANIMATED:
             return
         cur = getattr(st, ident)
+        if isinstance(v, dict) and "points" in v:
+            if cur is not None:
+                set_curve_values(cur, v)
+            return
         if cur is v:
             return                # (most are bools and small numbers)
         if isinstance(v, dict) and "ref" in v:
