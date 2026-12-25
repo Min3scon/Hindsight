@@ -180,6 +180,7 @@ Also fixed:
 
 - Quick strokes, less than a fifth of a second apart, were merged into one step. Each stroke is now its own step.
 - On a slow modifier stack one stroke could be split into several steps.
+- The slider has one rule now: a move shows the step you ask for, or it changes nothing and tells you why. If an object was given another mesh and the steps made on its old mesh can't be shown on it, the status bar says so by name ("... uses another mesh now ..."), and your objects, steps and slider stay as they are. Before, such a move could write the old shape into the other mesh, or drop steps. Still open: some moves with Global on and a mesh that several objects share (#641) (#500).
 - Blender could crash when Ctrl+Z was pressed many times after the slider removed an object you were sculpting (#578).
 - An object changed while Collection Filtering left it out, then deleted, keeps that change when the slider brings it back (#500).
 - After several Ctrl+Z that bring back a deleted object, an edit cuts only the steps that were undone (#500, #630).
