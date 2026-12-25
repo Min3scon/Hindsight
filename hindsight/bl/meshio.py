@@ -528,11 +528,13 @@ def topology_equal(me, snap_counts: dict, snap_arrays: dict, deep=False, hashes=
     return same(EDGE_VERTS_KEY, _edge_verts(me, snap_counts["EDGE"]))
 
 
-def same_but_order(a: Snapshot, b: Snapshot) -> bool:
+def same_but_order(a: Snapshot, b: Snapshot, undone: bool) -> bool:
     """b is a with its points, edges and faces in another order, as Dyntopo leaves them: each element's values and its
-    corners' points as one 64-bit number, sorted. Only the channels b still has: Blender 4.2's undo into a visit drops
-    the UV maps. One that only b has counts as zeros in a."""
+    corners' points as one 64-bit number, sorted. One that only b has counts as zeros in a. One that only a has: deleted by
+    the user, but with undone dropped by Blender 4.2's undo into a visit (the UV maps)."""
     if a.counts != b.counts or not a.counts["CORNER"]:
+        return False
+    if not undone and any(k not in b.arrays and not k.startswith(IMG_PREFIX) for k in a.arrays):
         return False
     keys = [k for k in b.arrays if k not in TOPO_KEYS and not k.startswith(IMG_PREFIX)]
     odd = np.random.default_rng(0).integers(1, 1 << 63, 64, np.uint64) * np.uint64(2) + np.uint64(1)

@@ -702,8 +702,10 @@ def click(c):
             key()
     elif c == "D":
         bpy.ops.sculpt.dynamic_topology_toggle("EXEC_DEFAULT", True)
-    elif c == "1":
+    elif c in "1s":                              # s: with Blender's undo stop after it, as a real stroke
         in_object_mode(ob, move)
+        if c == "s":
+            bpy.ops.ed.undo_push(message="Stroke")
     elif c == "x":                               # a stroke without Dyntopo
         H.fake_stroke(ob, 1)
         runtime.commit(ob, label="Stroke", full=True)
@@ -810,10 +812,80 @@ def test_a_redo_out_of_a_visit_is_recognised_when_its_uv_maps_read_empty():
     assert not out, out
 
 
+def test_an_undone_visit_in_another_order_is_no_step():
+    """#579: 4.2 gives a finished visit's mesh back with its points in another order when Blender's undo goes back into
+    it. That is no change of the user's: no step, and the step after the visit is not dropped, redo reaches it."""
+    one_undo_list()
+    for c in "SDssOm":
+        at = click(c)
+    assert at == (2, ["Dyntopo", at[1][1]]), at
+    out = [click(c) for c in "uuO"]
+    assert all(n == 1 and names == at[1] for n, names in out), out
+    H.enter(C.active_object, "SCULPT")
+    dyntopo(C.active_object, False)
+    assert click("y") == at and round(C.active_object.location.x) == 1
+
+
+def test_an_order_is_no_change_but_a_deletion_is():
+    """#579: a mesh in another order is the same mesh; a moved point, a turned face, a painted mask or a UV map or
+    colour attribute the user deleted is not. Only Blender 4.2's undo into a visit takes the UV maps itself."""
+    ob = setup()
+    ob.data.color_attributes.new("Col", "FLOAT_COLOR", "POINT")
+
+    def changed(fn):
+        bm = bmesh.new()
+        bm.from_mesh(ob.data)
+        rng = np.random.default_rng(1)
+        for seq in (bm.verts, bm.edges, bm.faces):
+            for e, i in zip(seq, rng.permutation(len(seq))):
+                e.index = int(i)
+            seq.sort()
+            seq.ensure_lookup_table()
+        me = bpy.data.meshes.new("other")
+        fn(bm)
+        bm.to_mesh(me)
+        bm.free()
+        return meshio.read_snapshot(me)
+
+    was = meshio.read_snapshot(ob.data)
+
+    def nudge(bm):
+        bm.verts[5].co.x += 1e-3
+
+    def paint(bm):
+        mask = bm.verts.layers.float.new(".sculpt_mask")
+        bm.verts.ensure_lookup_table()                # a new layer makes the points anew
+        bm.verts[5][mask] = 0.5
+
+    got = {k: [meshio.same_but_order(was, changed(fn), undone) for undone in (False, True)] for k, fn in (
+        ("order", lambda bm: None), ("moved", nudge), ("turned", lambda bm: bm.faces[3].normal_flip()), ("mask", paint),
+        ("uv", lambda bm: bm.loops.layers.uv.remove(bm.loops.layers.uv[0])),
+        ("colour", lambda bm: bm.verts.layers.float_color.remove(bm.verts.layers.float_color["Col"])))}
+    assert got == {"order": [True, True], "moved": [False, False], "turned": [False, False], "mask": [False, False],
+                   "uv": [False, True], "colour": [False, True]}, got
+
+
+def test_global_undo_off_in_a_running_visit_one_key_is_one_step():
+    """#579: with Global Undo off Blender's undo in a visit goes back too far: the keys are Hindsight's there too, the
+    visit is a step at the first one."""
+    out, edit = [], C.preferences.edit
+    try:
+        one_undo_list()
+        edit.use_global_undo = False
+        for c in "SxDsss":
+            at = click(c)
+        for c in "zzyy":
+            out.append(click(c))
+    finally:
+        edit.use_global_undo = True
+    n = len(at[1]) + 1
+    assert [o[0] for o in out] == [n - 1, n - 2, n - 1, n] and all(o[1] == out[0][1] and len(o[1]) == n for o in out), (at, out)
+
+
 def test_a_visit_that_changes_nothing_leaves_nothing():
     """#579: who only looks (a mesh of triangles, Dyntopo on and off, or everything taken back with Ctrl+Z) gets no
     step, with or without earlier ones, and an undone step stays. Blender 4.2 gives the vertices back in another
-    order: steps go by vertex number, so there it stays a step. A stroke without Dyntopo after it, then the slider
+    order: steps go by vertex number, so the mesh of the last step is put back. A stroke without Dyntopo after it, then the slider
     back and forward: the mesh of every step."""
     def labels(ob):
         h = runtime.history_of(ob)
@@ -859,10 +931,9 @@ def test_a_visit_that_changes_nothing_leaves_nothing():
         runtime._tick_once()
         now, row = mesh(ob), f"{steps} steps, {back} back, {'Ctrl+Z' if undo else 'looked'}: "
         renumbered = not same(now, meshes[at])
-        assert not (undo and renumbered), row
-        want = had[:at] + ["Dyntopo"] if renumbered else had
-        bad = [] if labels(ob) == want and not runtime._PAUSED else [f"{labels(ob)} for {want}"]
-        meshes = meshes[:at + 1] + [now] * renumbered
+        want = had
+        bad = ["renumbered"] * renumbered if labels(ob) == want and not runtime._PAUSED else [f"{labels(ob)} for {want}"]
+        meshes = meshes[:at + 1]
         H.enter(ob, "SCULPT")
         dyntopo(ob, False)             # Blender 5 turns it on again with the mode
         runtime._tick_once()
@@ -875,7 +946,7 @@ def test_a_visit_that_changes_nothing_leaves_nothing():
             runtime.goto(C, pos)
             if not same(mesh(ob), meshes[pos]):
                 bad.append(f"wrong mesh at {pos}")
-        out.append(row + ("; ".join(bad) or ("ok, renumbered" if renumbered else "ok")))
+        out.append(row + ("; ".join(bad) or "ok"))
     prefs.FORCE["record_dyntopo"] = True
     print("OUTCOMES nothing changed; " + " | ".join(out))
     assert all(": ok" in o for o in out), out
@@ -934,6 +1005,8 @@ if __name__ == "__main__":
               test_after_a_visit_one_key_is_one_step_without_a_limit,
               test_the_keys_ask_blender_in_a_visit, test_a_mask_painted_in_a_visit_is_a_step,
               test_a_redo_out_of_a_visit_is_recognised_when_its_uv_maps_read_empty,
+              test_an_undone_visit_in_another_order_is_no_step, test_an_order_is_no_change_but_a_deletion_is,
+              test_global_undo_off_in_a_running_visit_one_key_is_one_step,
               test_a_visit_that_changes_nothing_leaves_nothing,
               test_changed_with_dyntopo_while_recording_is_off):
         H.run(t)

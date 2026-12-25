@@ -142,6 +142,7 @@ _LAST_UNDO_MATCH = [0.0]
 # undo_post/redo_post handler. Without it, a change that happens to reverse the previous step
 # (fill a mask, then clear it) would be mistaken for an undo and not recorded.
 _NATIVE_PENDING: set = set()
+_BACK_IN: set = set()     # uids in _PAUSED whose visit Blender's undo went back into: 4.2 drops its UV maps there
 # Objects whose mesh Hindsight has written since they entered their current mode. Blender's own
 # sculpt undo doesn't know about those writes: undoing past one re-applies stale stroke data on
 # top of the jumped-to mesh. For these objects Ctrl+Z never falls back to Blender's undo, and a
@@ -212,6 +213,7 @@ def set_registry(r: Registry) -> None:
     _WROTE.clear()
     _UID_CACHE.clear()
     _NATIVE_PENDING.clear()
+    _BACK_IN.clear()
     _DYN_NATIVE.clear()
     _PAUSED.clear()                 # a visit ends with its file: the opened one's mesh is read anew (#579)
     _UNDONE.clear()
@@ -1030,17 +1032,20 @@ def commit(obj, label: str | None = None, mode: str | None = None, full: bool = 
         ensure_state(obj, refresh=True)
         return None
     if _blocking(obj) and not _pause_end:
-        _NATIVE_PENDING.discard(uid)         # an undo that stays in the visit: what the user does next is no undo
+        if uid in _NATIVE_PENDING:           # an undo that stays in the visit: what the user does next is no undo
+            _NATIVE_PENDING.discard(uid)
+            _BACK_IN.add(uid)
         if not _keep_paused_baseline(obj, uid, st):
             ensure_state(obj, refresh=True)
         return None
-    visit = uid in _PAUSED
+    visit, back_in = uid in _PAUSED, uid in _BACK_IN
     if visit:                                # D153: the paused visit ends here: everything it changed, one step
         left = _UNDONE.pop(uid, None)
         if _undo and left and left[0] == obj.mode and _observe(obj, left[1], True, "", obj.mode) is None:
             _UNDONE[uid] = left              # only Blender's late updates after its undo
             return None
         _PAUSED.discard(uid)
+        _BACK_IN.discard(uid)
         full = True
         label, mode = DYNTOPO_VISIT_LABEL, _shared("SCULPT")
     h = _REG.history_for(uid)
@@ -1091,12 +1096,14 @@ def commit(obj, label: str | None = None, mode: str | None = None, full: bool = 
     if visit and step.kind == DELTA and all(d.key == MASK_KEY and not d.idx.size for d in step.deltas):
         _apply_to_state(st, step)            # Dyntopo only switched on and off adds an empty mask layer: no step
         return None
-    if (visit or native) and step.kind == TOPO and meshio.same_but_order(step.before, step.after):
+    if (visit or native) and step.kind == TOPO and meshio.same_but_order(step.before, step.after, native or back_in):
         # 4.2: Blender's undo back into a finished visit has its points in another order. The history's order is kept
         _put_back_after_native_undo(obj, st, step, "") if _undo else _revert(obj, st, step)
         return None
     if _ask:
         _PAUSED.add(uid)
+        if back_in:
+            _BACK_IN.add(uid)
         return step
     was = bool(_DYN_LAST.get(uid))
     if dyn or was:                           # D145: going back and forward puts Dyntopo on or off with it
