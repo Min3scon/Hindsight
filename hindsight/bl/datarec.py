@@ -1128,12 +1128,11 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
         made = not st.values and uid in _MADE   # #110: made now: its first values are its making's step
         _MADE.discard(uid)
         if not st.values and not made:
-            st.values = capture(idb)          # first sight: just a baseline
+            st.values = capture(idb)          # first sight: just a baseline, but what its mesh changed is a step (#643)
             if is_scene:
                 refresh_bodies(idb)
-            if mesh_step is not None:
-                rt._apply_to_state(st, mesh_step)
-            continue
+            if mesh_step is None:
+                continue
         if gone:
             changes = {k: (v, MISSING) for k, v in st.values.items() if not k[1].startswith("body:")}
             new = {}

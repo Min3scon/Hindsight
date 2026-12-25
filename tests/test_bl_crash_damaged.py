@@ -10,7 +10,7 @@ import bpy
 import tests.harness as H
 from hindsight.bl import datarec, persistence, runtime
 from hindsight.core import journal, persist
-from hindsight.core.history import Entry
+from hindsight.core.history import Entry, History
 from tests import test_bl_crash_attacks as A
 from tests import test_bl_crash_objects as T
 from tests import test_bl_crash_waits as W
@@ -190,8 +190,14 @@ def test_short_of_memory_with_a_damaged_step_further_ahead_makes_no_wall():
 
 def test_a_scene_changed_or_deleted_while_its_steps_wait_keeps_them():
     """Steps of a scene wait after a crash; the person changes or deletes it. They were cut without a word."""
+    cross = History.cross
+
+    def crossing(h, order, *args):
+        if h.members[0] == uid and any(i >= n - 2 for i in order):
+            raise ValueError("planted")
+        return cross(h, order, *args)
     for deleted in (False, True):
-        for bad in (False, True):          # one of them turns out damaged when it is played
+        for bad in ("", "damaged", "error"):    # one of them turns out damaged when it is played; none can be played
             BAD.clear()
             H.fresh()
             H.make_mesh(300, name="A")
@@ -202,12 +208,13 @@ def test_a_scene_changed_or_deleted_while_its_steps_wait_keeps_them():
             for i in range(4):
                 sc.frame_end = 100 + i
                 datarec.finish_operation("End")
-            h = runtime.reg().history_for(runtime.idmap.uid_of(sc))
+            uid = runtime.idmap.uid_of(sc)
+            h = runtime.reg().history_for(uid)
             n, before = len(h.entries), [e.seq for e in h.entries]
             runtime._goto_history(h, n - 2, True)
             assert sc.frame_end == 101 and h.future_count() == 2, (sc.frame_end, h)
             h.waits = h.entries[n - 2]
-            if bad:
+            if bad == "damaged":
                 BAD.add(before[-1])
                 h.entries[-1].step = None
             runtime._TOLD[:] = "", 0.0, False
@@ -215,16 +222,41 @@ def test_a_scene_changed_or_deleted_while_its_steps_wait_keeps_them():
                 bpy.data.scenes.remove(sc)
             else:
                 sc.frame_end = 200
-            datarec.finish_operation("Mine")
+            with mock.patch.object(History, "cross", crossing if bad == "error" else cross):
+                datarec.finish_operation("Mine")
             why = (deleted, bad, h, runtime._TOLD[0])
             assert [e.seq for e in h.entries][:n] == before, ("steps cut", why)
             assert h.step(len(h.entries) - 1).label == "Mine" and h.cursor == len(h.entries) and not h.waits, why
-            assert bool(runtime._TOLD[0]) == bad, why
+            assert ("came back after the crash can't be played" if bad == "error" else "") in runtime._TOLD[0], why
+            assert bool(runtime._TOLD[0]) == bool(bad), why
             end = h.cursor
             runtime._goto_history(h, end - 1, True)
             assert bpy.data.scenes["Two"].frame_end == (101 if bad else 103), why
             runtime._goto_history(h, end, True)
             assert ("Two" not in bpy.data.scenes) if deleted else bpy.data.scenes["Two"].frame_end == 200, why
+
+
+def test_a_mesh_change_right_after_recording_is_switched_on_is_a_step():
+    """Reset and turn off, turn on: the object has no recorded values yet, and its first mesh change went into them."""
+    H.fresh()
+    a = H.make_mesh(300, name="A")
+    datarec.set_tracked(a, True)
+    runtime.reset_and_turn_off(bpy.context, a)
+    runtime.turn_on(bpy.context, a)
+    assert datarec.is_tracked(a)
+    was = look(a)
+    a.data.vertices[0].co.x += 1
+    a.data.update()
+    now = look(a)
+    datarec.finish_operation("Mine")
+    h = runtime.history_of(a)
+    assert h is not None and [e.step.label for e in h.entries] == ["Mine"], h
+    runtime._goto_history(h, 0, True)
+    same(a, was, "back")
+    runtime._goto_history(h, 1, True)
+    same(a, now, "forward")
+    datarec.finish_operation("Nothing")
+    assert len(h.entries) == 1, "a step nobody made"
 
 
 def test_a_stroke_on_a_mesh_not_read_yet_is_said():
