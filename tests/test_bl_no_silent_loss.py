@@ -6,7 +6,7 @@ import tempfile
 from types import SimpleNamespace
 import bpy
 import tests.harness as H
-from hindsight.bl import datarec, guard, joinsep, morph, runtime, ui_menu
+from hindsight.bl import datarec, guard, joinsep, morph, prefs, runtime, ui_menu
 from hindsight.core import persist
 from hindsight.core.types import SETTINGS
 
@@ -955,6 +955,227 @@ def test_another_object_that_was_played_already_is_as_on_screen():
         assert tuple(b.location) == place, (tuple(b.location), place)
 
 
+def test_first_change_of_a_shared_material_is_a_step():
+    """Two materials, each used by two objects: the first change after the button or after opening the file is a step,
+    and Back gives the value the file had."""
+    def rough():
+        return round(bpy.data.materials["M1"].roughness, 4)
+    for how in ("button", "open"):
+        H.fresh()
+        prefs.FORCE["record_scope"] = "EVERYTHING"
+        for i in range(4):
+            me = bpy.data.meshes.new(f"O{i}")
+            me.from_pydata([(0, 0, 0), (1, 0, 0), (0, 1, 0)], [], [(0, 1, 2)])
+            me.materials.append(bpy.data.materials.get(f"M{i // 2}") or bpy.data.materials.new(f"M{i // 2}"))
+            bpy.context.scene.collection.objects.link(bpy.data.objects.new(f"O{i}", me))
+        if how == "button":
+            datarec.set_file_tracked(True)
+        else:
+            f = os.path.join(tempfile.mkdtemp(), "x.blend")
+            bpy.ops.wm.save_as_mainfile(filepath=f)
+            H.fresh()
+            prefs.FORCE["record_scope"] = "EVERYTHING"
+            bpy.ops.wm.open_mainfile(filepath=f)
+        bpy.context.view_layer.update()
+        datarec.tick()
+        was = rough()
+        for v in (0.1, 0.9):
+            bpy.data.materials["M1"].roughness = v
+            bpy.context.view_layer.update()
+            steps = datarec.finish_operation("Roughness")
+            assert len(steps) == 1, (how, v, len(steps))
+        ob = bpy.data.objects["O2"]
+        bpy.context.view_layer.objects.active = ob
+        assert len(runtime.history_of(ob).entries) == 2, how
+        runtime.goto(bpy.context, 0)
+        assert rough() == was, (how, rough(), was)
+
+
+def test_a_shared_material_changed_while_off_is_taken_in():
+    """One of two objects that share a material has a history and is switched off; the material changes, then the whole
+    file is switched on: that history takes the change in, whichever of the two comes first by name."""
+    for a, b in (("cube", "Sphere"), ("Cube", "Sphere"), ("Sphere", "Cube")):
+        H.fresh()
+        prefs.FORCE["record_scope"] = "EVERYTHING"
+        m = bpy.data.materials.new("M")
+        for n in (a, b):
+            me = bpy.data.meshes.new(n)
+            me.from_pydata([(0, 0, 0), (1, 0, 0), (0, 1, 0)], [], [(0, 1, 2)])
+            me.materials.append(m)
+            bpy.context.scene.collection.objects.link(bpy.data.objects.new(n, me))
+        ob = bpy.data.objects[a]
+        bpy.context.view_layer.objects.active = ob
+        datarec.set_tracked(ob, True)
+        m.roughness = 0.3
+        bpy.context.view_layer.update()
+        assert len(datarec.finish_operation("Roughness")) == 1, a
+        datarec.set_tracked(ob, False)
+        m.roughness = 0.77
+        bpy.context.view_layer.update()
+        datarec.set_file_tracked(True)
+        h = runtime.history_of(ob)
+        assert [h.step(i).label for i in range(len(h.entries))] == ["Roughness", datarec.CHANGES_WHILE_OFF], a
+        for at, want in ((1, 0.3), (2, 0.77)):
+            runtime.goto(bpy.context, at)
+            assert round(bpy.data.materials["M"].roughness, 4) == want, (a, at)
+
+
+def _two_recorded_one_after_the_other(a, b, kind):
+    """Two objects share a mesh and its material; each is recorded alone for one change (0.1, then 0.3) and off again.
+    Gives put(value), get(), and what each place of each history showed."""
+    H.fresh()
+    prefs.FORCE["record_scope"] = "EVERYTHING"
+    m, me = bpy.data.materials.new("M"), bpy.data.meshes.new("X")
+    me.from_pydata([(0, 0, 0), (1, 0, 0), (0, 1, 0)], [], [(0, 1, 2)])
+    me.materials.append(m)
+    for n in (a, b):
+        bpy.context.scene.collection.objects.link(bpy.data.objects.new(n, me))
+
+    def put(v):
+        if kind == "mesh":
+            bpy.data.meshes["X"].vertices[0].co.x = v
+            bpy.data.meshes["X"].update()
+        else:
+            bpy.data.materials["M"].roughness = v
+        bpy.context.view_layer.update()
+
+    def get():
+        return round(bpy.data.meshes["X"].vertices[0].co.x if kind == "mesh" else bpy.data.materials["M"].roughness, 3)
+    was = {}
+    for n, v in ((a, 0.1), (b, 0.3)):
+        ob = bpy.data.objects[n]
+        bpy.context.view_layer.objects.active = ob
+        datarec.set_tracked(ob, True)
+        put(v)
+        assert len(datarec.finish_operation("Change")) == 1, (n, kind)
+        was[n] = _shown(ob, get)
+        datarec.set_tracked(ob, False)
+    return put, get, was
+
+
+def _shown(ob, get):
+    """What get() gives at every place of ob's history; back at the place it was."""
+    bpy.context.view_layer.objects.active = ob
+    h = runtime.history_of(ob)
+    at, out = h.cursor, []
+    for i in range(len(h.entries) + 1):
+        runtime.goto(bpy.context, i)
+        out.append(get())
+    runtime.goto(bpy.context, at)
+    return out
+
+
+def test_a_shared_change_two_recorded_is_taken_in_once():
+    """Two objects share a material, and both have a history. What changed on it while both were off is one step in
+    all once the whole file is switched on, whichever of the two went on first."""
+    for a, b in (("A", "B"), ("cube", "Sphere"), ("Sphere", "cube")):
+        put, get, was = _two_recorded_one_after_the_other(a, b, "material")
+        put(0.77)
+        datarec.set_file_tracked(True)
+        took = [h.step(i).label for h in runtime.reg().all() for i in range(len(h.entries))]
+        assert took.count(datarec.CHANGES_WHILE_OFF) == 1, (a, b, took)
+
+
+def test_a_shared_mesh_two_recorded_keeps_its_places():
+    """Two objects share a mesh, and both have a history. After the mesh changed while both were off, each place of
+    both histories shows what it showed, and the last one the change; the file on at once, or one by one."""
+    for a, b in (("A", "B"), ("B", "A"), ("cube", "Sphere"), ("Sphere", "cube")):
+        for how in ("file", (a, b), (b, a)):
+            put, get, was = _two_recorded_one_after_the_other(a, b, "mesh")
+            assert was == {a: [0.0, 0.1], b: [0.1, 0.3]}, was
+            put(0.77)
+            if how == "file":
+                datarec.set_file_tracked(True)
+            else:
+                for n in how:
+                    datarec.set_tracked(bpy.data.objects[n], True)
+            for n in (a, b):
+                now = _shown(bpy.data.objects[n], get)
+                assert now == was[n] + [0.77], (a, b, how, n, was[n], now)
+
+
+def test_next_change_of_a_shared_action_is_one_step():
+    """Two objects play one action and share a material; only one has a history, and the action changes while that is
+    off. Once the whole file is switched on, the action's next change is one step, whichever records it now."""
+    for a, b in (("A", "B"), ("cube", "Sphere"), ("Sphere", "cube")):
+        H.fresh()
+        prefs.FORCE["record_scope"] = "EVERYTHING"
+        m = bpy.data.materials.new("M")
+        for n in (a, b):
+            me = bpy.data.meshes.new(n)
+            me.from_pydata([(0, 0, 0), (1, 0, 0), (0, 1, 0)], [], [(0, 1, 2)])
+            me.materials.append(m)
+            bpy.context.scene.collection.objects.link(bpy.data.objects.new(n, me))
+        first, ob = bpy.data.objects[a], bpy.data.objects[b]
+        first.keyframe_insert("location", index=0, frame=1)
+        act = first.animation_data.action
+        ob.animation_data_create().action = act
+        if hasattr(act, "slots"):
+            ob.animation_data.action_slot = act.slots[0]
+        fc = act.layers[0].strips[0].channelbags[0].fcurves[0] if hasattr(act, "layers") else act.fcurves[0]
+
+        def put(v):
+            fc.keyframe_points[0].co.y = v
+            act.update_tag()
+            bpy.context.view_layer.update()
+        bpy.context.view_layer.objects.active = ob
+        datarec.set_tracked(ob, True)
+        put(0.3)
+        assert len(datarec.finish_operation("Key")) == 1, b
+        datarec.set_tracked(ob, False)
+        put(0.77)
+        datarec.set_file_tracked(True)
+        assert runtime.history_of(ob).step(1).label == datarec.CHANGES_WHILE_OFF, b
+        put(0.55)
+        assert len(datarec.finish_operation("Key")) == 1, (a, b)
+
+
+def test_a_shared_group_and_particles_changed_while_off_are_taken_in():
+    """Two objects use one node group (each in its own material) or one particle settings; one of them has a history,
+    and the value changes while that is off. The whole file switched on: one step takes it in, the next change is one."""
+    for kind in ("group", "particles"):
+        for a, b in (("A", "B"), ("cube", "Sphere"), ("Sphere", "cube")):
+            H.fresh()
+            prefs.FORCE["record_scope"] = "EVERYTHING"
+            g = bpy.data.node_groups.new("G", "ShaderNodeTree")
+            g.nodes.new("ShaderNodeValue").name = "V"
+            for n in (a, b):
+                me = bpy.data.meshes.new(n)
+                me.from_pydata([(0, 0, 0), (1, 0, 0), (0, 1, 0)], [], [(0, 1, 2)])
+                ob = bpy.data.objects.new(n, me)
+                bpy.context.scene.collection.objects.link(ob)
+                if kind == "group":
+                    m = bpy.data.materials.new(n)
+                    m.use_nodes = True
+                    m.node_tree.nodes.new("ShaderNodeGroup").node_tree = g
+                    me.materials.append(m)
+                else:
+                    ob.modifiers.new("P", "PARTICLE_SYSTEM")
+                    if n == a:
+                        ps = ob.particle_systems[0].settings
+                    ob.particle_systems[0].settings = ps
+
+            def put(v):
+                if kind == "group":
+                    g.nodes["V"].outputs[0].default_value = v
+                else:
+                    ps.normal_factor = v
+                bpy.context.view_layer.update()
+            ob = bpy.data.objects[b]
+            bpy.context.view_layer.objects.active = ob
+            datarec.set_tracked(ob, True)
+            put(0.3)
+            assert len(datarec.finish_operation("Change")) == 1, (kind, b)
+            datarec.set_tracked(ob, False)
+            put(0.77)
+            datarec.set_file_tracked(True)
+            h = runtime.history_of(ob)
+            took = [h.step(i).label for i in range(len(h.entries))]
+            assert took == ["Change", datarec.CHANGES_WHILE_OFF], (kind, a, b, took)
+            put(0.55)
+            assert len(datarec.finish_operation("Change")) == 1, (kind, a, b)
+
+
 if __name__ == "__main__":
     for t in (test_resume_with_many_later_steps, test_resume_with_a_few_later_steps, test_resume_after_ctrl_z_while_paused,
               test_resume_with_nothing_changed, test_save_while_paused, test_clear_history_asks,
@@ -976,6 +1197,12 @@ if __name__ == "__main__":
               test_a_crash_after_a_far_stroke_was_put_back,
               test_a_crash_after_back_went_with_its_stroke,
               test_a_crash_after_a_stroke_behind_an_applied_modifier,
-              test_another_object_that_was_played_already_is_as_on_screen):
+              test_another_object_that_was_played_already_is_as_on_screen,
+              test_first_change_of_a_shared_material_is_a_step,
+              test_a_shared_material_changed_while_off_is_taken_in,
+              test_a_shared_change_two_recorded_is_taken_in_once,
+              test_a_shared_mesh_two_recorded_keeps_its_places,
+              test_next_change_of_a_shared_action_is_one_step,
+              test_a_shared_group_and_particles_changed_while_off_are_taken_in):
         H.run(t)
     H.finish()

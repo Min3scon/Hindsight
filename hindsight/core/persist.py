@@ -820,7 +820,7 @@ _KEYS = [b'{"%s":' % k for k in (b"resync", b"saved", b"uid", b"unnamed", b"left
 def _said(raw):
     """The header of a damaged record if it can still be read, else None."""
     try:
-        said = json.JSONDecoder().raw_decode(raw[raw.index(b'{"'):].decode("utf-8", "replace"))[0]
+        said = raw if type(raw) is dict else json.JSONDecoder().raw_decode(raw[raw.index(b'{"'):].decode("utf-8", "replace"))[0]
         tied, op = _names(said), said.get("op", 0)
         return said if all(type(t) is str for t in tied) and {type(said.get(k, [])) for k in ("tied", "was")} == {list} and type(op) is int else None
     except (ValueError, RecursionError, TypeError):
@@ -892,6 +892,8 @@ def replay(reg, records: list) -> int:
     from .history import History
     from .step import CorruptStep, UnknownEncoding, is_unknown, is_wall, step_from_bytes
 
+    records = [("DAMAGED", dict.fromkeys(("head", "raw"), json.dumps(h, separators=(",", ":")).encode()), p) if rt == "STEP" and _said(h or {}) is None
+               else (rt, h, p) for rt, h, p in records]         # a whole step whose names are no names
     strings = {}                     # label, mode, target and kind values shared between the steps
     start = _save_point(records, getattr(reg, "save_id", None), _save_ids(reg)) + 1
     owner = (records[start - 1][1] or {}).get("s") if start else None

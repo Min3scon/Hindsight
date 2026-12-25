@@ -206,6 +206,22 @@ def test_a_whole_record_with_a_step_that_cannot_be_read_costs_its_object_only():
         kept_when_saved(record)
 
 
+def test_a_whole_record_whose_names_are_no_names_costs_nothing():
+    for i, bad in enumerate((b'"tied":[7]', b'"was":[[7]]', b'"tied":null', b'"was":7', b'"tied":"data 7"', b'"op":[1]')):
+        path, shapes = two_objects(f"names{i}")
+
+        def how(data):
+            _t, start, at, end = [r for r in records(data) if r[0] == "STEP"][1]
+            head = bytes(data[start + HEAD.size:at - 1]) + b"," + bad + b"}"
+            rec = data[start:start + 5] + struct.pack("<IQ", len(head), end - 4 - at) + head + data[at:end - 4]
+            data[start:end] = rec + struct.pack("<I", zlib.crc32(rec))
+        record = change(path, how)
+        assert not opened(path, shapes, {R.NAME: 3, OTHER: 3}), (bad, R.notes())
+        assert not [n for n in R.notes() if "recovery" in n], (bad, R.notes())
+        opened(path, shapes, {R.NAME: 3, OTHER: 3})      # a second crash: the same steps
+        kept_when_saved(record)
+
+
 def test_a_step_of_a_newer_version_is_no_damage():
     """The whole record waits for the newer Hindsight, damaged or not: nothing of it comes back here, it is kept complete,
     and what is done from here on is recorded."""
@@ -654,6 +670,55 @@ def test_a_step_that_ends_a_pointer_says_what_it_pointed_at():
         last = [x for t, x, *_p in headers(persistence.current_journal().path) if t == "STEP"][-1]
         assert name in last.get("was", ()) and name not in last.get("tied", ()), (kind, last)
         del prefs.FORCE["record_scope"]
+
+
+def test_a_step_says_what_it_links_or_points_at():
+    """B is cut by the collection Cut (In is in it): what comes into it, leaves it or is deleted in it changes B's shape,
+    so that step stops with B's. The same for a parent, target or operand that B gets."""
+    missing = []
+    for kind in ("link", "unlink", "nest", "unnest", "link in In", "new", "gone", "parent", "constraint", "modifier"):
+        two_objects("links_" + kind.replace(" ", "_"))
+        prefs.FORCE["record_scope"] = "EVERYTHING"
+        a, b = bpy.data.objects[R.NAME], bpy.data.objects[OTHER]
+        cut, inner = bpy.data.collections.new("Cut"), bpy.data.collections.new("In")
+        mod, con, op = b.modifiers.new("m", "BOOLEAN"), b.constraints.new("COPY_LOCATION"), b.modifiers.new("n", "BOOLEAN")
+        bpy.context.scene.collection.children.link(cut)
+        (bpy.context.scene.collection if kind == "nest" else cut).children.link(inner)
+        mod.operand_type, mod.collection = "COLLECTION", cut
+        if kind in ("unlink", "nest", "unnest", "gone"):
+            (cut if kind in ("unlink", "gone") else inner).objects.link(a)
+        L.track_all()
+        recorded("start")
+        ties = own_tied(runtime.history_of(b).uid)
+        count = len(headers(persistence.current_journal().path))
+        if kind in ("parent", "constraint", "modifier"):
+            ties = {runtime.history_of(a).uid}
+            setattr(*{"parent": (b, "parent", a), "constraint": (con, "target", a), "modifier": (op, "object", a)}[kind])
+        elif kind == "new":
+            cut.objects.link(bpy.data.objects.new("New", a.data.copy()))
+        elif kind == "gone":
+            bpy.data.objects.remove(a)
+        elif kind in ("nest", "unnest"):
+            getattr(cut.children, "link" if kind == "nest" else "unlink")(inner)
+        else:
+            getattr((inner if kind == "link in In" else cut).objects, "unlink" if kind == "unlink" else "link")(a)
+        recorded(kind)
+        steps = [x for t, x, *_p in headers(persistence.current_journal().path)[count:] if t == "STEP"]
+        if not steps or not any(ties & {*x.get("tied", ()), *x.get("was", ())} for x in steps):
+            missing.append((kind, len(steps)))
+        del prefs.FORCE["record_scope"]
+    assert not missing, missing
+
+
+def test_an_object_of_a_collection_is_named_before_its_first_step():
+    """Else it moves on under a Boolean whose object lost steps."""
+    two_objects("quiet")
+    b, cut, new = bpy.data.objects[OTHER], bpy.data.collections.new("Cut"), bpy.data.objects.new("New", None)
+    cut.objects.link(new)
+    uid = persistence.idmap.claim(new)
+    mod = b.modifiers.new("m", "BOOLEAN")
+    mod.operand_type, mod.collection = "COLLECTION", cut
+    assert uid in own_tied(runtime.history_of(b).uid)
 
 
 def test_the_steps_of_an_operation_that_changed_the_scene_are_tied():
