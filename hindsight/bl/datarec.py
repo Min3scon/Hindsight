@@ -1430,6 +1430,7 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
             step.seq = rt.reg().new_seq()
             if extra.get("mesh") != LEFT:
                 step.on = idmap.claim(idb.data) or ""       # #500: the mesh it is of
+                step.off = rt.undone_turns(uid)
             step.records = records
             if extra:
                 step.extra = dict(step.extra or {}, **extra)

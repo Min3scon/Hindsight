@@ -181,6 +181,7 @@ class Step:
     extra: dict = field(default_factory=dict)     # JSON-serialisable metadata
     records: list = field(default_factory=list)  # list[DataChange] (any kind; DATA steps have only these)
     on: str = ""                  # id of the mesh it is of (#500): in the entry's meta, saved beside the steps (persist)
+    off: list = field(default_factory=list)       # numbers of the changes of mesh that were undone when it was made (#722): as on
 
     def freeze(self) -> None:
         """What a step holds never changes once it is recorded (#497): its arrays are read-only, so a write in place
@@ -205,7 +206,7 @@ class Step:
     def meta(self) -> dict:
         return {"seq": self.seq, "label": self.label, "mode": self.mode,
                 "target": self.target, "time": self.time, "kind": self.kind,
-                "extra": self.extra, **({"on": self.on} if self.on else {})}
+                "extra": self.extra, **({"on": self.on} if self.on else {}), **({"off": self.off} if self.off else {})}
 
 
 _NO_BLOB = (None, None)

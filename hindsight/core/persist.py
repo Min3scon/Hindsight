@@ -183,6 +183,7 @@ def _hist_doc(h) -> dict:
     return {"uid": h.uid, "members": list(h.members), "cursor": int(h.cursor), "enabled": bool(h.enabled),
             "morph_target": None if mt is None else int(mt), "n_entries": len(h.entries),
             **({"on": on} if on else {}),
+            **({"off": off} if (off := [[i, x] for i, e in enumerate(h.entries) if (x := e.meta.get("off"))]) else {}),
             **({} if (at := h.waits_at()) is None else {"waits": at})}      # #628: a change goes after the steps ahead
 
 
@@ -635,6 +636,10 @@ def _put_history(reg, h, hd, slots: list, report: dict) -> None:
         for e in slots[i:j] if u else ():
             if e is not None:
                 e.meta["on"] = u
+    for r in off if type(off := hd.get("off")) is list else ():     # #722
+        if (type(r) is list and len(r) == 2 and type(r[0]) is int and 0 <= r[0] < want and type(r[1]) is list
+                and slots[r[0]] is not None):
+            slots[r[0]].meta["off"] = r[1]
     saved_cursor = max(0, min(int(hd.get("cursor", want)), want))
     bad = [i for i, e in enumerate(slots) if e is None]
     mt = hd.get("morph_target")
@@ -914,6 +919,8 @@ def replay(reg, records: list) -> int:
             entry = _journal_entry(payload, strings, step_from_bytes)
             if type(on := header.get("on")) is str and on:
                 entry.meta["on"] = on
+            if type(off := header.get("off")) is list:
+                entry.meta["off"] = off
             h = get_hist(uid, entry.target)
             max_seq = entry.seq if max_seq is None else max(max_seq, entry.seq)
             st = resets.get(uid)

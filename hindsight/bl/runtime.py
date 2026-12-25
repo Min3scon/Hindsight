@@ -261,7 +261,7 @@ def step_payload(entry):
         from ..core.step import step_to_bytes  # local: tests patch core.step.step_to_bytes
         return step_to_bytes(st, JOURNAL_CODEC, 0)
     fn.size = entry.nbytes()
-    fn.on = entry.meta.get("on")
+    fn.on, fn.off = entry.meta.get("on"), entry.meta.get("off")
     fn.on_main = MESH_STEPS_ON_MAIN and st is not None and bool((st.extra or {}).get("_snapshots"))
     return fn
 
@@ -270,6 +270,8 @@ def _journal(rtype, header, payload_fn=None):
     if journal_hook is not None:
         if getattr(payload_fn, "on", None):
             header["on"] = payload_fn.on
+        if getattr(payload_fn, "off", None):
+            header["off"] = payload_fn.off
         try:
             journal_hook(rtype, header, payload_fn)
         except Exception as e:  # never break recording because of IO
@@ -1028,7 +1030,9 @@ def end_redo(h, dropped, step=None) -> None:
     for o in list(_REG.histories.values()) if any(first) else ():
         i = next((i for i in range(o.cursor, len(o.entries)) if (x := o.entries[i].meta).get("kind") != DATA
                   and x.get("on") and o.entries[i].seq > first.get(x["on"], float("inf"))), None) if o is not h else None
-        if i is not None:
+        if i is not None and (o.held() or o.stuck is not None):
+            keep_ahead(o)                   # one that can't be read is never cut, nor what waits behind it (#643)
+        elif i is not None:
             gone = o.truncate_future(i)
             _journal("TRUNC", {"hist": o.uid, "keep": i})
             end_redo(o, gone)
@@ -2470,33 +2474,36 @@ def _goto(context, pos: int, final: bool, compared: bool, failed: set | None) ->
 
 
 USERS_WENT_ON_TEXT = ("{name} uses this mesh too and was changed after this step. "
-                      "Switch on Global history to go further back.")
+                      "Switch on Global history to go further {way}.")
 
 
-def _meshes_held(h, ob) -> list:
-    """#722: which mesh ob has from which of its steps on: [(first step number, the number it ends before, mesh id)]"""
+def _meshes_held(h, ob) -> tuple:
+    """#722: the numbers of ob's changes of mesh, and the ids of the mesh it has before the first and after each"""
     uid, es = obj_uid(ob), h.entries
     turns = [i for i, e in enumerate(es) if e.target == uid and (e.meta.get("extra") or {}).get("mesh")]
-    ends = [0, *(es[i].seq for i in turns), float("inf")]
     now = sum(i < h.cursor for i in turns)
     of = [ob.data if k == now else _given_back(h, uid, turns[k]) if k < now else _given_back(h, uid, turns[k - 1], True)
           for k in range(len(turns) + 1)]
-    return [(a, b, idmap.uid_of(m)) for a, b, m in zip(ends, ends[1:], of) if m is not None]
+    return [es[i].seq for i in turns], [m and idmap.uid_of(m) for m in of]
 
 
 def _with_users(h, pos: int, ob) -> tuple:
     """#722: h's way to pos and, in the order they were made, the changes of its mesh made through others: [(history,
     cursor)], the place it gets to, and the object that stops it there: its other steps are never crossed."""
     es, back = h.entries, pos < h.cursor
-    held, stop = _meshes_held(h, ob), None
+    (turns, ids), stop = _meshes_held(h, ob), None
+
+    def had(e):                             # did ob have the mesh of e when e was made?
+        on, off = e.meta.get("on"), e.meta.get("off") or ()
+        return on and on in ids and on == ids[max((k for k, s in enumerate(turns, 1) if s < e.seq and s not in off), default=0)]
+    theirs = [(o, hit) for o in _REG.histories.values() if o is not h and (
+        hit := [(i, e.seq) for i, e in enumerate(o.entries) if e.meta.get("kind") != DATA and had(e)])]
     for to in range(pos, h.cursor, 1 if back else -1):
         last = float("inf") if to == len(es) else es[to - 1].seq if to else es[0].seq - 1
         ways, stops = [(e.seq, h, i + (not back)) for i, e in enumerate(es)
                        if (to <= i < h.cursor if back else h.cursor <= i < to)], None
-        for o in _REG.histories.values():
-            hit = [i for i, e in enumerate(o.entries) if o is not h and e.meta.get("kind") != DATA
-                   and any(a <= e.seq < b and e.meta.get("on") == m for a, b, m in held) and (last < e.seq if back else e.seq <= last)
-                   and (i < o.cursor if back else i >= o.cursor)]
+        for o, of in theirs:
+            hit = [i for i, q in of if (last < q and i < o.cursor if back else q <= last and i >= o.cursor)]
             if not hit:
                 continue
             if len(hit) != (o.cursor - hit[0] if back else hit[-1] + 1 - o.cursor):
@@ -2522,11 +2529,11 @@ def _goto_there(context, pos: int, final: bool, compared: bool, failed: set | No
         if h is None:
             return
         ob, pos = _ctx_active(context), max(0, min(pos, len(h.entries)))
-        moves, stop = [(h, pos)], None
+        moves, stop, back = [(h, pos)], None, pos < h.cursor
         if getattr(ob, "type", "") == "MESH" and pos != h.cursor:
             moves, pos, stop = _with_users(h, pos, ob)
         if stop is not None:
-            tell(USERS_WENT_ON_TEXT.format(name=stop.name))
+            tell(USERS_WENT_ON_TEXT.format(name=stop.name, way="back" if back else "forward"))
         acc = None if _DRAGGED is None and len(moves) < 2 else (_DRAGGED or {}).get("acc") or _new_acc()
         if _DRAGGED is not None:
             _DRAGGED["acc"] = acc
@@ -3131,12 +3138,20 @@ def refusal(context, pos: int) -> str:
     return _refused(h, pos) if h is not None else ""
 
 
+def undone_turns(uid) -> list:
+    """#722: the numbers of the other objects' changes of mesh that are undone now: they are older than a step made now,
+    but those objects didn't have that mesh when it was made"""
+    return [e.seq for o in _REG.histories.values() for e in o.entries[o.cursor:]
+            if e.target != uid and (e.meta.get("extra") or {}).get("mesh")]
+
+
 def _number(step) -> Step:
     step.seq = _REG.new_seq()
     ob = find_object(step.target)
     if ob is not None and ob.type == "MESH":
         step.on = idmap.claim(ob.data) or ""    # (a copy has its original's id until then); not in its extra: the
         # engine crosses no step with one
+        step.off = undone_turns(step.target)
     group = OP_GROUP[0]
     if group is not None:                    # D52: one operator's steps are one global position
         if group[0] is None:
