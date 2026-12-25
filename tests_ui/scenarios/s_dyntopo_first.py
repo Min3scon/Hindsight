@@ -5,7 +5,8 @@ two steps, and the start of the slider is the mesh from before the strokes. Then
 Dyntopo only switched on and off on a mesh of triangles, and everything taken back with Ctrl+Z.
 
 Last, rows of clicks with Ctrl+Z and Ctrl+Shift+Z in and after visits, first in Blender without the add-on, then with
-it: each key ends at the same mode, Dyntopo on or off, mesh and place, and the list keeps every step. Only these:
+it: while the visit runs each key ends at the same mode, Dyntopo on or off, mesh and place; after it one key is one step
+of the list, to that step's mesh and place. The list keeps every step. Only these:
 --arg part=undo.
 """
 
@@ -43,11 +44,13 @@ def _toggle(d):
     _push(d, "Dyntopo on")
 
 
-# S Sculpt Mode, O Object Mode, D Dyntopo on or off, 1 a stroke, m a move, u Ctrl+Z, r Ctrl+Shift+Z
+# S Sculpt Mode, O Object Mode, D Dyntopo on or off, 1 a stroke, m a move, f a mesh filter, y Symmetrize, u Ctrl+Z,
+# r Ctrl+Shift+Z
 ROWS = {
     "a second visit": "SD11OS1" + "ur" + "u" * 7 + "r" * 7,
     "in the first visit": "SD11" + "uurr" + "uuuu" + "rrrr",
     "one stroke": "SD1" + "uruu" + "rr",
+    "a filter and Symmetrize": "SDfy" + "uu" + "rr",      # no stroke: the first Ctrl+Z reads the mesh once
     "right after Object Mode": "SD11O" + "u" * 5 + "r" * 5,
     "Sculpt Mode again": "SD11OS" + "uurr",
     "a stroke before": "S1D11OS1" + "u" * 8 + "r" * 8,
@@ -63,6 +66,8 @@ def _shape(d):
     """The mesh, whatever the order of its points."""
     with d.override():
         ob = bpy.context.active_object
+        if ob is None:                       # Global history: undone past the making of the object
+            return None
         if ob.mode == "SCULPT" and ob.use_dynamic_topology_sculpting:
             bpy.ops.ed.flush_edits()
         me = ob.data
@@ -89,26 +94,60 @@ def _play(d, clicks, look, out):
             yield from C.real_stroke(d, strokes)
             strokes += 1
             d.check("the stroke changed the mesh", _shape(d) != seen, clicks)
+        elif c == "f":                       # started from the menu, then the mouse dragged and let go
+            x, y = reg.x + reg.width // 2, reg.y + reg.height // 2
+            d.ev("MOUSEMOVE", x=x, y=y)
+            with d.override():
+                bpy.ops.sculpt.mesh_filter("INVOKE_DEFAULT", True, type="RANDOM", strength=1.0)
+            for i in range(1, 9):
+                yield 0.03
+                d.ev("MOUSEMOVE", x=x + 20 * i, y=y)
+            d.ev("LEFTMOUSE", "RELEASE", x=x + 160, y=y)
         elif c in "ur":
             d.key("Z", ctrl=True, shift=c == "r", x=reg.x + reg.width // 2, y=reg.y + reg.height // 2)
         else:
             with d.override():               # True: with its undo step, as from the menu
                 if c == "D":
                     bpy.ops.sculpt.dynamic_topology_toggle("EXEC_DEFAULT", True)
+                elif c == "y":
+                    bpy.ops.sculpt.symmetrize("EXEC_DEFAULT", True)
                 elif c == "m":
                     bpy.ops.transform.translate("EXEC_DEFAULT", True, value=(1, 0, 0))
                 else:
                     bpy.ops.object.mode_set("EXEC_DEFAULT", True, mode={"S": "SCULPT", "O": "OBJECT", "E": "EDIT"}[c])
         yield 0.7
         ob, shape = bpy.context.view_layer.objects.active, _shape(d)
+        if c in "fy":
+            d.check("the filter and Symmetrize changed the mesh", shape != seen, (clicks, c))
         seen = shape
+        if ob is None:
+            out.append((("NONE", False, -1, 0), look(ob)))
+            continue
         if c not in "ur" and shape not in shapes:
             shapes.append(shape)
         out.append(((ob.mode, bool(ob.use_dynamic_topology_sculpting), shapes.index(shape) if shape in shapes else -1,
                      round(ob.location.x)), look(ob)))
-    if ob.mode != "OBJECT":
+    if ob is not None and ob.mode != "OBJECT":
         _mode(d, "OBJECT")
         yield 0.6
+
+
+def _not_one_step(clicks, got, n):
+    """The keys after a visit that lose or make a step: each has to move the place in the list by one, or stay at its end,
+    and show the mesh and place the clicks made there. Before the first click (Global history) the object can be gone."""
+    made = {}
+    for state, (pos, _names) in got[:n]:
+        made.setdefault(pos, state[2:])
+    bad = []
+    for k in range(n, len(got)):
+        (mode, *_), (was, _names) = got[k - 1]
+        state, (pos, _names) = got[k]
+        want = min(max(was + (1 if clicks[k] == "r" else -1), 0), got[n - 1][1][0])
+        # in Object Mode Ctrl+Z is Blender's own: it can go back into Sculpt Mode only, at the same step
+        moved = pos == want or mode == "OBJECT" and pos == was
+        if not moved or state[2:] != made.get(pos, (0, 0)) and not (state[0] == "NONE" and pos not in made):
+            bad.append((k, clicks[k], *state, pos, "wanted", want, made.get(pos)))
+    return bad
 
 
 def _undo_rows(d):
@@ -137,12 +176,16 @@ def _undo_rows(d):
             if record:                       # each stroke is a step: Ctrl+Z goes through them, not through the modes
                 d.check(f"{what}, {name}: each key at most one step, to a mesh it had",
                         all(abs(b[1][0] - a[1][0]) <= 1 and b[0][2] >= 0 for a, b in zip(got, got[1:])), table)
-            else:
+            elif "O" in clicks[:n] or clicks[:n].count("D") > 1:
+                # the visit is left and a step of the list: until #579 was done these rows went through its strokes
+                bad = _not_one_step(clicks, got, n)
+                d.check(f"{what}, {name}: after the visit one key is one step of the list", not bad, (bad, table))
+            else:                            # the visit runs: its strokes are in Blender's undo only
                 d.check(f"{what}, {name}: each key as in Blender alone",
                         [a[0] for a in alone[name]] == [b[0] for b in got],
                         [(k, *t) for k, t in enumerate(table) if t[1:5] != t[5:9]])
             d.check(f"{what}, {name}: Ctrl+Z and redo keep the list, and all redone is the last step",
-                    all(b[1][1] == got[n - 1][1][1] for b in got[n:]) and (got[-1][0] != got[n - 1][0]
+                    all(b[1][1] == got[n - 1][1][1] for b in got[n:] if b[0][0] != "NONE") and (got[-1][0] != got[n - 1][0]
                                                                           or got[-1][1] == got[n - 1][1]),
                     [b[1] for b in got[n - 1:]])
     prefs.record_dyntopo = False
