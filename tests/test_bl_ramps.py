@@ -4,7 +4,7 @@ import bpy
 import tests.harness as H
 from tests import t1_gate_lib as L
 from hindsight.bl import idmap, runtime
-from hindsight.bl.adapters import core, materials, settings
+from hindsight.bl.adapters import core, materials, objects, settings
 
 D = bpy.data
 
@@ -331,10 +331,10 @@ def test_a_lights_nodes():
     assert len(h().entries) == 4, "a step nobody made"
     # made again with its nodes switched off: the nodes are there all the same
     D.lights["L"].use_nodes = False
-    was, want = settings.settings_of(D.lights["L"], core._UI_PROPS), light()
+    was, want = settings.settings_of(D.lights["L"], objects._DATA_SKIP), light()
     D.lights.remove(D.lights["L"])
     settings.write_settings(D.lights.new("L", "POINT"), was)
-    assert light() == want and settings.settings_of(D.lights["L"], core._UI_PROPS) == was, light()
+    assert light() == want and settings.settings_of(D.lights["L"], objects._DATA_SKIP) == was, light()
 
 
 def test_video_strips_are_named():
