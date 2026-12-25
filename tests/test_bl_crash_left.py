@@ -107,7 +107,7 @@ def first(tag):
     for name, n in zip(NAMES, (3, 1)):
         ob = H.make_mesh(400, name=name)
         H.enter(ob, "SCULPT")
-        known.setdefault(0, H.snapshot(ob))
+        known.setdefault(0, {})[name] = H.snapshot(ob)
         for i in range(n):
             R.stroke(ob, 10 + 10 * len(known), known)
         bpy.ops.object.mode_set(mode="OBJECT")
@@ -182,7 +182,7 @@ def test_each_object_stands_where_it_stood_at_the_crash():
                     wrong.append(f"global {everyone} {order} {works} again {again}: {got}, not {want}")
                     continue
                 for n, h in hs.items():
-                    H.assert_same(H.snapshot(bpy.data.objects[n]), known[h.entries[h.cursor - 1].seq if h.cursor else 0], f"{order} {n}")
+                    H.assert_same(H.snapshot(bpy.data.objects[n]), known[h.entries[h.cursor - 1].seq] if h.cursor else known[0][n], f"{order} {n}")
                 end(path, "C")
         finally:
             persistence.bpy = bpy
