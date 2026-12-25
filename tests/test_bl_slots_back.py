@@ -66,6 +66,7 @@ def walk(ops, glob=True):
         done("Look")
         assert size() == n, ("the slider changed the steps", p, size(), n)
         assert state() == places[p], (p, state(), places[p])
+    return n
 
 
 TWO = [lambda: k(ob("A"), "location", 1, 1), lambda: share("B"), lambda: k(ob("B"), "scale", 2, 1),
@@ -114,8 +115,9 @@ def test_an_nla_strip():
             s.action_slot = s.action.slots[0] if on else None
     ops = [lambda: k(ob("A"), "location", 1, 1), lambda: k(ob("A"), "location", 3, 10), push,
            lambda: slot(False), lambda: slot(True), lambda: k(ob("A"), "scale", 2, 3)]
-    walk(ops, False)
-    walk(ops)
+    for glob in (False, True):      # taking the strip's slot away and giving it back are a step each
+        steps = walk(ops, glob)
+        assert steps == (6 if SLOTS else 4), (glob, steps)
 
 
 def test_a_record_from_4_2_stops_no_animation():
