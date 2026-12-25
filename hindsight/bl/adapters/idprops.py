@@ -326,7 +326,7 @@ def _hidden(ob) -> dict:
     for sc in bpy.data.scenes:
         for vl in sc.view_layers:
             try:
-                out[f"{sc.name}/{vl.name}"] = bool(ob.hide_get(view_layer=vl))
+                out[f"{idmap.claim(sc) or sc.name}/{vl.name}"] = bool(ob.hide_get(view_layer=vl))
             except Exception:
                 continue
     return out
@@ -341,7 +341,7 @@ def _set_hidden(ob, hidden) -> None:
         return
     for key, h in (hidden or {}).items():
         sc_name, _sep, vl_name = key.partition("/")
-        sc = bpy.data.scenes.get(sc_name)
+        sc = idmap.find(sc_name) or bpy.data.scenes.get(sc_name)      # (by name: recorded before #792)
         vl = sc.view_layers.get(vl_name) if sc is not None else None
         if vl is not None:
             try:
