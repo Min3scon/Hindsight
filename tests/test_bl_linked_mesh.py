@@ -44,8 +44,9 @@ def ball(name="A"):
     return ob
 
 
-def four_and_back(ob):
-    """Four strokes with Record everything, off again, the slider at 2. Returns the history and the four looks"""
+def four_and_back(ob, two=2):
+    """Four strokes with Record everything, off again, ob at 2 of 4, which is the slider's place two. Returns the history
+    and the four looks"""
     datarec.set_tracked(ob, True)
     looks = []
     for i in range(4):
@@ -53,7 +54,7 @@ def four_and_back(ob):
         looks.append(look(ob))
     datarec.set_tracked(ob, False)
     tick("Off")
-    runtime.goto(C, 2)
+    runtime.goto(C, two)
     return runtime.history_of(ob), looks
 
 
@@ -69,12 +70,14 @@ def linked(how, folder):
     bpy.data.objects.remove(ob)
     bpy.data.meshes.remove(me)
     with bpy.data.libraries.load(lib, link=True) as (_a, b):
-        if how == "object":
+        if how in ("object", "override"):
             b.objects = ["Lender"]
         else:
             b.meshes = ["Lent"]
-    me = bpy.data.objects["Lender"].data if how == "object" else bpy.data.meshes["Lent"]
-    return me.override_create() if how == "override" else me
+    if how == "override":                       # Blender makes none of a mesh before its object, in the scene, has one
+        C.scene.collection.objects.link(bpy.data.objects["Lender"])
+        return bpy.data.objects["Lender"].override_create().data.override_create()
+    return bpy.data.objects["Lender"].data if how == "object" else bpy.data.meshes["Lent"]
 
 
 def lent_row(how, everywhere, slide):
@@ -83,21 +86,21 @@ def lent_row(how, everywhere, slide):
     ob, other = ball(), ball("B")
     stroke(other, 1)
     stroke(other, 2)
-    h, _looks = four_and_back(ob) if not slide else (None, None)
-    if slide:
-        h, _looks = four_and_back(ob)
+    h, _looks = four_and_back(ob, 4 if everywhere else 2)       # with Global the two of B are before them
     runtime.turn_off(C, other)
     stroke(other, 3)
     C.view_layer.objects.active = ob
     at = h.cursor
+    assert at == 2, at
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
         ob.data = linked(how, folder)
+        assert ob.data.library or ob.data.override_library, "the row isn't what it says"
         tick("Mesh")
         was = look(ob)
-        with mock.patch.object(runtime, "tell") as told:
-            if slide:
-                runtime.goto(C, at - 1)
-                assert "another mesh" in str(told.call_args), "refused without its sentence"
+        for to in (1, 99) if slide else ():
+            with mock.patch.object(runtime, "tell") as told:
+                runtime.goto(C, 3 if to == 1 and everywhere else to)
+            assert "another mesh" in str(told.call_args), f"to {to}: refused without its sentence"
         assert (h.cursor, len(h.entries), look(ob)) == (at, 4, was), f"slider: {h.cursor} of {len(h.entries)}"
         path = os.path.join(folder, "saved.blend")
         with mock.patch.object(runtime.log, "error_once") as errors:
@@ -171,6 +174,56 @@ def test_a_stroke_is_a_step_whatever_fails_before_it():
             bad.append(f"{how}: {type(e).__name__} {e}"[:200])
     print(f"RESULT stroke after a failure {len(rows) - len(bad)} of {len(rows)}", *bad, sep="\nRESULT ")
     assert not bad, f"{len(bad)} of {len(rows)} wrong"
+
+
+def test_the_steps_ahead_stay_after_a_refused_move():
+    for everywhere in (False, True):
+        for refused in (False, True):
+            H.fresh()
+            C.scene.hindsight.use_global = everywhere
+            other, ob = ball("B"), ball()
+            stroke(other, 5)
+            h, _looks = four_and_back(ob, 3 if everywhere else 2)
+            old = [e.seq for e in h.entries]
+            H.enter(ob, "OBJECT")               # the slider with Global left it in Sculpt Mode
+            ob.data = other.data
+            tick("Mesh")
+            found = look(ob)
+            with mock.patch.object(runtime, "tell") as told:
+                if refused:
+                    runtime.goto(C, 99)
+                    assert "another mesh" in str(told.call_args), "not refused"
+            assert h.cursor == 2, h.cursor
+            stroke(ob, 9)
+            made, n = look(ob), len(h.entries)
+            assert [e.seq for e in h.entries[:4]] == old, f"global={everywhere} refused={refused}: a later step is gone"
+            C.scene.hindsight.use_global = False
+            seen = []
+            for p in (n, n - 1):
+                runtime.goto(C, p)
+                seen.append(look(ob))
+            assert seen == [made, found], f"global={everywhere} refused={refused}: {n} steps"
+
+
+def test_a_save_goes_on_after_a_history_that_fails():
+    H.fresh()
+    obs = [ball(n) for n in "ABC"]
+    for ob in obs:
+        stroke(ob, 1)
+        runtime.turn_off(C, ob)
+        stroke(ob, 2)
+    first, real = runtime.history_of(obs[0]), runtime.commit_paused
+
+    def fails(h, *a, **k):
+        if h is first:
+            raise ValueError("planted")
+        return real(h, *a, **k)
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder, \
+            mock.patch.object(runtime, "commit_paused", fails), mock.patch.object(runtime.log, "error_once") as errors:
+        bpy.ops.wm.save_as_mainfile(filepath=os.path.join(folder, "saved.blend"))
+        assert [len(runtime.history_of(ob).entries) for ob in obs] == [1, 2, 2]
+        assert errors.call_count == 1 and "'A'" in str(errors.call_args), str(errors.call_args_list)[:300]
+        H.fresh()
 
 
 if __name__ == "__main__":

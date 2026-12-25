@@ -627,7 +627,13 @@ def _bridge_paused(reg) -> int:
     saved, the step Turn On would make (the history stays paused). Without it the file holds a mesh
     that isn't the history's state: opened again, that mesh is taken as the state at the cursor, and
     going back plays the steps onto a mesh they weren't made on."""
-    return runtime.bridge_paused(list(reg.histories.values()), save=True)
+    n = 0
+    for h in list(reg.histories.values()):
+        try:
+            n += runtime.bridge_paused([h], save=True)
+        except Exception as e:              # the ones after it still get their step
+            guard.fail("saving", e, f"could not record the changes made to {runtime._name_of(h)} while it was paused")
+    return n
 
 
 @bpy.app.handlers.persistent
