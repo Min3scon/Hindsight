@@ -5,7 +5,7 @@ from unittest import mock
 
 import bpy
 import tests.harness as H
-from hindsight.bl import adapters, datarec, idmap, log, prefs, runtime
+from hindsight.bl import adapters, datarec, guard, idmap, log, prefs, runtime
 
 TOLD = [datarec.NOT_SHOWN_TEXT.format("A")]
 PART = [datarec.NOT_ALL_SHOWN_TEXT.format("A")]      # the move of the same step is shown
@@ -303,6 +303,28 @@ def test_a_jump_notes_only_objects_that_are_recorded():
             runtime.goto(bpy.context, 1 if off else 2)
         runtime.reg().disabled.discard(u)
         assert noted == [(set(), set()) if off else ({u}, {u})], (off, noted)
+
+
+def test_a_kind_that_can_be_neither_written_nor_read_is_told():
+    """Then a look at the object can't say what is missing: only the failed write can."""
+    a = made("rna", "location", lambda v: v)
+    cls = type(adapters.ADAPTERS["rna"])
+    real, wrote = cls.capture, []
+
+    def write(self, *r, **k):
+        wrote.append(1)
+        raise RuntimeError("not written")
+
+    def capture(self, *r, **k):
+        if wrote:
+            raise RuntimeError("not read")
+        return real(self, *r, **k)
+    try:
+        with mock.patch.object(cls, "write", write), mock.patch.object(cls, "capture", capture):
+            assert told(a, 2) == TOLD
+        assert wrote
+    finally:
+        guard.reset()       # the kind is on again for the next test
 
 
 if __name__ == "__main__":
