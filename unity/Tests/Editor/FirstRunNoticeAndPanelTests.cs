@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Reflection;
 using Hindsight.Editor.Preferences;
 using Hindsight.Editor.Timeline;
 using NUnit.Framework;
@@ -68,6 +69,32 @@ namespace Hindsight.Editor.Tests
                 Assert.IsFalse(HindsightInspectorPanel.ShowsFor(null));
             }
             finally { Object.DestroyImmediate(go); }
+        }
+
+        [Test]
+        public void ThePanelFollowsTheSelectedObject()
+        {
+            const BindingFlags Its = BindingFlags.NonPublic | BindingFlags.Static;
+            Type panel = typeof(HindsightInspectorPanel);
+            GameObject first = new GameObject("HS_PanelA"), second = new GameObject("HS_PanelB");
+            panel.GetMethod("Reset", Its).Invoke(null, null);
+            try
+            {
+                foreach (GameObject go in new[] { first, second, first })
+                {
+                    UnityEditor.Editor editor = UnityEditor.Editor.CreateEditor(go);
+                    try { panel.GetMethod("OnHeaderGUI", Its).Invoke(null, new object[] { editor }); }
+                    catch (TargetInvocationException) { } // the object is chosen first; drawing works only in the Inspector
+                    finally { Object.DestroyImmediate(editor); }
+                    Assert.AreEqual(go.name, ((TimelineViewModel)panel.GetField("vm", Its).GetValue(null)).Scope.ObjectName);
+                }
+            }
+            finally
+            {
+                panel.GetMethod("Reset", Its).Invoke(null, null);
+                Object.DestroyImmediate(first);
+                Object.DestroyImmediate(second);
+            }
         }
 
         [Test]

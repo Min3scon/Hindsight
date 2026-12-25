@@ -12,7 +12,7 @@ using Object = UnityEngine.Object;
 
 namespace Hindsight.Editor.Tests
 {
-    /// <summary>#305: one id type for every Unity 6 version, whose ids are ints up to 6000.3 and 8 bytes from 6000.5.</summary>
+    /// <summary>#305: one id type for every Unity 6 version, whose ids are ints up to 6000.3 and 8 bytes from 6000.4.</summary>
     public class SessionIdTests
     {
         private GameObject a, b;
@@ -31,6 +31,42 @@ namespace Hindsight.Editor.Tests
             Assert.IsTrue(read == id);
             Assert.AreSame(a, SessionId.Find(read), "no part of the id may be lost in text");
             Assert.IsFalse(SessionId.TryParse(string.Empty, out _));
+        }
+
+        /// <summary>From 6000.4 half of an id can be the same for a deleted object and the one that took its place.</summary>
+        [Test]
+        public void IdsThatDifferInOneBitAreTwoIds()
+        {
+            Assert.IsTrue(SessionId.TryParse("0", out SessionId none));
+            Assert.IsTrue(none.IsNone);
+            Assert.IsTrue(SessionId.TryParse("1", out SessionId one));
+            int bits = 1;
+            for (; bits < 64 && SessionId.TryParse((1UL << bits).ToString(), out SessionId bit)
+                   && SessionId.TryParse((1UL + (1UL << bits)).ToString(), out SessionId both); bits++)
+            {
+                Assert.IsFalse(bit.IsNone, "bit " + bits);
+                Assert.IsTrue(one != both, "bit " + bits);
+                Assert.IsFalse(one == both, "bit " + bits);
+                Assert.IsFalse(one.Equals(both), "bit " + bits);
+            }
+            Assert.GreaterOrEqual(bits, 31, "an id has at least the bits of an int");
+        }
+
+        [Test]
+        public void AReferenceToSomethingDeletedIsMissingNotNone()
+        {
+            var light = a.AddComponent<Light>();
+            var cookie = new Texture2D(1, 1);
+            light.cookie = cookie;
+            using (var serialized = new SerializedObject(light))
+            {
+                Object.DestroyImmediate(cookie);
+                serialized.Update();
+                SessionId id = SessionId.OfReference(serialized.FindProperty("m_Cookie"));
+                Assert.IsFalse(id.IsNone);
+                Assert.AreEqual("missing", HindsightPropertyValues.ForHistory("ref:" + id, _ => string.Empty));
+                Assert.AreEqual("null", HindsightPropertyValues.ForHistory("ref:" + default(SessionId), _ => string.Empty));
+            }
         }
 
         [Test]
