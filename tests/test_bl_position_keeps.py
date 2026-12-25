@@ -527,7 +527,7 @@ def test_a_look_without_a_change_records_nothing_of_what_undo_left():
             assert d.look("Ball") == seen, f"{what}: the end doesn't come back"
 
 
-def test_a_change_after_blenders_redo_asks_about_the_later_step():
+def test_a_change_after_blenders_redo_goes_after_the_later_step():
     with desk() as (d, ob):
         ob.select_set(True)
         H.enter(ob, "SCULPT")
@@ -550,7 +550,7 @@ def test_a_change_after_blenders_redo_asks_about_the_later_step():
             ob.data.vertices[3].co.z += 2
             ob.data.update()
             H.commit(ob)
-            assert ids(h) == old and runtime._PENDING_TRUNCATE.get(runtime.obj_uid(ob)) == 1, "the later step was replaced"
+            assert ids(h)[:-1] == old and h.cursor == len(old) + 1 and not runtime._PENDING_TRUNCATE, f"{old}, now {h.cursor} of {ids(h)}"
         finally:
             runtime._journal, runtime.SETTINGS.truncation_threshold = was, limit
             H.enter(bpy.data.objects["Ball"], "OBJECT")
