@@ -1809,12 +1809,14 @@ def _not_written(h, uid: str, pos: int, ob, moves: list | None) -> bool:
         if x.get("kind", DELTA) != DATA:
             topology |= x.get("kind", DELTA) != DELTA
             end = i if back else i + 1
-    if not topology:
+    if moves is not None and _elsewhere(owner, ob, h, pos, {id(x): c for x, c in moves}):
         return False
     oh = _REG.history_for(owner)
+    if not topology:                        # values only: not written into a mesh of another size, and the others go on
+        return moves is not None and ost.counts != was.counts and not any(
+            x is oh and x is not h and any(e.meta.get("kind", DELTA) not in (DATA, DELTA) for e in
+                                           x.entries[min(x.cursor, c):max(x.cursor, c)]) for x, c in moves)
     if moves is not None:
-        if _elsewhere(owner, ob, h, pos, {id(x): c for x, c in moves}):
-            return False
         first = itertools.takewhile(lambda m: m[0] is not h or (m[1] > end if back else m[1] < end), moves)
         to = [c for x, c in first if x is oh and x is not h]
         if to:                              # the owner has moved by then: only the steps it keeps count
@@ -1960,8 +1962,9 @@ def _of_other_mesh(h, uid: str, pos: int, ob, moves: list | None = None) -> bool
             return False
     else:
         return False
-    # a copy that only ob uses, with the shape of the cursor's place: nothing of anybody else is written over
-    if ob.data.users - ob.data.use_fake_user > 1 or not h.seen(uid) or not h.enabled:
+    # a copy that only ob uses, with the shape of the cursor's place: nothing of anybody else is written over (an excluded
+    # object too: a copy gets its own id only after the first jump, which then has to find its way back)
+    if ob.data.users - ob.data.use_fake_user > 1 or not h.seen(uid):
         return True
     snap = read_mesh_snapshot(ob)
     return not h.fits(uid, h.cursor, MeshState(snap.counts, snap.arrays))

@@ -136,6 +136,13 @@ def change(way):
     return "A"
 
 
+def free(way, same, everywhere, tracked, z_steps, shared, off):
+    """Sessions whose jumps harm nobody, so none of them may be stopped: nothing is written into the other mesh, as it
+    has another size, or the mesh is a copy only this object uses."""
+    return everywhere and tracked and not same and not off and way in ("link", "list", "redone", "renamed") \
+        or way == "single user" and off and not tracked
+
+
 STOPPED = [0]
 runtime.DEBOUNCE, datarec._settle_time = 0, lambda: 0
 
@@ -208,8 +215,11 @@ def test_the_other_mesh_is_never_written():
     every = every[part::parts]
     wrong = []
     for c in every:
+        before = STOPPED[0]
         try:
             bad = session(*c)
+            if free(*c) and STOPPED[0] > before:
+                bad.append("stopped, though nothing would be damaged")
         except Exception as e:
             bad = [f"{type(e).__name__}: {e}"[:160]]
         if bad:
