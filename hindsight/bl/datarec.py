@@ -1362,9 +1362,9 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
 
 
 def _brings(changes: dict) -> bool:
-    """Does this step of a scene add something that steps after it may point at: an object, or data no object uses
-    (a collection in no scene)? Or change the collections?"""
-    lists = [changes.get(("scene", k), ((), ())) for k in ("objects", adapters.INV_LOOSE, adapters.INV_GROUPS)]
+    """Does this step of a scene add something that steps after it may point at: an object, or a collection no scene
+    holds (or a text, an unused material)? Or change the collections?"""
+    lists = [changes.get(("scene", k), ((), ())) for k in ("objects", adapters.INV_LOOSE)]
     return ("scene", "collections") in changes or any(MISSING in (o, n) or set(n) - set(o) for o, n in lists)
 
 
