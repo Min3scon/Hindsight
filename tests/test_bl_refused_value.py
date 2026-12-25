@@ -262,6 +262,49 @@ def test_a_rotation_refused_because_the_mode_changed():
     assert not datarec.commit("Nobody", uids=[idmap.uid_of(a)]) and len(h.entries) == n, "a step nobody made"
 
 
+def told(a, pos):
+    """What a jump to pos says about values that aren't shown."""
+    said = []
+    runtime._TOLD[:] = "", 0.0, False
+    with mock.patch.object(log, "warn", said.append):
+        runtime.goto(bpy.context, pos)
+    return [s for s in said if "Could not show" in s]
+
+
+def test_a_refused_place_stays_as_it_was():
+    """inf: Blender would take its biggest number instead, far away from everything."""
+    a = made("rna", "location", [float("inf"), 0.0, 0.0])
+    assert told(a, 2) == TOLD
+    assert tuple(a.location) == (3.0, 0.0, 0.0), a.location[:]
+
+
+def test_nothing_is_missing_so_nothing_is_said():
+    a = made("rna", "location", lambda v: v)
+    cls = type(adapters.ADAPTERS["rna"])
+    real = cls.write
+
+    def write(self, *r, **k):
+        real(self, *r, **k)
+        adapters.REFUSED.append("location")      # refused once, but it has the recorded value all the same
+    with mock.patch.object(cls, "write", write):
+        slide(a, [], "all of it is shown")
+
+
+def test_a_jump_notes_only_objects_that_are_recorded():
+    """For Blender's own undo of the jump: an object that is turned off would make it look like another state."""
+    a = made("rna", "location", lambda v: v)
+    u = idmap.uid_of(a)
+    for off in False, True:
+        if off:
+            runtime.reg().disabled.add(u)
+        noted = []
+        with mock.patch.object(datarec, "push_undo", lambda: True), \
+                mock.patch.object(datarec, "note_jump", lambda _h, vb, va, *_m: noted.append((set(vb), set(va)))):
+            runtime.goto(bpy.context, 1 if off else 2)
+        runtime.reg().disabled.discard(u)
+        assert noted == [(set(), set()) if off else ({u}, {u})], (off, noted)
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_") and callable(fn):
