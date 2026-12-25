@@ -568,6 +568,34 @@ def test_back_goes_with_the_stroke_it_belongs_to():
         H.assert_same(H.snapshot(o), w, f"the last place, {o.name}")
 
 
+def test_a_stroke_after_an_applied_modifier_is_one_step():
+    """An applied Remesh among the later steps: the new step holds the mesh and the values, and one Ctrl+Z takes it back."""
+    H.fresh()
+    ob = H.make_mesh(400)
+    datarec.set_tracked(ob, True)
+    datarec.commit()
+    for i in range(13):
+        H.enter(ob, "SCULPT")
+        H.fake_stroke(ob, i, n=40)
+        runtime.commit(ob, label="Stroke")
+        if i == 5:
+            H.enter(ob, "OBJECT")
+            m = ob.modifiers.new("R", "REMESH")
+            m.mode, m.octree_depth = "SMOOTH", 4
+            bpy.ops.object.modifier_apply(modifier="R")
+            assert datarec.commit("Apply"), "nothing recorded: proves nothing"
+    h = runtime.history_of(ob)
+    n, last = len(h.entries), H.snapshot(ob)
+    runtime.goto(bpy.context, 1)
+    H.fake_stroke(ob, 90, n=40)
+    now = H.snapshot(ob)
+    runtime.commit(ob, label="Stroke")
+    assert (len(h.entries), h.cursor) == (n + 1, n + 1), (n, h)
+    for pos, want in ((n, last), (n + 1, now)):
+        runtime.goto(bpy.context, pos)
+        H.assert_same(H.snapshot(ob), want, pos)
+
+
 def test_a_history_without_members_does_not_stop_a_far_stroke():
     a, b, _ = far_back_with_b(lambda b, k: H.fake_stroke(b, 60 + k, n=40))
     runtime.history_of(b).members[:] = []

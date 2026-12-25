@@ -115,8 +115,9 @@ def join_with_history(context) -> bool:
             runtime.keep_ahead(h)
         if h is not None and h.future_count():
             at = h.cursor
-            h.truncate_future()     # the join is a new action: redo steps go, like any new step
+            dropped = h.truncate_future()     # the join is a new action: redo steps go, like any new step
             runtime._journal("TRUNC", {"hist": h.uid, "keep": at})
+            runtime.drop_back(dropped)
         if uid in runtime._STATES and h is not None:
             runtime.commit(o, label="Changes Outside History", mode=o.mode, full=True)
 

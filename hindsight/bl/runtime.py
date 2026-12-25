@@ -3522,15 +3522,18 @@ def _commit_paused(h, label, always, waits) -> int:
                 multires.rebase(m, st.light[multires.MR_KEY])
         n += joinsep.record_members(h, found, states, label)
     for m, o in found.items():
+        s = None
         _NATIVE_PENDING.discard(m)     # a Ctrl+Z made while paused is part of what changed, never a move in the history
         if o.type == "MESH" and (multires.active(o) or multires.changed(o)):   # changed: applied while paused
             n += multires.end_visit(o, label) is not None
         # #104: in Sculpt Mode the mesh is the sculpt history's even with Record everything
         elif m in _STATES and not (datarec.is_tracked(o) and o.mode == "OBJECT"):
             # _pause_end: with Dyntopo still on too, or the jump writes over what was changed (#514)
-            n += commit(o, label=label, full=True, _edit=o.mode == "EDIT", _pause_end=True) is not None
+            s = commit(o, label=label, full=True, _edit=o.mode == "EDIT", _pause_end=True)
+            n += s is not None
         if datarec.is_tracked(o):
-            n += len(datarec.catch_up(o, label) or ())
+            d = datarec.catch_up(o, label) or ()
+            n += len(d) - (s is not None and len(d) == 1 and datarec.one_step(h, s, d[0]))
     for o in others.values():
         if o is not None and always:
             n += len(datarec.catch_up(o, label))
