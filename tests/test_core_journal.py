@@ -323,29 +323,41 @@ def test_append_read_roundtrip():
 
 
 def test_last_number_in_place():
-    """#637: the number of a step there was no room for goes into a record that is there: no byte more, the others whole,
-    and a file that isn't as this journal wrote it stays as it is."""
+    """#637: the number of a step there was no room for goes into a record that is there: no byte more, the others whole.
+    Any byte of it wrong costs the number alone, never the session."""
     from hindsight.core.journal import Journal, headers
     d = _tmp()
     try:
         p = os.path.join(d, "j")
         with Journal(p) as j:
-            j.append("SAVE", {"s": "a", "last": "000000"})
+            j.append("SAVE", {"s": "a"})
+            j.flush()
+            at = os.path.getsize(p)
+            j.room_for_last()
             j.append("STEP", {"no": 1}, b"x" * 5000)
             j.flush()
             size = os.path.getsize(p)
-            for no in (2, 31):
+            for no in (2, 31, 10**6):
                 j.last(no)
             assert os.path.getsize(p) == size
             j.append("STEP", {"no": 32}, b"y")
             j.flush()
-            assert [(r[0], r[1], bytes(r[2])) for r in headers(p, True)] == [
-                ("SAVE", {"s": "a", "last": "000031"}, b""), ("STEP", {"no": 1}, b"x" * 5000), ("STEP", {"no": 32}, b"y")]
-            with open(p, "r+b") as fh:
-                fh.write(b"other")
+
+            def recs(last):
+                return [("SAVE", {"s": "a"}, b""), ("META", {"last": last}, b""), ("STEP", {"no": 1}, b"x" * 5000), ("STEP", {"no": 32}, b"y")]
+            assert headers(p, True) == recs("000031")
+            whole = open(p, "rb").read()
+            n = whole.index(b"000031", at)
+            for i in (*range(n, n + 6), *range(n + 8, n + 12)):       # its digits and its checksum
+                for x in range(1, 256):
+                    with open(p, "wb") as fh:
+                        fh.write(whole[:i] + bytes([whole[i] ^ x]) + whole[i + 1:])
+                    assert headers(p, True) == recs(None), (i - n, x)
             there = open(p, "rb").read()
-            j.last(33)
+            j.last(33)                      # not as this journal wrote it: it stays as it is
             assert open(p, "rb").read() == there
+        with Journal(p) as j:
+            assert j.read() == recs(None) and os.path.getsize(p) == len(whole), "opening it cut the session off"
     finally:
         shutil.rmtree(d, ignore_errors=True)
 

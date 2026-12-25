@@ -544,12 +544,12 @@ def _mark_saved(j: Journal, blend_path: str, save_id=None) -> None:
     """Start the journal again at a save point: SAVE names the save of the history it follows
     (``save_id``, as the saved history holds it) and the session writing it."""
     drain_journal_writer()
-    header = {"blend": os.path.abspath(blend_path) if blend_path else "", "save_id": save_id or None, "s": _J["sid"],
-              "last": "000000"}
+    header = {"blend": os.path.abspath(blend_path) if blend_path else "", "save_id": save_id or None, "s": _J["sid"]}
     if _J["bare"]:
         header["file"], _J["told"] = [*_J["bare"]["file"], _sample(blend_path)], False
     j.append("SAVE", header)
     j.flush(fsync=True)
+    j.room_for_last()
     _J["lost"].clear()
     _J["no"], _J["from"] = 0, None
 
@@ -1329,7 +1329,7 @@ def _since_save(recs, save_id=None) -> list:
             start = i + 1
     return [r for r in recs[start:]
             if not (r[0] == "META" and not r[1].get("hist")
-                    and (r[1].get("resync") or r[1].get("parts") or r[1].get("left") or r[1].get("ids")))]
+                    and (r[1].get("resync") or r[1].get("parts") or r[1].get("left") or r[1].get("ids") or "last" in r[1]))]
 
 
 def _made_since_save(recs, save_id=None) -> list:
@@ -1445,9 +1445,9 @@ def on_load_post(*args) -> None:
                     # This session goes on from the recovered state and owns the journal from here:
                     # a second recovery starts again at this record.
                     _J["from"] = [getattr(reg, "journal_owner", None), getattr(reg, "save_id", None)]     # not after another save
-                    j.append("META", {"resync": True, "s": _J["sid"], "had": getattr(reg, "journal_no", 0),
-                                      "last": "000000"})
+                    j.append("META", {"resync": True, "s": _J["sid"], "had": getattr(reg, "journal_no", 0)})
                     j.flush(fsync=False)
+                    j.room_for_last()
                     kept = True
                     _report_replay(reg)
                 elif _made_since_save(recs, getattr(reg, "save_id", None)):
@@ -1528,7 +1528,7 @@ def on_load_post(*args) -> None:
             runtime.show_recovered(back)
         elif back:
             if crashed is False and on_it & back:       # what the script made itself stays ahead
-                runtime.show_recovered(on_it & back)
+                runtime.show_recovered(on_it & back, back - on_it)
                 back -= on_it
             if back:
                 runtime.say_left(back, crashed is None)

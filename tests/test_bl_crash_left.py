@@ -112,7 +112,7 @@ def first(tag):
 
 def table(full=False, limit=None):
     path, known = first("left_table")
-    show, runtime.show_recovered = runtime.show_recovered, SHOWN.extend
+    show, runtime.show_recovered = runtime.show_recovered, lambda seqs, left=(): SHOWN.extend(seqs)
     wrong, n = [], 0
     try:
         for length in (2, 3):

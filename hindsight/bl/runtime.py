@@ -2603,7 +2603,7 @@ def _leave_as_saved(h, at: int) -> None:
         _journal("META", {"hist": h.uid, "file_at": h.cursor})
 
 
-def show_recovered(seqs: set) -> None:
+def show_recovered(seqs: set, left=()) -> None:
     """#496: after a crash the steps that were brought back (their numbers) are played, so the newest work is on screen
     and the next change goes after them. In a timer: Blender's undo starts again after the load handlers, so Ctrl+Z
     leads back to the last save."""
@@ -2622,7 +2622,8 @@ def show_recovered(seqs: set) -> None:
             for h in ahead():           # only these: another one can wait since the file was saved (#628)
                 h.waits = False         # from here on it is Hindsight's own playback, never a change (#572)
         saved = {h: h.cursor for h in ahead()}      # each history on its own: one that fails costs no other (#628)
-        failed = set(reg.all()) - set(saved)        # and what waits ahead for another reason stays there (Global history, #637)
+        # Global history plays the file's own steps too (they can bring the object back), but not those of `left`: no crash's (#637)
+        failed = {h for h in reg.all() if h not in saved and any(e.seq in left for e in h.entries[h.cursor:])}
         if use_global(context) and not any(h.held() for h in saved):
             groups = _groups(_visible_uids())
             try:

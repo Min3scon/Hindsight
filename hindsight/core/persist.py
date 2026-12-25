@@ -818,7 +818,7 @@ def replay(reg, records: list) -> int:
       builds only count, "at"). It goes where that step is, here or on a branch offered before. When that step isn't
       there the history stops, until a step names one that is. The next record written also says at which place one is
       missing ("lost"; -1: before the first step, -2: where the file's mesh is, 10**9: that a branch was taken), for what no name can tell.
-      The disk stayed full: "last" in the SAVE or "resync" of the session has the number of the newest step it couldn't write.
+      The disk stayed full: "last" in the META after the SAVE or "resync" of the session has the number of the newest step it couldn't write.
     - A join rewrites the target's history as RESET plus every step again. Steps known from before
       are recognised by their number, and the cursor goes after the ones that are part of the file.
     - A join whose merged history lacks steps that lead from the file's state of one of its objects
@@ -844,7 +844,7 @@ def replay(reg, records: list) -> int:
     strings = {}                     # label, mode, target and kind values shared between the steps
     start = _save_point(records, getattr(reg, "save_id", None)) + 1
     owner = (records[start - 1][1] or {}).get("s") if start else None
-    last = int((records[start - 1][1] or {}).get("last", 0)) if start else 0     # the owner's: a STEP there was no room for
+    last = 0                         # the owner's: a STEP there was no room for
     known_members = {}
     for rtype, header, _p in records[:start]:
         if rtype == "META" and header.get("hist") and header.get("members") is not None:
@@ -997,13 +997,16 @@ def replay(reg, records: list) -> int:
         if rtype == "META" and not uid and header.get("resync"):
             missing += max(0, header.get("had", 0) - number)      # there when the file was opened, gone since (#657)
             owner, number, known = header.get("s", owner), 0, False       # a recovered session took the journal over
-            last = int(header.get("last", 0))
+            last = 0
         elif owner is not None and header.get("s", owner) != owner:
             if header.get("from") != [owner, getattr(reg, "save_id", None)]:
                 continue                            # written by another Blender with the file open
             owner, number, known = header["s"], 0, False          # it did, and the record that says so is missing
             last = 0
             resync()
+        if "last" in header:
+            last = inf if header["last"] is None else int(header["last"])       # None: cut short, so there is one
+            continue
         if rtype != "META" or uid or not header.get("resync"):
             left = header if rtype == "META" and header.get("left") else None
         known = known or bool(header.get("lost"))
@@ -1223,7 +1226,7 @@ def replay(reg, records: list) -> int:
         u = u if u in reg.histories else None        # its history was never written: nobody can say of which object
         stopped[u] = stopped.get(u, 0) + 1
     if not left and not known:                       # `left`: closed without saving, so nothing is missing
-        missing += max(0, last - number)
+        missing += max(0, last - number) if last < inf else 1
     if missing and not any(stopped.values()):
         stopped[None] = missing                      # nobody can say of which object
     reg.journal_owner, reg.journal_no = owner, number

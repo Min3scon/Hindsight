@@ -626,7 +626,7 @@ def test_a_crash_record_is_never_emptied_because_something_failed():
             if told != want and how != "no memory for the record":      # which can't be looked at then
                 gone.append(f"{how}: told {told}")
             now = persistence._J["journal"]
-            if (want or "memory" in how) and now and not now.closed and journal.headers(now.path)[1:]:
+            if (want or "memory" in how) and now and not now.closed and [r for r in journal.headers(now.path)[1:] if "last" not in r[1]]:
                 gone.append(f"{how}: the session goes on in that record")
             there = max(sum(t == "STEP" for t, _h, _b in journal.headers(p))
                         for p in glob.glob(glob.escape(own[:-4]) + "*.hsj") if not p.endswith("-1.hsj"))

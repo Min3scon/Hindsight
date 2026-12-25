@@ -29,6 +29,7 @@ RTYPE_NAMES = {v: k for k, v in RTYPES.items()}
 
 _HEAD = struct.Struct("<4sBIQ")
 _CRC = struct.Struct("<I")
+_LAST = _HEAD.pack(MAGIC, RTYPES["META"], 17, 0) + b'{"last":"000000"}'      # Journal.last writes its number here
 _MAX_HEADER = 64 * 2 ** 20          # sanity bound for header JSON length
 _CHUNK = 4 * 2 ** 20
 # R065: reading a journal goes through a 1 MB buffer: a record's parts (head, header, payload, checksum)
@@ -77,8 +78,12 @@ def _scan(fh, limit: int, want_payload: bool):
                 crc = crc32(chunk, crc)
                 left -= len(chunk)
         tail = fh.read(_CRC.size)
-        if len(tail) < _CRC.size or _CRC.unpack(tail)[0] != (crc & 0xFFFFFFFF):
+        if len(tail) < _CRC.size:
             return
+        if _CRC.unpack(tail)[0] != (crc & 0xFFFFFFFF):
+            if raw != _LAST[:_HEAD.size] or hbytes[:9] + hbytes[15:] != b'{"last":""}':
+                return
+            hbytes = b'{"last":null}'       # Journal.last was cut short: only its number is gone, the rest plays (#637)
         yield pos, end, code, hbytes, payload
         pos = at = end
 
@@ -165,11 +170,6 @@ def headers(path: str, payloads: bool = False) -> list:
     return out
 
 
-def _prefix(code: int, header, size: int) -> bytes:
-    hbytes = json.dumps(header if header is not None else {}, separators=(",", ":")).encode("utf-8")
-    return _HEAD.pack(MAGIC, code, len(hbytes), size) + hbytes
-
-
 class Journal:
     """Append-only record file. See module docstring for the record format."""
 
@@ -199,7 +199,7 @@ class Journal:
             if keep:
                 self._kept = (self._size, recs)
         self._good = self._size          # size up to which every record was written out whole
-        self._last = None                # (start, type, header) of the newest record with a "last": see last()
+        self._last = None                # (start, bytes) of the record last() writes in: see room_for_last()
         self._fh = open(self.path, "ab")
 
     def _cut_back(self, size: int) -> None:
@@ -224,7 +224,9 @@ class Journal:
         code = RTYPES[rtype]
         if not isinstance(payload, (bytes, bytearray)):
             payload = bytes(payload)
-        prefix = _prefix(code, header, len(payload))
+        hbytes = json.dumps(header if header is not None else {},
+                            separators=(",", ":")).encode("utf-8")
+        prefix = _HEAD.pack(MAGIC, code, len(hbytes), len(payload)) + hbytes
         crc = crc32(payload, crc32(prefix)) & 0xFFFFFFFF
         start = self._size
         try:
@@ -236,24 +238,30 @@ class Journal:
             self._cut_back(start)
             raise
         self._size = start + len(prefix) + len(payload) + _CRC.size
-        if header and "last" in header:
-            self._last = start, code, header
         return start
 
+    def room_for_last(self) -> None:
+        """A record of its own for last(), at the start of a session: cut short in the middle of it, a number costs no
+        other record. Without room for it the session goes on without."""
+        with contextlib.suppress(OSError):
+            start = self.append("META", {"last": "000000"})
+            self.flush(fsync=False)
+            self._last = start, _LAST + _CRC.pack(crc32(_LAST) & 0xFFFFFFFF)
+
     def last(self, no: int) -> None:
-        """Put number `no` in the newest record that has room for it ("last": "000000"), where it stands in the file:
-        that needs no room on the disk, so a full one can still say which record it had no room for."""
-        if self._last is None:
+        """Put number `no` in the record of room_for_last, where it stands in the file: that needs no room on the disk,
+        so a full one can still say which record it had no room for."""
+        if self._last is None or no > 999999:
             return
-        start, code, header = self._last
-        now = dict(header, last=f"{no:0{len(header['last'])}d}")
-        was, new = (p + _CRC.pack(crc32(p) & 0xFFFFFFFF) for p in (_prefix(code, h, 0) for h in (header, now)))
+        start, was = self._last
+        new = _LAST[:-8] + b'%06d"}' % no
+        new += _CRC.pack(crc32(new) & 0xFFFFFFFF)
         with open(self.path, "r+b") as fh:
             fh.seek(start)
-            if len(new) == len(was) and fh.read(len(was)) == was:      # else the file isn't as this one wrote it
+            if fh.read(len(was)) == was:      # else the file isn't as this one wrote it
                 fh.seek(start)
                 fh.write(new)
-                self._last = start, code, now
+                self._last = start, new
 
     def flush(self, fsync: bool = True) -> None:
         """Write the appended records out. Raises OSError if they could not be written (the records
