@@ -1875,6 +1875,9 @@ def _owner_merge(ob, target: str, st: MeshState, keys, was, ordered: bool = Fals
     ost = _STATES.get(owner) if owner not in (None, target) else None
     if ost is None or path is not None and _elsewhere(owner, ob, *path):
         return None
+    oh = _REG.history_for(owner)
+    if oh is not None and (ost.mine is None or ost.mine[0] != oh._id(oh.cursor)):
+        ost.mine = oh._id(oh.cursor), ost.to_snapshot()     # #722: its own steps are crossed from this (_crossings)
     now, old, theirs = st.light, was.arrays, ost.light
     if not st.removed and ost.counts == st.counts == was.counts and not any(
             k in meshio.TOPO_KEYS or k not in now or k not in old or k not in theirs
@@ -1980,7 +1983,27 @@ def _crossings(h, pos: int, states: dict, movers, at: dict, final: bool = True):
                 datarec._MESH_OF[m] = ptr
         at.update(cursor=h.cursor, states=states, loose=set(h.loose), half=set(h.half),
                   held={m: states[m].to_snapshot() for m in set(movers) | h.loose & states.keys()})
-        return at["cursor"], h.goto(to, states, join_hook=_join_hook, final=final)
+        # #722: an object's steps are crossed from its own data, without what another user's steps wrote into its state
+        # (_owner_merge): one stroke can be a step of both. Only the points they change go over what is there now
+        both = {}
+        for m, st in states.items():
+            own, st.mine = st.mine, None
+            if own is not None and own[0] == h._id(h.cursor):
+                known, ob = st.at, find_object(m)
+                if ob is not None and ob.type == "MESH" and datarec._MESH_OWNER.get(ob.data.as_pointer()) == m:
+                    both[m] = st.to_snapshot().arrays, own[1].arrays
+                st.set_snapshot(own[1])
+                st.at = known
+        part = h.goto(to, states, join_hook=_join_hook, final=final)
+        for m, (there, was) in both.items():
+            st = states[m]
+            st.mine = h._id(h.cursor), st.to_snapshot()
+            for k, a in st.mine[1].arrays.items():
+                if k in there and k in was and there[k].shape == was[k].shape == a.shape:
+                    i = np.flatnonzero(was[k] == a)
+                    st._ensure(k)[i] = there[k][i]
+                    st.sums.pop(k, None)
+        return at["cursor"], part
     span = range(min(h.cursor, pos), max(h.cursor, pos))
     kinds = {i: x["mesh"] for i in span if (x := es[i].meta.get("extra")) and x.get("mesh")}
     edited = {e.meta["target"] for e in es[span.start:span.stop] if e.meta.get("kind") != DATA} if kinds else ()

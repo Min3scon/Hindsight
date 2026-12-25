@@ -30,7 +30,7 @@ class MeshState:
     """Current recorded state of ONE datablock (the baseline shown at the cursor): mesh channels
     for meshes, plus the values data adapters record ((adapter, path) -> value)."""
 
-    __slots__ = ("counts", "_arrays", "removed", "values", "snaps", "_topo", "sums", "at")
+    __slots__ = ("counts", "_arrays", "removed", "values", "snaps", "_topo", "sums", "at", "mine")
 
     def __init__(self, counts: dict, arrays: dict, values: dict | None = None):
         self.counts = dict(counts)
@@ -41,6 +41,7 @@ class MeshState:
         self.snaps = {}               # uid -> Snapshot carried by crossed data steps (objects to recreate)
         self.sums = {}                # key -> (array, its checksum): what writes into an array takes its entry out
         self.at = None                # (history uid, position id) whose recorded data this is known to be
+        self.mine = None              # #722: (position id, snapshot): its own data, without what another user of its mesh wrote
 
     def copy(self) -> MeshState:
         """Its own channels; the topology, which nothing writes in place, is shared."""
