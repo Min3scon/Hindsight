@@ -1223,7 +1223,7 @@ def _revert(obj, st: MeshState, step: Step) -> None:
         _write_state(obj, st, {"__TOPO__"})
 
 
-def _ask_truncate(n: int) -> None:
+def _ask_truncate(n: int, join: bool = False) -> None:
     if bpy.app.background:
         return
     try:
@@ -1232,9 +1232,19 @@ def _ask_truncate(n: int) -> None:
         area = next((a for a in win.screen.areas if a.type == "VIEW_3D"), None)
         region = next((r for r in area.regions if r.type == "WINDOW"), None) if area else None
         with bpy.context.temp_override(window=win, area=area, region=region):
-            bpy.ops.hindsight.confirm_truncate("INVOKE_DEFAULT", count=n)
+            bpy.ops.hindsight.confirm_truncate("INVOKE_DEFAULT", count=n, join=join)
     except Exception as e:
         log.error_once(("truncate_dialog", str(e)), f"could not show the new-branch dialog: {e}", e)
+
+
+@contextlib.contextmanager
+def no_question():
+    """The person has said yes to dropping later steps."""
+    thr, SETTINGS.truncation_threshold = SETTINGS.truncation_threshold, 0
+    try:
+        yield
+    finally:
+        SETTINGS.truncation_threshold = thr
 
 
 def confirm_truncate(obj) -> int:

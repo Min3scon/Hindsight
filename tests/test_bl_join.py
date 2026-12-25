@@ -1,4 +1,5 @@
 import os, sys; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+from unittest import mock
 import bpy
 import numpy as np
 import tests.harness as H
@@ -207,6 +208,35 @@ def test_a_join_blender_refuses_keeps_the_later_steps():
     assert after == before, f"{before} before, {after} after"
 
 
+def test_a_join_over_ten_later_steps_asks_first():
+    """7 later steps on one and 6 on the other: the question a stroke asks, with nothing done; a yes joins."""
+    H.fresh()
+    a, b = H.make_mesh(60, "A"), H.make_mesh(60, "B")
+    for ob, n in ((a, 8), (b, 7)):
+        H.enter(ob, "SCULPT")
+        for i in range(n):
+            H.fake_stroke(ob, i)
+            H.commit(ob)
+        runtime.goto(bpy.context, 1)
+        bpy.ops.object.mode_set(mode="OBJECT")
+    a.select_set(True), b.select_set(True)
+    bpy.context.view_layer.objects.active = a
+    H.enter(a, "SCULPT")
+    before = [(h.cursor, [e.seq for e in h.entries]) for h in map(runtime.history_of, (a, b))]
+    assert [(at, len(es)) for at, es in before] == [(1, 8), (1, 7)], before
+    asked = []
+    with mock.patch.object(runtime, "_ask_truncate", lambda n, join=False: asked.append((n, join))):
+        assert joinsep.join_with_history(bpy.context) is False
+    assert asked == [(13, True)] and "B" in bpy.data.objects and a.mode == "SCULPT", (asked, a.mode)
+    after = [(h.cursor, [e.seq for e in h.entries]) for h in map(runtime.history_of, (a, b))]
+    assert after == before, f"{before} before, {after} after"
+    bpy.ops.object.mode_set(mode="OBJECT")
+    assert bpy.ops.hindsight.confirm_truncate(count=13, join=True) == {"FINISHED"}
+    h = runtime.history_of(a)
+    assert "B" not in bpy.data.objects and [e.kind for e in h.entries][-1] == JOIN and len(h.entries) == 3, h.entries
+    assert runtime.SETTINGS.truncation_threshold == 10
+
+
 if __name__ == "__main__":
     H.run(test_join_unmerge_remerge)
     H.run(test_join_packed_entries)
@@ -214,4 +244,5 @@ if __name__ == "__main__":
     H.run(test_join_materials_restored)
     H.run(test_operator_plain_join_and_keymap)
     H.run(test_a_join_blender_refuses_keeps_the_later_steps)
+    H.run(test_a_join_over_ten_later_steps_asks_first)
     H.finish()

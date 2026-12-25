@@ -18,7 +18,7 @@ from mathutils import Matrix
 
 from ..core.history import MeshState, TOPO_MARK
 from ..core.step import SNAPSHOTS_KEY
-from ..core.types import JOIN, Step, split_key
+from ..core.types import JOIN, SETTINGS, Step, split_key
 from . import log, meshio, runtime
 
 MAP_ATTR = "_hs_src"
@@ -96,6 +96,11 @@ def join_with_history(context) -> bool:
         _plain_join(context)
         return False
     R = runtime.reg()
+    ahead = {h.uid: h.future_count() for h in map(runtime.history_of, [A, *others])
+             if h is not None and not (h.waits or h.held() or h.stuck is not None)}       # those three are never cut
+    if 0 < SETTINGS.truncation_threshold <= sum(ahead.values()):
+        runtime._ask_truncate(sum(ahead.values()), join=True)      # OK there joins
+        return False
 
     # (1) leave non-object modes and commit pending changes
     if A.mode == "EDIT":
