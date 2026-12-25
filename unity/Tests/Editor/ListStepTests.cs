@@ -86,7 +86,7 @@ namespace Hindsight.Editor.Tests
             Assert.AreEqual(at + 1, Jumps.Length(id), "no step nobody made");
         }
 
-        /// <summary>Unity gives a list's new element the last one's object: kept where one object was at both places, and only there.</summary>
+        /// <summary>The values are kept where one object was at two places. That it was one object is not recorded.</summary>
         [UnityTest]
         public IEnumerator OneObjectAtTwoPlaces([Values("added", "held twice", "equal, then changed")] string way)
         {
@@ -115,8 +115,6 @@ namespace Hindsight.Editor.Tests
             Jumps.JumpTo(id, from);
             Assert.AreEqual(start, State(), "slider to the start");
             Slide(id, at, changed, after, "slider from the start");
-            if (way == "held twice") Jumps.JumpTo(id, at);
-            if (way != "equal, then changed") Assert.AreSame(Holder.list[1], Holder.list[2], "one object at both places");
             yield return Quiet(Own, id);
         }
     }

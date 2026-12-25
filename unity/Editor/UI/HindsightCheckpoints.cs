@@ -1086,10 +1086,15 @@ namespace Hindsight.Editor
                     Dictionary<string, string> setPaths = null;
                     set?.TryGetValue(component.Key, out setPaths);
                     foreach (string path in new List<string>(component.Value.Keys))
-                        if (component.Value[path].Length == 0 || (setPaths != null && setPaths.ContainsKey(path))) component.Value.Remove(path);
+                        if ((component.Value[path].Length == 0 && !WasThere(component.Value, path)) || (setPaths != null && setPaths.ContainsKey(path))) component.Value.Remove(path);
                 }
             return back;
         }
+
+        /// <summary>An element below the size its array had was there: its "" is an empty text, not a value nobody knows (#822).</summary>
+        private static bool WasThere(Dictionary<string, string> values, string path)
+            => System.Linq.Enumerable.Any(System.Text.RegularExpressions.Regex.Matches(path, @"\.Array\.data\[(\d+)\]"), m => int.Parse(m.Groups[1].Value)
+                < (values.TryGetValue(path.Substring(0, m.Index) + ".Array.size", out string size) && int.TryParse(size, out int had) ? had : 0));
 
         [Serializable] private sealed class AssetsView { public AssetChange[] assets; }
 
@@ -1718,7 +1723,7 @@ namespace Hindsight.Editor
                 if (target is Transform && (pair.Key.StartsWith("m_LocalPosition.", StringComparison.Ordinal)
                     || pair.Key.StartsWith("m_LocalRotation.", StringComparison.Ordinal) || pair.Key.StartsWith("m_LocalScale.", StringComparison.Ordinal))) continue;
                 string now = before != null ? (before.TryGetValue(pair.Key, out string had) ? had : null)
-                    : current.TryGetValue(pair.Key, out string value) ? HindsightPropertyValues.ForHistory(value, IdOf) : string.Empty;
+                    : current.TryGetValue(pair.Key, out string value) ? HindsightPropertyValues.ForHistory(value, IdOf) : null; // a place not there yet is not empty: it comes as a copy
                 if (!string.Equals(now, pair.Value, StringComparison.Ordinal)) paths.Add(pair.Key);
             }
             if (paths.Count == 0) return;

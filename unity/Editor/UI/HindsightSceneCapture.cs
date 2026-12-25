@@ -1795,15 +1795,18 @@ namespace Hindsight.Editor
             var shorter = new List<(string Elements, int Size)>();
             var replaced = new List<(string Path, string Id)>();
             using var serialized = new SerializedObject(target);
+            SerializedObject was = null;
             bool longer = false;
             foreach (PropertyModification modification in previous)
                 foreach (string path in ReadPaths(serialized, values, modification.propertyPath))
                 {
-                    // #822: an array that had more elements gets their places back in this SerializedObject, which is never applied.
+                    // #822: an array that had more elements gets their places back in a copy that is never applied. From none: Unity does
+                    // not report a lost element that was 0 or empty, and a place added after others is a copy of the last one.
                     if (path.EndsWith(".Array.size", StringComparison.Ordinal) && int.TryParse(modification.value, out int had)
                         && (values.TryGetValue(path, out string left) ? had > int.Parse(left, CultureInfo.InvariantCulture) : longer))
-                        longer |= HindsightPropertyValues.TryWrite(serialized, path, modification.value, null, out _);
-                    SerializedProperty property = serialized.FindProperty(path);
+                        longer |= HindsightPropertyValues.TryWrite(was ??= new SerializedObject(target), path, "0", null, out _)
+                            && HindsightPropertyValues.TryWrite(was, path, modification.value, null, out _);
+                    SerializedProperty property = serialized.FindProperty(path) ?? was?.FindProperty(path);
                     if (property != null && property.propertyType == SerializedPropertyType.ManagedReference
                         && modification.value != property.managedReferenceId.ToString(CultureInfo.InvariantCulture)) replaced.Add((path, modification.value));
                     if ((longer || values.ContainsKey(path)) && HindsightPropertyValues.TryReadPrevious(property, modification, out string value))
@@ -1814,7 +1817,8 @@ namespace Hindsight.Editor
                     }
                 }
             if (longer) // what Unity did not report is as the new places have it
-                foreach (KeyValuePair<string, string> pair in HindsightPropertyValues.Read(serialized)) if (!values.ContainsKey(pair.Key)) values[pair.Key] = pair.Value;
+                foreach (KeyValuePair<string, string> pair in HindsightPropertyValues.Read(was)) if (!values.ContainsKey(pair.Key)) values[pair.Key] = pair.Value;
+            was?.Dispose();
             // Before #187's: an object that moved down the list (#784) is still found at its new place.
             Dictionary<string, string> now = replaced.Count == 0 ? null : new Dictionary<string, string>(values, StringComparer.Ordinal);
             // #187: the elements an array grew by were not there before, so the step records their values (a list element's
