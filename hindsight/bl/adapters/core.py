@@ -467,7 +467,7 @@ def _anim_base(st, anim):
         return None
 
 
-_CURVE_TYPES = frozenset({"ColorRamp", "CurveMapping", "CurveProfile"})
+_CURVE_TYPES = {"ColorRamp": 32, "CurveMapping": 32767, "CurveProfile": 511}      # (and the most points Blender takes in one)
 _CURVE_SKIP = frozenset(_UI_PROPS | {"select", "alpha"})      # (alpha is the colour's fourth number)
 
 
@@ -485,15 +485,17 @@ def curve_values(cv, anim=None) -> dict:
 
 
 def set_curve_values(cv, want: dict) -> None:
+    if any(len(rows) > _CURVE_TYPES[cv.bl_rna.identifier] for rows in want["points"]):      # (before anything is written)
+        raise ValueError("more points than a curve can have")
     set_struct_values(cv, want["set"])
     for i, rows in enumerate(want["points"]):
         pts = _curve_lists(cv)[i]
         while len(pts) > len(rows):
             pts.remove(pts[len(pts) - 1])
-        if len(rows) > 32767:       # (as many as Blender counts)
-            raise ValueError("more points than a curve can have")
-        while len(pts) < len(rows):
+        for _ in range(len(rows) - len(pts)):
             pts.add(1.0, 1.0) if hasattr(pts, "add") else pts.new(*(1.0,) * (1 if hasattr(cv, "elements") else 2))
+        if len(pts) != len(rows):       # (this Blender takes fewer)
+            raise ValueError("fewer points than the record has")
         for p, row in zip(pts, rows):
             set_struct_values(p, row)
     if hasattr(cv, "update"):

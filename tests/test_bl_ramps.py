@@ -63,6 +63,15 @@ def before_727():
         materials.forget_materials()
 
 
+@contextlib.contextmanager
+def refused():
+    try:
+        yield
+    except ValueError:
+        return
+    raise AssertionError("written")
+
+
 def hist():
     return runtime.reg().history_for(idmap.uid_of(D.objects["B"]))
 
@@ -342,17 +351,40 @@ def test_a_persons_own_names():
 
 
 def test_more_points_than_a_curve_can_have():
-    """A record like that is damaged: it isn't written, and the curve stays as it is."""
+    """A record like that is damaged: nothing of it is written, and the ramp, curve or profile stays as it is."""
     fresh()
-    m, was = node("Curve").mapping, curve()
-    record = core.curve_values(m)
-    record["points"][3] = record["points"][3][:1] * 40000
-    try:
-        core.set_curve_values(m, record)
-    except ValueError:
-        assert curve() == was
-    else:
-        raise AssertionError("written")
+    bevel = D.objects["B"].modifiers["Bevel"].custom_profile
+    for cv, most, other in ((node("Ramp").color_ramp, 32, {"color_mode": "HSV"}), (bevel, 511, {"use_clip": False}),
+                            (node("Curve").mapping, 32767, {"clip_max_x": 3.0})):
+        was, record = core.curve_values(cv), core.curve_values(cv)
+        assert record["set"] != record["set"] | other
+        record["set"].update(other)
+        record["points"][-1] = record["points"][-1][:1] * (most + 1)
+        with refused():
+            core.set_curve_values(cv, record)
+        assert core.curve_values(cv) == was, cv
+    record["set"], record["points"] = {}, [core.curve_values(bevel)["points"][0][:1] * 600]
+    with refused(), mock.patch.dict(core._CURVE_TYPES, CurveProfile=1000):      # (a Blender that takes fewer than is written there)
+        core.set_curve_values(bevel, record)
+
+
+def test_as_many_points_as_a_curve_can_have():
+    """A full ramp, a long curve and a long profile are recorded, and the slider brings them back."""
+    fresh()
+    line = lambda n: [(i + 1) / (n + 2) for i in range(n)]
+
+    def fill():
+        r, m, p = node("Ramp").color_ramp, node("Curve").mapping, D.objects["B"].modifiers["Bevel"].custom_profile
+        for x in line(32 - len(r.elements)):
+            r.elements.new(x).color = (x, 0, 1 - x, 1)
+        for x in line(500):
+            m.curves[3].points.new(x, x * x)
+        m.update()
+        for x in line(60 - len(p.points)):       # (update() takes one away of two that are closer than 1%)
+            p.points.add(1 - x, x)
+        p.update()
+    walk(lambda: (ramp(), curve(), profile()), [fill, lambda: setattr(node("Ramp").color_ramp.elements[5], "color", (1, 1, 1, 1))])
+    assert (len(ramp()[0]), len(curve()[0][3]), len(profile())) == (32, 502, 60)
 
 
 def test_back_over_a_deleted_node():
@@ -602,7 +634,7 @@ if __name__ == "__main__":
                  test_a_curve_in_geometry_nodes, test_a_keyed_handle_and_normal, test_the_views_curve_in_a_new_scene,
                  test_a_damaged_record, test_a_ramp_changed_in_an_older_version,
                  test_a_ramp_changed_in_an_older_version_with_the_position_back,
-                 test_only_what_older_versions_lacked_is_filled_in, test_more_points_than_a_curve_can_have,
+                 test_only_what_older_versions_lacked_is_filled_in, test_more_points_than_a_curve_can_have, test_as_many_points_as_a_curve_can_have,
                  test_a_node_of_another_type_in_a_file_from_before_727,
                  test_a_file_from_before_727_saved_with_the_position_back, test_a_persons_own_names):
         H.run(test)
