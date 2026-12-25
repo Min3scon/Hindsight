@@ -418,7 +418,9 @@ class HINDSIGHT_OT_join(bpy.types.Operator):
         if not others:
             return bpy.ops.object.join()
         if A is not None and A.type == "MESH" and _any_history([A] + others):
-            thr, SETTINGS.truncation_threshold = SETTINGS.truncation_threshold, 0   # a waiting change goes at the slider
+            can = {A} < set(context.selected_editable_objects) and bpy.ops.object.join.poll()
+            # a waiting change goes at the slider; after the later steps when Blender is sure to refuse, so none are cut
+            thr, SETTINGS.truncation_threshold = SETTINGS.truncation_threshold, 0 if can else 1
             try:
                 return {'FINISHED'} if join_with_history(context) else {'CANCELLED'}
             finally:
