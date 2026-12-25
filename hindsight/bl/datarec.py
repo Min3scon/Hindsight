@@ -139,6 +139,7 @@ def set_file_tracked(on: bool) -> int:
             # then all others before the first is read: who records a shared material is worked out once
             r.everything.update(u for u in map(idmap.claim, todo) if u is not None)
         for x in todo:
+            adapters.value_changed(x)       # who records its shared data may be another one now: nothing kept of it
             set_tracked(x, on, _refresh=False)
         n = sum(isinstance(x, bpy.types.Object) for x in every)
         refresh_mesh_users()            # once for all (per object it was one walk each)

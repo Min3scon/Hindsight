@@ -1020,6 +1020,42 @@ def test_a_shared_material_changed_while_off_is_taken_in():
             assert round(bpy.data.materials["M"].roughness, 4) == want, (a, at)
 
 
+def test_next_change_of_a_shared_action_is_one_step():
+    """Two objects play one action and share a material; only one has a history, and the action changes while that is
+    off. Once the whole file is switched on, the action's next change is one step, whichever records it now."""
+    for a, b in (("A", "B"), ("cube", "Sphere"), ("Sphere", "cube")):
+        H.fresh()
+        prefs.FORCE["record_scope"] = "EVERYTHING"
+        m = bpy.data.materials.new("M")
+        for n in (a, b):
+            me = bpy.data.meshes.new(n)
+            me.from_pydata([(0, 0, 0), (1, 0, 0), (0, 1, 0)], [], [(0, 1, 2)])
+            me.materials.append(m)
+            bpy.context.scene.collection.objects.link(bpy.data.objects.new(n, me))
+        first, ob = bpy.data.objects[a], bpy.data.objects[b]
+        first.keyframe_insert("location", index=0, frame=1)
+        act = first.animation_data.action
+        ob.animation_data_create().action = act
+        if hasattr(act, "slots"):
+            ob.animation_data.action_slot = act.slots[0]
+        fc = act.layers[0].strips[0].channelbags[0].fcurves[0] if hasattr(act, "layers") else act.fcurves[0]
+
+        def put(v):
+            fc.keyframe_points[0].co.y = v
+            act.update_tag()
+            bpy.context.view_layer.update()
+        bpy.context.view_layer.objects.active = ob
+        datarec.set_tracked(ob, True)
+        put(0.3)
+        assert len(datarec.finish_operation("Key")) == 1, b
+        datarec.set_tracked(ob, False)
+        put(0.77)
+        datarec.set_file_tracked(True)
+        assert runtime.history_of(ob).step(1).label == datarec.CHANGES_WHILE_OFF, b
+        put(0.55)
+        assert len(datarec.finish_operation("Key")) == 1, (a, b)
+
+
 if __name__ == "__main__":
     for t in (test_resume_with_many_later_steps, test_resume_with_a_few_later_steps, test_resume_after_ctrl_z_while_paused,
               test_resume_with_nothing_changed, test_save_while_paused, test_clear_history_asks,
@@ -1043,6 +1079,7 @@ if __name__ == "__main__":
               test_a_crash_after_a_stroke_behind_an_applied_modifier,
               test_another_object_that_was_played_already_is_as_on_screen,
               test_first_change_of_a_shared_material_is_a_step,
-              test_a_shared_material_changed_while_off_is_taken_in):
+              test_a_shared_material_changed_while_off_is_taken_in,
+              test_next_change_of_a_shared_action_is_one_step):
         H.run(t)
     H.finish()
