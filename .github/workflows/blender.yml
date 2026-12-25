@@ -102,6 +102,15 @@ jobs:
           name: binary-${{ matrix.version }}-log
           path: ci-out
           if-no-files-found: warn
+      - name: Crash texts of Blenders that died
+        if: always()
+        run: python tools/ci/crash_texts.py ci-crash
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: binary-${{ matrix.version }}-crash
+          path: ci-crash
+          if-no-files-found: ignore
 
   module:
     name: bpy module on ${{ matrix.os }}
@@ -175,6 +184,15 @@ jobs:
           name: module-${{ matrix.os }}-log
           path: ci-out
           if-no-files-found: warn
+      - name: Crash texts of Blenders that died
+        if: always()
+        run: python tools/ci/crash_texts.py ci-crash
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: module-${{ matrix.os }}-crash
+          path: ci-crash
+          if-no-files-found: ignore
 
   # Feasibility probe: a real Blender window on a virtual display with Mesa's software OpenGL.
   # Allowed to fail; the job log and the screenshots say what worked.
@@ -703,3 +721,12 @@ jobs:
           name: ui-${{ matrix.version }}
           path: ci-out
           if-no-files-found: warn
+      - name: Crash texts of Blenders that died
+        if: always()
+        run: python tools/ci/crash_texts.py ci-crash
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ui-${{ matrix.version }}-crash
+          path: ci-crash
+          if-no-files-found: ignore
