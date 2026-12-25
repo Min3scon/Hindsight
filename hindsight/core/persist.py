@@ -649,6 +649,7 @@ def _put_history(reg, h, hd, slots: list, report: dict) -> None:
                                   "lost_before": lo})
     h.entries = entries
     h.cursor = cursor
+    h.gone += lo
     h.enabled = bool(hd.get("enabled", True))
     h.morph_target = mt
     h.waits = entries[at - lo] if type(at) is int and lo <= at < lo + len(entries) else False
@@ -794,6 +795,7 @@ NEWER = 2
 # The fields #637 gave the records -> whether a value is one this version writes there (replay)
 _WRITTEN = {
     "last": lambda v: v is None or type(v) is str and v.isdecimal() and len(v) == 6,
+    "end": lambda v: v in ("0", "1", "2"),
     "lost": lambda v: type(v) is dict and all(type(at) is int for at in v.values()),
     **dict.fromkeys(("had", "no", "after"), lambda v: type(v) is int),
     **dict.fromkeys(("left", "alone"), lambda v: v is True)}
@@ -825,7 +827,10 @@ def replay(reg, records: list) -> int:
       builds only count, "at"). It goes where that step is, here or on a branch offered before. When that step isn't
       there the history stops, until a step names one that is. The next record written also says at which place one is
       missing ("lost"; -1: before the first step, -2: where the file's mesh is, 10**9: that a branch was taken), for what no name can tell.
-      The disk stayed full: "last" in the META after the SAVE or "resync" of the session has the number of the newest step it couldn't write.
+      The disk stayed full: "last" in the META after the SAVE or "resync" of the session has the number of the newest step it couldn't write;
+      with "end" 1 or 2 the session was left without saving (2: a script) after that number, and META "left" had no room.
+    - A step made straight on the file's state plays there also when the step it names can't be read from the file any more
+      (``History.gone``); what stands on one of the others that are gone doesn't.
     - A join rewrites the target's history as RESET plus every step again. Steps known from before
       are recognised by their number, and the cursor goes after the ones that are part of the file.
     - A join whose merged history lacks steps that lead from the file's state of one of its objects
@@ -892,6 +897,8 @@ def replay(reg, records: list) -> int:
     holes, sure = 0, {}      # times a number was left out; uid -> how many of them can't have changed that history: what
     #                          stands on the start of another may not fit
     waiting = {}     # `offered` as the session that writes now found it
+    adrift = set()   # histories with a step that stands on none that is there: what follows one isn't on the file's state
+    ended = None     # `left` as "last" says it, for the session `last` is of
     left = None      # the last record of the session that writes now, if it says that it ended without saving
     spot = {}        # uid -> [steps dropped, {step number: its place, those counted}], see place()
 
@@ -929,6 +936,13 @@ def replay(reg, records: list) -> int:
         if start and owner is None:
             for u in list(filed):
                 off_branch(reg.histories[u])
+
+    def closed():
+        """Take `ended` for `left`, unless that session went on after it."""
+        nonlocal left, ended
+        if ended and number <= last:
+            left = ended
+        ended = None
 
     def leave():
         """The session ended without saving: a branch it went on with is gone for good (#637)."""
@@ -1031,11 +1045,13 @@ def replay(reg, records: list) -> int:
         if rtype == "META" and not uid and header.get("resync"):
             first_version()
             missing += max(0, header.get("had", 0) - number)      # there when the file was opened, gone since (#657)
+            closed()
             owner, number, known = header.get("s", owner), 0, False       # a recovered session took the journal over
             last = 0
         elif owner is not None and header.get("s", owner) != owner:
             if header.get("from") != [owner, getattr(reg, "save_id", None)]:
                 continue                            # written by another Blender with the file open
+            closed()
             owner, number, known = header["s"], 0, False          # it did, and the record that says so is missing
             last = 0
             resync()
@@ -1043,6 +1059,7 @@ def replay(reg, records: list) -> int:
             missing, known = missing + 1, True
         if "last" in header:
             last = inf if header["last"] is None else int(header["last"])       # None: cut short, so there is one
+            ended = {"1": {"left": True}, "2": {"left": True, "script": True}}.get(header.get("end"))
             continue
         if rtype != "META" or uid or not header.get("resync"):
             left = header if rtype == "META" and header.get("left") else None
@@ -1058,9 +1075,14 @@ def replay(reg, records: list) -> int:
             lost[u] = min(at, lost.get(u, at))
         at = header.get({"STEP": "at", "TRUNC": "keep"}.get(rtype), inf if rtype in ("RESET", "DROP") else -1)
         after = header.get("after") if rtype in ("STEP", "TRUNC") and uid in reg.histories and lost.get(uid, 0) > -2 else None
-        if after:
-            n = place(reg.histories[uid], after)
+        if after is not None and (after or at + skew.get(uid, 0) < 0):
+            h = reg.histories[uid]
+            n = place(h, after) if after else None
+            if n is None and after and at == h.gone + h.cursor and h.gone and uid not in adrift | filed.keys() and (
+                    sure.get(uid, 0) == holes and uid not in lost):
+                n = h.cursor                         # the step it names was the last of the file's state, and is damaged there
             if n is None:
+                adrift.add(uid)
                 if uid not in stopped:
                     gaps.add(uid)
                 stopped.setdefault(uid, 0)
@@ -1244,6 +1266,7 @@ def replay(reg, records: list) -> int:
         else:
             continue
         applied += 1
+    closed()
     for u in list(resets):
         settle(reg.histories[u])
     stand()

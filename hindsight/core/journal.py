@@ -29,7 +29,7 @@ RTYPE_NAMES = {v: k for k, v in RTYPES.items()}
 
 _HEAD = struct.Struct("<4sBIQ")
 _CRC = struct.Struct("<I")
-_LAST = _HEAD.pack(MAGIC, RTYPES["META"], 17, 0) + b'{"last":"000000"}'      # Journal.last writes its number here
+_LAST = _HEAD.pack(MAGIC, RTYPES["META"], 27, 0) + b'{"last":"000000","end":"0"}'      # Journal.last writes here
 _MAX_HEADER = 64 * 2 ** 20          # sanity bound for header JSON length
 _CHUNK = 4 * 2 ** 20
 # R065: reading a journal goes through a 1 MB buffer: a record's parts (head, header, payload, checksum)
@@ -81,7 +81,7 @@ def _scan(fh, limit: int, want_payload: bool):
         if len(tail) < _CRC.size:
             return
         if _CRC.unpack(tail)[0] != (crc & 0xFFFFFFFF):
-            if raw != _LAST[:_HEAD.size] or hbytes[:9] + hbytes[15:] != b'{"last":""}':
+            if raw != _LAST[:_HEAD.size] or hbytes[:9] + hbytes[15:24] + hbytes[25:] != b'{"last":"","end":""}':
                 return
             hbytes = b'{"last":null}'       # Journal.last was cut short: only its number is gone, the rest plays (#637)
         yield pos, end, code, hbytes, payload
@@ -244,17 +244,18 @@ class Journal:
         """A record of its own for last(), at the start of a session: cut short in the middle of it, a number costs no
         other record. Without room for it the session goes on without."""
         with contextlib.suppress(OSError):
-            start = self.append("META", {"last": "000000"})
+            start = self.append("META", {"last": "000000", "end": "0"})
             self.flush(fsync=False)
             self._last = start, _LAST + _CRC.pack(crc32(_LAST) & 0xFFFFFFFF)
 
-    def last(self, no: int) -> None:
+    def last(self, no: int, end: int = 0) -> None:
         """Put number `no` in the record of room_for_last, where it stands in the file: that needs no room on the disk,
-        so a full one can still say which record it had no room for."""
+        so a full one can still say which record it had no room for. end: META "left" had none after number `no` (1; a
+        script's: 2)."""
         if self._last is None or no > 999999:
             return
         start, was = self._last
-        new = _LAST[:-8] + b'%06d"}' % no
+        new = _LAST[:_HEAD.size] + b'{"last":"%06d","end":"%d"}' % (no, end)
         new += _CRC.pack(crc32(new) & 0xFFFFFFFF)
         with open(self.path, "r+b") as fh:
             fh.seek(start)

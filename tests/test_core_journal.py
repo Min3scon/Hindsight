@@ -344,11 +344,11 @@ def test_last_number_in_place():
             j.flush()
 
             def recs(last):
-                return [("SAVE", {"s": "a"}, b""), ("META", {"last": last}, b""), ("STEP", {"no": 1}, b"x" * 5000), ("STEP", {"no": 32}, b"y")]
+                return [("SAVE", {"s": "a"}, b""), ("META", {"last": last, **({"end": "0"} if last else {})}, b""), ("STEP", {"no": 1}, b"x" * 5000), ("STEP", {"no": 32}, b"y")]
             assert headers(p, True) == recs("000031")
             whole = open(p, "rb").read()
             n = whole.index(b"000031", at)
-            for i in (*range(n, n + 6), *range(n + 8, n + 12)):       # its digits and its checksum
+            for i in (*range(n, n + 6), n + 15, *range(n + 18, n + 22)):       # its digits and its checksum
                 for x in range(1, 256):
                     with open(p, "wb") as fh:
                         fh.write(whole[:i] + bytes([whole[i] ^ x]) + whole[i + 1:])
@@ -895,6 +895,43 @@ def test_a_missing_record_ends_only_what_stands_on_it():
     assert on == [1, 2, 3, 4, 5, 6, 9, 10], on
 
 
+def _on_file(recs, gone=0):
+    from hindsight.core.persist import replay
+    reg = _saved_history(3, 3)
+    reg = reg[0] if isinstance(reg, tuple) else reg
+    h = reg.histories["H1"]
+    if gone:                            # as persist._put_history leaves it when a step before the saved state is damaged
+        h.entries, h.cursor, h.gone = h.entries[gone:], h.cursor - gone, gone
+    replay(reg, [("SAVE", {"s": "s1"}, b""), *recs])
+    return _seqs(h), h.branch is not None, bool(reg.replay_report["stopped"])
+
+
+def test_left_without_saving_on_a_full_disk():
+    """#637: META "left" had no room, so it stands in "last": the saved steps stay, and no step of that session comes back.
+    Not when the session went on after it."""
+    def last(no, end):
+        return "META", {"last": f"{no:06d}", "end": end}, b""
+    branch, after = _numbered(4, 1, 1, 1), _numbered(5, 2, 2, 4)
+    again = [("META", {"resync": True, "s": "s2", "had": 1}, b""), last(0, "0"), _numbered(6, 3, 1, 3, s="s2")]
+    for end in "12":
+        left = "META", {"left": True, **({"script": True} if end == "2" else {})}, b""
+        assert _on_file([last(1, end), branch]) == _on_file([last(0, "0"), branch, left]) == ([1, 2, 3], False, True), end
+        assert _on_file([last(1, end), branch, *again]) == _on_file([last(0, "0"), branch, left, *again]) == ([1, 2, 3, 6], False, False), end
+        assert _on_file([last(1, end), branch, after]) == ([1, 2, 3], True, False), end
+    assert _on_file([last(0, "0"), branch]) == ([1, 2, 3], True, False)
+
+
+def test_a_step_on_a_damaged_saved_state():
+    """#637: the file's last step before the save can't be read. What was made straight on the saved state plays on it; what
+    stands on another step that is gone doesn't, nor what follows that."""
+    straight = _numbered(4, 3, 1, 3)
+    assert _on_file([straight], 3) == ([4], False, False)
+    assert _on_file([straight, _numbered(5, 4, 2, 4)], 3) == ([4, 5], False, False)
+    assert _on_file([_numbered(4, 2, 1, 2), _numbered(5, 3, 2, 4)], 3) == ([], False, True)
+    assert _on_file([straight, _numbered(5, 0, 2, 0)], 3) == ([4], False, True)
+    assert _on_file([_numbered(5, 3, 2, 3)], 3)[0] == [], "a step before it is missing"
+
+
 def test_a_field_of_a_wrong_type_costs_no_step():
     """#637: a changed record. A value no Hindsight writes there reads as "some steps are missing": everything there is plays and it is told."""
     from hindsight.core.persist import replay
@@ -1187,6 +1224,8 @@ def test_records_nobody_makes_dont_hold_the_opening_up():
 TESTS = [
     test_append_read_roundtrip,
     test_last_number_in_place,
+    test_left_without_saving_on_a_full_disk,
+    test_a_step_on_a_damaged_saved_state,
     test_crash_tolerance,
     test_atomic_write,
     test_registry_roundtrip,

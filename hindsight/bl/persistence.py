@@ -222,7 +222,16 @@ def _others_steps(p: str) -> bool:
 
 
 def _was_left(recs) -> bool:
-    return recs[-1][0] == "META" and recs[-1][1].get("left") is True
+    if recs[-1][0] == "META" and recs[-1][1].get("left") is True:
+        return True
+    no = 0
+    for rtype, header, _p in reversed(recs):        # no room for that record: Journal.last
+        if header.get("end") in ("1", "2"):
+            return str(header.get("last")) >= f"{no:06d}"
+        if rtype == "SAVE" or "end" in header or header.get("resync"):
+            break
+        no = max(no, header["no"] if type(header.get("no")) is int else 0)
+    return False
 
 
 def current_journal():
@@ -526,6 +535,9 @@ def _write(j: Journal, rtype, header, payload_fn) -> None:
         if rtype == "STEP":
             with contextlib.suppress(Exception), _JLOCK:
                 j.last(header["no"])            # there may be no next record
+        elif header.get("left"):
+            with contextlib.suppress(Exception), _JLOCK:
+                j.last(_J["no"], 2 if header.get("script") else 1)
         raise
     lost.clear()
     runtime.UNWRITTEN["fails"] = False
