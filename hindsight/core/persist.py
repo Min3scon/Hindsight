@@ -821,10 +821,15 @@ def _said(raw):
     """The header of a damaged record if it can still be read, else None."""
     try:
         said = json.JSONDecoder().raw_decode(raw[raw.index(b'{"'):].decode("utf-8", "replace"))[0]
-        tied, op = said.get("tied", []), said.get("op", 0)
-        return said if type(tied) is list and all(type(t) is str for t in tied) and type(op) is int else None
-    except (ValueError, RecursionError):
+        tied, op = _names(said), said.get("op", 0)
+        return said if all(type(t) is str for t in tied) and type(op) is int else None
+    except (ValueError, RecursionError, TypeError):
         return None
+
+
+def _names(header) -> list:
+    """What a step's objects are tied to after it and were before it."""
+    return [*header.get("tied", ()), *header.get("was", ())]
 
 
 def _starts(head, keys):
@@ -947,7 +952,7 @@ def replay(reg, records: list) -> int:
         halfway = uid in resets or bool(absorbed)
         if not knows[0] or (said is None and uid not in ties):
             everything[0] = True
-        names, more = set(), {uid, *ties.get(uid, ()), *([f"op {last[0]}"] if said is None else said.get("tied", ()))}
+        names, more = set(), {uid, *ties.get(uid, ()), *([f"op {last[0]}"] if said is None else _names(said))}
         said = said or {}
         while more - names:                         # also through others
             names |= more
@@ -1052,7 +1057,7 @@ def replay(reg, records: list) -> int:
                 applied += 1
                 continue
             ties[uid] = header.get("tied", ())
-            if not cut.issuperset(ties[uid]) if uid in damaged else not cut.isdisjoint((uid, *ties[uid])):
+            if not cut.issuperset(_names(header)) if uid in damaged else not cut.isdisjoint((uid, entry.target, *_names(header))):
                 hurt(uid, header)
             last[0] = _group(entry)
         if rtype in ("STEP", "CURSOR"):

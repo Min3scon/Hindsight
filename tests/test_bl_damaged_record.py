@@ -7,10 +7,11 @@ import types
 import zlib
 import bpy
 import tests.harness as H
-from hindsight.bl import persistence, runtime
-from hindsight.core import persist
+from hindsight.bl import datarec, persistence, runtime
+from hindsight.core import globaltl, persist
 from hindsight.core.journal import headers
 from hindsight.core.step import with_encoding
+from tests import t1_gate_lib as L
 from tests import test_bl_first_crash as F
 from tests import test_bl_recovery as R
 
@@ -366,6 +367,81 @@ def test_a_family_under_an_empty_or_an_armature_stops_together():
                 data[(step[2] + step[3]) // 2] ^= 0xFF
             change(path, how)
             opened(path, shapes, dict(zip((R.NAME, OTHER), left)))
+
+
+def tie_ends(kind, old, bad):
+    """B hangs on A, A on G, saved; the tie ends, then A and G move; step number bad is damaged, the file opened again.
+    -> the objects at a place they never had, None without such a step. old: A has steps from before."""
+    H.fresh()
+    R.setup()
+    for i, name in enumerate((*"ABCG", R.NAME)):
+        H.make_mesh(60, name=name, location=(3 * i, 0, 0))
+    L.track_all()
+    ob, seen = bpy.data.objects, []
+
+    def pick(*names):
+        bpy.ops.object.select_all(action="DESELECT")
+        for n in names:
+            ob[n].select_set(True)
+            bpy.context.view_layer.objects.active = ob[n]
+
+    def done():
+        L.tick_like("change")
+        for _ in range(3):
+            bpy.context.view_layer.update()
+            runtime._tick_once()
+            datarec.tick()
+        seen.append(places())
+
+    def places():
+        return {o.name: [round(x, 3) + 0.0 for x in o.matrix_world.translation] for o in bpy.context.scene.objects}
+
+    def move(name):
+        pick(name)
+        bpy.ops.transform.translate(value=(.1, .5, 0))
+        done()
+    done()
+    for child, parent in ("AG", "BA"):
+        pick(child, parent)
+        bpy.ops.object.parent_set(type="OBJECT", keep_transform=True)
+        done()
+    if old:
+        move("A")
+    path = os.path.join(F.TMP, f"end_{kind}{old:d}{bad}.blend")
+    bpy.ops.wm.save_as_mainfile(filepath=path)
+    pick(*{"other": "BC", "gone": "A", "join": "BA"}.get(kind, "B"))
+    {"keep": lambda: bpy.ops.object.parent_clear(type="CLEAR_KEEP_TRANSFORM"), "clear": lambda: bpy.ops.object.parent_clear(type="CLEAR"),
+     "other": lambda: bpy.ops.object.parent_set(type="OBJECT", keep_transform=True), "gone": bpy.ops.object.delete,
+     "join": bpy.ops.object.join}[kind]()
+    done()
+    for name in "AG" if "A" in ob else "G":
+        move(name)
+    persistence.drain_journal_writer()
+    persistence.current_journal().flush()
+
+    def how(data):
+        step = [r for r in records(data) if r[0] == "STEP"][bad]
+        data[(step[2] + step[3]) // 2] ^= 0xFF
+    try:
+        change(path, how)
+    except IndexError:
+        return None
+    R.interrupt(path)
+    runtime.global_goto(bpy.context, len(globaltl.global_groups(runtime.reg(), runtime._visible_uids())))
+    bpy.context.view_layer.update()
+    return [n for n, at in places().items() if at not in [p.get(n) for p in seen]]
+
+
+def test_a_tie_that_a_damaged_step_ended_stops_both_sides():
+    wrong = []
+    for kind in ("keep", "clear", "other", "gone", "join"):
+        for old in (False, True):
+            for bad in range(9):
+                if (names := tie_ends(kind, old, bad)) is None:
+                    break
+                wrong += [(kind, old, bad, names)] if names else []
+            assert bad > 1, kind
+    assert not wrong, wrong
 
 
 def test_a_step_is_written_when_its_ties_cannot_be_told():

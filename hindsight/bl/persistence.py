@@ -498,6 +498,25 @@ def _tied(uid, op) -> list:
     return sorted(out)
 
 
+def _was_tied(step, op) -> list:
+    """What the objects of a step that changes a parent or a mesh, or deletes, were tied to before it (#646)."""
+    reg, old = runtime.reg(), [(p, v[0]) for r in step.records or () for p, v in getattr(r, "changes", {}).items()] if step else []
+    hist = lambda u: getattr(reg.history_for(u), "uid", u)
+    gone = [u for p, v in old if p.startswith("body:") and isinstance(v, dict) for u in (p[5:], v.get("parent"))]
+    if gone:
+        _J["gone"] = op, gone                      # the scene's step comes first: for the operation's other steps too
+    ids = {u for u in (gone or (_J["gone"][1] if _J.get("gone", (0,))[0] == op else ())) if u}
+    ids.update(u for p, u in old if p == "parent" and type(u) is str)
+    out = {hist(u) for u in ids}
+    for ob in [idmap.find(u) for u in ids]:
+        while ob is not None:                      # and the parents of parents
+            out.update({f"object {ob.session_uid}", hist(idmap.uid_of(ob) or "")} - {""})
+            ob = ob.parent
+    for d in [idmap.find(u) for p, u in old if p == "data" and type(u) is str]:
+        out.update(hist(idmap.uid_of(ob)) for ob in bpy.data.objects if d and ob.data == d and idmap.uid_of(ob))
+    return sorted(out)
+
+
 def _on_journal(rtype, header, payload_fn=None) -> None:
     # Every journal record is something the user just did (a stroke, a jump, a change to a history):
     # the packer's idle recompression keeps off the CPU while they work.
@@ -520,8 +539,9 @@ def _on_journal(rtype, header, payload_fn=None) -> None:
     header = dict(header, s=_J["sid"])
     if rtype == "STEP":
         try:
-            if tied := _tied(header["hist"], payload_fn.op):
-                header.update(tied=tied, op=payload_fn.op)
+            ties = {"tied": _tied(header["hist"], payload_fn.op), "was": _was_tied(payload_fn.step, payload_fn.op)}
+            if ties := {k: v for k, v in ties.items() if v}:
+                header.update(ties, op=payload_fn.op)
         except Exception as e:          # the step is written all the same
             log.error_once(("ties", str(e)), f"crash-recovery ties error: {e}", e)
     q = _JW["q"]
