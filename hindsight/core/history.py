@@ -33,6 +33,13 @@ def _later(key, value) -> bool:
 
 def known(old, now):
     """old, and what it doesn't know (_later) as it is in now: unknown is never "changed". old itself is left as it is."""
+    try:
+        return _known(old, now)
+    except Exception:       # a damaged record: compared as it is
+        return old
+
+
+def _known(old, now):
     if type(old) is not type(now) or old == now:
         return old
     if type(old) is list:

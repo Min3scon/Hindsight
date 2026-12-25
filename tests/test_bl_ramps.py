@@ -3,8 +3,9 @@ import contextlib, os, sys, tempfile; sys.path.insert(0, os.path.join(os.path.di
 import bpy
 import tests.harness as H
 from tests import t1_gate_lib as L
-from hindsight.bl import idmap, runtime
+from hindsight.bl import datarec, idmap, runtime
 from hindsight.bl.adapters import core, materials, objects, settings
+from hindsight.core.history import known
 
 D = bpy.data
 
@@ -295,6 +296,24 @@ def test_the_views_curve_in_a_new_scene():
     assert core.struct_values(two) == want
 
 
+def test_a_damaged_record():
+    """What a damaged record holds is compared as it is: nothing raises, and recording goes on."""
+    fresh()
+    do(lambda: setattr(node("Ramp").color_ramp.elements[1], "position", 0.7))
+    v = datarec._state(idmap.uid_of(D.objects["B"])).values
+    k = next(k for k in v if k[1].startswith("@mat:"))
+    good = v[k]
+    for part in ("nodes", "links", "node"):
+        for bad in (5, None, [5], [[1]], [[[], {}]], {"a": 1}, "x"):
+            harmed = {**good, "tree": {**good["tree"], part: bad}}
+            known(harmed, good), known(good, harmed)
+    v[k] = {**good, "tree": {**good["tree"], "nodes": 5}}
+    n = len(hist().entries)
+    do(lambda: setattr(D.objects["B"].location, "x", 3.0))
+    do(lambda: setattr(D.objects["B"].location, "x", 5.0))
+    assert len(hist().entries) == n + 2, (n, len(hist().entries))
+
+
 def light():
     nt = D.lights["L"].node_tree
     return (round(nt.nodes["Emission"].inputs["Strength"].default_value, 4), sorted(n.name for n in nt.nodes),
@@ -360,6 +379,7 @@ if __name__ == "__main__":
                  test_a_file_from_before_727, test_back_over_a_deleted_node,
                  test_a_deleted_node_in_a_file_from_before_727, test_a_lights_nodes,
                  test_video_strips_are_named, test_link_order, test_link_order_in_a_file_from_before_727,
-                 test_a_curve_in_geometry_nodes, test_a_keyed_handle_and_normal, test_the_views_curve_in_a_new_scene):
+                 test_a_curve_in_geometry_nodes, test_a_keyed_handle_and_normal, test_the_views_curve_in_a_new_scene,
+                 test_a_damaged_record):
         H.run(test)
     H.finish()
