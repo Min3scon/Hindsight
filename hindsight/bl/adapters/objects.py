@@ -297,6 +297,7 @@ def _recreate_object(scene, uid, body, snap):
     if data is None and body.get("type") not in ("EMPTY",):
         from .. import persistence
         persistence._warn_once(f"{body.get('name')} can't be brought back: its data is gone")
+        refused(path=uid)       # the next look makes no step of it; a path of its own: the line above has said it
         return None
     ob = bpy.data.objects.new(body.get("name") or "Object", data)
     ob[idmap.UID_PROP] = uid
