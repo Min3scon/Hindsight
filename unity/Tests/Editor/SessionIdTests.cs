@@ -55,14 +55,13 @@ namespace Hindsight.Editor.Tests
         [Test]
         public void AReferenceToSomethingDeletedIsMissingNotNone()
         {
-            var light = a.AddComponent<Light>();
-            var cookie = new Texture2D(1, 1);
-            light.cookie = cookie;
-            using (var serialized = new SerializedObject(light))
+            var renderer = a.AddComponent<MeshRenderer>();
+            var material = new Material(Shader.Find("Sprites/Default"));
+            renderer.sharedMaterial = material;
+            Object.DestroyImmediate(material);
+            using (var serialized = new SerializedObject(renderer))
             {
-                Object.DestroyImmediate(cookie);
-                serialized.Update();
-                SessionId id = SessionId.OfReference(serialized.FindProperty("m_Cookie"));
+                SessionId id = SessionId.OfReference(serialized.FindProperty("m_Materials.Array.data[0]"));
                 Assert.IsFalse(id.IsNone);
                 Assert.AreEqual("missing", HindsightPropertyValues.ForHistory("ref:" + id, _ => string.Empty));
                 Assert.AreEqual("null", HindsightPropertyValues.ForHistory("ref:" + default(SessionId), _ => string.Empty));

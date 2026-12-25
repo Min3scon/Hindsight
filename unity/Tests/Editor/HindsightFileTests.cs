@@ -318,6 +318,7 @@ namespace Hindsight.Editor.Tests
             string doc = "{\"format\":6,\"file\":1,\"scene\":\"" + Scene + "\",\"steps\":0,\"codec\":1,\"parts\":[],\"checkpoints\":[]}";
             StringAssert.Contains("newer", Assert.Throws<InvalidDataException>(() => HindsightFile.Read(Crafted(doc, new byte[0]))).Message, "a newer format number");
             StringAssert.Contains("newer", Assert.Throws<InvalidDataException>(() => HindsightFile.Read(With(good, 4, 99))).Message, "a newer file version");
+            StringAssert.Contains("cut short", Assert.Throws<InvalidDataException>(() => HindsightFile.Read(With(good, 8, 255))).Message, "an index length of nearly 4 GB");
 
             byte[] newer = With(good, 4, 99);
             File.WriteAllBytes(File5, newer);

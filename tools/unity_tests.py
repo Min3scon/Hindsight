@@ -312,7 +312,10 @@ def run_unity(cmd, progress, timeout, test_timeout):
                     return "timeout"
     finally:
         if proc.poll() is None:
-            proc.kill()
+            if os.name == "nt":   # Unity's children too: they keep the log open
+                subprocess.run(["taskkill", "/PID", str(proc.pid), "/T", "/F"], capture_output=True)
+            if proc.poll() is None:
+                proc.kill()
             proc.wait()
 
 
@@ -383,7 +386,8 @@ def run_part(exe, version, project, part, fast=False, filt=None, graphics=None, 
         if rc == "timeout" or running is None:
             break
         print(f"note [{version}] {running} hung; going on without it", flush=True)
-        os.replace(log, os.path.join(d, f"{part}-hung{len([c for c in stopped if 'stopped here' in c['message']])}.log"))
+        # A new name, no rename: a child of the stopped Unity can hold the log a moment longer.
+        log = os.path.join(d, f"{part}-after-hung{len([c for c in stopped if 'stopped here' in c['message']])}.log")
     seconds = time.time() - t
     cases = None
     if os.path.exists(results):
