@@ -10,7 +10,7 @@ Still to come in this section as their tickets land: the history always inside t
 
 A driver stays when you go back over it and forward again, and the value it took over is what it was at the places before it; files with such steps no longer lose any (#681, #682).
 
-When the object that a driver reads moves, the driven object no longer gets a step of its own for it, which could throw away its later steps: a Bevel's width, a Value or RGB node, node values that a script drives by name, and Geometry Nodes inputs (#715). A driver on a material's own value, such as Roughness, is still in no step (#716).
+When the object that a driver reads moves, the driven object no longer gets a step of its own for it, which could throw away its later steps: a Bevel's width, a Value or RGB node, node values that a script drives by name, and Geometry Nodes inputs (#715). In a vector or a colour with one item driven or keyed, what you change in the other items is now a step. A driver on a material's own value, such as Roughness, is still in no step (#716).
 
 A keyed Bevel width or Geometry Nodes input no longer gets into a step because the frame changed, so selecting something after a slider jump keeps the steps ahead (#723). Values that NLA strips set are not covered yet.
 

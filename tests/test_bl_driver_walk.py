@@ -181,18 +181,18 @@ def test_what_the_person_changes_beside_a_driver_is_a_step():
 def test_a_file_from_before_715_loses_no_step():
     """Its steps hold the numbers the drivers had set: read as then, walked as now."""
     from hindsight.bl.adapters import materials, modifiers
-    now = materials._driven_sockets, modifiers.driven_slots
+    now = materials.driven_sockets, modifiers.driven_slots
     bad = []
     for name in ("Value node", "input", "one item of an input", "Bevel", "Geometry Nodes input"):
         scene()
-        materials._driven_sockets, modifiers.driven_slots = lambda nt: {}, lambda ob: {}
+        materials.driven_sockets, modifiers.driven_slots = lambda nt, anim: {}, lambda ob: {}
         materials._MAT_CACHE.clear()
         try:
             do("Add driver", lambda: drive(name))
             do("Move E", lambda: D.objects["E"].location.__setitem__(0, 4))
             do("Move A", lambda: D.objects["A"].location.__setitem__(2, 2))
         finally:
-            materials._driven_sockets, modifiers.driven_slots = now
+            materials.driven_sockets, modifiers.driven_slots = now
             materials._MAT_CACHE.clear()
         want = steps("A")
         for k in [*range(len(want), -1, -1), *range(1, len(want) + 1)]:
@@ -217,21 +217,25 @@ LISTS = {            # a value that is a list or stands in one -> its datablock,
 }
 
 
+def list_scene(use_global):
+    scene(use_global)
+    bpy.ops.object.light_add(type="POINT", location=(0, 5, 0))
+    C.object.name = "Lamp"
+    bpy.ops.object.armature_add(location=(0, 9, 0))
+    C.object.name = "Rig"
+    for owner in (D.objects["A"], D.objects["Rig"].pose.bones["Bone"]):
+        for _ in range(2):
+            owner.constraints.new("LIMIT_LOCATION")
+    D.objects["A"].modifiers.new("Array", "ARRAY")
+    C.scene.world = C.scene.world or D.worlds.new("World")
+    do("Start", lambda: None)
+
+
 def test_what_the_person_changes_in_a_list_with_a_driven_item_is_a_step():
     bad = []
     for use_global in (False, True):
         for name, (get, slot, path) in LISTS.items():
-            scene(use_global)
-            bpy.ops.object.light_add(type="POINT", location=(0, 5, 0))
-            C.object.name = "Lamp"
-            bpy.ops.object.armature_add(location=(0, 9, 0))
-            C.object.name = "Rig"
-            for owner in (D.objects["A"], D.objects["Rig"].pose.bones["Bone"]):
-                for _ in range(2):
-                    owner.constraints.new("LIMIT_LOCATION")
-            D.objects["A"].modifiers.new("Array", "ARRAY")
-            C.scene.world = C.scene.world or D.worlds.new("World")
-            do("Start", lambda: None)
+            list_scene(use_global)
 
             def driver():
                 f = get().driver_add(*slot)
@@ -263,9 +267,65 @@ def test_what_the_person_changes_in_a_list_with_a_driven_item_is_a_step():
     assert not bad, bad
 
 
+KEYED = {            # a list with one item keyed -> its datablock, path, the keyed item (the person changes the next one)
+    "location": (lambda: D.objects["A"], "location", 0),
+    "object colour": (lambda: D.objects["A"], "color", 0),
+    "material": (lambda: D.materials["Paint"], "diffuse_color", 0),
+    "RGB node": (NODES, 'nodes["RGB"].outputs[0].default_value', 0),
+    "input": (NODES, 'nodes["Vec"].inputs[0].default_value', 0),
+    "colour input": (NODES, 'nodes["Principled BSDF"].inputs["Base Color"].default_value', 0),
+    **{k: (get, *slot) for k, (get, slot, _) in LISTS.items() if slot[1] == 0},
+}
+
+
+def test_what_the_person_changes_in_a_list_with_a_keyed_item_is_a_step():
+    bad = []
+    for use_global in (False, True):
+        for name, (get, path, item) in KEYED.items():
+            list_scene(use_global)
+            C.scene.frame_set(1)
+
+            def put(i, val):
+                get().path_resolve(path)[i] = val
+
+            def key():
+                for frame, val in ((1, 0.1), (21, 0.9)):
+                    put(item, val)
+                    get().keyframe_insert(path, index=item, frame=frame)
+                C.scene.frame_set(1)
+            do("Key", key)
+            wrong, seen = [], []
+            for what, frame, val, want in (("nothing", None, None, 0), ("alone", None, 0.25, 1),
+                                           ("another frame", 11, None, 0), ("both", 16, 0.75, 1)):
+                t, was = total(), get().path_resolve(path)[item]
+
+                def change():
+                    if frame:
+                        C.scene.frame_set(frame)
+                    if val:
+                        put(item + 1, val)
+                do("Beside", change)
+                if total() - t != want or (frame and get().path_resolve(path)[item] == was):
+                    wrong.append((what, total() - t))
+            if use_global:                               # back over the last and forward again: both values come back
+                vis = runtime._visible_uids()
+                end, t = runtime._gpos(vis, runtime._groups(vis)), total()
+                for k in (end - 1, end):
+                    runtime.goto(C, k)
+                    timer()
+                    seen.append(round(get().path_resolve(path)[item + 1], 4))
+                if seen != [0.25, 0.75] or total() != t:
+                    wrong.append(("walked", seen, total() - t))
+            if wrong:
+                bad.append((name, "Global" if use_global else "own", *wrong))
+    print("RESULT keyed", 2 * len(KEYED) - len(bad), "of", 2 * len(KEYED))
+    assert not bad, bad
+
+
 if __name__ == "__main__":
     H.run(test_what_a_driver_reads_moves_and_the_driven_object_gets_no_step)
     H.run(test_what_the_person_changes_beside_a_driver_is_a_step)
     H.run(test_a_file_from_before_715_loses_no_step)
     H.run(test_what_the_person_changes_in_a_list_with_a_driven_item_is_a_step)
+    H.run(test_what_the_person_changes_in_a_list_with_a_keyed_item_is_a_step)
     H.finish()
