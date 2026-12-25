@@ -1000,7 +1000,7 @@ def _diff(old: dict, new: dict) -> dict:
             failed.add(aid)
             continue
         (out if changed else hidden)[k] = (a, b)
-    if any(_plays(k[1]) for k in out):
+    if any(_plays(k[1]) for k in out.keys() - _moves_only(out)):       # (another object records the action now: no change)
         # #681, #682: a value that a driver or a keyframe takes over or gives back goes with the step that does it
         out.update((k, ch) for k, ch in hidden.items() if not adapters.same(*ch))
     if failed:

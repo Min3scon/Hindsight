@@ -335,6 +335,89 @@ def test_a_step_with_a_driver_holds_no_value_that_stayed():
     assert not stayed, stayed
 
 
+def linked_copy(name):
+    """Duplicate Linked: the copy plays A's action and uses its mesh and material."""
+    for o in C.selected_objects:
+        o.select_set(False)
+    C.view_layer.objects.active = A()
+    A().select_set(True)
+    bpy.ops.object.duplicate(linked=True)
+    C.object.name = name
+
+
+def push_down(ob):
+    ad = ob.animation_data
+    act = ad.action
+    ad.action = None
+    ad.nla_tracks.new().strips.new("Strip", 1, act)
+
+
+def single_user(ob):
+    ob.animation_data.action = ob.animation_data.action.copy()
+
+
+# what is done to one of the objects that share an action -> (the data with the keys, the copies, the action, whose step it is)
+SHARED = {
+    "cleared": (A, ("C",), lambda: A().animation_data_clear(), "A"),
+    "deleted": (A, ("C",), lambda: D.objects.remove(A()), "Scene"),
+    "unlinked": (A, ("C",), lambda: setattr(A().animation_data, "action", None), "A"),
+    "other action": (A, ("C",), lambda: setattr(A().animation_data, "action", D.actions.new("Other")), "A"),
+    "copy made single user": (A, ("C",), lambda: single_user(D.objects["C"]), "C"),
+    "made single user": (A, ("C",), lambda: single_user(A()), "A"),
+    "three, cleared": (A, ("C", "E"), lambda: A().animation_data_clear(), "A"),
+    "three, deleted": (A, ("C", "E"), lambda: D.objects.remove(A()), "Scene"),
+    "pushed down": (A, ("C",), lambda: push_down(A()), "A"),
+    "copy pushed down": (A, ("C",), lambda: push_down(D.objects["C"]), "C"),
+    "shape key, deleted": (KEYS, ("C",), lambda: D.objects.remove(A()), "Scene"),
+    "shape key, other mesh": (KEYS, ("C",), lambda: setattr(A(), "data", D.objects["B"].data), "A"),
+    "material, deleted": (NODES, ("C",), lambda: D.objects.remove(A()), "Scene"),
+    "material, out of the slot": (NODES, ("C",), lambda: setattr(A().material_slots[0], "material", None), "A"),
+}
+# the copy gets a step nobody made here, before #681 too: #703
+SHARED_KNOWN = ("deleted", "three, deleted", "shape key, deleted", "shape key, other mesh", "material, deleted",
+                "material, out of the slot")
+KEYED = {A: ("location", "scale"), KEYS: ('key_blocks["Smile"].value', 'key_blocks["Smile"].slider_max'),
+         NODES: ('nodes["Value"].outputs[0].default_value', 'nodes["Principled BSDF"].inputs["Roughness"].default_value')}
+
+
+def shared(what, glob):
+    """The steps the action makes: (whose, the values they hold)."""
+    idb, copies, act, _whose = SHARED[what]
+    first, second = KEYED[idb]
+    scene(glob)
+    idb().keyframe_insert(first, frame=1)
+    done("Keyframe")
+    for name in copies:
+        linked_copy(name)
+        done("Duplicate Linked")
+    idb().keyframe_insert(second, frame=1)
+    done("Keyframe")
+    old = {id(e) for h in runtime.reg().all() for e in h.entries}
+    act()
+    done("Act")
+    datarec.tick()
+    done("Nobody")
+    out = []
+    for h in runtime.reg().all():
+        for i, e in enumerate(h.entries):
+            if id(e) not in old:
+                ob = idmap.find(e.target)
+                out.append((ob.name if ob else "?", sorted(p for r in h.step(i).records for p in r.changes)))
+    return out
+
+
+def test_only_the_object_that_leaves_a_shared_action_gets_a_step():
+    """The other one records the action from then on: no change of its own."""
+    bad = []
+    for what, (_idb, _copies, _act, whose) in SHARED.items():
+        for glob in (False, True):
+            made = shared(what, glob)
+            names = [name for name, _paths in made]
+            if names != [whose] and not (what in SHARED_KNOWN and names == [whose, "C"]):
+                bad.append(f"{what}, {'Global' if glob else 'own'}: {made}")
+    assert not bad, bad
+
+
 if __name__ == "__main__":
     if sys.argv[1:2] == ["rows"]:       # in the Blender binary argv holds its own arguments
         for label, wrong in rows(sys.argv[2:]):
@@ -346,6 +429,7 @@ if __name__ == "__main__":
                  test_a_step_from_before_681_is_not_cut, test_a_step_from_before_681_leaves_a_hidden_object_as_driven,
                  test_a_modifier_with_a_keyframe_keeps_what_its_driver_left,
                  test_a_keyed_channel_follows_its_key_beside_a_modifiers_driver,
-                 test_a_step_with_a_driver_holds_no_value_that_stayed):
+                 test_a_step_with_a_driver_holds_no_value_that_stayed,
+                 test_only_the_object_that_leaves_a_shared_action_gets_a_step):
         H.run(test)
     H.finish()
