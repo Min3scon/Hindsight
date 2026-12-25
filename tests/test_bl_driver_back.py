@@ -335,6 +335,15 @@ def test_a_step_with_a_driver_holds_no_value_that_stayed():
     assert not stayed, stayed
 
 
+def test_a_driver_that_cannot_be_recorded_leaves_no_step():
+    """Drivers aren't read once their adapter is switched off after an error: no step with only the value one took over."""
+    s = Session("location", False)
+    ok = datarec.adapter_ok
+    with mock.patch.object(datarec, "adapter_ok", lambda aid: aid != "object" and ok(aid)):
+        s.do("Add Driver", lambda: add("location"), 0)
+    assert not s.wrong, s.wrong
+
+
 if __name__ == "__main__":
     if sys.argv[1:2] == ["rows"]:       # in the Blender binary argv holds its own arguments
         for label, wrong in rows(sys.argv[2:]):
@@ -346,6 +355,7 @@ if __name__ == "__main__":
                  test_a_step_from_before_681_is_not_cut, test_a_step_from_before_681_leaves_a_hidden_object_as_driven,
                  test_a_modifier_with_a_keyframe_keeps_what_its_driver_left,
                  test_a_keyed_channel_follows_its_key_beside_a_modifiers_driver,
-                 test_a_step_with_a_driver_holds_no_value_that_stayed):
+                 test_a_step_with_a_driver_holds_no_value_that_stayed,
+                 test_a_driver_that_cannot_be_recorded_leaves_no_step):
         H.run(test)
     H.finish()
