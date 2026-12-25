@@ -397,10 +397,23 @@ def refresh_mesh_users(jumped: bool = False) -> None:
         rt = _rt()
         if jumped and any(rt._STATES.get(u) is st for u, (st, _t) in rt._WAITS.items()):
             return
-        if jumped and not any(isinstance(ob := idmap.find(u), bpy.types.Object) and ob.type == "MESH" and ob.data is not None
-                              and ob.data.as_pointer() not in _MESH_OWNER for u in tracked_uids()):
-            return
-        _refresh_mesh_users()
+        if not jumped or any(isinstance(ob := idmap.find(u), bpy.types.Object) and ob.type == "MESH" and ob.data is not None
+                             and ob.data.as_pointer() not in _MESH_OWNER for u in tracked_uids()):
+            _refresh_mesh_users()
+        if jumped:
+            _take_owners_states()
+
+
+def _take_owners_states() -> None:
+    """#655: the jump wrote a shared mesh from the state of the object that records it, so the other recorded users of
+    that mesh take it: else the next look at one of them (the timer in Sculpt Mode) took the jump for a change of its own"""
+    rt = _rt()
+    for uid, st in list(rt._STATES.items()):
+        ob = idmap.find(uid) if st.counts else None
+        if isinstance(ob, bpy.types.Object) and mesh_owned_elsewhere(ob):
+            owner = _MESH_OWNER[ob.data.as_pointer()]
+            if (own := rt._STATES.get(owner)) is not None and own.counts and own.mesh == ob.data.session_uid:
+                rt._take_mesh(uid, owner)
 
 
 def settle_strayed() -> None:
