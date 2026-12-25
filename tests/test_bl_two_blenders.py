@@ -58,11 +58,18 @@ def child(role, path):
     time.sleep(100)                  # killed long before; never left behind
 
 
-def start(role, path):
+def python(script, *args):
     exe = bpy.app.binary_path        # empty in the bpy module
-    cmd = [exe, "-b", "--factory-startup", "--python-exit-code", "1", "--python", os.path.abspath(__file__), "--"] \
-        if exe else [sys.executable, os.path.abspath(__file__)]
-    return subprocess.Popen([*cmd, "child", role, path])
+    if exe:
+        return subprocess.Popen([exe, "-b", "--factory-startup", "--python-exit-code", "1", "--python", script, "--", *args])
+    # the python.exe of a venv on Windows only starts the real one, which then outlives kill() for a moment and still
+    # holds the crash record: start the real one, as multiprocessing does
+    return subprocess.Popen([getattr(sys, "_base_executable", sys.executable) if os.name == "nt" else sys.executable,
+                             script, *args], env={**os.environ, "__PYVENV_LAUNCHER__": sys.executable})
+
+
+def start(role, path):
+    return python(os.path.abspath(__file__), "child", role, path)
 
 
 def kill(process):

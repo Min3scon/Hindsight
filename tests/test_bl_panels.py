@@ -146,6 +146,8 @@ def test_prefs_class_definition():
     # #51: Save history is gone (the history is always inside the .blend), nothing else came or went
     assert list(ann) == PREFS_NAMES, list(ann)
     assert "save_mode" not in {f.name for f in T.Settings.__dataclass_fields__.values()}
+    # #647: from how many later steps on a stroke keeps them: the panel and the engine start with the same number
+    assert ann["truncation_threshold"].keywords["default"] == T.Settings().truncation_threshold == 10
     kw = ann["crash_recovery"].keywords
     # #128 (#103 point 5, provisional): Unsaved steps, as a recovered autosave counts on the journal
     assert kw["default"] == 'INTERRUPTED'

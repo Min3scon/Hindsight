@@ -119,10 +119,7 @@ def join_with_history(context) -> bool:
         if h is not None:
             runtime.keep_ahead(h)
         if uid in runtime._STATES and h is not None:
-            runtime._PENDING_TRUNCATE.pop(uid, None)
             runtime.commit(o, label="Changes Outside History", mode=o.mode, full=True)
-            if uid in runtime._PENDING_TRUNCATE:    # the user is asked about the later steps first
-                return False
 
     # (2) uids, baselines and info for every member
     a_uid = runtime.obj_uid(A, create=True)
@@ -180,8 +177,9 @@ def join_with_history(context) -> bool:
     for h in (hist, *absorbed):     # redo steps go, like at any new step: only now, a join that isn't made cuts none
         if h.future_count():
             at = h.cursor
-            h.truncate_future()
+            dropped = h.truncate_future()
             runtime._journal("TRUNC", {"hist": h.uid, "keep": at})
+            runtime.drop_back(dropped)
     all_members = list(hist.members)
     entries = list(hist.entries)
     for hb in absorbed:
@@ -346,9 +344,10 @@ def record_members(h, found, states, label) -> int:
                      for i in s.extra.get("members") or ()}
             infos = [known[m] for m in uids if m in known]
             snaps = {m: states[m].to_snapshot() for m in uids}
-        step = Step(seq=runtime.reg().new_seq(), label=label, mode="OBJECT", target=target, time=time.time(), kind=JOIN,
-                    before=before, after=now, extra={"members": infos, "unjoin": unjoin, SNAPSHOTS_KEY: snaps,
-                    "target_materials": _mat_names(a.data), "target_materials_after": _mat_names(a.data)})
+        step = runtime._number(Step(
+            seq=0, label=label, mode="OBJECT", target=target, time=time.time(), kind=JOIN, before=before, after=now,
+            extra={"members": infos, "unjoin": unjoin, SNAPSHOTS_KEY: snaps, "target_materials": _mat_names(a.data),
+                   "target_materials_after": _mat_names(a.data)}))
         at = h.cursor
         h.push(step)
         runtime._journal("STEP", {"hist": h.uid, "at": at}, runtime.step_payload(h.entries[-1]))

@@ -110,8 +110,9 @@ class HINDSIGHT_AP_prefs(bpy.types.AddonPreferences):
 
     # History
     truncation_threshold: IntProperty(
-        name="Ask before dropping",
-        description="Ask before a new stroke drops at least this many later steps",
+        name="Keep later steps from",
+        description="A stroke after going back drops the later steps if there are fewer than this. "
+                    "Otherwise they are kept, and the stroke becomes the last step",
         default=10, min=1, soft_max=1000, update=_update)
 
     # Memory
