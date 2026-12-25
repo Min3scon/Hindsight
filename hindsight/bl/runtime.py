@@ -168,11 +168,11 @@ def wrote(obj) -> bool:
 def undo_is_blenders(obj, delta: int = -1) -> bool:
     """While a paused Dyntopo visit that changed something runs Ctrl+Z and redo are Blender's own, one stroke at a time:
     it becomes a step only when it is left, and from then on they are Hindsight's. Undone, it is in Blender's redo
-    alone: Blender's while there is any. With Undo Steps 0 Blender can't undo it. Not once Hindsight wrote the mesh, nor
-    over a stroke recorded with Dyntopo on: Blender's undo gives its points back in another order, so it isn't
-    recognised and would become a step."""
+    alone: Blender's while there is any. With Undo Steps 0 Blender can't undo it, with Global Undo off it goes back too
+    far. Not once Hindsight wrote the mesh, nor over a stroke recorded with Dyntopo on: Blender's undo gives its points
+    back in another order, so it isn't recognised and would become a step."""
     uid = obj_uid(obj) if obj is not None else None
-    if uid is None or uid in _WROTE:
+    if uid is None or uid in _WROTE or not bpy.context.preferences.edit.use_global_undo:
         return False
     if bpy.ops.ed.redo.poll():
         if uid not in _DYN_NATIVE:
@@ -1091,6 +1091,10 @@ def commit(obj, label: str | None = None, mode: str | None = None, full: bool = 
     if visit and step.kind == DELTA and all(d.key == MASK_KEY and not d.idx.size for d in step.deltas):
         _apply_to_state(st, step)            # Dyntopo only switched on and off adds an empty mask layer: no step
         return None
+    if (visit or native) and step.kind == TOPO and meshio.same_but_order(step.before, step.after):
+        # 4.2: Blender's undo back into a finished visit has its points in another order. The history's order is kept
+        _put_back_after_native_undo(obj, st, step, "") if _undo else _revert(obj, st, step)
+        return None
     if _ask:
         _PAUSED.add(uid)
         return step
@@ -1185,6 +1189,8 @@ def _put_back_after_native_undo(obj, st: MeshState, step: Step, text: str = NATI
         _later()                  # tests call the handler themselves, outside Blender's undo
     else:
         bpy.app.timers.register(_later, first_interval=0.0)
+    if not text:
+        return
     log.warn(text)
     with contextlib.suppress(Exception):
         flash_status("Hindsight: " + text, 10.0)
