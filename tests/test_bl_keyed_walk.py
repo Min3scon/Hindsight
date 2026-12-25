@@ -103,6 +103,20 @@ def test_what_the_person_changes_is_a_step():
     assert not bad, bad
 
 
+def test_the_persons_value_and_the_curves():
+    """Off the curve by hand and back on it at the same frame: two steps. The curve takes it back at another frame: none."""
+    bad = []
+    for kind in ("Bevel", "Geometry Nodes input"):
+        scene(kind, "own"); path = KINDS[kind][1]; n = [len(steps())]
+        for v in (0.9, 0.5, 0.9):
+            do("Own", lambda: put(A(), path, v)); n.append(len(steps()))
+        C.scene.frame_set(8); do("Select", lambda: bpy.ops.object.select_all(action="SELECT")); n.append(len(steps()))
+        if [b - a for a, b in zip(n[1:], n[2:])] != [1, 1, 0]:
+            bad.append((kind, n))
+    print("RESULT hand and curve", 2 - len(bad), "of 2", bad)
+    assert not bad, bad
+
+
 def test_a_jump_shows_what_the_curve_gives_now():
     """The person's own 0.9 at frame 6 stays theirs; one step back the curve's value is shown, at the frame shown then."""
     bad = []
@@ -128,5 +142,6 @@ def test_a_jump_shows_what_the_curve_gives_now():
 if __name__ == "__main__":
     H.run(test_what_a_curve_gives_is_no_step)
     H.run(test_what_the_person_changes_is_a_step)
+    H.run(test_the_persons_value_and_the_curves)
     H.run(test_a_jump_shows_what_the_curve_gives_now)
     H.finish()

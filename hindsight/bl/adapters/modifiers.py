@@ -73,9 +73,9 @@ def _keyed(ob, m, rec: dict, anim) -> dict:
     """The record, Keyed where a curve gives a Bevel's width or a Geometry Nodes input at this frame."""
     on = {}
     marked = _slots(m, rec, anim, lambda p, v: without_driven(v, on.setdefault(p, at_curve(ob, p, v))))
-    if any(on.values()):
+    if on:
         rec = Keyed(rec)
-        rec.marked, rec.on = marked, {p: i for p, i in on.items() if i}
+        rec.marked, rec.on, rec.frame = marked, {p: i for p, i in on.items() if i}, bpy.context.scene.frame_current_final
     return rec
 
 

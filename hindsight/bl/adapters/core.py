@@ -145,7 +145,7 @@ def at_curve(idb, path: str, v, on=None):
 
 
 class Keyed(dict):
-    """A record with values that their curves gave. `marked`: it with ANIMATED for those; `on`: path -> which items."""
+    """A record with values that their curves gave. `marked`: it with ANIMATED for those; `on`: path -> which items; `frame`: where it was read."""
 
 
 def driven_sockets(nt, anim) -> dict:
@@ -384,7 +384,10 @@ class Adapter:
 
 def _without_animated(a, b) -> bool:
     """True if a and b differ outside what an animation sets (ANIMATED, at any depth)."""
-    b = getattr(b, "marked", b)         # what its curve gives now is nobody's change (#723)
+    if isinstance(b, Keyed):            # what its curve gives now is nobody's change (#723), but at the frame a was read
+        if getattr(a, "frame", None) == b.frame and _without_animated(a.marked, {**b}):     # it gave it then too
+            return True
+        b = b.marked
     if a == ANIMATED or b == ANIMATED or same(a, b):
         return False
     if isinstance(a, dict) and isinstance(b, dict) and a.keys() == b.keys():

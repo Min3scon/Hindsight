@@ -1493,9 +1493,10 @@ def write(idb, st: MeshState, data_keys: dict, shape: bool = False) -> None:
                     failed[aid] = set(adapters.REFUSED[before[0]:])
         if any(_plays(p) for ps in data_keys.values() for p in ps):
             # A step made before #681 or #715 doesn't hold the value its driver took over: what the driver left is no
-            # change the person made, so the value goes back to the last one recorded
-            back = {}
-            for (aid, p), (a, b) in _diff(st.values, capture(idb)).items():
+            # change the person made, so the value goes back to the last one recorded. So does one that the curve took
+            # over just now (#723: 4.2 plays an action again when its keys are back): here a curve's value isn't skipped
+            back, now = {}, {k: {**v} if isinstance(v, adapters.Keyed) else v for k, v in capture(idb).items()}
+            for (aid, p), (a, b) in _diff(st.values, now).items():
                 if aid in ("rna", "object") and MISSING not in (a, b):
                     back.setdefault(aid, {})[p] = a
             for aid, vals in back.items():
