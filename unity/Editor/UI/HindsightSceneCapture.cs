@@ -1828,7 +1828,7 @@ namespace Hindsight.Editor
             }
             if (overrides.TryGetValue(SessionId.Of(gameObject), out Dictionary<string, string> g))
             {
-                if (g.TryGetValue("m_Name", out string name)) snapshot.Name = name;
+                if (g.TryGetValue("m_Name", out string name)) snapshot.Name = HindsightPropertyValues.ForHistory(name, null); // the name without its mark (#661)
                 if (g.TryGetValue("m_IsActive", out string active)) snapshot.Active = active == "1";
             }
         }

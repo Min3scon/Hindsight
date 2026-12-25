@@ -305,10 +305,10 @@ namespace Hindsight.Editor
 
         private static Dictionary<string, string> Recorded(Dictionary<string, string> values, Func<GameObject, string> idOf)
         {
-            List<string> references = null;
+            List<string> marked = null;
             foreach (KeyValuePair<string, string> pair in values)
-                if (HindsightPropertyValues.IsReference(pair.Value)) (references ??= new List<string>()).Add(pair.Key);
-            if (references != null) foreach (string key in references) values[key] = HindsightPropertyValues.ForHistory(values[key], idOf);
+                if (HindsightPropertyValues.IsMarked(pair.Value)) (marked ??= new List<string>()).Add(pair.Key);
+            if (marked != null) foreach (string key in marked) values[key] = HindsightPropertyValues.ForHistory(values[key], idOf);
             return values;
         }
 
@@ -1218,6 +1218,9 @@ namespace Hindsight.Editor
                     if (h.Position == h.Steps.Count) h.Current = state.Clone();
                     return;
                 }
+                // The versions before #661 recorded a text like "ref:0" as "null" or "missing": a step with nothing else in it is named for that.
+                if (catchUp == HindsightSceneCapture.ChangesOutside && recorded != null
+                    && recorded.Differences(state, int.MaxValue).TrueForAll(l => l.Contains(": null != ref:") || l.Contains(": missing != ref:"))) catchUp = "Text Put Right";
                 SceneStep step = recorded?.StepTo(state, sceneId, catchUp, leftOut);
                 if (step != null && step.Objects.Count > 0)
                 {
