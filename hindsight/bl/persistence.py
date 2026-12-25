@@ -487,6 +487,8 @@ def _on_journal(rtype, header, payload_fn=None) -> None:
     header = dict(header, s=_J["sid"])
     if _J["from"]:
         header["from"] = _J["from"]             # the session this one went on from, if its "resync" is missing
+    if "branch" in header:
+        header["members"] = persist.NEWER
     if rtype in ("STEP", "DROP", "RESET"):
         _J["no"] += 1
         header["no"] = _J["no"]                 # a number left out: that record is missing
@@ -511,6 +513,8 @@ def _write(j: Journal, rtype, header, payload_fn) -> None:
         with _JLOCK:
             if j.closed:
                 return
+            if lost:
+                j.append("META", {"s": header["s"], "hist": next(iter(lost)), "members": persist.NEWER})
             j.append(rtype, dict(header, lost=lost) if lost else header, payload)
             j.flush(fsync=False)
     except Exception:

@@ -787,6 +787,11 @@ def _group(e) -> int:
         return e.seq
 
 
+# As "members" of a crash record's META: from there on an older Hindsight would show wrong shapes (a branch was taken, a
+# record is missing). It wants a list, fails, keeps the record whole and asks for an update (its on_load_post).
+NEWER = 2
+
+
 def replay(reg, records: list, follow: bool = True) -> int:
     """Apply journal records after the last SAVE onto reg. Returns records applied.
 
@@ -932,7 +937,7 @@ def replay(reg, records: list, follow: bool = True) -> int:
                 reg.by_object[m] = u
         kept = {e.seq for u in ids for e in reg.histories[u].entries}
         new = [e for e in merged if e.seq not in kept]
-        stopped[uid] = stopped.get(uid, 0) + len(new)
+        stopped[uid] = stopped.get(uid, 0) + (len(new) or 1)     # the join itself, when a crash cut it short
         left_ops.update(_group(e) for e in new)
         for u in ids - {uid}:
             stopped.setdefault(u, 0)
@@ -944,9 +949,7 @@ def replay(reg, records: list, follow: bool = True) -> int:
         for u in list(resets):
             settle(reg.histories[u])
         if before.pop("torn", None):                 # a crash in the middle of the join
-            u = joined[-1][0]
-            unjoin(u)
-            stopped[u] = stopped[u] or 1
+            unjoin(joined[-1][0])
         before.clear()
 
     def settle(h):
@@ -1186,6 +1189,8 @@ def replay(reg, records: list, follow: bool = True) -> int:
                         reg.saved.update(header["saved"])
                     applied += 1
                 continue
+            if header.get("members") == NEWER and "branch" not in header:
+                continue                         # only for older builds
             h = get_hist(uid)
             if header.get("branch") and uid in offered:
                 at, v, k = offered.pop(uid)
@@ -1197,7 +1202,7 @@ def replay(reg, records: list, follow: bool = True) -> int:
                 settle(h)
                 h.cursor = int(header["file_at"]) + skew.get(uid, 0)
                 live[uid] = h.cursor
-            if header.get("members") is not None:
+            if header.get("members") not in (None, NEWER):
                 if not header["members"] and uid in before:
                     before["torn"] = True
                 if uid not in apart:

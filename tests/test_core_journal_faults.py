@@ -341,7 +341,7 @@ def take_branches(reg, meshes, journal=None, sid=None):
         n = h.take_branch(go)
         assert n == gone and h.cursor == max(at, gone) - n
         if journal is not None:
-            journal.append("META", {"hist": h.uid, "branch": True, "n": n, "s": sid})
+            journal.append("META", {"hist": h.uid, "branch": True, "n": n, "members": persist.NEWER, "s": sid})
 
 
 def reopen(s, new_sid):
@@ -617,14 +617,27 @@ def test_operation_on_several_objects_is_kept_whole():
         assert not errs, "\n".join(errs)
         assert [[e.seq for e in reg.history_for(m).entries] for m in "AB"] == [[1, 5], [3, 4, 6, 7]]
         assert not reg.replay_report["stopped"], reg.replay_report
-        s.delete_past("A")                # not followed there: A's half is left out
+        s.delete_past("A")                # followed there since #639: only the step in front of the operation goes
         recs = Journal(s.jpath).read()
         errs, reg = check_replay(*s.file, recs, "operation")
         assert not errs, "\n".join(errs)
-        hb = reg.history_for("B")
-        assert [e.seq for e in hb.entries] == [3, 4] and hb.cursor == 2, [e.seq for e in hb.entries]
-        rep = reg.replay_report["stopped"]
-        assert rep == {reg.by_object["A"]: 1, reg.by_object["B"]: 2}, rep
+        assert [e.seq for e in reg.history_for("B").entries] == [3, 4, 6, 7] and not reg.replay_report["stopped"]
+        # A's half is in a join that can't be followed: C's half goes too, with the step after it
+        s1 = Session(os.path.join(d, "1"))
+        for m in ("A", "B", "C"):
+            s1.add(m)
+            s1.stroke(m)
+        s1.save()
+        s1.stroke("A")
+        s1.delete_past("A")
+        s1.join("A", "B")
+        s1.operation(["A", "C"])
+        s1.stroke("C")
+        errs, reg = check_replay(*s1.file, Journal(s1.jpath).read(), "operation")
+        assert not errs, "\n".join(errs)
+        hc = reg.history_for("C")
+        assert [e.seq for e in hc.entries] == [3] and hc.cursor == 1, [e.seq for e in hc.entries]
+        assert reg.replay_report["stopped"][hc.uid] == 2, reg.replay_report
         # nothing of the operation was left out: all of it stays
         s2 = Session(os.path.join(d, "2"))
         for m in ("A", "B"):
@@ -674,6 +687,13 @@ def test_crash_in_the_middle_of_a_join():
         reg = recover(s.file[0], recs[:n])
         h = reg.history_for("B")
         assert h is not None and "B" in h.members, (h, h and h.members)
+        # on a branch below the saved state: both keep what they had, wherever it was cut, and it is told (#639)
+        s, recs, start = _join_session(os.path.join(d, "2"), before=lambda s: (s.scrub("A", 1), s.stroke("A")))
+        for n in range(start + 1, len(recs) + 1):
+            errs, reg = check_replay(*s.file, recs[:n], f"branch, {n} records")
+            assert not errs, "\n".join(errs)
+            assert [[e.seq for e in reg.history_for(m).entries] for m in "AB"] == [[1, 5], [4]], n
+            assert any(reg.replay_report["stopped"].values()), (n, reg.replay_report)
     finally:
         shutil.rmtree(d, ignore_errors=True)
 
@@ -687,7 +707,9 @@ def test_join_after_steps_the_session_dropped():
         def before(s):
             s.stroke("A")
             s.delete_past("A")
-        s, recs, _start = _join_session(d, before=before)
+        s, _recs, _start = _join_session(d, before=before)
+        s.turn_off("A")                     # names the objects of the joined history once more
+        recs = Journal(s.jpath).read()
         errs, reg = check_replay(*s.file, recs, "join")
         assert not errs, "\n".join(errs)
         a = reg.history_for("A")            # as before the join, not emptied (#639)
@@ -809,7 +831,7 @@ def run_seed(seed, n_actions=60, d=None):
             shutil.rmtree(d, ignore_errors=True)
 
 
-REGRESSION_SEEDS = [34, 350, 1633, 1868, 2157]    # failed before the replay fixes of this round
+REGRESSION_SEEDS = [34, 216, 350, 1633, 1868, 2157]    # failed before the replay fixes of this round
 
 
 def test_random_sessions():
