@@ -121,6 +121,9 @@ def walk(way, linked, everything, own, drag, mode) -> list:
             if not drag and (pos() != a or now != seen[a]):
                 bad.append((i, a, p, "stopped, but moved"))
             p = pos()
+        elif pos() != p:        # everything recorded: the jump must arrive, a refused one is no right one
+            bad.append((i, a, p, "refused, at", pos()))
+            p = pos()
         settle()
         if steps() != first:
             return [(i, a, p, "steps", len(first), len(steps()), [v[1] for s, v in steps().items() if s not in first])]

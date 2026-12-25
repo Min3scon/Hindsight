@@ -409,13 +409,14 @@ def refresh_mesh_users(jumped: bool = False) -> None:
 
 def _take_owners_states() -> None:
     """#655: the jump wrote a shared mesh from the state of the object that records it, so the other recorded users of
-    that mesh take it: else the next look at one of them (the timer in Sculpt Mode) took the jump for a change of its own"""
+    that mesh take it: else the next look at one of them (the timer in Sculpt Mode) took the jump for a change of its own.
+    Not one whose state is of another mesh still: the lock (_not_written) compares with that one"""
     rt = _rt()
     for uid, st in list(rt._STATES.items()):
         ob = idmap.find(uid) if st.counts else None
         if isinstance(ob, bpy.types.Object) and mesh_owned_elsewhere(ob):
             owner = _MESH_OWNER[ob.data.as_pointer()]
-            if (own := rt._STATES.get(owner)) is not None and own.counts and own.mesh == ob.data.session_uid:
+            if (own := rt._STATES.get(owner)) is not None and own.counts and own.mesh == st.mesh == ob.data.session_uid:
                 rt._take_mesh(uid, owner)
 
 
@@ -1408,6 +1409,8 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
         if mesh_step is not None:
             step = mesh_step
             step.seq = rt.reg().new_seq()
+            if extra.get("mesh") != LEFT:
+                step.extra = dict(step.extra or {}, on=idmap.uid_of(idb.data, create=True))   # #500: the mesh it is of
             step.records = records
             if extra:
                 step.extra = dict(step.extra or {}, **extra)
@@ -1573,6 +1576,9 @@ def split_keys(keys) -> tuple:
     return mesh, data
 
 
+NOT_SHOWN_TEXT = "Could not show this step on '{}': it stays as it was. No step is lost."
+
+
 def write(idb, st: MeshState, data_keys: dict) -> None:
     """Write the recorded values of the given paths back to the datablock."""
     rt = _rt()
@@ -1591,6 +1597,13 @@ def write(idb, st: MeshState, data_keys: dict) -> None:
                         lambda path, aid=aid: _recorded(st, aid, path))
             except Exception as e:
                 _adapter_failed(aid, e, "apply")
+                rt.tell(NOT_SHOWN_TEXT.format(idb.name))
+                # what it really has is its baseline now: the next look at it doesn't record the difference as a step
+                for k, (_a, b) in _diff(st.values, capture(idb)).items():
+                    if k[0] == aid and k[1] in paths:
+                        st.values.pop(k, None)
+                        if b is not MISSING:
+                            st.values[k] = b
     with contextlib.suppress(Exception):
         idb.update_tag()
     sync_taken_names()
@@ -2072,7 +2085,8 @@ def _on_undo(direction: str):
             moved.add(h.uid)
         for uid, (st, vals, mesh_step, read, me) in found.items():
             # the state is always the cursor's: it takes over what is on screen only with a position that fits
-            if p is None and _off(st, vals):
+            off = _off(st, vals) if p is None else None
+            if off and not (direction == "redo" and set(off) == {("rna", "data")}):   # redone: the person's other mesh stays (#500)
                 h.off[uid] = vals
             else:
                 h.off.pop(uid, None)

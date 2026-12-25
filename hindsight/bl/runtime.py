@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import contextlib
+import itertools
 import os
 import struct
 import sys
@@ -1198,7 +1199,6 @@ def commit(obj, label: str | None = None, mode: str | None = None, full: bool = 
         if step is None:
             return None
     _number(step)
-    step.extra = dict(step.extra or {}, on=idmap.uid_of(obj.data, create=True))   # #500: the mesh it is of
     at = h.cursor
     if uid not in h.sums:
         h.note(uid, st)
@@ -1822,14 +1822,51 @@ def _owner_merge(ob, target: str, st: MeshState, keys, was, ordered: bool = Fals
             ost._ensure(k)[i] = now[k][i]       # its own copy where a step holds the array (#497)
             ost.sums.pop(k, None)
         return ost
-    h = _REG.history_for(owner)
-    mine = ost.arrays
-    if (ost.counts != was.counts or set(mine) != set(old) or any(not np.array_equal(mine[k], old[k]) for k in old)
-            or h is not None and h is not _REG.history_for(target)      # one history for both: its own jump
-            and any(e.meta.get("kind") != DATA for e in (h.entries[:h.cursor] if ordered else h.entries))):
+    if _owner_went_on(owner, ost, target, was, ordered):
         return False
     ost.set_snapshot(st.to_snapshot())
     return ost
+
+
+def _owner_went_on(owner: str, ost: MeshState, target: str, was: MeshState, ordered: bool) -> bool:
+    """Did the object that records target's mesh change it since (was: target's state)? Then steps of target that change
+    the topology aren't written into it."""
+    h, mine, old = _REG.history_for(owner), ost.arrays, was.arrays
+    return (ost.counts != was.counts or set(mine) != set(old) or any(not np.array_equal(mine[k], old[k]) for k in old)
+            or h is not None and h is not _REG.history_for(target)      # one history for both: its own jump
+            and any(e.meta.get("kind") != DATA for e in (h.entries[:h.cursor] if ordered else h.entries)))
+
+
+def _not_written(h, uid: str, pos: int, ob, moves: list | None) -> bool:
+    """Will _owner_merge refuse what h's way to pos would write into the mesh ob uses now? moves: of a global jump, in
+    their order."""
+    owner, was = datarec._MESH_OWNER.get(ob.data.as_pointer()), _STATES.get(uid)
+    ost = _STATES.get(owner) if owner not in (None, uid) else None
+    if ost is None or was is None:
+        return False
+    back, end, topology = pos < h.cursor, h.cursor, False
+    for i in range(h.cursor - 1, pos - 1, -1) if back else range(h.cursor, pos):
+        x = h.entries[i].meta
+        if h.entries[i].target != uid:
+            continue
+        if (x.get("extra") or {}).get("mesh"):
+            break                           # from here on it uses another one
+        if x.get("kind", DELTA) != DATA:
+            topology |= x.get("kind", DELTA) != DELTA
+            end = i if back else i + 1
+    if moves is not None and _elsewhere(owner, ob, h, pos, {id(x): c for x, c in moves}):
+        return False
+    oh = _REG.history_for(owner)
+    if not topology:                        # values only: not written into a mesh of another size, and the others go on
+        return moves is not None and ost.counts != was.counts and not any(
+            x is oh and x is not h and any(e.meta.get("kind", DELTA) not in (DATA, DELTA) for e in
+                                           x.entries[min(x.cursor, c):max(x.cursor, c)]) for x, c in moves)
+    if moves is not None:
+        first = itertools.takewhile(lambda m: m[0] is not h or (m[1] > end if back else m[1] < end), moves)
+        to = [c for x, c in first if x is oh and x is not h]
+        if to:                              # the owner has moved by then: only the steps it keeps count
+            return any(e.meta.get("kind") != DATA for e in oh.entries[:min(oh.cursor, *to)])
+    return _owner_went_on(owner, ost, uid, was, moves is not None)
 
 
 def _hand_over(uid: str, ob, states: dict) -> None:
@@ -1936,44 +1973,63 @@ def changed_since(context, everywhere: bool) -> bool:
 OTHER_MESH_TEXT = '"{name}" uses another mesh now ("{mesh}"), so the steps made on its old mesh can\'t be shown. Nothing was changed.'
 
 
-def _of_other_mesh(h, uid: str, pos: int, ob) -> bool:
+def _of_other_mesh(h, uid: str, pos: int, ob, moves: list | None = None) -> bool:
     """Would h's way to pos write what was read from another mesh into the one ob uses now? A sculpted step knows its mesh
-    (extra["on"], not in older files); over a recorded change of mesh the jump changes it itself."""
+    (extra["on"], not in older files); over a recorded change of mesh the jump changes it itself. Steps that won't be
+    written (_not_written) can't damage it."""
     if ob is None or ob.type != "MESH":
         return False
     here = idmap.uid_of(ob.data) or ""      # none: it is no mesh a step was made on
-    for i in range(h.cursor - 1, -1, -1) if pos <= h.cursor else range(h.cursor, pos):
+    need = here if uid in h.loose or uid in h.half or not h.enabled else None     # the mesh the state below must be of
+    pos = min(pos, len(h.entries))          # a slider dragged past the end
+    back = pos <= h.cursor
+    kept = _not_written(h, uid, pos, ob, moves)
+    stands = ob.data.get(idmap.STANDS_PROP)
+    for i in range(h.cursor - 1, -1, -1) if back else range(h.cursor, pos):
         x = h.entries[i].meta
         if h.entries[i].target != uid:
             continue
-        if datarec.is_switch(x) or (x.get("extra") or {}).get("mesh") and (s := h.step(i)) is not None and any(
-                r.target == uid and r.adapter == "rna" and "data" in r.changes for r in s.records or ()):
-            here = None
-        elif on := (x.get("extra") or {}).get("on"):
-            if here is not None and on != here:
+        ex, crossed = x.get("extra") or {}, not back or i >= pos
+        kind, on = ex.get("mesh"), ex.get("on") if x.get("kind") != DATA else None
+        if on and f"{uid}:{on}" != stands and not (kept and crossed and here is not None):
+            if need not in (None, on) or crossed and here not in (None, on):
                 break
-            here = on
-            if i < pos <= h.cursor:         # the step it lands on
+            if not crossed:
                 return False
+            need = here = on
+        if kind and crossed and h.enabled:  # the jump gives it its other mesh itself (of an excluded one nobody saw when)
+            here = None
+        if kind and h.enabled:              # and its state goes along (_crossings, #655)
+            need = None
+        if not crossed and need is None:
+            return False
     else:
         return False
-    # a copy that only ob uses, with the shape of the cursor's place: nothing of anybody else is written over
-    if ob.data.users - ob.data.use_fake_user > 1 or not h.seen(uid):
+    # a copy that only ob uses, with the shape of the cursor's place: nothing of anybody else is written over. An
+    # excluded object only if no change of mesh is on the way: that one would lead it to another mesh
+    if ob.data.users - ob.data.use_fake_user > 1 or not h.seen(uid) or not h.enabled and any(
+            e.target == uid and (e.meta.get("extra") or {}).get("mesh")
+            for e in h.entries[min(h.cursor, pos):max(h.cursor, pos)]):
         return True
     snap = read_mesh_snapshot(ob)
     return not h.fits(uid, h.cursor, MeshState(snap.counts, snap.arrays))
 
 
-def _bases_right(moves, final: bool) -> bool:
+def _on_another_mesh(h, pos: int, moves: list | None = None):
+    """The first object that h's way to pos can't show, as it uses another mesh now (_of_other_mesh), or None"""
+    span = h.entries[min(h.cursor, pos):max(h.cursor, pos)]
+    obs = (find_object(u) for u in {e.target for e in span if e.meta.get("kind") != DATA} | h.loose | h.half)
+    return next((o for o in obs if o is not None and _of_other_mesh(h, idmap.uid_of(o), pos, o, moves)), None)
+
+
+def _bases_right(moves, final: bool, everywhere: bool = False) -> bool:
     """Does every object of a jump hold the data its steps were made from (or get it back)? Asked for all of them
     before the first is moved: a jump happens whole or not at all."""
     for h, pos in moves:
         span = h.entries[min(h.cursor, pos):max(h.cursor, pos)]
-        for u in {e.target for e in span if e.meta.get("kind") != DATA} | h.loose | h.half:
-            ob = find_object(u)
-            if _of_other_mesh(h, u, pos, ob):
-                tell(OTHER_MESH_TEXT.format(name=ob.name, mesh=ob.data.name))
-                return False
+        if (ob := _on_another_mesh(h, pos, moves if everywhere else None)) is not None:
+            tell(OTHER_MESH_TEXT.format(name=ob.name, mesh=ob.data.name))
+            return False
         for u in {e.target for e in span if e.meta.get("kind", DELTA) == DELTA} | h.loose | h.half:
             ob = find_object(u)
             st = ensure_state(ob) if ob is not None else _STATES.get(u)     # the jump can bring it back
@@ -1993,11 +2049,14 @@ def _bases_right(moves, final: bool) -> bool:
 
 def _goto_history(h, pos: int, final: bool, acc: dict | None = None) -> dict:
     """_jump, put right when it fails. What moved before the part that failed stays, and acc says so."""
-    h.waits = False         # a script that jumps has chosen where to go on (#496)
+    waits, first = h.waits, h.waits_at()
+    if first is None or h.stuck is None and max(pos, h.cursor) > first:
+        h.waits = False     # who jumps in among the steps that wait has chosen where to go on (#496, #628)
     at: dict = {}
     try:
         return _jump(h, pos, final, acc, at)
     except Exception:
+        h.waits = waits                 # it got nowhere: a change still goes after the steps ahead (#628)
         if "cursor" in at:
             if h.cursor != at["cursor"]:    # writing failed: what is written already goes back the way it came
                 with contextlib.suppress(Exception):
@@ -2241,12 +2300,13 @@ def commit_waiting(hidden: bool = False) -> bool | None:
     return datarec.flush_pending()
 
 
-def goto(context, pos: int, final: bool = True, compared: bool = False) -> None:
-    """compared: a later frame of a drag, whose first frame compared the paused objects (bridge_paused)."""
+def goto(context, pos: int, final: bool = True, compared: bool = False, failed: set | None = None) -> None:
+    """compared: a later frame of a drag, whose first frame compared the paused objects (bridge_paused).
+    failed: see global_goto."""
     global _DRAGGED
     last = datarec._JUMPS[-1:]
     try:
-        _goto(context, pos, final, compared)
+        _goto(context, pos, final, compared, failed)
     finally:
         if final:
             _DRAGGED = None
@@ -2256,7 +2316,7 @@ def goto(context, pos: int, final: bool = True, compared: bool = False) -> None:
         tag_redraw_all()                     # a jump that failed too: the slider shows where it stands
 
 
-def _goto(context, pos: int, final: bool, compared: bool) -> None:
+def _goto(context, pos: int, final: bool, compared: bool, failed: set | None) -> None:
     if _movie_locked(context) and not getattr(goto, "_movie", False):
         return
     if stroke_running():
@@ -2265,7 +2325,7 @@ def _goto(context, pos: int, final: bool, compared: bool) -> None:
     if _PAUSED:
         end_paused(now=True)                 # D153: a paused Dyntopo visit is a step before any jump
     if _DRAGGED is not None and datarec.TOUCHED[0] is not None:
-        _goto_there(context, pos, final, compared)      # #500: nobody can act between two moves of a drag: nothing to compare
+        _goto_there(context, pos, final, compared, failed)  # #500: nobody can act between two moves of a drag
         return
     h = history_of(_ctx_active(context))
     if h is not None and not compared and not use_global(context):
@@ -2274,12 +2334,12 @@ def _goto(context, pos: int, final: bool, compared: bool) -> None:
         return
     datarec.TOUCHED[0] = set()
     datarec._RECENT.clear()                  # what comes after a jump is no running change going on (_continue)
-    _goto_there(context, pos, final, compared)
+    _goto_there(context, pos, final, compared, failed)
 
 
-def _goto_there(context, pos: int, final: bool, compared: bool) -> None:
+def _goto_there(context, pos: int, final: bool, compared: bool, failed: set | None) -> None:
     if use_global(context):
-        global_goto(context, pos, final, compared)
+        global_goto(context, pos, final, compared, failed)
     else:
         h = history_of(_ctx_active(context))
         if h is None:
@@ -2516,9 +2576,10 @@ def _mesh_of_its_place(uid: str, final: bool, acc: dict) -> None:
     _goto_history(h, h.cursor, final, acc)
 
 
-def global_goto(context, g: int, final: bool = True, compared: bool = False) -> None:
+def global_goto(context, g: int, final: bool = True, compared: bool = False, failed: set | None = None) -> None:
     """Move the global timeline to position g. Steps are undone and redone across histories in
-    step-number order (globaltl.transition), and the whole jump is one entry on Blender's undo."""
+    step-number order (globaltl.transition), and the whole jump is one entry on Blender's undo.
+    failed: a history whose move fails is put in it and the others go on (#628); without it the jump ends there."""
     if _PAUSED:
         end_paused(now=True)                 # D153
     vis = _visible_uids()
@@ -2545,27 +2606,41 @@ def global_goto(context, g: int, final: bool = True, compared: bool = False) -> 
     going = {hid for hid, _cur in moves}
     moves = [*moves, *((h.uid, h.cursor) for h in globaltl._visible_histories(_REG, vis)
                        if (h.away() or h.half) and h.uid not in going)]
-    if not _bases_right([(_REG.histories[hid], cur) for hid, cur in moves if hid in _REG.histories], final):
+    moves = [(_REG.histories[hid], cur) for hid, cur in moves if hid in _REG.histories]
+    # an excluded object that can't be shown stands still and never stops the others
+    still = {id(h) for h, cur in moves if not h.enabled and _on_another_mesh(h, cur, moves) is not None}
+    moves = [(h, cur) for h, cur in moves if id(h) not in still]
+    if not _bases_right(moves, final, everywhere=True):
         _reenter_edit(context, held)
         return
-    acc["goals"] = {id(_REG.histories[hid]): cur for hid, cur in moves if hid in _REG.histories}
+    acc["goals"] = {id(h): cur for h, cur in moves}
     datarec.CAME.clear()
+
+    def go(h, move) -> None:
+        if h in (failed or ()):
+            return
+        try:
+            move()
+        except Exception as e:
+            if failed is None:
+                raise
+            failed.add(h)
+            _not_shown(h, e)
     try:
-        for hid, cur in moves:
-            h = _REG.histories.get(hid)
-            if h is not None and (h.cursor != cur or h.away()):
-                _goto_history(h, cur, final, acc)
+        for h, cur in moves:
+            if h.cursor != cur or h.away():
+                go(h, lambda: _goto_history(h, cur, final, acc))
         for u, h in list(acc["unwritten"].items()):
             if find_object(u) is not None:      # a later history of this jump brought it back
                 del acc["unwritten"][u]
                 if _another_meshs_state(h, u):
                     h.loose.discard(u)          # it stays as it came: refresh_mesh_users reads its state from it
                 else:
-                    _goto_history(h, h.cursor, final, acc)
+                    go(h, lambda: _goto_history(h, h.cursor, final, acc))
         if datarec.CAME:                        # the mesh they use first, then what is in it
             acc["wrote"] = datarec.resolve_missing_refs() or acc["wrote"]
             for m in dict.fromkeys(datarec.CAME):
-                _mesh_of_its_place(m, final, acc)
+                go(_REG.history_for(m), lambda: _mesh_of_its_place(m, final, acc))
     finally:                                # also when one failed: the histories before it have moved
         acc["wrote"] = datarec.resolve_missing_refs() or acc["wrote"]  # D37: their references back
         if final:
@@ -2794,6 +2869,8 @@ OUTSIDE_LOST_TEXT = ("{name} was changed while Hindsight wasn't running, and tha
                      "kept, but moving the slider undoes the change")
 OUTSIDE_RECORD_TEXT = ("What this file notes about {name} can't be read, so you can't go back to the {n} step{s} from "
                        "before; they stay in the file, and new steps are recorded after them")
+WAITING_WALL_TEXT = ("The steps of {name} that came back after the crash can't be played. They stay in the file, and "
+                     "your change is recorded after them")
 OPENING_MAX = 256 << 20     # bytes of steps unpacked to compare a file with its history, all objects together, ...
 OPENING_MESHES = 8          # ... and this many times the size of each mesh as it is now
 OPENING_COPY = 1 << 30      # bytes the backup copy may unpack to, and at most four times what the file itself does
@@ -2838,6 +2915,9 @@ def refusal(context, pos: int) -> str:
 
 def _number(step) -> Step:
     step.seq = _REG.new_seq()
+    ob = find_object(step.target)
+    if ob is not None and ob.type == "MESH":
+        step.extra = dict(step.extra or {}, on=idmap.uid_of(ob.data, create=True))   # #500: the mesh it is of
     group = OP_GROUP[0]
     if group is not None:                    # D52: one operator's steps are one global position
         if group[0] is None:
@@ -2985,8 +3065,7 @@ def _wall_off(h, uid) -> int:
 SAVE_TO_KEEP = "Save the file to keep "        # how each of these notes ends: the save takes them away
 RECOVERED_START = "Blender closed unexpectedly. "
 RECOVERED_TEXT = RECOVERED_START + "{} brought back. " + SAVE_TO_KEEP + "{}."
-RECOVERED_STUCK_TEXT = (RECOVERED_START + "{} brought back, but can't be shown here: the scene is as you last saved it. "
-                        + SAVE_TO_KEEP + "{}.")
+RECOVERED_STUCK_TEXT = "{} kept on the disk, but can't be shown here. " + SAVE_TO_KEEP + "{}."
 NOWHERE_TEXT = "{} kept, but can't be shown: the object isn't in this file as it was saved. " + SAVE_TO_KEEP + "{}."
 LEFT_START = "This file was closed without saving. "
 LEFT_TEXT = LEFT_START + "{} brought back, ahead on the slider. " + SAVE_TO_KEEP + "{}."
@@ -3008,7 +3087,7 @@ def say_nowhere(seqs: set, played: bool = False) -> set:
     lost = [h for h in _REG.all() if not any(idmap.find(m) for m in h.members) and any(e.seq in seqs for e in h.entries)]
     if lost:
         # (its details and not its mesh: a lamp, a camera or an empty has none)
-        known = {p[5:] for h in _REG.all() if datarec._is_scene_uid(h.members[0]) for i, e in enumerate(h.entries)
+        known = {p[5:] for h in _REG.all() if h.members and datarec._is_scene_uid(h.members[0]) for i, e in enumerate(h.entries)
                  if e.kind == DATA and e.seq in seqs for r in getattr(h.step(i), "records", None) or ()
                  for p in r.changes if isinstance(p, str) and p.startswith("body:")}
         lost = [h for h in lost if not known.intersection(h.members)]
@@ -3040,8 +3119,10 @@ def keep_recovered(seqs: set) -> None:
 def _wait_for(seqs: set) -> None:
     """Until these steps are shown, a change goes after them (commit) instead of cutting them."""
     for h in _REG.all():
-        if any(e.seq in seqs for e in h.entries[h.cursor:]):
-            h.waits = True
+        first = next((e for e in h.entries[h.cursor:] if e.seq in seqs), None)
+        if first is not None:
+            if h.waits_at() is None:        # else some wait since the crash before this one (#628)
+                h.waits = first
             for m in h.members:         # what a script changes is found by comparing with this
                 if (o := find_object(m)) is not None:
                     ensure_state(o)
@@ -3060,6 +3141,34 @@ def _begin_in_object_mode(context, groups) -> None:
             bpy.ops.object.mode_set(mode="OBJECT")
 
 
+def _not_shown(h, e) -> None:
+    log.error_once(("recovered", h.uid, str(e)), f"could not show the steps of {_name_of(h)} that were brought back: {e}", e)
+
+
+def _name_of(h) -> str:
+    idb = _find_any(h.members[0]) if h.members else None
+    return f"'{idb.name}'" if idb is not None else "an object"
+
+
+def _leave_as_saved(h, at: int) -> None:
+    """#628: h's steps after position at (where the file has it) can't be shown. Its object goes back there, the steps up
+    to it stay in reach, and the next change goes after all of them."""
+    short = False
+    if h.cursor != at:
+        try:
+            _goto_history(h, at, True)
+            short = h.cursor > max(at, h.reach()[0])    # it stopped at a step with nothing wrong: there was no memory for it
+        except Exception as e:
+            short = isinstance(e, MemoryError)
+    if h.cursor == at or short:
+        h.stuck = h.waits = h.entries[h.cursor]
+        h._span = None
+        _GROUPS.clear()
+    else:                               # it can't go back either
+        _wall_off(h, h.members[0])
+        _journal("META", {"hist": h.uid, "file_at": h.cursor})
+
+
 def show_recovered(seqs: set) -> None:
     """#496: after a crash the steps that were brought back (their numbers) are played, so the newest work is on screen
     and the next change goes after them. In a timer: Blender's undo starts again after the load handlers, so Ctrl+Z
@@ -3076,20 +3185,35 @@ def show_recovered(seqs: set) -> None:
             bridge_paused([h for h in reg.all() if h.waits and h.enabled])  # a change made meanwhile, before the steps are counted
             commit_waiting(hidden=True)
         finally:
-            for h in reg.all():
+            for h in ahead():           # only these: another one can wait since the file was saved (#628)
                 h.waits = False         # from here on it is Hindsight's own playback, never a change (#572)
-        if use_global(context) and not any(h.held() for h in ahead()):
+        saved, failed = {h: h.cursor for h in ahead()}, set()       # each history on its own: one that fails costs no other (#628)
+        if use_global(context) and not any(h.held() for h in saved):
             groups = _groups(_visible_uids())
-            _begin_in_object_mode(context, groups)
-            goto(context, len(groups))
+            try:
+                _begin_in_object_mode(context, groups)
+                goto(context, len(groups), failed=failed)
+            except Exception as e:
+                log.error_once(("recovered", str(e)), f"could not show the steps that were brought back together: {e}", e)
+
+        def show(h, move) -> None:
+            if h.held():
+                return
+            if h not in failed:
+                try:
+                    move()
+                except Exception as e:
+                    _not_shown(h, e)
+            if h.future_count() and not h.held():
+                _leave_as_saved(h, saved.get(h, h.cursor))
         mine = None if use_global(context) else history_of(_ctx_active(context))
-        if mine in ahead() and not mine.held():
-            goto(context, len(mine.entries))    # first: it records what waits, and what the others leave is no change
+        if mine in ahead():             # first: it records what waits, and what the others leave is no change
+            show(mine, lambda: goto(context, len(mine.entries)))
         datarec.TOUCHED[0] = set()
         try:
             for h in ahead():
-                if not h.held():
-                    _goto_history(h, len(h.entries), True)
+                if h is not mine:
+                    show(h, lambda: _goto_history(h, len(h.entries), True))
         finally:
             datarec.jump_ended({})              # #500: or the next comparison records that and cuts the steps ahead
 
@@ -3110,15 +3234,19 @@ def show_recovered(seqs: set) -> None:
                 gone = say_nowhere(seqs, True)
             except Exception as e:
                 log.error_once(("nowhere", str(e)), f"could not tell which steps can't be shown: {e}", e)
-            stuck = ahead()
+            left = ahead()
+            stuck = [h for h in reg.all() if h.stuck is not None or h in left]
             for h in stuck:
-                if not h.held():            # a held history isn't recorded into, so nothing cuts it
-                    _wall_off(h, h.members[0])
-                    _journal("META", {"hist": h.uid, "file_at": h.cursor})
+                if h.stuck is None and not h.held():        # play() ended before it: nothing may cut its steps
+                    _leave_as_saved(h, h.cursor)
             datarec.mark_changed()
-        if seqs - gone:
-            _tell("WARNING" if stuck else "INFO",
-                  (RECOVERED_STUCK_TEXT if stuck else RECOVERED_TEXT).format(*_brought_back(seqs - gone)))
+        kept = {e.seq for h in stuck for e in h.entries if e.seq in seqs} - gone
+        if seqs - gone - kept:
+            _tell("INFO", RECOVERED_TEXT.format(*_brought_back(seqs - gone - kept)))
+        if kept:
+            names = [_name_of(h) for h in stuck]
+            of = names[0] if len(names) == 1 else f"{names[0]} and {len(names) - 1} more"
+            _tell("WARNING", RECOVERED_STUCK_TEXT.format(*_brought_back(kept, f" of {of}")))
         bpy.app.timers.register(started, first_interval=0.0)
         return None
 
@@ -3680,7 +3808,7 @@ def check_outside_changes(saved: dict) -> None:
         OP_GROUP[0] = was
         for h in paused:
             h.enabled = False
-    there = all(h.cursor == len(h.entries) for h in _REG.histories.values() if datarec._is_scene_uid(h.members[0]))
+    there = all(h.cursor == len(h.entries) for h in _REG.histories.values() if h.members and datarec._is_scene_uid(h.members[0]))
     for h in back:
         if there and idmap.find(h.members[0]) is None:
             h.cursor = len(h.entries)           # added and deleted ahead: not there at the end either
@@ -3762,15 +3890,11 @@ def turn_off(context, obj) -> None:
 def after_recovered(h, label: str | None = None, force: bool = False) -> int:
     """#496: a script in the background changed h's objects while the steps that came back after a crash are ahead: the
     change goes after them. With global history all of them go to their end, like a change made without Hindsight."""
-    n, hists = 0, [x for x in _REG.all() if x.waits] if use_global(bpy.context) else [h]
+    n, hists = 0, [x for x in _REG.all() if x.waits and (x is h or x.stuck is None)] if use_global(bpy.context) else [h]
     if not force and not any(_changed_while_paused(o, m) for x in hists for m in x.members if (o := idmap.find(m))):
         return 0                # Blender said "changed" (a mode, the file just opened) and nothing is (#572)
     for x in hists:
-        x.waits = False
-        try:
-            n += commit_paused(x, label or "Change", True)
-        finally:
-            x.waits = x.future_count() > 0
+        n += commit_paused(x, label or "Change", True)
     return n
 
 
@@ -3779,21 +3903,55 @@ def commit_paused(h, label="Changes While Off", always=False) -> int:
     mesh together). #308: in the middle of the history nothing goes: the step leads from the last state to the
     object as it is now, so the later steps stay before it (always: also when nothing was changed). Returns the number of
     steps made."""
+    waits, h.waits = h.waits, False     # while the change goes after them it is no change that waits itself
+    try:
+        return _commit_paused(h, label, always, waits)
+    finally:
+        if h.future_count():
+            h.waits = waits
+
+
+def _commit_paused(h, label, always, waits) -> int:
     found = {m: o for m in h.members if (o := find_object(m)) is not None}
     n = 0
     if h.future_count() and not h.held() and (always or any(_changed_while_paused(o, m) for m, o in found.items())):
         from . import joinsep
         states = {m: ensure_state(o) for m, o in found.items()}
-        was, kept = h.cursor, {m: (st.to_snapshot(), dict(st.values)) for m, st in states.items()}
+        was, kept = h.cursor, {m: (st, st.to_snapshot(), dict(st.values)) for m, st in states.items()}
+
+        def back():
+            h.cursor = was
+            states.clear()              # a join or separate on the way changed which objects there are
+            for m, (st, snap, values) in kept.items():
+                st.set_snapshot(snap)
+                st.values = dict(values)
+                states[m] = st
+        stuck, h.stuck, h._span = h.stuck, None, None       # #628: what can't be shown can mostly still be played in memory
         try:
-            h.goto(len(h.entries), states, join_hook=joinsep.join_states)
+            try:
+                h.goto(h.reach()[1], states, join_hook=joinsep.join_states)
+                short = h.cursor < h.reach()[1]     # it stopped at a step with nothing wrong: there was no memory for it
+            except Exception as e:
+                if not waits:
+                    raise
+                short = isinstance(e, MemoryError)
+                log.error_once(("waits", h.uid, str(e)), f"could not play the steps of {_name_of(h)} that wait: {e}", e)
+            if h.future_count() and waits:      # not in memory either: a wall keeps them, unless memory was short for a moment
+                no_memory = NO_MEMORY_TEXT.format(n=h.cursor)
+                back()
+                if not any(_changed_while_paused(o, m) for m, o in found.items()):
+                    h.stuck, h._span = stuck, None
+                    return 0                    # another object was changed (global history): these go on waiting
+                if short:
+                    raise MemoryError(no_memory)
+                tell(WAITING_WALL_TEXT.format(name=_name_of(h)))
+                _wall_off(h, h.members[0])
+                _journal("META", {"hist": h.uid, "file_at": h.cursor})
             if h.future_count():        # a step there can't be read: recording now would cut the later ones
                 raise MemoryError(NO_MEMORY_TEXT.format(n=h.cursor))
         except Exception:
-            h.cursor = was
-            for m, (snap, values) in kept.items():
-                states[m].set_snapshot(snap)
-                states[m].values = values
+            back()
+            h.stuck, h._span = stuck, None
             if h.held():
                 return 0
             raise
@@ -3808,6 +3966,8 @@ def commit_paused(h, label="Changes While Off", always=False) -> int:
             n += multires.end_visit(o, label) is not None
         # #104: in Sculpt Mode the mesh is the sculpt history's even with Record everything
         elif m in _STATES and not (datarec.is_tracked(o) and datarec.one_step(o)):     # else catch_up reads it
+            if o.type == "MESH":        # what was off is compared by its shape: there was no first look to miss (#655)
+                _STATES[m].mesh = o.data.session_uid
             n += commit(o, label=label, full=True, _edit=o.mode == "EDIT") is not None
         if datarec.is_tracked(o):
             n += len(datarec.catch_up(o, label) or ())
