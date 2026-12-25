@@ -203,6 +203,31 @@ def test_a_copy_leaves_the_session_as_it_was():
     assert look() == was
 
 
+def test_a_copy_with_the_same_id_is_not_kept_instead():
+    low, top, was = begin("armature")
+    go(low)
+    twin = D.armatures[0].copy()        # as a save that failed leaves one: the last save's
+    twin.name, twin.display_type = "Zz", "WIRE"
+    save_open("twin")
+    assert bones() == ["Armature"], bones()
+    go(top)
+    assert look() == was
+
+
+def test_an_object_without_its_details_makes_no_step():
+    from hindsight.bl.adapters import scene
+    low, top, _was = begin("armature")
+    go(low)
+    here, real = {scene.idmap.uid_of(o) for o in D.objects}, scene._recreate_object
+    scene._recreate_object = lambda sc, u, body, snap: real(sc, u, body if u in here else None, snap)
+    try:
+        for n in (top, low, top):
+            go(n)
+            assert length() == top, f"the slider made a step: {length()} for {top}"
+    finally:
+        scene._recreate_object = real
+
+
 def test_what_no_step_needs_leaves_the_file():
     for how in ("cut", "cleared"):
         low, top, was = begin("armature")
@@ -233,7 +258,8 @@ def test_data_that_is_gone_is_said_in_the_sidebar():
 
 if __name__ == "__main__":
     for t in (test_saved_before_the_step, test_saved_at_the_start_twice, test_saved_in_the_middle,
-              test_saved_after_deleting, test_a_copy_leaves_the_session_as_it_was, test_what_no_step_needs_leaves_the_file,
+              test_saved_after_deleting, test_a_copy_leaves_the_session_as_it_was,
+              test_a_copy_with_the_same_id_is_not_kept_instead, test_an_object_without_its_details_makes_no_step, test_what_no_step_needs_leaves_the_file,
               test_data_that_is_gone_is_said_in_the_sidebar):
         H.run(t)
     H.finish()

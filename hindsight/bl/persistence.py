@@ -750,7 +750,7 @@ def _hold_unused(text) -> None:
         text.pop(KEPT_PROP, None)
         colls = {*loose._DATA_COLLS, "grease_pencils", "grease_pencils_v3"} - {"meshes", "volumes"}
         left = {u: d for c in colls for d in getattr(bpy.data, c, ())
-                if not d.users and d.library is None and (u := idmap.uid_of(d))}
+                if not d.users and d.library is None and (u := idmap.uid_of(d)) and idmap.find(u) == d}   # not a copy with its id
         need = {}
         for e in (e for h in runtime.reg().all() for e in reversed(h.entries) if e.kind == runtime.DATA):
             if not left:
