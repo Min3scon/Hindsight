@@ -231,7 +231,8 @@ def run(d):
     before = counts()
     with d.override():
         bpy.ops.object.constraint_add(type="COPY_LOCATION")
-    yield from step("add a constraint", ROWS["con"], ["B"])
+    # 2 s: a script's add is a "Change" step, and D147 joins a change of the same list within 1.5 s to it (#719)
+    yield from step("add a constraint", ROWS["con"], ["B"], wait=2.0)
     before = counts()
     ob("B").constraints[0].influence = 0.4      # dragging the Influence slider: settle path
     yield from step("constraint influence (settle)", ROWS["con"], ["B"], wait=1.2)
