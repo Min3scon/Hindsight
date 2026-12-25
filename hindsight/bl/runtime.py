@@ -3712,11 +3712,11 @@ def _check_outside(ob, u, rec, left, changed, copy, back, same) -> bool:
                 _wall_note(ob, u, h, OUTSIDE_MESH_TEXT)
             ensure_state(ob, refresh=ob.mode != "EDIT")
             outside = True
-    tracked = rec.get("values") is not None and u in datarec.tracked_uids()
+    tracked = rec.get("values") is not None and datarec.uid_tracked(u)
     mine, h = h, _REG.history_for(u)
     if h in back and not tracked and h.cursor < len(h.entries) and not _to_the_end(ob, u, h, datarec._state(u), left):
         outside = _after_all(h, left) or outside
-    if fp is not None and mine is not None and not changed and u not in datarec.tracked_uids() and datarec.left_at(mine) is None:
+    if fp is not None and mine is not None and not changed and not datarec.uid_tracked(u) and datarec.left_at(mine) is None:
         # read while it is proven to be the cursor's shape, after the history went to its end (prime reads the tracked
         # ones next): read at the first jump, a change made in between would be taken for that shape
         mine.note(u, refresh_state_any_mode(ob))

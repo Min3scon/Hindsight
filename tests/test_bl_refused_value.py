@@ -22,7 +22,6 @@ VALUES = {      # name: (path, the value in the step, what the person reads)
     "numbers": ("rotation_euler", 7, PART),
     "parent": ("parent", "../../x\0y", []),
     "name": ("name", "N" * 100000, []),
-    "data": ("data", "no-such-mesh", []),
 }
 
 
@@ -97,7 +96,22 @@ def grow(ob, x):
 def test_a_refused_and_a_nearest_value_in_one_step():
     near = {"scale": [2.0 + 1e-9, 1.0, 1.0]}
     slide(made("rna", "location", "abc", each=grow, more=near), PART, "the scale is shown")
-    slide(made("rna", "data", "no-such-mesh", each=grow, more=near), [], "a lost mesh isn't a refused value")
+
+
+def test_a_lost_mesh_stops_the_jump_and_is_told_once():
+    """Not a refused value: a change to a mesh that is gone isn't crossed, the slider stays at the step before it."""
+    a = made("rna", "data", "no-such-mesh", each=grow)
+    h, u, me, said = runtime.history_of(a), idmap.uid_of(a), a.data, []
+    n = len(h.entries)
+    runtime._TOLD[:] = "", 0.0, False
+    with mock.patch.object(log, "warn", said.append), mock.patch.object(runtime, "TOLD_SECONDS", 999.0):
+        for pos in [*range(n, -1, -1), *range(n + 1)]:
+            runtime.goto(bpy.context, pos)
+            assert h.cursor == n, (pos, h.cursor)
+            bpy.context.view_layer.update()
+            assert not datarec.commit("Nobody", uids=[u]) and len(h.entries) == n, ("a step nobody made at", pos)
+            assert a.data == me and a.location.x == 3 and a.scale.x == 3, (pos, a.data, a.location[:], a.scale[:])
+    assert said == [runtime.GONE_TEXT.format(way="back", n=n)], said
 
 
 def test_one_object_is_recorded_when_the_set_of_all_says_so():
@@ -298,7 +312,7 @@ def test_a_jump_notes_only_objects_that_are_recorded():
         if off:
             runtime.reg().disabled.add(u)
         noted = []
-        with mock.patch.object(datarec, "push_undo", lambda: True), \
+        with mock.patch.object(datarec, "push_undo", lambda: True), mock.patch.object(datarec, "can_push", lambda: True), \
                 mock.patch.object(datarec, "note_jump", lambda _h, vb, va, *_m: noted.append((set(vb), set(va)))):
             runtime.goto(bpy.context, 1 if off else 2)
         runtime.reg().disabled.discard(u)
