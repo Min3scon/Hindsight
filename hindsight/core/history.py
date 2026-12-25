@@ -33,7 +33,7 @@ def _later(key, value) -> bool:
 
 def known(old, now):
     """old, and what it doesn't know (_later) as it is in now: unknown is never "changed". old itself is left as it is."""
-    if old is now or type(old) is not type(now):
+    if type(old) is not type(now) or old == now:
         return old
     if type(old) is list:
         rows = {(r["name"], r.get("type")): r for r in now if type(r) is dict and "name" in r}
