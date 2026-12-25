@@ -54,6 +54,9 @@ def _unused(idb) -> bool:
 
 def _remove(coll: str, idb) -> None:
     """Remove a datablock from the file (cache files and paint curves have no remove(): batch_remove)."""
+    from .. import datarec
+    if coll == "collections" and datarec.TOUCHED[0] is not None:       # its objects are in one collection less
+        datarec.TOUCHED[0].update(filter(None, map(idmap.uid_of, idb.objects)))
     c = getattr(bpy.data, coll)
     c.remove(idb) if hasattr(c, "remove") else bpy.data.batch_remove([idb])
 

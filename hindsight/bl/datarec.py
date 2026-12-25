@@ -1606,6 +1606,10 @@ def pointing_at(going: dict) -> set:
     while level:
         seen |= level
         users = {x for at in bpy.data.user_map(subset=level).values() for x in at} - seen
+        for x in users:                 # its kept reading has the pointer: jump_ended took it for what is on screen
+            adapters.value_changed(x)
+            if isinstance(x, (bpy.types.Material, bpy.types.NodeTree)):
+                adapters.material_changed(x)
         ends |= {x for x in users if isinstance(x, (bpy.types.Object, bpy.types.Scene))}
         level = users - ends
     return {idmap.uid_of(x) for x in ends}.difference(going) & tracked_uids()
