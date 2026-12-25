@@ -1453,7 +1453,9 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
         st.snaps.update(extra.get("_snapshots") or {})
         knew = st.at == (h.uid, h._id(h.cursor))
         place(h, step)
-        if mesh_step is not None:
+        if extra.get("mesh") and rt.join_mesh(idb, uid):
+            pass                            # #722: from here on its state is its new mesh's
+        elif mesh_step is not None:
             h.note(uid, st)
         elif knew:
             st.at = (h.uid, step.seq)       # its mesh is as it was

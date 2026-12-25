@@ -1037,6 +1037,16 @@ def share_mesh(ob, uid) -> None:
                 h.note(u, _STATES[u])
 
 
+def join_mesh(ob, uid) -> bool:
+    """#722: ob's change of mesh has its step now: its state is that of the mesh it came to"""
+    for o in bpy.data.objects if ob.type == "MESH" else ():
+        st = _STATES.get(obj_uid(o) or "") if o != ob and o.data == ob.data else None
+        if st is not None and st.counts and idmap.find(st.values.get(("rna", "data")) or "") in (None, ob.data):
+            share_mesh(o, obj_uid(o))
+            return True
+    return False
+
+
 def _leave_shared(obj, uid) -> None:
     """D104: obj was in another object's history only through a shared mesh, and has its own mesh now
     (Make Single User, the owner's mesh replaced): it leaves that history and starts its own."""
