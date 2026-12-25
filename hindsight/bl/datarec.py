@@ -1282,7 +1282,7 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
             if snaps:
                 extra["_snapshots"] = snaps
             _BODY_DIRTY.clear()
-        if is_scene and MISSING in by_adapter.get("scene", {}).get(adapters.SCENE_NAME, ()):
+        if is_scene and (gone or made) and MISSING in by_adapter.get("scene", {}).get(adapters.SCENE_NAME, ()):
             extra["scene"] = "deleted" if gone else "made"     # runtime: the history of a scene that can be gone
         if "data" in by_adapter.get("rna", ()):
             was = by_adapter["rna"]["data"][0]
@@ -1406,6 +1406,8 @@ def scene_here(uid: str, sc, st):
     name = st.values.get(("scene", adapters.SCENE_NAME))
     if sc is not None and not isinstance(sc, bpy.types.Scene):
         return sc
+    if name is None and sc is not None and (("scene", "objects") in st.values or ("scene", "collections") in st.values):
+        return sc          # #765: beta 2 didn't note the name. Not known, never "not made yet": that has no values at all
     try:
         if name is None:
             if sc is not None:
@@ -1603,6 +1605,18 @@ def write(idb, st: MeshState, data_keys: dict, shape: bool = False) -> None:
             st.values.pop(k, None)
             if b is not MISSING:
                 st.values[k] = b
+    lacks = [(aid, p) for aid, ps in data_keys.items() for p in ps if (aid, p) not in st.values]
+    if any(p in (adapters.IDPROPS_KEY, adapters.SYSPROPS_KEY) for _aid, p in lacks):
+        # Only a place from beta 2 (or 4.2, opened in 5) lacks these ({} when there are none). Its steps can't take away what
+        # it doesn't hold: what is still there is the baseline, or the next look records it and cuts every step ahead
+        # But not what is taken away when the jump is done (flush_loose_removals)
+        waits = adapters._LOOSE_GONE
+        now = {k: v for k, v in capture(idb).items() if k[1].rpartition(":")[2] not in waits}
+        dna = {adapters.keys.DNA_PREFIX + v[1] for k, v in now.items() if k[1].startswith(adapters.keys.SNAP_PREFIX)}
+        for k in lacks:
+            if k in now and (k[1] in dna or not k[1].startswith(adapters.keys.DNA_PREFIX)):
+                inv = k[1] in (adapters.INV_LOOSE, adapters.INV_GROUPS)
+                st.values[k] = [u for u in now[k] if u not in waits] if inv else now[k]
     _DIRTY.pop(idmap.uid_of(idb), None)
     objects = st.values.get(("scene", "objects")) if "objects" in data_keys.get("scene", ()) else None
     if isinstance(objects, (list, tuple, set, frozenset)):
