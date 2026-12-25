@@ -243,6 +243,31 @@ def test_the_status_bar_says_that_steps_are_kept_and_that_they_are_back():
         assert len(R.seqs(ob)) == 3 and len(said) == 1 and len(said[0]) == 1, (R.seqs(ob), said)
 
 
+def test_steps_set_aside_are_told_when_a_later_session_of_the_save_comes_first():
+    """An older Hindsight couldn't read a crash record and set it aside, and somebody worked on there (#637): those steps
+    come back, and a note says once where the first ones are."""
+    R.setup()
+    ob, after, path = R.start("first_session", 2)
+    R.save(ob, path)
+    R.stroke(ob, 20, after)
+    persistence._close_journal()                  # killed
+    persistence._set_aside(path, persistence.journal_path(path))
+    H.fresh()
+    R.SETTINGS.crash_recovery = "LAST_SAVED"           # goes on from the file, in a record of its own
+    ob = R.interrupt(path)
+    H.enter(ob, "SCULPT")
+    R.stroke(ob, 70, {})
+    persistence._close_journal()                  # killed
+    R.setup()
+    ob = R.interrupt(path)
+    assert len(R.seqs(ob)) == 3 and R.notes().count(persistence.TWO_LEFT_TEXT) == 1, (R.seqs(ob), R.notes())
+    persistence._close_journal()                  # killed
+    H.fresh()
+    ob = R.interrupt(path)
+    assert len(R.seqs(ob)) == 3 and len(aside(path)) == 1, (R.seqs(ob), aside(path))
+    assert persistence.TWO_LEFT_TEXT not in R.notes(), "told twice"
+
+
 def test_a_second_blender_is_told_of_steps_in_a_record_that_came_back():
     """The kept steps are back in one Blender, which goes on with them: a second one hears of it as of any other."""
     path = two_saves("told")
@@ -421,6 +446,7 @@ if __name__ == "__main__":
                   test_a_frozen_blender_keeps_its_steps_and_the_second_one_is_told,
                   test_a_frozen_blender_keeps_its_steps_and_the_second_one_is_told_with_global_history,
                   test_the_status_bar_says_that_steps_are_kept_and_that_they_are_back,
+                  test_steps_set_aside_are_told_when_a_later_session_of_the_save_comes_first,
                   test_a_second_blender_is_told_of_steps_in_a_record_that_came_back,
                   test_two_blenders_never_keep_a_record_under_the_same_name,
                   test_a_record_that_cannot_be_renamed_is_left_as_it_is,

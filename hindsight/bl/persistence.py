@@ -85,7 +85,7 @@ LEFT_IN_5_TEXT = ("Steps made in Blender 5 after its last save were found too, f
                   "when you open this file in Blender 5. Do that before you save it here")
 KEPT_FROM_5_TEXT = ("The steps made in Blender 5 after its last save did not come back before this file was saved here. "
                     + _KEPT.format("the earlier saved file") + " and opened in Blender 5")
-TWO_LEFT_TEXT = ("Steps from two interrupted sessions were found for this save of the file. Those of the shorter one were "
+TWO_LEFT_TEXT = ("Steps from two interrupted sessions were found for this save of the file. Those of one of them were "
                  "not brought back. " + _KEPT.format("this save"))
 _UNLISTED = [False]      # the last history read left step parts its index doesn't list: from a newer save (Blender 5's)
 NO_PARTS_TEXT = ("This file holds no history: Blender saved it on its own (an autosave). Open the .blend you saved "
@@ -1419,8 +1419,13 @@ def on_load_post(*args) -> None:
             try:
                 drain_journal_writer()
                 recs = j.read()
-                with contextlib.suppress(Exception):        # only a message: the steps here come back without it
+                with contextlib.suppress(Exception):        # only messages: the steps here come back without them
                     elsewhere = _unsaved_elsewhere(path, reg)
+                    # set aside (by an older Hindsight that couldn't read it, too), and a later session of this save goes first;
+                    # with "had" this version brought that one back before, and said so
+                    if not any("had" in r[1] for r in recs) and any("-kept" in os.path.basename(p) and p != j.path
+                                                                    and not journal.held(p) for p in _names(path, reg)):
+                        _warn_once(TWO_LEFT_TEXT)
                 if any(r[0] == "SAVE" for r in recs) and persist.journal_belongs(reg, recs):
                     _ids_from(recs)
                     had = {e.seq for h in reg.all() for e in h.entries}
