@@ -26,6 +26,39 @@ TOPO_MARK = "__TOPO__"
 DATA_MARK = "@"
 SNAPSHOTS_KEY = "_snapshots"   # same key as step.SNAPSHOTS_KEY (not imported: step imports history types)       # changed-key tuples ("@", adapter, path) for data records
 
+_PERSONS = frozenset({"idprops", "sysprops", "data.idprops", "data.sysprops", "custom", "pose"})   # the names in these are the person's
+_NODES, _NODE = 1, 2       # where a part stands: among a tree's nodes (the person names them), in a node's record
+
+
+def _later(key, value, at) -> bool:
+    """Is this part of a record one that older versions didn't read? Every kind added inside a record goes in here, with where it stands."""
+    return ((key, at) in (("out", _NODE), ("node_tree", "data.values"))      # (#727)
+            or type(value) is dict and value.keys() == {"set", "points"})
+
+
+def known(old, now, at=""):
+    """old, and what it doesn't know (_later) as it is in now: unknown is never "changed". old itself is left as it is.
+    at: the path of the record, or the key old stands under in it."""
+    try:
+        return _known(old, now, at)
+    except Exception:       # a damaged record: compared as it is
+        return old
+
+
+def _known(old, now, at):
+    if type(old) is not dict or type(now) is not dict or old == now or at in _PERSONS:
+        return old
+    if tree := at is not _NODES and "node" in old and "node" in now:      # a node of another type under the same name is another node
+        types = {n: t for n, t in old["nodes"]}
+        now = {**now, "node": {n: now["node"][n] for n, t in now["nodes"] if types.get(n) == t}}
+    new = {k: known(old[k], b, _NODE if at is _NODES else _NODES if tree and k == "node" else k) if k in old else b
+           for k, b in now.items() if k in old or _later(k, b, at)}
+    if tree:         # a node or link made again is the last of its list: its place there is no change
+        # (but the order of the links into ONE socket is a change: a Join Geometry node's result depends on it)
+        new.update({k: now[k] for k, by in (("nodes", None), ("links", lambda r: r[2:4])) if sorted(old[k], key=by) == sorted(now[k], key=by)})
+    return {**old, **new} if any(old.get(k, MISSING) is not v for k, v in new.items()) else old
+
+
 class MeshState:
     """Current recorded state of ONE datablock (the baseline shown at the cursor): mesh channels
     for meshes, plus the values data adapters record ((adapter, path) -> value)."""
@@ -129,7 +162,7 @@ class MeshState:
             if v is MISSING:
                 self.values.pop(k, None)
             else:
-                self.values[k] = v
+                self.values[k] = known(v, self.values.get(k), path)
             out.add((DATA_MARK, a, path))
         return out
 
