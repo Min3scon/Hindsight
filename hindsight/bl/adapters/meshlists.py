@@ -3,9 +3,9 @@ from __future__ import annotations
 
 import bpy
 from ...core.types import MISSING
-from .. import idmap, log
+from .. import idmap
 from . import core
-from .core import animated_slots, note_name
+from .core import refused, animated_slots, note_name, set_struct_values
 from .keys import ANIMATED, _RECREATED
 
 
@@ -17,30 +17,36 @@ def mesh_lists(ob) -> dict:
     """The vertex group list, the UV map list and the shape key list of a mesh object, with their
     settings (the weights, UV coordinates and key positions are mesh channels). Read cheaply: a few
     attributes per item."""
-    me = ob.data
-    out = {"vgroups": [[g.name, bool(g.lock_weight)] for g in ob.vertex_groups] + [
-        int(ob.vertex_groups.active_index)]}
-    uvs = me.uv_layers
-    out["uvmaps"] = [[u.name, bool(u.active), bool(u.active_render)] for u in uvs]
-    key = me.shape_keys
+    out = group_lists(ob)
+    key = ob.data.shape_keys
     if key is None:
         out["shapekeys"] = None
     else:
-        blocks = []
-        anim = animated_slots(key) if key.animation_data is not None else {}
-        for kb in key.key_blocks:
-            row = [kb.name] + [core.normalise(getattr(kb, f)) for f in _SK_FIELDS]
-            if anim:
-                pre = f'key_blocks["{bpy.utils.escape_identifier(kb.name)}"].'
-                for j, f in enumerate(_SK_FIELDS):
-                    if pre + f in anim:
-                        row[1 + j] = ANIMATED     # D124: keyed or driven, it follows the frame
-            row.append(kb.relative_key.name if kb.relative_key is not None else "")
-            blocks.append(row)
-        out["shapekeys"] = {"blocks": blocks, "use_relative": bool(key.use_relative),
-                            "active": int(ob.active_shape_key_index),
-                            "only": bool(ob.show_only_shape_key)}
+        out["shapekeys"] = dict(shape_key_list(key, animated_slots(key) if key.animation_data is not None else {}),
+                                active=int(ob.active_shape_key_index), only=bool(ob.show_only_shape_key))
     return out
+
+
+def group_lists(ob) -> dict:
+    """mesh_lists without the shape keys."""
+    return {"vgroups": [[g.name, bool(g.lock_weight)] for g in ob.vertex_groups] + [
+                int(ob.vertex_groups.active_index)],
+            "uvmaps": [[u.name, bool(u.active), bool(u.active_render)] for u in ob.data.uv_layers]}
+
+
+def shape_key_list(key, anim=None) -> dict:
+    """A mesh's shape keys with their settings, as _write_shapekeys takes them (#163: without an object)."""
+    blocks = []
+    for kb in key.key_blocks:
+        row = [kb.name] + [core.normalise(getattr(kb, f)) for f in _SK_FIELDS]
+        if anim:
+            pre = f'key_blocks["{bpy.utils.escape_identifier(kb.name)}"].'
+            for j, f in enumerate(_SK_FIELDS):
+                if pre + f in anim:
+                    row[1 + j] = ANIMATED     # D124: keyed or driven, it follows the frame
+        row.append(kb.relative_key.name if kb.relative_key is not None else "")
+        blocks.append(row)
+    return {"blocks": blocks, "use_relative": bool(key.use_relative)}
 
 
 _PENDING_UV: dict = {}       # object pointer -> UV map flags to set once the mesh is written
@@ -56,12 +62,12 @@ def write_mesh_lists(ob, values: dict) -> None:
         try:
             made += _write_vgroups(ob, vg[:-1], vg[-1])
         except Exception as e:
-            log.error_once(("vgroups", str(e)), f"could not restore the vertex group list: {e}", e)
+            refused(("vgroups", str(e)), f"could not restore the vertex group list: {e}", e)
     if "shapekeys" in values and values["shapekeys"] is not MISSING:
         try:
             made += _write_shapekeys(ob, values["shapekeys"])
         except Exception as e:
-            log.error_once(("shapekeys", str(e)), f"could not restore the shape key list: {e}", e)
+            refused(("shapekeys", str(e)), f"could not restore the shape key list: {e}", e)
     if made:
         _fill_made(ob, made)
     uv = values.get("uvmaps")
@@ -85,7 +91,7 @@ def after_mesh_write(ob) -> None:
             if render and not lay.active_render:
                 lay.active_render = True
     except Exception as e:
-        log.error_once(("uvmaps", str(e)), f"could not restore which UV map is active: {e}", e)
+        refused(("uvmaps", str(e)), f"could not restore which UV map is active: {e}", e)
 
 
 def _write_vgroups(ob, want: list, active: int) -> list:
@@ -146,14 +152,8 @@ def _write_shapekeys(ob, rec) -> list:
         kb = key.key_blocks.get(b[0])
         if kb is None:
             continue
-        for f, v in zip(_SK_FIELDS, b[1:1 + len(_SK_FIELDS)]):
-            if v == ANIMATED:
-                continue                      # D124: the animation sets it
-            try:
-                if getattr(kb, f) != v:
-                    setattr(kb, f, v)
-            except Exception:
-                pass
+        # the value last: Blender keeps it inside the range
+        set_struct_values(kb, dict(sorted(zip(_SK_FIELDS, b[1:1 + len(_SK_FIELDS)]), key=lambda fv: fv[0] == "value")))
         rel = b[1 + len(_SK_FIELDS)] if len(b) > 1 + len(_SK_FIELDS) else ""
         if rel and key.key_blocks.get(rel) is not None and kb.relative_key.name != rel:
             kb.relative_key = key.key_blocks[rel]

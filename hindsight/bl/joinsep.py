@@ -18,11 +18,13 @@ from mathutils import Matrix
 
 from ..core.history import MeshState, TOPO_MARK
 from ..core.step import SNAPSHOTS_KEY
-from ..core.types import JOIN, Step, split_key
+from ..core.types import JOIN, SETTINGS, Step, split_key
 from . import log, meshio, runtime
 
 MAP_ATTR = "_hs_src"
 CONFIRM_MESSAGE = "Join these objects and merge their histories?"
+DROPS_MESSAGE = "Join these objects and merge their histories? This drops {n} later step{s}."
+CHANGED_TEXT = "Not joined: the scene, the selection or the later steps changed after the question. Join again"
 
 
 # ----------------------------------------------------------------------------- helpers
@@ -78,6 +80,22 @@ def _any_history(objs) -> bool:
     return any(o is not None and o.type == "MESH" and runtime.history_of(o) is not None for o in objs)
 
 
+def _question(context) -> tuple:
+    """What the join's question is about: the scene, the active object, the selection, the later steps that would go."""
+    a, others = _members(context)
+    hs = {}
+    if others and all(o.type == "MESH" for o in (a, *others)):       # else nothing is merged and none go
+        hs = {h.uid: h for h in map(runtime.history_of, (a, *others)) if h is not None}
+    n = sum(h.future_count() for h in hs.values() if not (h.waits or h.held() or h.stuck is not None))   # these are never cut
+    return context.scene.session_uid, a.session_uid, {o.session_uid for o in others}, n
+
+
+def _info(o, uid) -> dict:
+    return {"uid": uid, "name": o.name, "matrix": _matrix_list(o),
+            "collections": [c.name for c in o.users_collection],
+            "materials": _mat_names(o.data), "mesh_name": o.data.name}
+
+
 # ----------------------------------------------------------------------------- join
 def join_with_history(context) -> bool:
     """Join the selected meshes into the active one and merge their histories.
@@ -103,10 +121,10 @@ def join_with_history(context) -> bool:
     for o in members:
         uid = runtime.obj_uid(o, create=True)
         h = R.history_for(uid)
-        if h is not None and h.future_count():
-            at = h.cursor
-            h.truncate_future()     # the join is a new action: redo steps go, like any new step
-            runtime._journal("TRUNC", {"hist": h.uid, "keep": at})
+        if h is not None and h.waits:
+            runtime.after_recovered(h, force=True)
+        if h is not None:
+            runtime.keep_ahead(h)
         if uid in runtime._STATES and h is not None:
             runtime.commit(o, label="Changes Outside History", mode=o.mode, full=True)
 
@@ -118,11 +136,7 @@ def join_with_history(context) -> bool:
     for o in others:
         uid = runtime.obj_uid(o, create=True)
         runtime.ensure_state(o)
-        infos.append({
-            "uid": uid, "name": o.name, "matrix": _matrix_list(o),
-            "collections": [c.name for c in o.users_collection],
-            "materials": _mat_names(o.data), "mesh_name": o.data.name,
-        })
+        infos.append(_info(o, uid))
         snaps[uid] = meshio.read_snapshot(o.data)
     a_mats_before = _mat_names(A.data)
 
@@ -167,6 +181,12 @@ def join_with_history(context) -> bool:
         hb = R.history_for(info["uid"])
         if hb is not None and hb is not hist and hb not in absorbed:
             absorbed.append(hb)
+    for h in (hist, *absorbed):     # redo steps go, like at any new step: only now, a join that isn't made cuts none
+        if h.future_count():
+            at = h.cursor
+            dropped = h.truncate_future()
+            runtime._journal("TRUNC", {"hist": h.uid, "keep": at})
+            runtime.drop_back(dropped)
     all_members = list(hist.members)
     entries = list(hist.entries)
     for hb in absorbed:
@@ -181,8 +201,11 @@ def join_with_history(context) -> bool:
         all_members.remove(a_uid)
     all_members.insert(0, a_uid)
     rewrite = bool(absorbed and any(hb.entries for hb in absorbed))
-    entries.sort(key=lambda e: e.seq)
+    # #309: steps no jump can reach any more go first, so they don't stand before another object's steps
+    behind = {id(e) for hb in (hist, *absorbed) for e in hb.entries[:hb.reach()[0]]}
+    entries.sort(key=lambda e: (id(e) not in behind, e.seq))
     hist.entries = entries
+    hist.unknown += sum(hb.unknown for hb in absorbed)
     hist.cursor = len(entries)
     hist.members = all_members
     if not hist.enabled and any(hb.enabled for hb in absorbed):
@@ -216,7 +239,7 @@ def join_with_history(context) -> bool:
     runtime._journal("STEP", {"hist": hist.uid, "at": at}, runtime.step_payload(entry))
 
     # (8) baselines
-    runtime.ensure_state(A, refresh=True)
+    runtime.ensure_state(A, refresh=True, force=True)
     for info in infos:
         runtime._STATES.pop(info["uid"], None)
         runtime._DIRTY.pop(info["uid"], None)
@@ -289,41 +312,78 @@ def _remove(uid, target_uid) -> None:
                 a.select_set(True)
 
 
+def join_states(step, forward, states) -> dict:
+    """What a JOIN step does to the states alone, Blender's objects stay as they are. With "unjoin" in its extra
+    (record_members) the objects come back going forward and go away going back."""
+    extra = step.extra or {}
+    st, snap = states.get(step.target), step.after if forward else step.before
+    if st is not None and snap is not None:
+        st.set_snapshot(snap)
+    snaps = extra.get(SNAPSHOTS_KEY) or {}
+    for info in extra.get("members") or ():
+        uid = info["uid"]
+        if forward != bool(extra.get("unjoin")):
+            states.pop(uid, None)
+        elif uid in snaps:
+            c = snaps[uid].copy()
+            states[uid] = MeshState(c.counts, c.arrays)
+    return {}
+
+
+def record_members(h, found, states, label) -> int:
+    """commit_paused moved h's states to the last position, where other objects can exist than now (found): the
+    steps that lead from there to these objects, so none is missing or left over at the new last position."""
+    gone, back = [m for m in found if m not in states], [m for m in states if m not in found]
+    target = next((m for m in found if m in states), None)
+    if target is None or not gone and not back:
+        return 0
+    a, before = found[target], states[target].to_snapshot()
+    now = runtime.read_mesh_snapshot(a)
+    n = 0
+    for uids, unjoin in ((back, False), (gone, True)):
+        if not uids:
+            continue
+        if unjoin:
+            infos = [_info(found[m], m) for m in uids]
+            snaps = {m: runtime.read_mesh_snapshot(found[m]) for m in uids}
+        else:
+            known = {i["uid"]: i for k, e in enumerate(h.entries) if e.meta.get("kind") == JOIN and (s := h.step(k))
+                     for i in s.extra.get("members") or ()}
+            infos = [known[m] for m in uids if m in known]
+            snaps = {m: states[m].to_snapshot() for m in uids}
+        step = runtime._number(Step(
+            seq=0, label=label, mode="OBJECT", target=target, time=time.time(), kind=JOIN, before=before, after=now,
+            extra={"members": infos, "unjoin": unjoin, SNAPSHOTS_KEY: snaps, "target_materials": _mat_names(a.data),
+                   "target_materials_after": _mat_names(a.data)}))
+        at = h.cursor
+        h.push(step)
+        runtime._journal("STEP", {"hist": h.uid, "at": at}, runtime.step_payload(h.entries[-1]))
+        before = now
+        n += 1
+    for m in [target, *gone]:
+        runtime.refresh_state_any_mode(found[m])
+    for m in back:
+        runtime._STATES.pop(m, None)
+    return n
+
+
 def join_hook(step, forward, states) -> dict:
     """History.goto hook for JOIN steps: unmerge (backward) / re-merge (forward)."""
     target = step.target
     extra = step.extra or {}
-    infos = extra.get("members") or []
-    snaps = extra.get(SNAPSHOTS_KEY) or {}
     a = runtime.find_object(target)
-    st = states.get(target)
-    if forward:
-        with runtime.suspended():
-            for info in infos:
-                uid = info["uid"]
+    join_states(step, forward, states)
+    if a is not None:
+        _set_materials(a.data, extra.get("target_materials_after" if forward else "target_materials"))
+    with runtime.suspended():
+        for info in extra.get("members") or ():
+            uid = info["uid"]
+            if forward != bool(extra.get("unjoin")):
                 _remove(uid, target)
-                states.pop(uid, None)
                 runtime._STATES.pop(uid, None)
-        if st is not None and step.after is not None:
-            st.set_snapshot(step.after)
-        if a is not None:
-            _set_materials(a.data, extra.get("target_materials_after"))
-    else:
-        if st is not None and step.before is not None:
-            st.set_snapshot(step.before)
-        if a is not None:
-            _set_materials(a.data, extra.get("target_materials"))
-        with runtime.suspended():
-            for info in infos:
-                uid = info["uid"]
-                snap = snaps.get(uid)
-                if snap is None:
-                    continue
-                _recreate(info, snap)
-                c = snap.copy()
-                ms = MeshState(c.counts, c.arrays)
-                states[uid] = ms
-                runtime._STATES[uid] = ms
+            elif uid in (extra.get(SNAPSHOTS_KEY) or {}):
+                _recreate(info, extra[SNAPSHOTS_KEY][uid])
+                runtime._STATES[uid] = states[uid]
     return {target: {TOPO_MARK}}
 
 
@@ -341,17 +401,30 @@ class HINDSIGHT_OT_join(bpy.types.Operator):
     def invoke(self, context, event):
         if _any_history(list(context.selected_objects) + [context.view_layer.objects.active]):
             try:
-                return context.window_manager.invoke_confirm(self, event, message=CONFIRM_MESSAGE)
+                self.asked = _question(context)
+                n = self.asked[-1]
+                return context.window_manager.invoke_confirm(
+                    self, event, message=DROPS_MESSAGE.format(n=n, s="s" * (n > 1)) if n else CONFIRM_MESSAGE)
             except TypeError:
                 return context.window_manager.invoke_confirm(self, event)
         return bpy.ops.object.join()
 
     def execute(self, context):
+        asked = self.__dict__.pop("asked", None)        # None: a script, it is never asked
+        if asked and asked != _question(context):
+            self.report({'WARNING'}, CHANGED_TEXT)
+            return {'CANCELLED'}
         A, others = _members(context)
         if not others:
             return bpy.ops.object.join()
         if A is not None and A.type == "MESH" and _any_history([A] + others):
-            return {'FINISHED'} if join_with_history(context) else {'CANCELLED'}
+            can = {A} < set(context.selected_editable_objects)
+            # a waiting change goes at the slider; after the later steps when Blender is sure to refuse, so none are cut
+            thr, SETTINGS.truncation_threshold = SETTINGS.truncation_threshold, 0 if can else 1
+            try:
+                return {'FINISHED'} if join_with_history(context) else {'CANCELLED'}
+            finally:
+                SETTINGS.truncation_threshold = thr
         return bpy.ops.object.join()
 
 

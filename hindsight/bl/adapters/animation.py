@@ -2,8 +2,8 @@
 from __future__ import annotations
 
 import bpy
-from .. import idmap, log
-from .core import _UI_PROPS, _fcurves, set_struct_values, struct_values
+from .. import idmap
+from .core import refused, _UI_PROPS, _fcurves, set_struct_values, struct_values
 from .keys import ACT_PREFIX, _ACT_CACHE
 
 
@@ -105,7 +105,7 @@ def _write_drivers(ob, ad, want: list) -> None:
                 try:
                     fc = ob.driver_add(w["path"])
                 except Exception as e:
-                    log.error_once(("driver_add", str(e)), f"could not restore a driver: {e}", e)
+                    refused(("driver_add", str(e)), f"could not restore a driver: {e}", e)
                     continue
             if isinstance(fc, list):
                 fc = fc[0]
@@ -133,7 +133,7 @@ def _write_drivers(ob, ad, want: list) -> None:
                     if t.id_type != tw.get("id_type", t.id_type):
                         t.id_type = tw["id_type"]
                 except Exception:
-                    pass
+                    refused()
                 set_struct_values(t, {k: x for k, x in tw.items() if k != "id_type"})
         _set_keys(fc, w.get("keys") or {})
 
@@ -154,7 +154,7 @@ def _write_nla(ad, want: list) -> None:
                 try:
                     st = t.strips.new(name, int(sv.get("frame_start", 1)), act)
                 except Exception as e:
-                    log.error_once(("nla_strip", str(e)), f"could not restore an NLA strip: {e}", e)
+                    refused(("nla_strip", str(e)), f"could not restore an NLA strip: {e}", e)
     for t, tw in zip(ad.nla_tracks, want):
         t.mute, t.lock = tw.get("mute", False), tw.get("lock", False)
         if t.is_solo != tw.get("is_solo", False):
@@ -284,7 +284,7 @@ def write_action(key: str, rec) -> None:
             _set_keys(fc, r)
         _ACT_CACHE.pop(a.session_uid, None)
     except Exception as e:
-        log.error_once(("action", str(e)), f"could not restore the animation {rec.get('name')}: {e}", e)
+        refused(("action", str(e)), f"could not restore the animation {rec.get('name')}: {e}", e)
 
 
 def write_anim(ob, want) -> None:
@@ -306,11 +306,15 @@ def write_anim(ob, want) -> None:
                 ad.action_slot = slot
         set_struct_values(ad, {k: v for k, v in want.items() if k not in ("action", "slot", "drivers", "nla")})
         if want.get("drivers") or len(ad.drivers):
+            # #682: a channel that is keyed too follows its keys again (a modifier's or node's value is recorded, keyed or not)
+            follow = any(not fc.data_path.startswith(("modifiers[", "nodes[")) for fc in ad.drivers)
             _write_drivers(ob, ad, want.get("drivers") or [])
+            if follow:
+                ob.update_tag(refresh={"TIME"})
         if want.get("nla") or len(ad.nla_tracks):
             _write_nla(ad, want.get("nla") or [])
     except Exception as e:
-        log.error_once(("anim", str(e)), f"could not restore which animation {ob.name} plays: {e}", e)
+        refused(("anim", str(e)), f"could not restore which animation {ob.name} plays: {e}", e)
     finally:
         if old is not None and getattr(ob.animation_data, "action", None) != old:
             from .loose import queue_left

@@ -3,8 +3,8 @@ from __future__ import annotations
 
 import bpy
 import contextlib
-from .. import idmap, log
-from .core import ALLOWLIST, _UI_PROPS, animated_paths, set_struct_values, struct_values
+from .. import idmap
+from .core import refused, ALLOWLIST, _UI_PROPS, animated_paths, set_struct_values, struct_values
 from .keys import (
     ANIMATED, REF_KEY, SETTINGS_KEY, _ACT_CACHE, _BONES_CACHE, _EXT_CACHE, _EXT_DEPS, _GEOM_CACHE, _MAT_CACHE,
     _OBMAT_CACHE, _VAL_CACHE)
@@ -158,6 +158,9 @@ def settings_of(idb, skip, nested=()) -> dict:
         st = getattr(idb, n, None)
         if st is not None:
             v[n] = struct_values(st, anim=anim or None)
+    if isinstance(idb, bpy.types.Light) and idb.node_tree is not None:
+        from .materials import capture_tree
+        v["node_tree"] = capture_tree(idb.node_tree)
     _VAL_CACHE[k] = v
     return v
 
@@ -169,10 +172,16 @@ def write_settings(idb, v, nested=(), owner=None) -> None:
         return
     _VAL_CACHE.pop(idb.session_uid, None)
     try:
-        set_struct_values(idb, {k: x for k, x in v.items() if k not in nested}, owner, "", SETTINGS_KEY)
+        set_struct_values(idb, {k: x for k, x in v.items() if k not in nested and k != "node_tree"}, owner, "", SETTINGS_KEY)
+        if v.get("node_tree") and hasattr(idb, "node_tree"):
+            from .materials import write_tree
+            if idb.node_tree is None:       # a light made again with its nodes off (4.2): it has none until they were on
+                idb.use_nodes = True
+                idb.use_nodes = v["use_nodes"]
+            write_tree(idb.node_tree, v["node_tree"])
         for n in nested:
             st = getattr(idb, n, None)
             if st is not None and isinstance(v.get(n), dict):
                 set_struct_values(st, v[n])
     except Exception as e:
-        log.error_once(("settings", str(e)), f"could not restore the settings of {idb.name}: {e}", e)
+        refused(("settings", str(e)), f"could not restore the settings of {idb.name}: {e}", e)

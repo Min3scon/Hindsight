@@ -14,7 +14,7 @@ import tempfile
 import bpy
 import numpy as np
 import tests.harness as H
-from hindsight.bl import multires, runtime
+from hindsight.bl import meshio, multires, runtime
 from hindsight.bl import prefs
 from hindsight.core.types import SETTINGS
 
@@ -386,6 +386,24 @@ def test_record_everything_keeps_an_object_mode_change():
     print("PASS test_record_everything_keeps_an_object_mode_change")
 
 
+def test_a_jump_ends_before_a_damaged_multires_step():
+    """#309: a Multires step with a mesh beside its snapshot that doesn't add up can't be crossed. The jump stops there:
+    its stop just past that step is never got to, and the jump called itself until Python gave up."""
+    ob, states = start()
+    states.append(visit(ob, 1))
+    settle(ob)
+    states.append(move(ob, 1.0))
+    h = runtime.history_of(ob)
+    runtime.goto(C, 0)
+    e = h.entries[0]
+    step = e.load()
+    step.after.arrays[meshio.POSITION_KEY] = np.zeros(3, np.float32)
+    e.step, e.sound = step, None
+    runtime.goto(C, 2)
+    assert (h.cursor, h.reach(), e.sound) == (0, (0, 0), False), (h.cursor, h.reach(), e.sound)
+    print("PASS test_a_jump_ends_before_a_damaged_multires_step")
+
+
 def test_a_long_jump_restores_one_snapshot():
     """Review of ff8ac7b: a jump across visits and Object Mode changes stopped past every Multires step a
     delta step followed, one restore each; every snapshot but the last is written over on the way."""
@@ -513,6 +531,7 @@ if __name__ == "__main__":
               test_crash_recovery_replays_the_visits, test_steps_are_counted_by_the_caps,
               test_stroke_before_the_baseline_settles_stays_in_the_step, test_a_jump_keeps_the_meshs_id,
               test_record_everything_takes_no_mesh_step_after_a_visit, test_record_everything_keeps_an_object_mode_change,
+              test_a_jump_ends_before_a_damaged_multires_step,
               test_a_long_jump_restores_one_snapshot, test_jumps_in_sculpt_mode_over_an_object_mode_change):
         H.run(t)
     prefs.FORCE["record_multires"] = None

@@ -27,6 +27,7 @@ from tests import runner  # noqa: E402
 import hindsight  # noqa: E402
 from hindsight.bl import runtime, meshio  # noqa: E402
 from hindsight.bl import prefs
+from hindsight.core.types import SETTINGS  # noqa: E402
 
 _registered = [False]
 
@@ -56,6 +57,8 @@ def fresh(register=True):
 def make_mesh(n_verts_approx=2000, name="Obj", location=(0, 0, 0)):
     seg = max(8, int((n_verts_approx / 2) ** 0.5 * 1.41))
     rings = max(4, n_verts_approx // seg)
+    if bpy.context.mode == "SCULPT":      # Blender 5.2+ adds to the sculpted mesh there, and ends itself when nothing is on its undo
+        bpy.ops.object.mode_set(mode="OBJECT")
     for o in bpy.context.selected_objects:
         o.select_set(False)
     bpy.ops.mesh.primitive_uv_sphere_add(segments=seg, ring_count=rings, location=location)
@@ -121,6 +124,19 @@ def fake_stroke(obj, seed, n=50, channel="position"):
     else:
         raise ValueError(channel)
     me.update()
+
+
+def beta2_limits():
+    """Preferences as a beta 2 user can have stored them: 3 steps per object (a setting this build doesn't have any
+    more) and its lowest memory limit. After fresh(), which resets the preferences."""
+    a = bpy.context.preferences.addons.new()
+    a.module = prefs._base_package
+    p = a.preferences
+    # Blender 5 keeps an add-on's own stored values apart from custom properties
+    stored = p.bl_system_properties_get(do_create=True) if hasattr(p, "bl_system_properties_get") else p
+    stored["max_steps"] = 3
+    p.memory_limit_mb = 16           # its update hands the preferences to SETTINGS
+    assert SETTINGS.memory_limit_mb == 16
 
 
 def commit(obj, **kw):

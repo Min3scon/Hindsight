@@ -20,7 +20,7 @@ import bpy
 import numpy as np
 
 import tests.harness as H
-from hindsight.bl import persistence, prefs, runtime
+from hindsight.bl import datarec, idmap, persistence, prefs, runtime
 from hindsight.core import persist
 from hindsight.core.types import SETTINGS
 
@@ -142,6 +142,33 @@ def test_unsaved_strokes_after_a_crash():
     into_the_blend_and_alone(blend, want["S"] + want["S_unsaved"], want["O"], "crash")
 
 
+def test_beta2s_limits_drop_nothing():
+    """#468: beta 2's limit of 3 steps per object, still in the preferences, takes nothing from a beta 2 file: not on
+    opening, not from the crash journal, not at the next stroke (when the limits were applied), not in the save."""
+    for case in ("folder", "embed", "both", "crash"):
+        blend, want = place(case)
+        s = want["S"] + (want["S_unsaved"] if case == "crash" else [])
+        assert len(s) > 3
+        SETTINGS.crash_recovery = "INTERRUPTED"
+        try:
+            H.fresh()
+            H.beta2_limits()
+            SETTINGS.crash_recovery = "INTERRUPTED"
+            prefs.FORCE["record_scope"] = "SCULPT"
+            bpy.ops.wm.open_mainfile(filepath=blend)
+            check(s, want["O"], f"{case}, beta 2's limits", opened_at=len(want["S"]) - 1)
+            ob = bpy.data.objects["S"]
+            H.enter(ob, "SCULPT")
+            H.fake_stroke(ob, 468)
+            assert runtime.commit(ob) is not None
+            s = [*s, positions(ob)]
+            bpy.ops.wm.save_mainfile()
+            bpy.ops.wm.open_mainfile(filepath=blend)
+            check(s, want["O"], f"{case}, beta 2's limits, saved", opened_at=len(s) - 1)
+        finally:
+            SETTINGS.crash_recovery = "LAST_SAVED"
+
+
 def test_last_save_after_a_crash():
     blend, want = place("crash")
     SETTINGS.crash_recovery = "LAST_SAVED"
@@ -254,6 +281,33 @@ def test_folder_not_read_after_the_save():
                 assert fh.read() == data, f"{what}: the folder was set aside or written"
 
 
+def test_steps_made_after_the_update_stay_when_the_slider_goes_back():
+    """Recorded with Record everything in beta 2 and opened with it here: the values beta 2 didn't know come in as
+    one step. The slider before that step, then an update of the scene or a save, is no change: every step stays."""
+    for what in ("update", "save"):
+        blend, want = place("folder")
+        SETTINGS.crash_recovery = "LAST_SAVED"
+        open_file(blend)
+        prefs.FORCE["record_scope"] = "EVERYTHING"
+        bpy.ops.wm.open_mainfile(filepath=blend)
+        o = bpy.data.objects["O"]
+        o.location = (7, 8, 9)
+        assert datarec.commit(uids={idmap.uid_of(o)}), "the move isn't recorded"
+        h = runtime.history_of(o)
+        steps = [e.seq for e in h.entries]
+        for p in (1, 0):
+            runtime._goto_history(h, p, True)
+            bpy.context.view_layer.update()
+            if what == "save":
+                bpy.ops.wm.save_mainfile()
+            else:
+                datarec.tick(flush=True)
+            assert [e.seq for e in h.entries] == steps and h.cursor == p, (what, p, len(steps), len(h.entries), h.cursor)
+            assert list(o.location) == want["O"][p], (what, p, list(o.location))
+        runtime._goto_history(h, len(steps), True)
+        assert list(o.location) == [7, 8, 9], (what, list(o.location))
+
+
 def _out_of_memory_save():
     real = persist.registry_to_format5      # format 5's save builds the stored history here
 
@@ -313,9 +367,10 @@ def test_a_newer_hindsights_folder_stays_pointed_at():
 if __name__ == "__main__":
     try:
         for t in (test_history_folder_file, test_history_inside_the_blend, test_saved_both_ways,
-                  test_unsaved_strokes_after_a_crash, test_last_save_after_a_crash,
+                  test_unsaved_strokes_after_a_crash, test_beta2s_limits_drop_nothing, test_last_save_after_a_crash,
                   test_first_save_after_a_v1_journal_starts_it_again, test_moved_without_its_folder,
-                  test_saved_without_its_folder, test_steps_made_without_its_folder, test_folder_not_read_after_the_save, test_history_folder_file_saved_out_of_memory,
+                  test_saved_without_its_folder, test_steps_made_without_its_folder, test_folder_not_read_after_the_save,
+                  test_steps_made_after_the_update_stay_when_the_slider_goes_back, test_history_folder_file_saved_out_of_memory,
                   test_a_newer_hindsights_folder_stays_pointed_at):
             H.run(t)
     finally:

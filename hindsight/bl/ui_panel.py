@@ -15,7 +15,7 @@ import bpy
 
 from . import reg
 
-from . import guard
+from . import guard, slider_prop
 from .notice import ISSUES_URL
 from .prefs import draw_scrubber_props, get_prefs
 from .ctx import active_object as _ctx_active
@@ -297,8 +297,8 @@ def _draw_slider(layout, context, info, units=None):
     back = row.row(align=True)
     back.enabled = pos > 0
     _operator(back, "hindsight.step_back", "", 'TRIA_LEFT', native_fallback=False)
-    if hasattr(wm, "hindsight_step"):
-        row.prop(wm, "hindsight_step", text="", slider=True)
+    if hasattr(wm, slider_prop.shown()):
+        row.prop(wm, slider_prop.shown(), text="", slider=True)
     else:
         row.label(text=f"{pos} / {n}")
     fwd = row.row(align=True)
@@ -314,6 +314,10 @@ def _draw_slider(layout, context, info, units=None):
         col.label(text=f"Morph target: step {mt}", icon='PINNED')
     if locked:
         wrap(layout, context, "Locked while Movie Mode is on.", 'LOCKED', units)
+    for end in (0, n):
+        why = _call("refusal", context, end)
+        if why and why is not _FAIL:
+            wrap(layout, context, why, 'LOCKED', units)
 
 
 def draw_history_options(layout, context):
@@ -480,7 +484,9 @@ def draw_step_list(layout, context, around=12):
         return False
     col = layout.column(align=True)
     for pos, label, current in rows:
-        op = col.operator("hindsight.goto", text=f"{pos}  {label}", depress=current,
+        row = col.row(align=True)
+        row.enabled = _call("refusal", context, pos) in ("", _FAIL)      # the reason is in the tooltip
+        op = row.operator("hindsight.goto", text=f"{pos}  {label}", depress=current,
                           icon='RIGHTARROW_THIN' if current else 'BLANK1', emboss=current)
         op.position = pos
     return True
@@ -636,13 +642,12 @@ class VIEW3D_PT_hindsight_memory(_SubPanel, bpy.types.Panel):
             _draw_memory_readout(col, stats)
             limit = getattr(prefs, "memory_limit_mb", None) if prefs is not None else None
             if limit:
-                col.label(text=f"Limit: {int(limit)} MB, oldest steps go first")
+                col.label(text=f"Limit: {int(limit)} MB, a warning shows when it is passed")
         if prefs is not None:
             col = layout.column()
             col.use_property_split = True
             col.use_property_decorate = False
             col.prop(prefs, "memory_limit_mb")
-            col.prop(prefs, "max_steps")
             col.prop(prefs, "raw_steps")
             col.prop(prefs, "compression")
 

@@ -30,7 +30,7 @@ The same as today: every change to the history since the last save, one record p
 | STEP | a step is recorded | the history's uid, the step's position, the step's bytes: a packed step as it is, a raw step in the quick encoding (on a helper thread when it is big, R079) |
 | CURSOR | a jump | the history's uid and its cursor |
 | TRUNC | recording after going back cuts the steps ahead | the history's uid and how many steps it keeps |
-| DROP | the step cap, the memory limit or Delete earlier steps drops the oldest steps (the first two only if `FORMAT5.md`'s owner point 8 keeps them) | the history's uid and how many |
+| DROP | Delete earlier steps drops the oldest steps (in beta 2's journals also its step cap and memory limit) | the history's uid and how many |
 | RESET | a history is cleared or rewritten (a join) | the history's uid and the cursor it was cleared at, or the meshes' fingerprints |
 | META | a history's members or settings change; with no history, a session going on after a recovery (`resync`) | the history's uid and what changed |
 | META_EVERYTHING | Record everything is turned on or off for something | its uid and on or off |
@@ -194,7 +194,8 @@ are gone even if the setting is changed afterwards. The decision that a recovere
 counts on the journal bringing everything back when the .blend is opened. That holds only with "Unsaved steps".
 
 The cost: a session closed normally without saving also leaves its steps in the journal. They come back ahead of the
-saved state the next time the file opens, with the objects as saved. If that is unwanted, a normal close can empty the
+saved state the next time the file opens, with the objects as saved. Such a journal ends with `META {"left": true}`
+(#496); after a crash that record is missing, and the file opens at the newest step instead. If that is unwanted, a normal close can empty the
 journal; that isn't built. The `exit_pre` handler exists in bpy 5.3.0 but not 4.2.23 (measured), so 4.2 would need
 Python's `atexit`, and whether either one runs at a close and not at a crash is still to be measured.
 
@@ -230,7 +231,7 @@ Python's `atexit`, and whether either one runs at a close and not at a crash is 
   taking the parts back cuts the history, the session journals as an unsaved file until the next save. Only a step
   part missing by name is seen before the journal would start again; one there with other bytes is cut by the
   take-back after it, with the journal already started again.
-- At open, a file without its parts: no history, the note, the journal of its path untouched, and the session
+- At open, a file without its parts: no history, the note, nothing in the journal of its path touched but `META {"left": true}` added (#496), and the session
   journaling as an unsaved file until it is saved.
 - Tests, each on a format 5 file:
   - A crash before a save and after one: `test_bl_format5::test_sculpt_steps_and_crash_journal_after_format5` and
@@ -257,3 +258,15 @@ Throwaway scripts, not merged, run in November 2026 on the owner's Windows 10 PC
   written by `save_as_mainfile`, not by Blender's autosave, which the bpy module can't run.
 - **Handlers**: `bpy.app.handlers` in 4.2.23 and 5.3.0 has no handler for Blender's autosave. `exit_pre` exists in 5.3.0
   and not in 4.2.23.
+
+## One record for each Blender (#496, #333)
+- Every Blender that has a .blend open writes its own record: `<id>.hsj`, `<id>-1.hsj` and so on (`_names`). While it
+  lives it holds a lock on `<name>.lock` (`core.journal.hold`); the system lets go of it when the process ends.
+- At open the newest record that fits the save and that no living Blender holds is recovered. Unsaved steps of a living
+  one are only counted and named in the status bar.
+- A record with steps of another save is renamed to `<id>-kept<n>.hsj`. It is read again only when the save it fits is on
+  disk under the file's name. If it can't be renamed it stays where it is and another name is used. The status bar says
+  both: that it is kept, and that its steps are back.
+- Blender 4.5's records beside the file's own (#451), one for each of its windows, are kept the same way once the file
+  has been saved since. Their save is the one Blender 4.5 read, so the message says to open the earlier file there.
+- A save empties only a record of its own session. Save As marks the record of the file before it as left.

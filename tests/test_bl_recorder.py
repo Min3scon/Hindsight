@@ -32,7 +32,7 @@ def test_first_stroke_starts_history():
     h = runtime.history_of(ob)
     assert len(h.entries) == 1 and h.cursor == 1
     info = runtime.scrub_info(C)
-    assert info["pos"] == 1 and info["len"] == 1 and info["cap"] == 10000
+    assert info["pos"] == 1 and info["len"] == 1 and "cap" not in info
 
 
 def test_all_channels_scrub_exact():
@@ -131,7 +131,7 @@ def test_step_back_forward_ops():
     assert km is not None and any(k.idname == "hindsight.step_back" for k in km.keymap_items)
 
 
-def test_branch_silent_and_confirm():
+def test_branch_silent_and_keep():
     H.fresh()
     SETTINGS.truncation_threshold = 3
     ob = H.make_mesh(1500)
@@ -142,16 +142,18 @@ def test_branch_silent_and_confirm():
     H.fake_stroke(ob, 99)
     assert H.commit(ob) is not None
     assert len(h.entries) == 5 and h.cursor == 5
-    runtime.goto(C, 1)            # 4 future steps >= threshold -> stroke reverted, confirmation pending
-    before = H.snapshot(ob)
+    states = []
+    for i in range(6):
+        runtime.goto(C, i)
+        states.append(H.snapshot(ob))
+    runtime.goto(C, 1)            # 4 future steps >= threshold -> all kept, the stroke comes after them
     H.fake_stroke(ob, 98)
-    assert H.commit(ob) is None
-    H.assert_same(H.snapshot(ob), before, "stroke must be reverted")
-    assert len(h.entries) == 5
-    n = runtime.confirm_truncate(ob)
-    assert n == 4 and len(h.entries) == 1
-    H.fake_stroke(ob, 98)         # user repeats the stroke
-    assert H.commit(ob) is not None and len(h.entries) == 2
+    states.append(H.snapshot(ob))
+    assert H.commit(ob) is not None
+    assert len(h.entries) == 6 and h.cursor == 6
+    for i in (6, 5, 0, 1, 2, 3, 4, 5, 6):
+        runtime.goto(C, i)
+        H.assert_same(H.snapshot(ob), states[i], f"position {i}")
     SETTINGS.truncation_threshold = 10
 
 
@@ -453,18 +455,17 @@ def test_read_buffers_follow_the_last_mesh():
     assert set(meshio._bufs) <= set(meshio.channel_keys(b.data, sculpt_only=True))
 
 
-def test_cap_and_memory_eviction():
+def test_no_step_cap():
+    """Decision 3 (#283): the step cap is gone; more steps than the old cap of 5 all stay."""
     H.fresh()
-    SETTINGS.max_steps = 5
     ob = H.make_mesh(1000)
     H.enter(ob, "SCULPT")
     for i in range(8):
         H.fake_stroke(ob, i); H.commit(ob)
     h = runtime.history_of(ob)
-    assert len(h.entries) == 5 and h.cursor == 5
-    SETTINGS.max_steps = 10000
+    assert len(h.entries) == 8 and h.cursor == 8
     runtime.goto(C, 0)
-    runtime.goto(C, 5)
+    runtime.goto(C, 8)
 
 
 def test_stroke_end_debounce():
@@ -494,10 +495,10 @@ def test_materials_warning():
 
 for f in [test_stroke_end_debounce, test_materials_warning, test_first_stroke_starts_history, test_all_channels_scrub_exact, test_vertex_paint_starts_history,
           test_vertex_paint_layer_added_late, test_restored_colour_layer_is_active,
-          test_step_back_forward_ops, test_branch_silent_and_confirm, test_native_undo_sync_and_f9_replace,
+          test_step_back_forward_ops, test_branch_silent_and_keep, test_native_undo_sync_and_f9_replace,
           test_edit_mode_grouping, test_topology_snapshot, test_topology_step_owns_its_before,
           test_fingerprint_streamed_same_digest, test_turn_off_on_and_reset, test_turn_on_in_sculpt_mode_with_record_everything,
           test_delete_past_keeps_later, test_per_object_and_global, test_excluded_objects,
-          test_cap_and_memory_eviction, test_read_buffers_follow_the_last_mesh]:
+          test_no_step_cap, test_read_buffers_follow_the_last_mesh]:
     H.run(f)
 H.finish()

@@ -76,13 +76,14 @@ class Driver:
     def note(self, key, value):
         self.notes[key] = value
 
-    def crash_now(self):
+    def crash_now(self, sig="SIGKILL"):
         """Write the results so far, then end Blender the way a crash does: SIGKILL, so no handler, no
-        save and no quit runs (what crash recovery is for). Unix only."""
+        save and no quit runs (what crash recovery is for). With SIGSEGV Blender's own crash handler
+        runs, which writes the crash text and empties its temp folder. Unix only."""
         _finish()
         sys.stdout.flush()
         import signal
-        os.kill(os.getpid(), signal.SIGKILL)
+        os.kill(os.getpid(), getattr(signal, sig))
 
     def console(self):
         return "".join(CAPTURED)
@@ -205,6 +206,7 @@ class Driver:
         yield 0.1
 
     def key(self, key, ctrl=False, shift=False, alt=False, x=None, y=None):
+        self.log("key", "Ctrl+" * ctrl + "Shift+" * shift + "Alt+" * alt + key)
         self.ev(key, "PRESS", x=x, y=y, ctrl=ctrl, shift=shift, alt=alt)
         self.ev(key, "RELEASE", ctrl=ctrl, shift=shift, alt=alt)
 

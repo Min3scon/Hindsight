@@ -360,8 +360,8 @@ def run(d):
             rt.commit(ob)
         yield 0.1
     ws = _warnings(d, ob)
-    d.check("memory limit: oldest steps dropped with a warning", rt.MEMORY["evicted"] > 0 and
-            any("Memory limit reached" in t for _, t in ws), (rt.MEMORY, ws))
+    d.check("memory limit: nothing dropped, a warning shows", rt.MEMORY["over"] and
+            any("Memory limit passed" in t for _, t in ws), (rt.MEMORY, ws))
     d.shot("memory_limit_warning")
     prefs.memory_limit_mb = 4096
     C.set_mode(d, "OBJECT")

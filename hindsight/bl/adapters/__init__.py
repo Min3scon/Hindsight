@@ -25,7 +25,7 @@ from .colls import (  # noqa: F401
     _COLL_SKIP, _LC_FLAGS, _walk_colls, _write_collection_tree, collection_settings, collection_tree,
     write_collection_settings)
 from .core import (  # noqa: F401
-    ALLOWLIST, Adapter, DEPENDENTS, ENABLED_KINDS, KINDS, MISSING_REFS, NAME_TAKEN, REF_NAMES, RNAAdapter,
+    ALLOWLIST, Adapter, DEPENDENTS, ENABLED_KINDS, KINDS, MISSING_REFS, NAME_TAKEN, NEAREST, REFUSED, REF_NAMES, RNAAdapter,
     WANTED, _F64, _MATH_SEQ, _PLAIN, _PROPS, _SIMPLE_PATH, _UI_PROPS, _anim_base, _fcurves, _live,
     _note_ref, _props, _split, _without_animated, animated_paths, animated_slots, drop_changed_refs,
     kind_on, missing_refs, name_taken, normalise, note_name, same, set_struct_values, struct_values, to_rna)
@@ -63,7 +63,7 @@ from .membership import (  # noqa: F401
     _UC_DIRECT, _coll_from_ref, _coll_ref, _write_constraints, users_collection)
 from .meshlists import (  # noqa: F401
     _PENDING_UV, _SK_FIELDS, _fill_made, _give_name, _reorder, _write_shapekeys, _write_vgroups,
-    after_mesh_write, drop_recreated_orphans, mesh_lists, write_mesh_lists)
+    after_mesh_write, drop_recreated_orphans, group_lists, mesh_lists, shape_key_list, write_mesh_lists)
 from .modifiers import (  # noqa: F401
     MOD_PREFIX, _MOD_SKIP, _NOT_REMADE, _set_modifier, modifier_values, write_modifiers)
 from .objects import (  # noqa: F401

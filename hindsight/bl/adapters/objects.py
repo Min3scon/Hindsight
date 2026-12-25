@@ -9,7 +9,7 @@ from . import settings
 from .animation import write_action, write_anim
 from .bones import write_bones, write_pose
 from .core import (
-    Adapter, _note_ref, animated_paths, kind_on, note_name, set_struct_values, struct_values, to_rna)
+    Adapter, _note_ref, animated_paths, kind_on, note_name, refused, set_struct_values, struct_values, to_rna)
 from .extparts import _FAILED, _ext_part, _part, _put, _upd
 from .geometry import _GEOM_TYPES, geometry_of, write_geometry
 from .idprops import (
@@ -119,7 +119,7 @@ class ObjectAdapter(Adapter):
                     try:
                         have[ref].objects.unlink(idb)
                     except Exception:
-                        pass
+                        refused()
         if "hide" in values and values["hide"] is not MISSING:
             _set_hidden(idb, values["hide"])
         if "constraints" in values and values["constraints"] is not MISSING:
@@ -285,17 +285,14 @@ def _recreate_object(scene, uid, body, snap):
         return None
     data = idmap.find(body["data"]) if body.get("data") else None
     if data is None and body.get("type") == "MESH" and snap is not None:
-        from .. import meshio
-        data = bpy.data.meshes.new(body.get("data_name") or body.get("name") or "Mesh")
-        meshio.write_snapshot(data, snap)
-        if body.get("data"):
-            data[idmap.UID_PROP] = body["data"]
-            idmap.note(data, body["data"])
+        from .. import datarec
+        data = datarec.make_mesh(body.get("data_name") or body.get("name") or "Mesh", body.get("data"), snap,
+                                 body.get("mesh"))
     if data is None and body.get("data_type"):
         try:
             data = _remake_data(body)                # D122: its data left the file: made again
         except Exception as e:
-            log.error_once(("remake", str(e)), f"could not make {body.get('name')}'s data again: {e}", e)
+            refused(("remake", str(e)), f"could not make {body.get('name')}'s data again: {e}", e)
             data = None
     if data is None and body.get("type") not in ("EMPTY",):
         log.warn(f"{body.get('name')} can't be brought back: its data is gone")
@@ -306,6 +303,8 @@ def _recreate_object(scene, uid, body, snap):
     note_name(ob, body.get("name") or "Object")
     _link_recorded(scene, ob, body)
     ob.matrix_basis = to_rna(body["matrix"])
+    if body.get("parent_inverse"):        # kept without a parent too: deleting a parent leaves it (setting one resets it)
+        ob.matrix_parent_inverse = to_rna(body["parent_inverse"])
     for slot_mat, mu in zip(range(len(body.get("materials") or ())), body.get("materials") or ()):
         if data is not None and len(ob.material_slots) <= slot_mat and hasattr(data, "materials"):
             data.materials.append(idmap.find(mu) if mu else None)

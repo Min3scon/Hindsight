@@ -9,8 +9,8 @@ import bpy
 import numpy as np
 
 from ..core.types import (
-    CHANNEL_TYPES, POSITION_KEY, EDGE_VERTS_KEY, CORNER_VERT_KEY, CORNER_EDGE_KEY, FACE_OFFSETS_KEY,
-    Snapshot, make_key, split_key,
+    BITS_DTYPE, CHANNEL_TYPES, POSITION_KEY, EDGE_VERTS_KEY, CORNER_VERT_KEY, CORNER_EDGE_KEY, FACE_OFFSETS_KEY,
+    Snapshot, key_width, make_key, split_key,
 )
 
 TOPO_KEYS = (EDGE_VERTS_KEY, CORNER_VERT_KEY, CORNER_EDGE_KEY, FACE_OFFSETS_KEY)
@@ -334,6 +334,12 @@ def sk_points(kb):
 
 def read_extras(ob, me) -> dict:
     out = read_weights(ob, me)
+    out.update(read_shapes(me))
+    return out
+
+
+def read_shapes(me) -> dict:
+    out = {}
     sk = getattr(me, "shape_keys", None)
     if sk is not None:
         for i, kb in enumerate(sk.key_blocks):
@@ -456,6 +462,11 @@ def fingerprint(me, ob=None, algo: str = "x3") -> str:
         readers[key] = lambda key=key: read_channel(me, key)
     if ob is not None:
         readers.update({k: (lambda a=a: a) for k, a in read_extras(ob, me).items()})
+    return digest(c, readers, algo)
+
+
+def digest(c: dict, readers: dict, algo: str) -> str:
+    """The fingerprint of a mesh with counts c whose arrays readers ({key: function}) give."""
     h = _hasher(algo)
     h.update(repr(sorted(c.items())).encode())
     for key in sorted(readers):
@@ -467,6 +478,29 @@ def fingerprint(me, ob=None, algo: str = "x3") -> str:
         h.update(a.view(np.uint8))
         a = None                   # let it go before the next one is read
     return (X3 if algo == "x3" else "") + h.hexdigest()
+
+
+def adds_up(c: dict, arrays: dict) -> bool:
+    """Is this a mesh Blender can hold: every array as long as its domain, every index inside what it points into?"""
+    def inside(key, n):
+        a = arrays.get(key)
+        return a is None or not a.size or (int(a.min()) >= 0 and int(a.max()) < n)
+    if any(int(c.get(d, -1)) < 0 for d in ("POINT", "EDGE", "FACE", "CORNER")) or POSITION_KEY not in arrays:
+        return False
+    if any(c[d] and k not in arrays for d, k in (("EDGE", EDGE_VERTS_KEY), ("CORNER", CORNER_VERT_KEY),
+                                                 ("CORNER", CORNER_EDGE_KEY), ("FACE", FACE_OFFSETS_KEY))):
+        return False
+    for key, a in arrays.items():
+        if key.startswith(IMG_PREFIX):
+            continue
+        n = c.get(split_key(key)[1])
+        if n is None or a.size != (n + 1 if key == FACE_OFFSETS_KEY else n * key_width(key)):
+            return False
+    fo = arrays.get(FACE_OFFSETS_KEY)
+    if fo is not None and (int(fo[0]) != 0 or int(fo[-1]) != c["CORNER"] or bool((fo[1:] < fo[:-1]).any())):
+        return False
+    return (inside(EDGE_VERTS_KEY, c["POINT"]) and inside(CORNER_VERT_KEY, c["POINT"])
+            and inside(CORNER_EDGE_KEY, c["EDGE"]))
 
 
 def topology_equal(me, snap_counts: dict, snap_arrays: dict, deep=False, hashes=None) -> bool:
@@ -494,11 +528,47 @@ def topology_equal(me, snap_counts: dict, snap_arrays: dict, deep=False, hashes=
     return same(EDGE_VERTS_KEY, _edge_verts(me, snap_counts["EDGE"]))
 
 
+def same_but_order(a: Snapshot, b: Snapshot, undone: bool) -> bool:
+    """b is a with its points, edges and faces in another order, as Dyntopo leaves them: each element's values and its
+    corners' points as one 64-bit number, sorted. One that only b has counts as zeros in a. One that only a has: deleted by
+    the user, but with undone dropped by Blender 4.2's undo into a visit (the UV maps)."""
+    if a.counts != b.counts or not a.counts["CORNER"]:
+        return False
+    if not undone and any(k not in b.arrays and not k.startswith(IMG_PREFIX) for k in a.arrays):
+        return False
+    keys = [k for k in b.arrays if k not in TOPO_KEYS and not k.startswith(IMG_PREFIX)]
+    odd = np.random.default_rng(0).integers(1, 1 << 63, 64, np.uint64) * np.uint64(2) + np.uint64(1)
+
+    def mix(x):
+        return (x ^ (x >> np.uint64(31))) * odd[0]
+
+    def elements(s):
+        own = {d: np.zeros(n, np.uint64) for d, n in s.counts.items()}
+        for key in keys:
+            _name, domain, dtn = split_key(key)
+            dtype, width, _prop = CHANNEL_TYPES[dtn]
+            arr = s.arrays.get(key)
+            arr = np.zeros(s.counts[domain] * width, dtype) if arr is None else np.ascontiguousarray(arr)
+            row = arr.view(BITS_DTYPE[arr.itemsize]).reshape(-1, width).astype(np.uint64)
+            own[domain] = mix(own[domain] + (row * odd[1:width + 1]).sum(axis=1, dtype=np.uint64))
+        at, off = own["POINT"], s.arrays[FACE_OFFSETS_KEY]
+        following = np.arange(1, s.counts["CORNER"] + 1)
+        following[off[1:] - 1] = off[:-1]
+        corner = at[s.arrays[CORNER_VERT_KEY]]
+        corner = mix(corner + mix(corner[following]) + own["CORNER"])
+        edge = at[s.arrays[EDGE_VERTS_KEY].reshape(-1, 2)].sum(axis=1, dtype=np.uint64)
+        return at, mix(edge) + own["EDGE"], mix(np.add.reduceat(corner, off[:-1])) + own["FACE"]
+    return all(np.array_equal(np.sort(x), np.sort(y)) for x, y in zip(elements(a), elements(b)))
+
+
 def write_snapshot(me, snap: Snapshot, ob=None) -> None:
     """Rebuild the whole mesh from a Snapshot. Object must NOT be in Edit/Sculpt mode. With ob, its
-    vertex group weights and shape keys are put back too (D43)."""
+    vertex group weights and shape keys are put back too (D43). ValueError, and nothing written, when it isn't a
+    mesh Blender can hold."""
     c = snap.counts
     a = snap.arrays
+    if not adds_up(c, a):
+        raise ValueError("a recorded mesh doesn't add up")
     # clear_geometry also drops the vertex group list (Blender keeps it on the mesh): keep the groups
     groups = [(g.name, g.lock_weight) for g in ob.vertex_groups] if ob is not None else []
     active_group = ob.vertex_groups.active_index if groups else 0

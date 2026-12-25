@@ -110,17 +110,15 @@ class HINDSIGHT_AP_prefs(bpy.types.AddonPreferences):
 
     # History
     truncation_threshold: IntProperty(
-        name="Ask before dropping",
-        description="Ask before a new stroke drops at least this many later steps",
+        name="Keep later steps from",
+        description="A stroke after going back drops the later steps if there are fewer than this. "
+                    "Otherwise they are kept, and the stroke becomes the last step",
         default=10, min=1, soft_max=1000, update=_update)
-    max_steps: IntProperty(
-        name="Steps per object", description="Most steps kept for one object. Oldest go first",
-        default=10000, min=1, max=100000, update=_update)
 
     # Memory
     memory_limit_mb: IntProperty(
         name="Memory limit (MB)",
-        description="Total size of all histories. The oldest steps go first when it is reached",
+        description="Total size of all histories. A warning shows when it is passed; no steps are dropped",
         default=4096, min=16, soft_max=65536, update=_update)
     raw_steps: IntProperty(
         name="Uncompressed steps",
@@ -212,7 +210,6 @@ class HINDSIGHT_AP_prefs(bpy.types.AddonPreferences):
         col.prop(self, "record_multires")
         col.prop(self, "record_dyntopo")
         col.prop(self, "edit_steps_max")
-        col.prop(self, "max_steps")
         col.prop(self, "truncation_threshold")
 
         col = section("Memory", 'MEMORY')

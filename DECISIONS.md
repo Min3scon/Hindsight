@@ -118,12 +118,27 @@ as the only persistent state. Decisions taken for that plan:
   through Blender's save-to-disk operators, so it must be transactional: a failure may never lose a sculpt.
 - Not recordable, each with a note in the tab: data linked from another .blend, an add-on's own Python
   state, files on disk (image files, baked caches), preferences and window layout.
-- Step cap: preference up to 100,000, default 10,000. Names: swaps inside one jump are resolved; an
+- No recorded step ever goes by itself: not by number, size or memory, in neither app, and there is no option for it
+  (owner, 2026-12-22, #468; before: a step cap, default 10,000). Near a big size Hindsight only warns. Steps go only
+  when the person chooses it at that moment. Still open (#470): going back and then changing something replaces
+  the later steps. Only a change to the mesh asks first, and only from 10 steps on (the default). Nothing else asks:
+  not other changes, not joining objects, not a save that picks up what was changed while recording was paused. A
+  limit set in an older version is ignored.
+- Names: swaps inside one jump are resolved; an
   object the user didn't scrub is never renamed. Collections are recorded with Record > Everything.
 - The site is changed only by a release (the download and the generated changelog page). A line of the
   Limitations page changes when its feature has passed the gate in real Blender.
 - Work is done by at most four agents at a time (two bursts of ten hit the usage limit); the main
   session reviews, re-runs the tests and merges. Nothing counts as done on an agent's word.
+
+## Movie Mode decisions 14 and 18 (#283, recommendations applied 2026-12-20)
+
+- 14: the Movie Mode panel switch can only switch Movie Mode off (greyed while off, `ui_panel.py`);
+  Create time lapse is the only way to switch it on. Test: `test_panel_switch_only_switches_movie_mode_off`.
+- 18: both #107 bugs are fixed before release by #108's commits (stroke at the end moves the Step value;
+  a change still settling, or an operator that just ended, is recorded before a jump). The two tests the
+  first patch broke, `test_save_and_reload` and `test_crash_recovery_replays_the_visits`, pass on all five
+  Blenders.
 
 ## Beta 3 job (owner, 2026-11-18, in a cloud sandbox)
 
@@ -148,8 +163,8 @@ use the Ponytail and CodeOptiX repositories to optimise; rewrite in Rust.
 - The file on disk holds every mesh as it was at the last save and recovery never changes a mesh. So the
   rule for every recovered history is: the saved state is at its cursor, and what the session recorded
   since is ahead of it. Everything in replay follows from that.
-- Steps the session dropped (step cap, memory limit, Delete earlier steps) that lie at or after the saved
-  state are kept. The recovered history can be longer than the cap; it is trimmed once its cursor moves on.
+- Steps the session dropped (Delete earlier steps; in beta 2 also its step cap and memory limit) that lie at or after the saved
+  state are kept.
 - A session that went back past the saved state and recorded there removed the steps that lead to the
   file's mesh. Those new steps are left out, with a note. They could be kept only by adding steps that
   undo the removed ones first, and those would need step numbers between existing ones: the global
@@ -293,8 +308,10 @@ Checklist items that were checked and are NOT the cause:
 
 ### Step 3 UI decisions
 - Sidebar slider: `WindowManager.hindsight_step`, an IntProperty with get/set bound to the active object's
-  cursor (or the global position). Blender has no per-object range, so the property is redefined with a
-  new max from a 0.2 s timer whenever the history length changes (never from a draw callback). It needs
+  cursor (or the global position). Blender has no per-object range, so the panel draws
+  `hindsight_step_<last step>`: one property per number of steps, made by a 0.2 s timer (never from a draw callback)
+  and never made again or removed while Hindsight is on, because Blender crashes when a popover, a drag or
+  a text field still shows a property that was replaced. 5,000 of them take 5 to 6 MB. It needs
   no custom drawing and keeps working if the on-screen slider is switched off.
 - Sidebar back/forward buttons and the F3 menu entries never fall through to Blender's own undo
   (`native_fallback=False`); Ctrl+Z in Sculpt/Vertex Paint keeps the fallback.
@@ -507,9 +524,10 @@ Checklist items that were checked and are NOT the cause:
 1. **Stroke-end detection**: a depsgraph handler marks the object dirty; a 0.1 s timer commits once no
    geometry update arrived for 0.15 s. `Window.modal_operators` does not exist in 4.2 or 5.2. A long
    pause mid-stroke with a brush that stops sending updates could split one stroke into two steps.
-2. **Step counter** shows `position / step cap` (e.g. `214 / 10000`), as in the spec's example.
-3. **Truncation Warning Threshold** default = 10. When the confirmation is needed the stroke is reverted
-   immediately and the dialog asks; on OK the future steps are dropped and the user repeats the stroke.
+2. **Step counter** shows `position / number of steps` (e.g. `214 / 900`); there is no step cap (2026-12-22, #468).
+3. **Truncation Warning Threshold** default = 10 ("Keep later steps from" in the preferences). With at least that many
+   later steps, a stroke after going back is recorded after the last one, and none is dropped. Until 2026-12-24 the
+   stroke was put back and a dialog asked: the stroke was lost with either answer.
 4. **F9 redo** on a filter: detected as "native undo matched the last step, then one new change"; the
    step is replaced silently even if the threshold is 1.
 5. **Ctrl+Z / Ctrl+Shift+Z** are bound in the Sculpt and Vertex Paint keymaps only. In Edit/Object mode
@@ -528,7 +546,7 @@ Checklist items that were checked and are NOT the cause:
 12. **Shift+D duplicate** starts its own, empty history (it is not a copy of the original's history).
 13. **Changes made outside recording modes** (e.g. Object Mode operations that alter the mesh) are
     recorded as one "Changes Outside History" step when the object next enters Sculpt/Vertex Paint.
-14. **Memory limit** default 4096 MB covers all histories; oldest steps (by global sequence) evicted first.
+14. **Memory limit** default 4096 MB covers all histories; past it a warning shows and nothing is dropped (decision 3, #283; was: oldest steps evicted first).
 15. **Sidecar folder** name: `<blend name>_hindsight` next to the .blend. Missing-folder message:
     "Undo History Not Found".
 16. **Morph History** respects the sculpt mask (masked areas are not morphed).
