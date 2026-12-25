@@ -33,15 +33,19 @@ def steps() -> dict:
             for h in runtime.reg().histories.values() for e in h.entries}
 
 
+def crc(o) -> str:
+    if o.mode == "EDIT":
+        o.update_from_editmode()
+    co = np.empty(len(o.data.vertices) * 3, np.float32)
+    o.data.vertices.foreach_get("co", co)
+    return sha(co.tobytes())
+
+
 def shapes() -> dict:
     out = {}
     for n in ("Head", "Ball", "Copy"):
         if (o := bpy.data.objects.get(n)) is not None:
-            if o.mode == "EDIT":
-                o.update_from_editmode()
-            co = np.empty(len(o.data.vertices) * 3, np.float32)
-            o.data.vertices.foreach_get("co", co)
-            out[n] = sha(co.tobytes())
+            out[n] = crc(o)
     return out
 
 
@@ -115,13 +119,14 @@ def walk(way, linked, everything, own, drag, mode) -> list:
         a = pos()
         move(p, own, drag, a)
         now = shapes()
-        if not everything and pos() != p:
-            # its own steps are of a mesh the copy no longer uses and no step holds that change: the jump stops and
-            # says so (test_bl_mesh_own); a click then changes nothing, a drag stays at the last place it could show
+        if pos() != p and (not everything or way != "single"):
+            # its own steps are of a mesh the copy no longer uses and no step holds that change, or (link, list) another
+            # object uses the mesh it came to: the jump stops and says so (test_bl_mesh_own); a click then changes
+            # nothing, a drag stays at the last place it could show
             if not drag and (pos() != a or now != seen[a]):
                 bad.append((i, a, p, "stopped, but moved"))
             p = pos()
-        elif pos() != p:        # everything recorded: the jump must arrive, a refused one is no right one
+        elif pos() != p:        # a mesh of its own and everything recorded: a refused jump is no right one
             bad.append((i, a, p, "refused, at", pos()))
             p = pos()
         settle()

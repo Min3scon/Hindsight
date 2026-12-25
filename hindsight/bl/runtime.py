@@ -1926,13 +1926,16 @@ def _crossings(h, pos: int, states: dict, movers, at: dict, final: bool = True):
             # D230, #303, #655: its state is of the mesh it uses now, back and forward, also when another object
             # records that mesh: else its next steps, and the next look at it, start from the wrong shape. The mesh
             # holds every step up to here
-            if ob is not None and (kinds[i] == datarec.READ or ob.type == "MESH" and ob.mode != "EDIT"):
+            if ob is not None and (kinds[i] == datarec.READ or not fwd and ob.type == "MESH" and ob.mode != "EDIT"
+                                   and datarec._MESH_OWNER.get(ob.data.as_pointer()) in (None, target)):
                 states[target] = ensure_state(ob, refresh=True, force=True)
                 h.note(target, states[target])
                 datarec._MESH_OF[target] = ob.data.as_pointer()
             continue
         if target in states:            # D197: a DATA step with no records, so its state is set here
             states[target].set_snapshot(step.extra[SNAPSHOTS_KEY]["after" if fwd else "before"])
+            here = find_object(target) if fwd else None     # #655: back, it is of a mesh ob doesn't use: not known
+            states[target].mesh = here.data.session_uid if here is not None and here.type == "MESH" else None
             h.note(target, states[target])
         ob = find_object(target)
         if fwd and ob is not None:
@@ -1999,7 +2002,7 @@ def _of_other_mesh(h, uid: str, pos: int, ob, moves: list | None = None) -> bool
             need = here = on
         if kind and crossed and h.enabled:  # the jump gives it its other mesh itself (of an excluded one nobody saw when)
             here = None
-        if kind and h.enabled:              # and its state goes along (_crossings, #655)
+        if kind in ("switched", datarec.READ) and h.enabled:    # and its state goes along
             need = None
         if not crossed and need is None:
             return False
@@ -3962,12 +3965,12 @@ def _commit_paused(h, label, always, waits) -> int:
         n += joinsep.record_members(h, found, states, label)
     for m, o in found.items():
         _NATIVE_PENDING.discard(m)     # a Ctrl+Z made while paused is part of what changed, never a move in the history
+        if o.type == "MESH" and m in _STATES:   # what was off is compared by its shape: there was no first look to miss (#655)
+            _STATES[m].mesh = o.data.session_uid
         if o.type == "MESH" and (multires.active(o) or multires.changed(o)):   # changed: applied while paused
             n += multires.end_visit(o, label) is not None
         # #104: in Sculpt Mode the mesh is the sculpt history's even with Record everything
         elif m in _STATES and not (datarec.is_tracked(o) and datarec.one_step(o)):     # else catch_up reads it
-            if o.type == "MESH":        # what was off is compared by its shape: there was no first look to miss (#655)
-                _STATES[m].mesh = o.data.session_uid
             n += commit(o, label=label, full=True, _edit=o.mode == "EDIT") is not None
         if datarec.is_tracked(o):
             n += len(datarec.catch_up(o, label) or ())

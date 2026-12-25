@@ -408,15 +408,15 @@ def refresh_mesh_users(jumped: bool = False) -> None:
 
 
 def _take_owners_states() -> None:
-    """#655: the jump wrote a shared mesh from the state of the object that records it, so the other recorded users of
-    that mesh take it: else the next look at one of them (the timer in Sculpt Mode) took the jump for a change of its own.
-    Not one whose state is of another mesh still: the lock (_not_written) compares with that one"""
+    """#655: the jump wrote a shared mesh from the state of the object that records it. Another user of it in Sculpt or a
+    paint mode takes that state: else the next look at it (the timer) took the jump for a stroke, and the undone steps
+    were dropped. Not in the other modes: nothing compares it there, and its own steps go on from its own state"""
     rt = _rt()
     for uid, st in list(rt._STATES.items()):
         ob = idmap.find(uid) if st.counts else None
-        if isinstance(ob, bpy.types.Object) and mesh_owned_elsewhere(ob):
+        if isinstance(ob, bpy.types.Object) and ob.mode in rt.RECORD_MODES and mesh_owned_elsewhere(ob):
             owner = _MESH_OWNER[ob.data.as_pointer()]
-            if (own := rt._STATES.get(owner)) is not None and own.counts and own.mesh == st.mesh == ob.data.session_uid:
+            if (own := rt._STATES.get(owner)) is not None and own.counts and own.mesh == ob.data.session_uid:
                 rt._take_mesh(uid, owner)
 
 
@@ -1142,11 +1142,15 @@ def _mesh_step(ob, uid: str, label: str):
         if left is not me:
             h = rt.reg().history_for(uid)
             if not isinstance(left, bpy.types.Mesh) or left.is_editmode or not st.counts or rt._blocking(ob) \
-                    or st.mesh not in (None, left.session_uid) or h is not None and _left_since_mesh_step(h, uid):
-                return None     # D203, #655: also when its state is of another mesh than the one it leaves
+                    or h is not None and _left_since_mesh_step(h, uid):
+                return None     # D203: also when its state is of a mesh an earlier change of mesh left
             me = left
     if st is None or not st.counts or rt.is_excluded(ob) or rt._blocking(ob):
         rt.ensure_state(ob, refresh=True)                 # Multires and Dyntopo pause recording
+        return None
+    if st.mesh not in (None, me.session_uid):   # #655: a state of another mesh is never compared with this one
+        if me is ob.data:
+            rt.ensure_state(ob, refresh=True, force=True)
         return None
     if ob.mode != "OBJECT":
         return _step_in_mode(ob, uid, st, label)
