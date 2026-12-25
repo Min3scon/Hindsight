@@ -203,10 +203,7 @@ def set_tracked(idb, on: bool, _refresh: bool = True) -> None:
         if not was_on and h is not None and h.entries and _state(uid).values:
             # D46: switched on again: what changed while it was off becomes one step, so every
             # position of its history is a state that existed
-            refresh_mesh_users()
-            if isinstance(idb, bpy.types.Object) and idb.type == "MESH" and idb.mode == "OBJECT":
-                _MESH_DIRTY.add(uid)
-            commit(label=CHANGES_WHILE_OFF, uids={uid}, mesh=True)
+            catch_up(idb)
         baseline(idb, uid, refresh=True)
     else:
         rt.reg().everything.discard(uid)
@@ -273,6 +270,12 @@ def catch_up(idb, label: str = CHANGES_WHILE_OFF) -> list:
     uid = idmap.uid_of(idb)
     if uid is None or not uid_tracked(uid) or not _state(uid).values:
         return []
+    d = getattr(idb, "data", None)
+    by = adapters._MAT_OWNER_OF.get(d.session_uid) if d is not None else None
+    if by not in (None, uid):       # #780: what another object recorded of the data they share is no change
+        mine, theirs = _state(uid).values, _state(by).values
+        mine.update((k, theirs[k]) for k in mine.keys() & theirs.keys() if adapters.owned_path(*k))
+        adapters._EXT_CACHE.pop(idb.session_uid, None)      # read again: from now on this one may record it
     refresh_mesh_users()
     if isinstance(idb, bpy.types.Object) and idb.type == "MESH" and idb.mode == "OBJECT":
         _MESH_DIRTY.add(uid)
