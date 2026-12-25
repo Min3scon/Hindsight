@@ -4087,7 +4087,7 @@ def _past_later(h, obj, uid, st) -> int | None:
         log.error_once(("past_later", h.uid, str(e)), f"could not go past the later steps of {_name_of(h)}: {e}", e)
     if h.future_count() or is_paused(uid):
         n, h.waits = None, False
-        tell(LATER_WALL_TEXT.format(name=obj.name))
+        tell(LATER_WALL_TEXT.format(name=obj.name))     # shortcut: the stroked object, also when it was joined with one on the other mesh; hand over that one if a person's way here is found
         _wall_off(h, uid)
         _own_mesh(obj, st)
         _STATES[uid] = st

@@ -93,6 +93,9 @@ def chain(everywhere, third=lambda d: another(d, 100), after=driver, keys="zz", 
         n, end = len(h.entries), d.look(NAME)
         for p in (*range(n - 1, -1, -1), *range(1, n + 1)):
             runtime.goto(C, p, True)
+            assert h.cursor == p, f"slider at {p} of {n} is refused, it stays at {h.cursor}"      # no step is shut off
+            ob = bpy.data.objects[NAME]
+            assert datarec._MESH_OWNER.get(ob.data.as_pointer()) == runtime.obj_uid(ob), f"slider at {p} of {n}: nobody owns the mesh it put there"
             seen = d.truth.get((NAME, _id(h, h.cursor)))
             assert seen is None or d.look(NAME) == seen, f"slider at {h.cursor} of {n}: not what it looked like"
         assert h.cursor == n and d.look(NAME) == end, f"the end isn't reached: {h.cursor} of {n}"
@@ -103,8 +106,10 @@ def chain(everywhere, third=lambda d: another(d, 100), after=driver, keys="zz", 
 
 def test_later_steps_that_cannot_be_crossed():
     """Recording goes on: the stroke is a step on what the object has, and it is said that the steps before are shut off"""
-    d = Desk((NAME,), everywhere=False)
+    d = Desk(("Cube", NAME), everywhere=False)
     try:
+        bpy.data.objects["Cube"].location.x = 1
+        did(d, "Move")
         another(d, 70)
         stroke(d, 1)
         h = d.hist(NAME)
@@ -113,6 +118,8 @@ def test_later_steps_that_cannot_be_crossed():
         with mock.patch.object(History, "goto", side_effect=WrongBase("made up")), mock.patch.object(runtime, "tell") as tell:
             stroke(d, 2)
         assert tell.called and "can't go back" in tell.call_args_list[0].args[0], tell.call_args_list
+        walls = {x.uid: sum(runtime.is_wall(e._bc[0]) for e in x.entries) for x in runtime.reg().all()}
+        assert len(walls) > 1 and walls.pop(h.uid) == 1 and not any(walls.values()), f"the wall isn't in the ball's history alone: {walls}"
     finally:
         d.close()
 
