@@ -466,7 +466,8 @@ class History:
             j = i
             while j < n:
                 x = entries[j]
-                if x.step is not None or x.target != target or x.meta.get("kind", DELTA) != DELTA:
+                # the engine stops at a step with extras: handing it the rest again after each is n * n
+                if x.step is not None or x.target != target or x.meta.get("kind", DELTA) != DELTA or x.meta.get("extra"):
                     break
                 b = x.blob
                 if type(b) is not bytes:

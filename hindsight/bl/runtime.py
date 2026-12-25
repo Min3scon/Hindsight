@@ -1962,9 +1962,11 @@ def _of_other_mesh(h, uid: str, pos: int, ob, moves: list | None = None) -> bool
             return False
     else:
         return False
-    # a copy that only ob uses, with the shape of the cursor's place: nothing of anybody else is written over (an excluded
-    # object too: a copy gets its own id only after the first jump, which then has to find its way back)
-    if ob.data.users - ob.data.use_fake_user > 1 or not h.seen(uid):
+    # a copy that only ob uses, with the shape of the cursor's place: nothing of anybody else is written over. An
+    # excluded object only if no change of mesh is on the way: that one would lead it to another mesh
+    if ob.data.users - ob.data.use_fake_user > 1 or not h.seen(uid) or not h.enabled and any(
+            e.target == uid and (e.meta.get("extra") or {}).get("mesh")
+            for e in h.entries[min(h.cursor, pos):max(h.cursor, pos)]):
         return True
     snap = read_mesh_snapshot(ob)
     return not h.fits(uid, h.cursor, MeshState(snap.counts, snap.arrays))
