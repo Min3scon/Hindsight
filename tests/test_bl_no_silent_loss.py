@@ -267,7 +267,8 @@ def test_only_the_far_stroke_is_put_back():
         finally:
             runtime.tell = tell
             again()
-        assert told == [runtime.PUT_BACK_TEXT], (what, told)
+        assert told == ["The later steps can't be played right now, so your last change was put back. "
+                        "Close something and make it again"], (what, told)
         if what == "stroke":                 # B is in Object Mode by now: the timer leaves its mesh alone
             assert runtime.obj_uid(b) in runtime._DIRTY, "it still waits"
             assert runtime.commit(b) is not None
