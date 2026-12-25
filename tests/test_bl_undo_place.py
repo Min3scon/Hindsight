@@ -347,6 +347,46 @@ def test_mesh_picked_before_later_steps_saved_and_opened():
     picked_before_later_steps(False, True)
 
 
+def picked_after_ctrl_z_took_the_old_mesh(everywhere):
+    """Another mesh, Ctrl+Z (Blender takes it out of the file), Record everything off, a third mesh, Record on: going
+    back makes the mesh that is gone again, the third one never gets its shape (#500)"""
+    d = Desk((NAME, "Cube"), everywhere=everywhere)
+    try:
+        first = d.look(NAME)
+        another(d, 70)
+        gone, points = bpy.data.objects[NAME].data.name, len(bpy.data.objects[NAME].data.vertices)
+        bpy.ops.ed.undo()
+        C.view_layer.update()
+        runtime._tick_once()
+        datarec.tick()
+        assert gone not in bpy.data.meshes
+        datarec.set_file_tracked(False)
+        another(d, 100)
+        me = bpy.data.objects[NAME].data
+        name, size = me.name, len(me.vertices)
+        datarec.set_file_tracked(True)
+        did(d, "Switch")
+        d.truth[(NAME, 0)] = first
+        assert len(d.hist(NAME).entries) == 2
+        for p in (1, 0, 1, 2, 0, 2):
+            runtime.goto(C, p, True)
+            C.view_layer.update()
+            now, on = len(bpy.data.meshes[name].vertices), len(bpy.data.objects[NAME].data.vertices)
+            assert now == size, f"slider at {p}: the picked mesh has {now} points, not {size}"
+            assert p != 1 or on == points, f"slider at 1: {on} points, not {points}"
+        slide_everywhere(d)
+    finally:
+        d.close()
+
+
+def test_picked_after_ctrl_z_took_the_old_mesh_own():
+    picked_after_ctrl_z_took_the_old_mesh(False)
+
+
+def test_picked_after_ctrl_z_took_the_old_mesh_global():
+    picked_after_ctrl_z_took_the_old_mesh(True)
+
+
 def test_mesh_left_in_another_shape_by_ctrl_z():
     """Record everything off, two strokes, another mesh, a stroke, the slider to the start, Ctrl+Z (the mesh of place 1
     comes back in its first shape), a stroke: every place still shows what it showed when it was made (#500)"""

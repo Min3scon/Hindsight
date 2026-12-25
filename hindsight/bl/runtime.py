@@ -4277,8 +4277,8 @@ def _commit_paused(h, label, always, waits) -> int:
                 multires.whole if whole else read_mesh_snapshot)(o)
             # #500: the step a recorded change of mesh gets, of equal content too when a step follows. Not when others use
             # an old mesh that is behind (played): it is written going back
-            named = (not whole and (now := st.values[("rna", "data")]) and (me := idmap.find(old)) is not None
-                     and not (played and me.users))
+            named = (not whole and isinstance(old, str) and (now := st.values[("rna", "data")])
+                     and ((me := idmap.find(old)) is None or not (played and me.users)))
             if before is not None and (named and always or not h.fits(m, h.cursor, MeshState(snap.counts, snap.arrays))):
                 step = Step(seq=0, label=label, mode="OBJECT", target=m, time=time.time(), kind=TOPO, before=before, after=snap,
                             extra={"multires": 1} if whole else {})
@@ -4286,8 +4286,12 @@ def _commit_paused(h, label, always, waits) -> int:
                     step = Step(seq=0, label=label, mode="OBJECT", target=m, time=time.time(), kind=DATA, extra={"mesh": datarec.READ},
                                 records=[DataChange("rna", m, {"data": (old, now)})])
                     datarec._keep_meshes(o, m, old, now, step.extra, came=snap)
-                    if played:          # the steps were played in memory only: that mesh as they leave it
-                        step.extra["_snapshots"][old] = before
+                    if me is None:      # Ctrl+Z took it out of the file: remake_mesh makes it again, never the picked one
+                        kept = datarec._kept_mesh(h, old, h.cursor, False)
+                        slots = st.values.get(("object", "slots"), [0])[:-1]    # its materials at this place, not as it came
+                        step.extra["mesh_left"] = [*(kept[0][:2] if kept else (old, o.name)), [r[1] for r in slots], *(kept[0][3:] if kept else ())]
+                    if played or me is None:    # the steps were played in memory only: that mesh as they leave it
+                        step.extra.setdefault("_snapshots", {})[old] = before
                     if m not in h.sums:
                         h.note(m, st)
                     st.set_snapshot(snap)
