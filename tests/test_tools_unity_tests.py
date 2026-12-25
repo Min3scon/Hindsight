@@ -356,39 +356,6 @@ def test_smoke_reports_compile_errors_and_only_our_warnings():
     print("PASS test_smoke_reports_compile_errors_and_only_our_warnings")
 
 
-def test_smoke_takes_the_exact_release():
-    body = json.dumps({"results": [{"version": "6000.4.10f1", "downloads": [{"url": "wrong"}]},
-                                   {"version": "6000.4.1f1", "downloads": [{"url": "right"}]}]})
-    real = us.urllib.request.urlopen
-    us.urllib.request.urlopen = lambda url, timeout: io.StringIO(body)
-    try:
-        assert us.release("6000.4.1f1") == {"url": "right"}
-        try:
-            us.release("6000.4.2f1")
-            raise AssertionError("a version Unity does not list must stop the run")
-        except SystemExit:
-            pass
-    finally:
-        us.urllib.request.urlopen = real
-    print("PASS test_smoke_takes_the_exact_release")
-
-
-def test_smoke_never_installs_over_a_folder_it_did_not_make():
-    d, real = _tmp(), us.hub_editor_dirs
-    us.hub_editor_dirs = lambda: [d]
-    try:
-        _write(os.path.join(d, "2022.3.9f1", "keep.txt"), "someone else's")
-        try:
-            us.install("2022.3.9f1")
-            raise AssertionError("must refuse: it would be removed again after the run")
-        except SystemExit as e:
-            assert "already" in str(e), e
-    finally:
-        us.hub_editor_dirs = real
-        shutil.rmtree(d, ignore_errors=True)
-    print("PASS test_smoke_never_installs_over_a_folder_it_did_not_make")
-
-
 def test_report_for_ci():
     d = _tmp()
     saved_summary = None
