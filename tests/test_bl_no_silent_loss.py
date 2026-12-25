@@ -723,6 +723,62 @@ def test_back_goes_when_a_move_replaces_the_stroke():
     assert info["pos"] == info["len"], info
 
 
+def test_a_morph_target_on_a_back_step_goes_with_it():
+    a, b, _ = far_back_with_b(lambda b, k: H.fake_stroke(b, 60 + k, n=40))
+    assert runtime.commit(a, label="Sculpt") is not None
+    hb = runtime.history_of(b)
+    C.scene.hindsight.use_global = False
+    H.enter(b, "SCULPT")
+    runtime.set_morph_target(C)
+    assert hb.morph_target == len(hb.entries) == 3, (hb.morph_target, len(hb.entries))
+    C.scene.hindsight.use_global = True
+    runtime.step(C, -1)
+    H.enter(a, "SCULPT")
+    H.fake_stroke(a, 901, n=40)
+    assert runtime.commit(a, label="Sculpt") is not None
+    assert len(hb.entries) == 2, "Back went with the stroke"
+    C.scene.hindsight.use_global = False
+    H.enter(b, "SCULPT")
+    info = runtime.scrub_info(C)
+    assert (info["len"], info["morph_target"]) == (2, None), info
+
+
+def test_a_deleted_object_that_cannot_be_played_does_not_stop_a_far_stroke():
+    a, b, _ = far_back_with_b(lambda b, k: H.fake_stroke(b, 60 + k, n=40))
+    ha, hb = (runtime.history_of(o) for o in (a, b))
+    bpy.data.objects.remove(b)
+    C.view_layer.update()
+    again = short_of_memory(hb, "value")
+    try:
+        assert runtime.commit(a, label="Sculpt") is not None, "the stroke on A is recorded"
+    finally:
+        again()
+    assert (len(ha.entries), len(hb.entries)) == (13, 2) and hb.waits and hb.enabled
+
+
+def test_steps_that_waited_before_a_put_back_still_wait():
+    """B's steps wait since a far stroke that could not play them. After a put-back on A they do: a stroke on B cuts none."""
+    a, b, _ = far_back_with_b(lambda b, k: H.fake_stroke(b, 60 + k, n=40))
+    ha, hb = (runtime.history_of(o) for o in (a, b))
+    again = short_of_memory(hb, "value")
+    assert runtime.commit(a, label="Sculpt") is not None
+    runtime.goto(C, 1)
+    again()
+    seqs = [e.seq for e in hb.entries]
+    H.enter(a, "SCULPT")
+    H.fake_stroke(a, 901, n=40)
+    again = short_of_memory(ha)
+    try:
+        assert runtime.commit(a) is None
+    finally:
+        again()
+    H.enter(b, "SCULPT")
+    H.fake_stroke(b, 902, n=40)
+    runtime._DIRTY[runtime.obj_uid(b)] = 0.0
+    timer(2)
+    assert [e.seq for e in hb.entries][:2] == seqs and len(hb.entries) == 3, ("B's steps", len(hb.entries))
+
+
 def test_back_goes_when_a_join_replaces_the_stroke():
     a, b, _ = far_back_with_b(lambda b, k: H.fake_stroke(b, 60 + k, n=40))
     assert runtime.commit(a, label="Sculpt") is not None
