@@ -2506,7 +2506,8 @@ def _with_users(h, pos: int, ob) -> tuple:
             hit = [i for i, q in of if (last < q and i < o.cursor if back else q <= last and i >= o.cursor)]
             if not hit:
                 continue
-            if len(hit) != (o.cursor - hit[0] if back else hit[-1] + 1 - o.cursor):
+            (lo, hi), end = o.reach(), hit[0] if back else hit[-1] + 1
+            if len(hit) != abs(o.cursor - end) or not lo <= end <= hi:
                 stops = find_object(o.members[0])
                 break
             ways += [(o.entries[i].seq, o, i + (not back)) for i in hit]
@@ -2529,6 +2530,9 @@ def _goto_there(context, pos: int, final: bool, compared: bool, failed: set | No
         if h is None:
             return
         ob, pos = _ctx_active(context), max(0, min(pos, len(h.entries)))
+        if why := _refused(h, pos):         # #722: said here, so that no other user's step is crossed for a place h can't get to
+            tell(why)
+            pos = max(h.reach()[0], min(pos, h.reach()[1]))
         moves, stop, back = [(h, pos)], None, pos < h.cursor
         if getattr(ob, "type", "") == "MESH" and pos != h.cursor:
             moves, pos, stop = _with_users(h, pos, ob)
