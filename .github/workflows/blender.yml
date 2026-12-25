@@ -287,7 +287,7 @@ jobs:
           HS_UI_XSHOT: "1"
         run: |
           xvfb-run -a -s "-screen 0 1600x900x24 +extension GLX" \
-            python tests_ui/hs_ui.py run sculpt_after_back --blender "${{ matrix.version }}" \
+            python tests_ui/hs_ui.py run sculpt_after_back,far_undo --blender "${{ matrix.version }}" \
             --fresh --geometry 0,0,1600,900 --timeout 600
       - name: The number of steps changes while the slider is shown, dragged and typed in
         if: success() || failure()
