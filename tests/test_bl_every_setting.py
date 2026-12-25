@@ -113,7 +113,7 @@ def constraint(t):
 def fcurve(t=None):
     def make():
         b = cube()
-        b.keyframe_insert("location", index=0, frame=1), b.keyframe_insert("location", index=0, frame=9)
+        b.keyframe_insert("location", index=0, frame=1, group="Gr"), b.keyframe_insert("location", index=0, frame=9)
         ac, fc = b.animation_data.action, ".layers[0].strips[0].channelbags[0].fcurves[0]" if V >= (4, 4) else ".fcurves[0]"
         if t:
             way(ac, fc)().modifiers.new(t)
