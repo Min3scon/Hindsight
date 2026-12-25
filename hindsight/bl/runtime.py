@@ -3320,7 +3320,7 @@ _LOOK_AT = [0.0]        # when the timer may look again
 def look_again(timer: bool = False) -> None:
     """#654: compares what waits (_compare_later) again. The timer's look costs at most a twentieth of the time, and never
     comes in the middle of a move: what it finds then would become a step nobody finished."""
-    hists = [h for h in _REG.histories.values() if h.late]
+    hists = [h for h in _REG.histories.values() if h.late and any(idmap.find(u) or find_object(u) for u in h.late)]
     if (not hists or _SUSPEND[0] or stroke_running() or bpy.app.is_job_running("RENDER")
             or timer and (time.monotonic() < _LOOK_AT[0] or datarec._operation_running())):
         return
@@ -3339,6 +3339,8 @@ def look_again(timer: bool = False) -> None:
             if u in _STATES:
                 ensure_state(ob, refresh=True)
         check_outside_changes({u: rec for u, (rec, _end) in late.items()}, {u for u, (_rec, end) in late.items() if end})
+        # what was changed meanwhile and isn't in that step: a note without values has nothing to compare
+        datarec.commit(uids=[u for u in late if (h := _REG.history_for(u)) is None or not h.late])
     except Exception as e:
         log.error_once(("outside", str(e)), f"could not compare the file with how it was saved: {e}", e)
         for h, (x, n) in was.items():

@@ -29,6 +29,15 @@ def short(times=1, owner=Entry, name="load", when=lambda *_a: True):
         yield left
 
 
+class But:
+    """thing, with other values for some of its names."""
+    def __init__(self, thing, **other):
+        self.__dict__.update(other, _thing=thing)
+
+    def __getattr__(self, name):
+        return getattr(self._thing, name)
+
+
 def notes():
     return [t for _s, t in runtime.load_notes] + [runtime._TOLD[0]]
 
@@ -199,6 +208,9 @@ def test_the_timer_waits_for_a_move_and_says_it_once():
         with mock.patch.object(owner, name, lambda *_a, **_k: True):
             runtime._tick_once()
             assert h.late, name
+    with mock.patch.object(runtime, "bpy", But(bpy, app=But(bpy.app, is_job_running=lambda t: t == "RENDER"))):
+        runtime.look_again(timer=True)
+        assert h.late, "render"
     runtime._tick_once()
     everything_in_reach(ob, h, states)
 
@@ -225,6 +237,65 @@ def test_no_memory_after_the_step_was_made_makes_no_second_one():
     assert left == [0]
     runtime.commit_waiting()
     everything_in_reach(ob, h, states)
+
+
+def test_what_is_changed_while_it_waits_is_a_step():
+    """Anything but the mesh, also where the note has no values (the file was saved before the first look at them)."""
+    def new_material(ob):
+        ob.data.materials.append(bpy.data.materials.new("Mine"))
+    does = {"moved": (lambda ob: setattr(ob, "location", (5, 0, 0)), lambda ob: round(ob.location.x)),
+            "modifier": (lambda ob: ob.modifiers.new("Mine", "BEVEL"), lambda ob: len(ob.modifiers)),
+            "renamed": (lambda ob: setattr(ob, "name", "Mine"), lambda ob: ob.name),
+            "material": (new_material, lambda ob: [m and m.name for m in ob.data.materials])}
+    for noted in (True, False):
+        for what, (do, read) in does.items():
+            path, states = saved("while", topo=True)
+            if noted:
+                noted_values(path)
+            without_hindsight(path, lambda o: H.fake_stroke(o, 92, n=60))
+            with short(10 ** 9):
+                ob, h = reopen(path)
+                assert bool(h.late[runtime.obj_uid(ob)][0].get("values")) == noted
+                was = read(ob)
+                do(ob)
+                datarec.commit(uids={runtime.obj_uid(ob)})
+                assert h.late and len(h.entries) == len(states) - 1
+            now, n = read(ob), len(states)
+            assert now != was
+            runtime.commit_waiting()
+            assert len(h.entries) == n + 1, (noted, what, [e.meta["label"] for e in h.entries], notes())
+            for pos in (*range(n, -1, -1), n + 1):
+                runtime.goto(C, pos)
+                assert h.cursor == pos and read(ob) == (now if pos > n else was), (noted, what, pos, h.cursor, read(ob), notes())
+            everything_in_reach(ob, h, [*states, H.snapshot(ob)], (noted, what))
+
+
+def noted_values(path):
+    reopen(path)
+    datarec.flush_pending()
+    bpy.ops.wm.save_mainfile()
+
+
+def test_deleted_while_it_waits():
+    """The step that deleted it brings it back, and then it is compared: none of its steps is played onto another mesh."""
+    path, states = saved("gone", topo=True)
+    noted_values(path)
+    without_hindsight(path, lambda o: H.fake_stroke(o, 92, n=60))
+    with short(10 ** 9):
+        ob, h = reopen(path)
+        now = H.snapshot(ob)
+        bpy.data.objects.remove(ob)
+        C.view_layer.update()
+        datarec.flush_pending()
+    runtime.commit_waiting()
+    assert NAME not in bpy.data.objects
+    runtime.set_global(C, True)             # with nothing active only this one has the deletion
+    assert runtime.step(C, -1), notes()
+    runtime.set_global(C, False)
+    ob = C.view_layer.objects.active = bpy.data.objects[NAME]
+    H.assert_same(H.snapshot(ob), now, "brought back")
+    runtime.commit_waiting()
+    everything_in_reach(ob, runtime.history_of(ob), states, "brought back", now)
 
 
 def ends():

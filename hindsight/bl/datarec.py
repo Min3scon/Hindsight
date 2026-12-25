@@ -1106,6 +1106,9 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
     for uid in targets:
         if uid not in tracked:
             continue
+        h = rt.reg().history_for(uid)
+        if h is not None and h.late:
+            continue                 # look_again records it
         idb = idmap.find(uid)
         gone = idb is None and _scene_deleted(uid)      # #110: every value of the scene goes with it
         if (idb is None and not gone) or (idb is not None and is_linked(idb)):
