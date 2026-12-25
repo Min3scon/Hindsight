@@ -12,6 +12,8 @@ History is never dropped (decision 3, #283): the Steps per object preference and
 
 This build was tested headless on Blender 4.2 and 5.0 to 5.3, and in real Blender windows on 5.3 and 4.2: painting in every mode, Multires, Dyntopo, Movie Mode with its renders, the slider and the earlier test rounds. The release rounds on 5.0 to 5.2 in a window are still to come.
 
+Damage in a crash record costs as little as possible (#646): before, one damaged byte lost every unsaved step behind it, and what couldn't be read was cut off. Now only the object whose step is damaged loses its steps from there on (with the objects a join ties to it), the others come back complete, a message says so, and the damaged record is kept (the newest three of each .blend).
+
 New:
 
 - Movie Mode keeps a camera on the whole model. While Movie Mode is on, Hindsight adds its own camera and places it so every step of the timelapse is in frame. Your own camera isn't moved, and it is the scene camera again when Movie Mode goes off.
@@ -193,6 +195,13 @@ Also fixed:
 - Using Blender's own undo after a Hindsight jump in Sculpt Mode replayed old stroke data on top of the mesh and could drop later steps. Hindsight now reverses that and tells you to use Ctrl+Z or the slider.
 - Filling a mask and then clearing it was taken for an undo and the clear was never recorded.
 - A file saved in Edit Mode got an empty step as soon as you left Edit Mode.
+- Sculpting with Dyntopo as the first thing done to an object got no step (Record Dyntopo off, or a mesh over the face limit). The visit is now its first step, and the start of the slider is the mesh from before it.
+- With recording paused, what you changed with Dyntopo was lost if Dyntopo was still on when you resumed, saved or moved the slider. It is now one step after the others.
+- Blender 4.2: moving the slider to a step made with Dyntopo could show a torn mesh, with points in the wrong places. Every position now shows the shape the mesh had.
+- Ctrl+Z in a second Dyntopo visit went back past the whole first visit. While you sculpt with Dyntopo, Ctrl+Z now takes back one stroke at a time, as in Blender alone. Once you leave it, the visit is one step and each Ctrl+Z goes one step back in the list, however many undo steps Blender keeps.
+- On a large mesh, Ctrl+Z while sculpting with Dyntopo waited for the whole mesh to be read (about a second at 500,000 points). After a brush stroke it no longer does.
+- After Ctrl+Z and Ctrl+Shift+Z over a Dyntopo visit, the next stroke could replace steps you had redone, or a step "Change" appeared that nobody made. Redone steps now stay.
+- Switching Dyntopo on and off without a stroke is no step any more, and no longer removes undone steps (Blender 5; Blender 4.2 renumbers the vertices, so there it stays a step).
 - With Multires or Dyntopo on, the tab and the slider still invited a stroke. They now say recording is paused and why.
 - Removed a note about moving objects that appeared on almost every object: moving an object doesn't change its sculpt history.
 - A part of the add-on that fails now switches off on its own and says so, instead of printing the same error on every redraw. A module that fails to start no longer takes the whole add-on down with it.

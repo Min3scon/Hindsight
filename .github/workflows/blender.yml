@@ -102,6 +102,15 @@ jobs:
           name: binary-${{ matrix.version }}-log
           path: ci-out
           if-no-files-found: warn
+      - name: Crash texts of Blenders that died
+        if: always()
+        run: python tools/ci/crash_texts.py ci-crash
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: binary-${{ matrix.version }}-crash
+          path: ci-crash
+          if-no-files-found: ignore
 
   module:
     name: bpy module on ${{ matrix.os }}
@@ -175,6 +184,15 @@ jobs:
           name: module-${{ matrix.os }}-log
           path: ci-out
           if-no-files-found: warn
+      - name: Crash texts of Blenders that died
+        if: always()
+        run: python tools/ci/crash_texts.py ci-crash
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: module-${{ matrix.os }}-crash
+          path: ci-crash
+          if-no-files-found: ignore
 
   # Feasibility probe: a real Blender window on a virtual display with Mesa's software OpenGL.
   # Allowed to fail; the job log and the screenshots say what worked.
@@ -443,6 +461,18 @@ jobs:
           xvfb-run -a -s "-screen 0 1600x900x24 +extension GLX" \
             python tests_ui/hs_ui.py run dyntopo_paused --blender "${{ matrix.version }}" \
             --fresh --geometry 0,0,1600,900 --timeout 900
+      - name: Dyntopo as the first thing done to an object, by real clicks (#579)
+        if: success() || failure()
+        env:
+          LIBGL_ALWAYS_SOFTWARE: "1"
+          GALLIUM_DRIVER: llvmpipe
+          MESA_GL_VERSION_OVERRIDE: "4.5"
+          MESA_GLSL_VERSION_OVERRIDE: "450"
+          HS_UI_XSHOT: "1"
+        run: |
+          xvfb-run -a -s "-screen 0 1600x900x24 +extension GLX" \
+            python tests_ui/hs_ui.py run dyntopo_first --blender "${{ matrix.version }}" \
+            --fresh --geometry 0,0,1600,900 --timeout 900
       - name: Topology packed while idle, then a real Voxel Remesh and the slider over it (R069)
         if: success() || failure()
         env:
@@ -703,3 +733,12 @@ jobs:
           name: ui-${{ matrix.version }}
           path: ci-out
           if-no-files-found: warn
+      - name: Crash texts of Blenders that died
+        if: always()
+        run: python tools/ci/crash_texts.py ci-crash
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ui-${{ matrix.version }}-crash
+          path: ci-crash
+          if-no-files-found: ignore

@@ -57,6 +57,12 @@ UNKNOWN_TEXT = ("{n} step{s} of '{obj}' {were} saved by a newer Hindsight, so {t
 HELD_TEXT = ". What you change on '{obj}' is recorded after {them}"
 LEFT_OUT_TEXT = ("{n} unsaved step{s} of '{obj}' could not be brought back. "
                  "The file on the disk is as it was last saved")
+CRASH_DAMAGED_TEXT = ("Part of the crash record is damaged. Steps of '{obj}' from the damage on could not be brought back. "
+                "The damaged record is kept in {folder}")
+CRASH_SOME_TEXT = ("Part of the crash record is damaged; some unsaved steps may be missing. "
+                     "The damaged record is kept in {folder}")
+CRASH_UNREAD_TEXT = ("The crash record can't be read, so unsaved steps may be missing. "
+                     "It is kept in {folder}")
 UNREADABLE_PROP = "hindsight_data_unreadable"
 SAVED_IN_PROP = "saved_in"       # the Blender (5, 4) that wrote the history: see _may_be_older_copy
 SAVE_ID_PROP = "save_id"         # which save of the history this .blend goes with (older builds ignore it)
@@ -474,6 +480,28 @@ def _ids_from(recs) -> None:
                     idmap.note(idb, u)
 
 
+def _tied(uid, op) -> list:
+    """What ties a step's objects to others now: the top one of their parents, data with other users, and the operation
+    if it changed the scene too (it joined or separated them, #646)."""
+    out, h = set(), runtime.reg().histories.get(uid)
+    for m in h.members if h is not None else ():
+        ob = idmap.find(m)
+        if isinstance(ob, bpy.types.Scene):
+            _J["scene_op"] = op                    # an operation's step of the scene comes first
+        if not isinstance(ob, bpy.types.Object):
+            continue
+        if ob.data is not None and ob.data.users > 1:
+            out.add(f"data {ob.data.session_uid}")
+        while ob.parent is not None:
+            ob = ob.parent
+        top = runtime.obj_uid(ob)
+        if top and top != m:
+            out.add(getattr(runtime.reg().history_for(top), "uid", top))
+    if _J.get("scene_op") == op:
+        out.add(f"op {op}")
+    return sorted(out)
+
+
 def _on_journal(rtype, header, payload_fn=None) -> None:
     # Every journal record is something the user just did (a stroke, a jump, a change to a history):
     # the packer's idle recompression keeps off the CPU while they work.
@@ -508,6 +536,8 @@ def _on_journal(rtype, header, payload_fn=None) -> None:
         if rtype in ("STEP", "TRUNC"):
             at = header["at" if rtype == "STEP" else "keep"]
             header["after"] = h.entries[at - 1].seq if at else h.below      # the step it stands on
+    if rtype == "STEP" and (tied := _tied(header["hist"], payload_fn.op)):
+        header.update(tied=tied, op=payload_fn.op)
     q = _JW["q"]
     if getattr(payload_fn, "on_main", False):
         drain_journal_writer()                 # the records stay in order
@@ -558,7 +588,7 @@ def _mark_saved(j: Journal, blend_path: str, save_id=None) -> None:
     """Start the journal again at a save point: SAVE names the save of the history it follows
     (``save_id``, as the saved history holds it) and the session writing it."""
     drain_journal_writer()
-    header = {"blend": os.path.abspath(blend_path) if blend_path else "", "save_id": save_id or None, "s": _J["sid"]}
+    header = {"blend": os.path.abspath(blend_path) if blend_path else "", "save_id": save_id or None, "s": _J["sid"], "ties": 1}
     if _J["bare"]:
         header["file"], _J["told"] = [*_J["bare"]["file"], _sample(blend_path)], False
     j.append("SAVE", header)
@@ -981,11 +1011,7 @@ def on_save_post_fail(*args) -> None:
 def _read_record(path) -> list:
     if not os.path.isfile(path):
         return []
-    j = Journal(path, keep=True)
-    try:
-        return j.read()
-    finally:
-        j.close()
+    return journal.headers(path, payloads=True)
 
 
 def _pick_record(path, reg, older_here, older_there) -> None:
@@ -996,6 +1022,8 @@ def _pick_record(path, reg, older_here, older_there) -> None:
     rid = getattr(reg, "save_id", None)
     if not older_there:     # saved since: Blender 4.5 won't look for what its further windows left there either
         for p in glob.glob(glob.escape(beside[:-4]) + "-*.hsj"):
+            if "-damaged-" in os.path.basename(p):
+                continue                # kept as it is (Journal.truncate)
             recs = [] if journal.held(p) else journal.headers(p)
             if _made_since_save(recs, rid):
                 if not persist.journal_belongs(reg, recs):
@@ -1315,7 +1343,8 @@ def _take_branches(reg, steps: dict) -> set:
 
 def _report_replay(reg) -> None:
     """Sidebar notes for steps crash recovery had to leave out (persist.replay says which)."""
-    for uid, n in (getattr(reg, "replay_report", None) or {}).get("stopped", {}).items():
+    report = getattr(reg, "replay_report", None) or {}
+    for uid, n in [*report.get("stopped", {}).items(), *((u, None) for u in report.get("damaged", ()))]:
         h = reg.histories.get(uid)
         obj = None
         for m in (h.members if h is not None else []):
@@ -1323,6 +1352,9 @@ def _report_replay(reg) -> None:
             if ob is not None:
                 obj = ob.name
                 break
+        if n is None:
+            _note("WARNING", (CRASH_DAMAGED_TEXT if obj else CRASH_SOME_TEXT).format(obj=obj, folder=journal_dir()))
+            continue
         _note("WARNING", LEFT_OUT_TEXT.format(n=n, s="" if n == 1 else "s", obj=obj or "an object"))
 
 
@@ -1443,6 +1475,7 @@ def on_load_post(*args) -> None:
             try:
                 drain_journal_writer()
                 recs = j.read()
+                hurt = persist.damage_seen(recs)            # and replay finds the steps nobody can read
                 with contextlib.suppress(Exception):        # only messages: the steps here come back without them
                     elsewhere = _unsaved_elsewhere(path, reg)
                     # set aside (by an older Hindsight that couldn't read it, too), and a later session of this save goes first;
@@ -1450,25 +1483,31 @@ def on_load_post(*args) -> None:
                     if not any("had" in r[1] for r in recs) and any("-kept" in os.path.basename(p) and p != j.path
                                                                     and not journal.held(p) for p in _names(path, reg)):
                         _warn_once(TWO_LEFT_TEXT)
-                if any(r[0] == "SAVE" for r in recs) and persist.journal_belongs(reg, recs):
+                if any(r[0] in ("SAVE", "DAMAGED") for r in recs) and persist.journal_belongs(reg, recs):
                     _ids_from(recs)
                     had = {e.seq for h in reg.all() for e in h.entries}
-                    crashed = False if _was_left(recs) else True if _J["sure"] else None
                     persist.replay(reg, recs)
+                    hurt = j._hurt = reg.replay_hurt        # Journal.truncate keeps such a record
+                    crashed = False if _was_left(recs) else True if _J["sure"] and recs[-1][0] != "DAMAGED" else None
                     branch = any(h.branch for h in reg.all())
                     on_it = {e.seq for h in reg.all() if h.branch for e in h.branch[1]} - had
                     back = {e.seq for h in reg.all() for e in h.entries} - had | on_it
                     # This session goes on from the recovered state and owns the journal from here:
                     # a second recovery starts again at this record.
                     _J["from"] = [getattr(reg, "journal_owner", None), getattr(reg, "save_id", None)]     # not after another save
-                    j.append("META", {"resync": True, "s": _J["sid"], "had": getattr(reg, "journal_no", 0)})
+                    j.append("META", {"resync": True, "s": _J["sid"], "had": getattr(reg, "journal_no", 0), "ties": 1,
+                                      **({"damaged": hurt} if hurt else {})})
                     j.flush(fsync=False)
                     j.room_for_last()
                     kept = True
                     _report_replay(reg)
+                elif hurt and not any(r[0] == "SAVE" for r in recs):
+                    _note("WARNING", CRASH_UNREAD_TEXT.format(folder=journal_dir()))    # whose steps, nobody can say
                 elif _made_since_save(recs, getattr(reg, "save_id", None)):
                     _warn_once(OTHER_SAVE_45_TEXT if _J["beside"] else OTHER_SAVE_TEXT)
                     j = _start_new(path, j)
+                elif hurt:
+                    _note("WARNING", CRASH_SOME_TEXT.format(folder=journal_dir()))
             except Exception as e:
                 guard.fail("loading", e, "crash recovery failed")
                 if not kept:
