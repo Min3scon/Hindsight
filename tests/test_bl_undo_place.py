@@ -161,18 +161,20 @@ def test_later_steps_that_cannot_be_crossed_in_sculpt_mode():
     later_steps_that_cannot_be_crossed(True)
 
 
-def test_undone_with_everything_off():
+def undone_with_everything_off(picked_off, undos):
     """Record everything is off: Ctrl+Z over a change of mesh takes the history to the mesh that is back, and the next
     stroke is one step there"""
     d = Desk((NAME, "Cube"), everywhere=False)
     try:
         another(d, 70)
         stroke(d, 1)
+        if picked_off:
+            datarec.set_file_tracked(False)
         another(d, 100)
         datarec.set_file_tracked(False)
         stroke(d, 2)
         h = d.hist(NAME)
-        for _ in range(4):
+        for _ in range(undos):
             bpy.ops.ed.undo()
             C.view_layer.update()
             runtime._tick_once()
@@ -185,6 +187,34 @@ def test_undone_with_everything_off():
             runtime.goto(C, p, True)
             seen = d.truth.get((NAME, _id(h, h.cursor)))
             assert h.cursor == p and (seen is None or d.look(NAME) == seen), f"slider at {h.cursor}, asked {p}: not what it looked like"
+    finally:
+        d.close()
+
+
+def test_undone_with_everything_off_mesh_picked_before():
+    undone_with_everything_off(False, 4)
+
+
+def test_undone_with_everything_off_mesh_picked_after():
+    undone_with_everything_off(True, 4)
+
+
+def test_jump_over_a_mesh_picked_with_everything_off():
+    """One jump crosses what the slider crosses place by place: a recorded change of mesh, then one picked with it off"""
+    d = Desk((NAME, "Cube"), everywhere=False)
+    try:
+        another(d, 70)
+        stroke(d, 1)
+        datarec.set_file_tracked(False)
+        another(d, 100)
+        stroke(d, 2)
+        h, end = d.hist(NAME), d.look(NAME)
+        n = len(h.entries)
+        for p in (*range(n - 1, -1, -1), n, 0, n):
+            runtime.goto(C, p, True)
+            seen = d.truth.get((NAME, _id(h, h.cursor)))
+            assert h.cursor == p and (seen is None or d.look(NAME) == seen), f"slider at {h.cursor} of {n}, asked {p}"
+        assert d.look(NAME) == end and len(h.entries) == n
     finally:
         d.close()
 

@@ -2084,14 +2084,14 @@ def _of_other_mesh(h, uid: str, pos: int, ob, moves: list | None = None) -> bool
         kind, on = ex.get("mesh"), x.get("on") or ex.get("on") or lent and "?" if x.get("kind") != DATA else None
         if on and f"{uid}:{on}" != stands and not (kept and crossed and here is not None):
             if need not in (None, on) or crossed and here not in (None, on):
-                me = idmap.find(here if need in (None, on) else need) if over else ob.data
+                me = ob.data if not over else idmap.find(here if need in (None, on) else need) if back else _given_back(h, uid, over - 1, True)
                 if me == ob.data:
                     break
-                if _taken(h, uid, top, ob, me):
+                if _taken(h, uid, top if back else over, ob, me):
                     return True             # as a move of one step is refused there
             if not crossed:
                 return False
-            if over and here is None and (me := _given_back(h, uid, over - 1)) not in (None, ob.data) and idmap.uid_of(me) != on \
+            if over and back and here is None and (me := _given_back(h, uid, over - 1)) not in (None, ob.data) and idmap.uid_of(me) != on \
                     and _breaks(h, uid, range(i, pos - 1, -1), meshio.read_snapshot(me, ob=ob, extras=extras_on(ob))):
                 return True
             if here != on:
@@ -2100,7 +2100,7 @@ def _of_other_mesh(h, uid: str, pos: int, ob, moves: list | None = None) -> bool
         if kind:
             same = None
         if kind and crossed and h.enabled:  # the jump gives it its other mesh itself (of an excluded one nobody saw when)
-            here, over = None, i + 1 if back else 0
+            here, over = None, i + 1
         if kind in ("switched", datarec.READ) and h.enabled:    # and its state goes along
             need = None
         if not crossed and need is None:
@@ -2118,11 +2118,11 @@ def _of_other_mesh(h, uid: str, pos: int, ob, moves: list | None = None) -> bool
             or _breaks(h, uid, range(i, pos - 1, -1) if back else range(i, pos), snap))
 
 
-def _given_back(h, uid: str, i: int):
-    """The mesh that undoing step i, a change of mesh, gives uid's object; None when it isn't there or not known."""
+def _given_back(h, uid: str, i: int, forward: bool = False):
+    """The mesh that undoing step i, a change of mesh, (forward: making it again) gives uid's object; None when it isn't there or not known."""
     st, step = MeshState({}, {}), h.step(i)
     if step is not None:
-        History._records(step, False, {uid: st}, {})
+        History._records(step, forward, {uid: st}, {})
     return idmap.find(st.values.get(("rna", "data")) or "")
 
 

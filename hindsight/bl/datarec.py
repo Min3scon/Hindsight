@@ -2213,7 +2213,7 @@ def _across_change_of_mesh(direction: str) -> set:
             link = next((r.changes["data"][not undo] for r in step.records if r.target == uid and r.adapter == "rna"
                          and "data" in r.changes), link)
             p = i if undo else i + 1
-            if link != now or not h.fits(uid, p, here) or _switch_of(h, p + (-1 if undo else 1), p):
+            if link not in (None, now) or not h.fits(uid, p, here) or _switch_of(h, p + (-1 if undo else 1), p):
                 continue
             at, was = h._id(h.cursor), h.cursor
             h.cursor = p
@@ -2222,6 +2222,7 @@ def _across_change_of_mesh(direction: str) -> set:
                 h.cursor = was
                 break
             rt._STATES[uid] = here              # the mesh on screen is the recorded one of p
+            rt._own_mesh(ob, here)              # no step says so when it was picked with Record everything off
             h.loose.discard(uid)
             moved.add(h.uid)
             break
