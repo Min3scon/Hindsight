@@ -402,6 +402,16 @@ def test_clearing_the_history_on_the_way():
     back(crashes("clear_last", "sA sA sA save 1 sA clear"))
 
 
+def test_a_join_on_the_way_leaves_both_objects_their_strokes():
+    """The join can't be followed there: a note says so, and what each object had before it is there (#639)."""
+    for tag, ops, want in (("join", "sB sA sA save 1 sA join", {"A": [2, 4], "B": [1]}),
+                           ("join_then", "sB sA sA save 1 sA join sA", {"A": [2, 4], "B": [1]}),
+                           ("join_other", "sA sB sB save 1 sB sA join", {"A": [1, 5], "B": [2, 4]}),
+                           ("join_global", "global sB sA sA save 1 sA join", {"A": [4], "B": [1]}),
+                           ("join_earlier", "sB sA sA save sA earlier join", {"A": [4], "B": [1]})):
+        back(crashes(tag, ops), want, note=True)
+
+
 def test_a_script_saves_after_steps_were_deleted():
     path = crashes("script_earlier", "sA sA sA save 1 sA earlier sA")
     with open(path + ".state", "rb") as fh:

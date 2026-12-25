@@ -907,14 +907,15 @@ def test_replay_keeps_the_saved_state_through_drops():
 def test_replay_stops_where_the_saved_state_is_left_behind():
     """D79: a step recorded after the history was cleared somewhere else starts from a mesh the file doesn't hold. The
     history keeps what it had; the rest is counted. One recorded below the saved cursor can be reached, back through the
-    file's own steps (#637, D78 said it can't): it is in h.branch, unless steps were dropped there."""
+    file's own steps (#637, D78 said it can't): it is in h.branch, with the count of the steps deleted there (#639)."""
     from hindsight.core.persist import replay
     reg, h = _saved_history(5, 5)
     n = replay(reg, [("CURSOR", {"hist": "H1", "cursor": 2}, b""), ("TRUNC", {"hist": "H1", "keep": 2}, b""),
                      _step_rec(6, 2), _step_rec(7, 3), ("DROP", {"hist": "H1", "n": 1}, b""),
                      ("CURSOR", {"hist": "H1", "cursor": 3}, b"")])
     assert _seqs(h) == [1, 2, 3, 4, 5] and h.cursor == 5, (_seqs(h), h.cursor)
-    assert reg.replay_report == {"stopped": {"H1": 2}} and n == 5, (reg.replay_report, n)
+    assert reg.replay_report == {"stopped": {}} and n == 6, (reg.replay_report, n)
+    assert (h.branch[0], [e.seq for e in h.branch[1]], h.branch[4]) == (2, [1, 2, 6, 7], 1), h.branch
     assert reg.next_seq == 8, "numbers of steps left out are never given again"
     # the same without a TRUNC record (a STEP below the cursor replaces what follows)
     reg, h = _saved_history(5, 4)
@@ -938,12 +939,16 @@ def test_replay_stops_where_the_saved_state_is_left_behind():
     reg, h = _saved_history(3, 3)
     replay(reg, [("RESET", {"hist": "H1", "at": 3}, b""), _step_rec(4, 0), _step_rec(5, 1)])
     assert _seqs(h) == [4, 5] and h.cursor == 0 and reg.replay_report == {"stopped": {}}
-    # cleared somewhere else (with the cursor in the record, or known from a CURSOR record)
-    for recs in ([("RESET", {"hist": "H1", "at": 1}, b"")],
-                 [("CURSOR", {"hist": "H1", "cursor": 1}, b""), ("RESET", {"hist": "H1"}, b"")]):
-        reg, h = _saved_history(3, 3)
-        replay(reg, recs + [_step_rec(4, 0), _step_rec(5, 1)])
-        assert _seqs(h) == [] and h.cursor == 0 and reg.replay_report == {"stopped": {"H1": 2}}, _seqs(h)
+    # cleared somewhere else: the mesh gets there through the steps before that place (#639)
+    for saved, at, lead in ((3, 1, [1]), (1, 3, [1, 2, 3])):
+        reg, h = _saved_history(3, saved)
+        replay(reg, [("RESET", {"hist": "H1", "at": at}, b""), _step_rec(4, 0), _step_rec(5, 1)])
+        assert _seqs(h) == [1, 2, 3] and h.cursor == saved and reg.replay_report == {"stopped": {}}, _seqs(h)
+        assert (h.branch[0], [e.seq for e in h.branch[1]], h.branch[4]) == (min(saved, at), lead + [4, 5], at), h.branch
+    # an older record doesn't say where it was cleared: as before
+    reg, h = _saved_history(3, 3)
+    replay(reg, [("CURSOR", {"hist": "H1", "cursor": 1}, b""), ("RESET", {"hist": "H1"}, b""), _step_rec(4, 0), _step_rec(5, 1)])
+    assert _seqs(h) == [] and h.cursor == 0 and reg.replay_report == {"stopped": {"H1": 2}}, _seqs(h)
 
 
 def test_replay_join_rewrite_and_resync():
@@ -984,11 +989,12 @@ def test_replay_join_rewrite_and_resync():
     replay(reg, [("CURSOR", {"hist": "HB", "cursor": 1}, b"")] + join([1, 2, 3], 6))
     assert _seqs(ha) == [1, 2, 3, 6] and ha.cursor == 2, (_seqs(ha), ha.cursor)
     # with a saved step of A after it (4), the file's steps aren't one run at the start of the merged
-    # history: there is no position for the file's state, so the merged history is left out
+    # history: there is no position for the file's state, so the join is left out and each keeps its own (#639)
     reg, ha, hb = two((1, 4))
     hb.cursor = 0
     replay(reg, [("CURSOR", {"hist": "HB", "cursor": 1}, b"")] + join([1, 3, 4], 6))
-    assert _seqs(ha) == [] and ha.cursor == 0 and reg.replay_report == {"stopped": {"HA": 4}}, _seqs(ha)
+    assert _seqs(ha) == [1, 4] and ha.cursor == 2 and hb.entries, (_seqs(ha), ha.cursor, _seqs(hb))
+    assert reg.replay_report == {"stopped": {"HA": 1}}, reg.replay_report
     # steps ahead of A's saved state that the join removed first don't matter
     reg, ha, hb = two()
     ha.cursor = 1

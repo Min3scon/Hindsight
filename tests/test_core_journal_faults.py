@@ -329,15 +329,19 @@ def take_branches(reg, meshes, journal=None, sid=None):
     for h in reg.histories.values():
         if h.branch is None:
             continue
-        at = h.branch[0]
-        for x in h.members:
-            v = state_at(h, at, x)
-            if v is not None and x in meshes:
-                meshes[x] = v
-        h.take_branch()
-        assert h.cursor == at
+        at, gone = h.branch[0], h.branch[4]
+
+        def go(pos, h=h):
+            for x in h.members:
+                v = state_at(h, pos, x)
+                if v is not None and x in meshes:
+                    meshes[x] = v
+            h.cursor = pos
+        go(at)
+        n = h.take_branch(go)
+        assert n == gone and h.cursor == max(at, gone) - n
         if journal is not None:
-            journal.append("META", {"hist": h.uid, "branch": True, "s": sid})
+            journal.append("META", {"hist": h.uid, "branch": True, "n": n, "s": sid})
 
 
 def reopen(s, new_sid):
@@ -686,7 +690,8 @@ def test_join_after_steps_the_session_dropped():
         s, recs, _start = _join_session(d, before=before)
         errs, reg = check_replay(*s.file, recs, "join")
         assert not errs, "\n".join(errs)
-        assert reg.history_for("A").entries == [] and reg.replay_report["stopped"], reg.replay_report
+        a = reg.history_for("A")            # as before the join, not emptied (#639)
+        assert a.entries and a is not reg.history_for("B") and reg.replay_report["stopped"], reg.replay_report
     finally:
         shutil.rmtree(d, ignore_errors=True)
 
