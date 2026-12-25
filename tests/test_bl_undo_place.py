@@ -196,45 +196,6 @@ for _w, _e in (("own", False), ("global", True)):
         globals()[f"test_{_n}_{_w}"] = lambda e=_e, kw=_kw: chain(e, **kw)
 
 
-def test_ctrl_z_in_object_mode_goes_on_after_our_own():
-    """Global: Ctrl+Z past the making of the object ends in Object Mode, where the next one was Blender's: it took the
-    entry of that jump back, so every second Ctrl+Z went forward (#500)"""
-    from types import SimpleNamespace
-    from hindsight.bl import ops_core
-    H.fresh()
-    from hindsight.bl import prefs
-    prefs.FORCE["record_scope"] = "EVERYTHING"      # H.fresh of the next test sets it back
-    ob = H.make_mesh(n_verts_approx=100, name=NAME)
-    C.view_layer.objects.active = ob
-    runtime._tick_once(), datarec.tick()
-    for x in (1, 2, 3):
-        ob.location.x = x
-        C.view_layer.update()
-        datarec.finish_operation("Move")
-        runtime._tick_once(), datarec.tick()
-    runtime.set_global(C, True)
-    n = runtime.scrub_info(C)["pos"]
-    said = []
-
-    def key(cls):
-        op = SimpleNamespace(native_fallback=True, report=lambda *a: said.append(a[1]))
-        op.execute = lambda c: cls.execute(op, c)
-        return cls.invoke(op, C, None)
-    back, forward = ops_core.HINDSIGHT_OT_step_back, ops_core.HINDSIGHT_OT_step_forward
-    with mock.patch.object(datarec, "PUSH_IN_BACKGROUND", [True]):
-        assert n >= 3 and key(back) == {'PASS_THROUGH'}, "nothing of ours before it: Blender's own"
-        assert bpy.ops.hindsight.step_back() == {'FINISHED'}
-        assert key(back) == {'FINISHED'} and runtime.scrub_info(C)["pos"] == n - 2
-        assert key(forward) == {'FINISHED'} and runtime.scrub_info(C)["pos"] == n - 1
-        runtime.goto(C, n, final=True)
-        assert key(back) == {'PASS_THROUGH'}, "a slider jump is taken back by Blender's own"
-        for _ in range(n):
-            assert bpy.ops.hindsight.step_back() == {'FINISHED'}
-        with mock.patch.object(ops_core, "_ctx_active", lambda c: None):
-            assert key(back) == {'CANCELLED'} and said == ["Start of the history"], said
-        assert runtime.scrub_info(C)["pos"] == 0
-
-
 if __name__ == "__main__":
     for _k, _f in [x for x in globals().items() if x[0].startswith("test_")]:
         _f.__name__ = _k

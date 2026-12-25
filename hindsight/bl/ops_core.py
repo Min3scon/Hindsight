@@ -6,7 +6,7 @@ from . import reg
 from . import datarec, runtime
 from .ctx import active_object as _ctx_active
 
-_KEYED = [None]     # _newest after our last step by an operator
+_KEYED = [None]     # _place after the last step our keys made
 
 
 def _fallback(op, context, native, edge_text):
@@ -14,7 +14,7 @@ def _fallback(op, context, native, edge_text):
     object has no history, or Hindsight hasn't written its mesh since it entered this mode."""
     obj = _ctx_active(context)
     info = runtime.scrub_info(context)
-    if op.native_fallback and _KEYED[0] != _newest(context) and (info is None or not info.get("len") or obj is None or not runtime.wrote(obj)):
+    if op.native_fallback and _KEYED[0] != _place(context) and (info is None or not info.get("len") or obj is None or not runtime.wrote(obj)):
         try:
             return native()
         except RuntimeError:
@@ -27,20 +27,19 @@ def _fallback(op, context, native, edge_text):
 def _step(op, context, delta):
     done = not (op.native_fallback and runtime.undo_is_blenders(_ctx_active(context), delta)) and runtime.step(context, delta)
     if done:
-        _KEYED[0] = _newest(context) if op.native_fallback else None
+        _KEYED[0] = op.native_fallback and _place(context)
     return done
 
 
-def _newest(context):
-    ops = context.window_manager.operators
-    return datarec._jump_candidate("undo"), runtime.scrub_info(context), len(ops), ops[-1].as_pointer() if ops else 0
+def _place(context):
+    return runtime.scrub_info(context), datarec._ops_marker()
 
 
 class _Key:
     def invoke(self, context, _event):
-        """In Object Mode the keys are Blender's, but not right after our own step (Ctrl+Z took the making of the object
-        back): Blender would undo that step's entry, so Ctrl+Z went forward (#500)"""
-        if self.native_fallback and context.mode == "OBJECT" and _KEYED[0] != _newest(context):
+        """In Object Mode the keys are Blender's, but not right after a step of ours: its entry is the newest on Blender's
+        undo then, and Ctrl+Z went forward (#500)."""
+        if self.native_fallback and context.mode == "OBJECT" and _KEYED[0] != _place(context):
             return {'PASS_THROUGH'}
         return self.execute(context)
 
