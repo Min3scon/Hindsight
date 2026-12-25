@@ -8,12 +8,13 @@ changes here are turning Dyntopo on (it triangulates the mesh) and edits made in
 visits with Dyntopo on (a subdivision and a move). Real strokes: tests_ui/scenarios/s_dyntopo.py."""
 import os, sys; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import hashlib
+from types import SimpleNamespace
 
 import bpy
 import bmesh
 import numpy as np
 import tests.harness as H
-from hindsight.bl import datarec, meshio, runtime
+from hindsight.bl import datarec, meshio, ops_core, runtime
 from hindsight.bl import prefs
 from hindsight.bl import warnings as W
 from hindsight.core.types import Snapshot
@@ -437,6 +438,8 @@ def test_a_file_opened_during_a_visit():
             bpy.ops.wm.open_mainfile(filepath=os.path.join(folder, "other.blend"))
         ob = bpy.data.objects[name]
         bad = [f"still paused after opening: {len(runtime._PAUSED)}"] if runtime._PAUSED else []
+        if runtime._DYN_NATIVE:
+            bad.append("Ctrl+Z is still Blender's after opening")
         C.view_layer.objects.active = ob
         if ob.mode != "SCULPT":
             bpy.ops.object.mode_set(mode="SCULPT")
@@ -619,6 +622,65 @@ def test_ctrl_z_is_blenders_own_from_a_visit_until_hindsight_writes():
         assert runtime.undo_is_blenders(ob) != record
 
 
+def test_the_keys_ask_blender_in_a_visit():
+    """#579: the operators behind Ctrl+Z and Ctrl+Shift+Z leave a visit to Blender's undo; a button never does. Back looks
+    at the step behind, redo at the one ahead: one recorded with Dyntopo on is Hindsight's."""
+    ob = setup()
+    H.fake_stroke(ob, 1)
+    runtime.commit(ob)
+    dyntopo(ob)
+    assert runtime.commit(ob) is not None
+    runtime.goto(C, 1)
+    runtime._DYN_NATIVE.add(runtime.obj_uid(ob))        # a paused visit after the plain stroke, before the recorded one
+    assert [runtime.undo_is_blenders(ob, d) for d in (-1, 1)] == [True, False]
+
+    ob = setup()
+    prefs.FORCE["record_dyntopo"] = False
+    H.fake_stroke(ob, 1)
+    runtime.commit(ob)
+    dyntopo(ob)
+    runtime.commit(ob)
+    asked, real = [], runtime.step
+    runtime.step = lambda context, delta: asked.append(delta) or True
+    try:
+        for key in (True, False):
+            for delta in (-1, 1):
+                ops_core._step(SimpleNamespace(native_fallback=key), C, delta)
+            assert asked == ([] if key else [-1, 1]), (key, asked)
+    finally:
+        runtime.step = real
+
+
+def test_a_mask_painted_in_a_visit_is_a_step():
+    """#579: only the empty mask layer Dyntopo adds is no step. A painted mask is one, by the visit's name and in Sculpt
+    Mode, also when the object is looked at again (_enter) before the visit's end is seen."""
+    H.fresh()
+    prefs.FORCE["record_dyntopo"] = False
+    bpy.ops.mesh.primitive_ico_sphere_add(subdivisions=3)
+    ob = C.active_object
+    H.enter(ob, "SCULPT")
+    runtime._tick_once()
+    dyntopo(ob)
+    assert runtime.commit(ob) is None
+
+    def paint(me):
+        a = me.attributes.get(".sculpt_mask") or me.attributes.new(".sculpt_mask", "FLOAT", "POINT")
+        a.data.foreach_set("value", [0.5] * len(me.vertices))
+
+    def masked():
+        a = ob.data.attributes.get(".sculpt_mask")
+        return a is not None and any(d.value > 0.4 for d in a.data)
+    in_object_mode(ob, paint)
+    with runtime.suspended():
+        bpy.ops.object.mode_set(mode="OBJECT")
+    runtime.commit(ob, label="Changes Outside History", mode=ob.mode, full=True)
+    h = runtime.history_of(ob)
+    assert h is not None and [(e.load().label, e.load().mode) for e in h.entries] == [("Dyntopo", "SCULPT")], h
+    for pos in (0, 1):
+        runtime.goto(C, pos)
+        assert masked() == bool(pos), pos
+
+
 def test_a_redo_out_of_a_visit_is_recognised_when_its_uv_maps_read_empty():
     """#579: Blender's undo into a visit leaves the mesh without UV maps once it is written back (autosave does it), its
     redo out of the visit has them again. The redone steps are the recorded ones: the next stroke dropped them. UV maps
@@ -798,6 +860,8 @@ if __name__ == "__main__":
               test_blenders_undo_stops_inside_a_visit, test_one_back_in_a_running_visit_is_one_back,
               test_a_visit_left_after_an_undo_in_it_is_a_step,
               test_ctrl_z_is_blenders_own_from_a_visit_until_hindsight_writes,
+              test_the_keys_ask_blender_in_a_visit, test_a_mask_painted_in_a_visit_is_a_step,
+              test_a_redo_out_of_a_visit_is_recognised_when_its_uv_maps_read_empty,
               test_a_visit_that_changes_nothing_leaves_nothing,
               test_changed_with_dyntopo_while_recording_is_off):
         H.run(t)
