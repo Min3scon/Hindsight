@@ -1138,7 +1138,7 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
     # the scene first: a collection or object it brings back gets the lower step number, so it
     # exists before an object's own step from the same operation is replayed (and is removed last)
     scenes = set(_scene_uids_in(targets))
-    targets.sort(key=lambda u: (u not in scenes, u))
+    targets.sort(key=lambda u: (u not in scenes, u not in _MESH_DIRTY, u))     # a mesh before the Hooks on it (take_hooks)
     steps = []
     for u in targets:
         h = rt.reg().history_for(u)
@@ -1204,6 +1204,12 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
         else:
             new = capture(idb)
             changes = {} if fast and _same_values(st.values, new) else _diff(st.values, new)
+        if changes and getattr(idb, "type", None) == "MESH" and _mesh_busy(idb) and not (idb.mode == "EDIT" and rt.edit_steps_on(idb)):
+            for k, (o, n) in list(changes.items()):     # #773: this visit's mesh is a step when it ends: so are the points
+                if isinstance(o, dict) and isinstance(n, dict) and "hook" in (o.get("nested") or ()) and "hook" in (n.get("nested") or ()):
+                    changes[k] = o, {**n, "nested": o["nested"]}
+                    if changes[k][1] == o:
+                        del changes[k]
         if changes and not (made or gone):
             _owner_moves(st, changes)         # (made or deleted: everything comes or goes with it)
         if changes:
@@ -1920,6 +1926,9 @@ def _on_undo(direction: str):
     left, queued = _left_crossed(direction), set(_SWITCHES)
     _refresh_mesh_users(kept={u for u, me in left.items() if me == getattr(idmap.find(u), "data", None)})
     seen = {}
+    for ob in filter(None, map(idmap.find, tracked_uids())):
+        if getattr(ob, "mode", None) == "EDIT" and hook_users(ob):
+            ob.update_from_editmode()       # #773: Blender renumbers a Hook's points only now
     for uid in tracked_uids():
         idb = idmap.find(uid)
         if idb is not None:

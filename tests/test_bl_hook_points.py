@@ -4,7 +4,7 @@ import bpy, bmesh
 import numpy as np
 import tests.harness as H
 from tests import t1_gate_lib as L
-from hindsight.bl import datarec, runtime
+from hindsight.bl import datarec, idmap, runtime
 
 C = bpy.context
 
@@ -302,7 +302,7 @@ def _hooked(ob, points):
     m.vertex_indices_set(points)
 
 
-def _one_mesh(use_global):
+def _one_mesh(use_global, ids=""):
     """A and B (a linked duplicate), each with a Hook on points 0 to 3."""
     L.fresh_scene()
     a = bpy.data.objects["A"]
@@ -313,6 +313,8 @@ def _one_mesh(use_global):
     bpy.context.collection.objects.link(b)
     for o in (a, b):
         _hooked(o, [0, 1, 2, 3])
+    for o, i in zip((a, b), ids):
+        o[idmap.UID_PROP] = i * 16      # they are looked at in the order of their ids
     bpy.context.scene.hindsight.use_global = use_global
     bpy.context.view_layer.objects.active = a
     L.track_all()
@@ -321,7 +323,7 @@ def _one_mesh(use_global):
 
 
 def _steps():
-    return {n: labels(h) if (h := runtime.history_of(bpy.data.objects[n])) else [] for n in "AB" if n in bpy.data.objects}
+    return {n: labels(h) if (h := runtime.history_of(bpy.data.objects[n])) else [] for n in "ABC" if n in bpy.data.objects}
 
 
 def _points(n):
@@ -391,6 +393,67 @@ def test_undo_redo_in_edit_mode():
         datarec.PUSH_IN_BACKGROUND[0] = False
 
 
+def test_edited_through_either_object():
+    """F4: one mesh, a Hook on A, B and C: a visit is one step in all, whoever is edited and whoever is looked at first."""
+    for editor, ids, use_global in [(e, i, g) for e in "AB" for i in ("12", "21") for g in (False, True)]:
+        case = editor, ids, use_global
+        a, b = _one_mesh(use_global, ids)
+        c = bpy.data.objects.new("C", a.data)
+        bpy.context.collection.objects.link(c)
+        _hooked(c, [1, 2, 3, 5])
+        L.track_all()
+        L.tick_like("start")
+        ob, n = bpy.data.objects[editor], _steps()
+        bpy.context.view_layer.objects.active = ob
+        bpy.ops.object.mode_set(mode="EDIT")
+        L.tick_like("Tab")
+        _pick(ob, [0])
+        bpy.ops.mesh.delete(type="VERT")
+        L.tick_like("Delete")
+        ob.update_from_editmode()       # as a save in Edit Mode does
+        L.tick_like("Save")
+        bpy.ops.object.mode_set(mode="OBJECT")
+        L.tick_like("Tab")
+        now = _steps()
+        assert {k: len(v) - len(n[k]) for k, v in now.items()} == {"A": 1, "B": 0, "C": 0}, (case, n, now)
+        h = runtime.history_of(a)
+        end = len(h.entries)
+        for at, want, of_c in ((end - 1, (0, 1, 2, 3), (1, 2, 3, 5)), (end, (0, 1, 2), (0, 1, 2, 4))) * 2:
+            runtime._goto_history(h, at, True)
+            L.tick_like("look")
+            assert _points("A") == _points("B") == want and _points("C") == of_c, (case, at, _points("A"), _points("B"), _points("C"))
+            assert _steps() == now, (case, at, _steps())
+
+
+def test_undo_over_a_visit():
+    """F5: Ctrl+Z over Assign and Tab, and back: no step is made and none is lost."""
+    datarec.PUSH_IN_BACKGROUND[0] = True
+    try:
+        for back in (1, 2):
+            a, b = _one_mesh(False)
+            bpy.data.objects.remove(b)
+            bpy.ops.ed.undo_push(message="start")
+            for label, fn in (("Tab", lambda: bpy.ops.object.mode_set(mode="EDIT")), ("Select", lambda: _pick(a, [0])), ("Delete", lambda: bpy.ops.mesh.delete(type="VERT")),
+                              ("Tab", lambda: bpy.ops.object.mode_set(mode="OBJECT")), ("Assign", lambda: (a.modifiers["Hook"].vertex_indices_set([4, 5]), a.update_tag()))):
+                fn()
+                bpy.ops.ed.undo_push(message=label)
+                datarec.finish_operation(label)
+                L.tick_like("look")
+            want = _steps()
+            assert want["A"][-2:] == ["Delete", "Assign"], want
+            for go in [bpy.ops.ed.undo] * back + [bpy.ops.ed.redo] * back:
+                go()
+                for _ in range(2):
+                    C.view_layer.update()
+                    runtime._tick_once()
+                    datarec.tick(flush=True)
+                assert _steps() == want, (back, go, want, _steps())
+            h = runtime.history_of(bpy.data.objects["A"])
+            assert h.cursor == len(h.entries) and _points("A") == (4, 5), (back, h.cursor, _points("A"))
+    finally:
+        datarec.PUSH_IN_BACKGROUND[0] = False
+
+
 def test_points_in_another_order():
     """F3: Sort Elements > Reverse leaves the points in falling order, written back they are in rising order: no step."""
     a, b = _one_mesh(False)
@@ -410,6 +473,6 @@ def test_points_in_another_order():
 
 if __name__ == "__main__":
     for t in (test_points_come_back, test_operators_in_edit_mode, test_vertex_group, test_object_comes_back, test_bone, test_deleted_points_are_no_step, test_global_and_file, test_older_record,
-              test_one_mesh_two_hooks, test_undo_redo_in_edit_mode, test_points_in_another_order):
+              test_one_mesh_two_hooks, test_undo_redo_in_edit_mode, test_edited_through_either_object, test_undo_over_a_visit, test_points_in_another_order):
         H.run(t)
     H.finish()
