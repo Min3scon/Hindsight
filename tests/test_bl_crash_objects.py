@@ -156,6 +156,26 @@ def child(role, path):
         return many(role, path)
     if role.startswith("kept"):
         return kept(role, path)
+    if role == "part":                  # saved while a copy's mesh has its original's id, which it loses after the strokes
+        prefs.FORCE["record_scope"] = "SCULPT"
+        a = H.make_mesh(300, name="A")
+        strokes(a)
+        for f in a.data.polygons:
+            f.select = f.center.x < 0
+        bpy.ops.object.mode_set(mode="EDIT")
+        bpy.ops.mesh.select_mode(type="FACE")
+        bpy.ops.mesh.separate(type="SELECTED")
+        bpy.ops.object.mode_set(mode="OBJECT")
+        runtime._tick_once()
+        b = next(ob for ob in bpy.data.objects if ob != a)
+        b.name = "B"
+        runtime.set_global(bpy.context, True)
+        bpy.ops.wm.save_as_mainfile(filepath=path)
+        strokes(b)
+        prefs.FORCE["record_scope"] = "EVERYTHING"
+        datarec.set_tracked(b, True)        # reads which mesh it uses: the copy gets an id of its own
+        datarec.set_tracked(b, False)
+        return leave(path, {ob.name: H.snapshot(ob) for ob in (a, b)})
     if role == "again":                 # opened after a crash; the steps are shown, and C is sculpted
         opened(path)
         a, b, c = (bpy.data.objects[n] for n in "ABC")
@@ -359,6 +379,19 @@ def test_renamed_after_the_save():
 
 def test_two_objects_swapped_their_names():
     every_object("swapped", {"A": (2, 2), "B": (1, 1), "C": (0, 0)}, 2)
+
+
+def test_the_strokes_on_a_copys_mesh_are_reached_after_a_crash():
+    path = crash("part")
+    opened(path)
+    ob, h = bpy.data.objects["B"], runtime.history_of(bpy.data.objects["B"])
+    assert (h.cursor, h.reach(), len(h.entries)) == (2, (0, 2), 2), f"at {h.cursor}, to reach {h.reach()} of {len(h.entries)}: {R.notes()}"
+    shapes(path)
+    bpy.context.view_layer.objects.active = ob
+    runtime.set_global(bpy.context, False)
+    for p in (0, 2):
+        runtime.goto(bpy.context, p)
+        assert runtime.history_of(ob).cursor == p, f"the slider stays at {runtime.history_of(ob).cursor}, not {p}"
 
 
 def test_a_copy_that_carried_its_originals_id():

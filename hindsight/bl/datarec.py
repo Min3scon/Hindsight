@@ -1398,7 +1398,7 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
             step = mesh_step
             step.seq = rt.reg().new_seq()
             if extra.get("mesh") != LEFT:
-                step.on = idmap.uid_of(idb.data, create=True) or ""     # #500: the mesh it is of
+                step.on = idmap.claim(idb.data) or ""       # #500: the mesh it is of
             step.records = records
             if extra:
                 step.extra = dict(step.extra or {}, **extra)
@@ -2249,7 +2249,7 @@ def jump_ended(meshes: dict) -> None:
     """#500: what is on screen where a jump or drag ends and no step has is nobody's change: the next comparison starts
     from it. Only what it touched is read. meshes: as in note_jump."""
     rt = _rt()
-    if not rt.IN_HANDLER[0]:                # Blender is evaluating the frame then: 4.2 crashes (see _remove_object, too)
+    if not rt.IN_HANDLER[0] and any_tracked():      # Blender is evaluating the frame then: 4.2 crashes (see _remove_object, too)
         with rt.suspended():
             bpy.context.view_layer.update()     # names what else changed (see touched)
     uids, TOUCHED[0] = tracked_uids() & (TOUCHED[0] | set(_DIRTY)) | hidden_otherwise(), None

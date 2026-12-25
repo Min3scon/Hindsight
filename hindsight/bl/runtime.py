@@ -2108,7 +2108,8 @@ def _jump(h, pos: int, final: bool, acc: dict | None, at: dict) -> dict:
     # #156, #164): they use one now, or (D233) change mesh in between. _owner_merge writes them
     crossed = h.entries[min(h.cursor, pos):max(h.cursor, pos)]
     swapped = {e.target for e in crossed if (x := e.meta.get("extra")) and x.get("mesh")}
-    movers = {e.meta["target"] for e in crossed if e.meta.get("kind") != DATA} & states.keys()
+    shaped = {e.meta["target"] for e in crossed if e.meta.get("kind") != DATA}
+    movers = shaped & states.keys()
     movers = {m for m in movers if m in swapped or datarec.mesh_owned_elsewhere(find_object(m))}
     for b, part in _crossings(h, pos, states, movers, at, final):
         for target, keys in part.items():
@@ -2180,7 +2181,7 @@ def _jump(h, pos: int, final: bool, acc: dict | None, at: dict) -> dict:
         datarec._STRAYED.pop(m, None)       # in Blender again
     datarec.follow(h, before, [m for m in h.members if m not in states])
     # #500: mesh steps crossed while the object was deleted: its mesh waits in the file as it was, for global_goto
-    gone = {u for u in {e.meta["target"] for e in crossed if e.meta.get("kind") != DATA} if find_object(u) is None}
+    gone = {u for u in shaped if find_object(u) is None}
     h.loose |= gone
     acc["unwritten"].update(dict.fromkeys(gone, h))
     why = _refused(h, pos) or (NO_MEMORY_TEXT.format(n=h.cursor) if h.cursor != pos else "")
@@ -2885,7 +2886,8 @@ def _number(step) -> Step:
     step.seq = _REG.new_seq()
     ob = find_object(step.target)
     if ob is not None and ob.type == "MESH":
-        step.on = idmap.uid_of(ob.data, create=True) or ""      # not in its extra: the engine crosses no step with one
+        step.on = idmap.claim(ob.data) or ""    # (a copy has its original's id until then); not in its extra: the
+        # engine crosses no step with one
     group = OP_GROUP[0]
     if group is not None:                    # D52: one operator's steps are one global position
         if group[0] is None:
