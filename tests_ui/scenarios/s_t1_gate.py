@@ -415,7 +415,10 @@ def run(d):
         d.log("knife: Blender made no cut from the simulated clicks; the gesture is repeated once")
         d.note("knife_retry", True)
         yield from knife_gesture()
-    yield from step("K knife", ROWS["edit"], ["E"])
+    n_cut = edge_count()
+    d.check("K knife: Blender made a cut", n_cut != n_edges, (n_edges, n_cut))
+    if n_cut != n_edges:
+        yield from step("K knife", ROWS["edit"], ["E"])
     with d.override():
         bpy.ops.mesh.select_all(action="DESELECT")
         bpy.ops.mesh.select_random(ratio=0.08, seed=13)

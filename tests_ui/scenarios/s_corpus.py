@@ -23,8 +23,18 @@ BRUSHES = ["Draw", "Clay Strips", "Smooth", "Inflate/Deflate", "Grab", "Crease S
            "Flatten/Contrast", "Scrape/Fill", "Pinch/Magnify", "Draw Sharp", "Blob", "Clay Thumb",
            "Snake Hook", "Elastic Grab", "Mask", "Face Set Paint", "Paint Hard", "Paint Soft"]
 
+# before 4.3 there are no brush assets: the brushes are in the file, some under another name
+BEFORE_43 = {"Draw": "SculptDraw", "Crease Sharp": "Crease", "Scrape/Fill": "Scrape/Peaks",
+             "Elastic Grab": "Elastic Deform", "Face Set Paint": "Draw Face Sets", "Paint Hard": "Paint",
+             "Paint Soft": "Paint"}
+
 
 def set_brush(name):
+    if bpy.app.version < (4, 3, 0):
+        brush = bpy.data.brushes.get(BEFORE_43.get(name, name))
+        if brush is not None:
+            bpy.context.tool_settings.sculpt.brush = brush
+        return brush is not None
     for lib in ("brushes/essentials_brushes-mesh_sculpt.blend/Brush/",):
         try:
             r = bpy.ops.brush.asset_activate(asset_library_type='ESSENTIALS', asset_library_identifier="",
@@ -175,6 +185,7 @@ def run(d):
     with d.override():
         set_brush("Draw")
     d.note("brushes_failed", sorted(failed))
+    d.check("every brush could be chosen", not failed, sorted(failed))
     n = dump(d, ob, base, tag)
     d.note("steps", n)
     d.check("corpus written", n >= 30, n)
