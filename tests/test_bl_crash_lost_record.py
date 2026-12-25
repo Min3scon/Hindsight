@@ -91,7 +91,9 @@ def write(record, recs, i, full):
     """The record again without number i; full: written as Blender does when there is no room for it."""
     os.remove(record)
     j, append = journal.Journal(record), journal.Journal.append
-    one = getattr(persistence, "_write", lambda j, t, h, p: j.append(t, h, p()))      # builds without #640: nothing said so
+    rest = getattr(persistence, "_write", lambda j, t, h, p: j.append(t, h, p()))      # builds without #640: nothing said so
+    def one(j, t, h, p):
+        return j.room_for_last() if "last" in h else rest(j, t, h, p)       # as Blender writes it: a lost step's number goes there
     lost = persistence._J.get("lost", {})
     lost.clear()
     for n, (t, h, p) in enumerate(recs):
