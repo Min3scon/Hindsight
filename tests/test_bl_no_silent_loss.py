@@ -708,6 +708,21 @@ def test_back_goes_with_the_stroke_it_belongs_to():
         H.assert_same(H.snapshot(o), w, f"the last place, {o.name}")
 
 
+def test_back_goes_when_a_move_replaces_the_stroke():
+    a, b, _ = far_back_with_b(lambda b, k: H.fake_stroke(b, 60 + k, n=40))
+    assert runtime.commit(a, label="Sculpt") is not None
+    assert runtime.history_of(b).entries[-1].meta["label"] == runtime.BACK_LABEL
+    runtime.step(C, -1)
+    H.enter(a, "OBJECT")
+    datarec.set_tracked(a, True)
+    a.location.x += 5
+    bpy.context.view_layer.update()
+    assert datarec.commit("Move"), "nothing recorded: proves nothing"
+    assert [e.meta["label"] for e in runtime.history_of(b).entries] == ["Sculpt"] * 2
+    info = runtime.scrub_info(C)
+    assert info["pos"] == info["len"], info
+
+
 def test_back_goes_when_a_join_replaces_the_stroke():
     a, b, _ = far_back_with_b(lambda b, k: H.fake_stroke(b, 60 + k, n=40))
     assert runtime.commit(a, label="Sculpt") is not None
