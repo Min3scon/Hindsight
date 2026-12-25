@@ -202,14 +202,7 @@ def set_tracked(idb, on: bool, _refresh: bool = True) -> None:
         if not was_on and h is not None and h.entries and _state(uid).values:
             # D46: switched on again: what changed while it was off becomes one step, so every
             # position of its history is a state that existed
-            me, fc, n = getattr(idb, "data", None), idmap.frame_cache(), len(rt.reg().everything)
-            if (_refresh or fc.get("meshes") != n - 1 or not uid_tracked(uid) or me is None or me.users > 1
-                    or _MESH_OF.get(uid) != me.as_pointer()):
-                refresh_mesh_users()
-            else:       # only this one came since, with a mesh of its own: that walk would find just this
-                _MESH_OWNER[me.as_pointer()], _MESH_USERS[me.as_pointer()] = uid, [uid]
-            if fc is not None:
-                fc["meshes"] = n
+            refresh_mesh_users()
             if isinstance(idb, bpy.types.Object) and idb.type == "MESH" and idb.mode == "OBJECT":
                 _MESH_DIRTY.add(uid)
             commit(label=CHANGES_WHILE_OFF, uids={uid}, mesh=True)
