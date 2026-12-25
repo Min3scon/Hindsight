@@ -383,6 +383,9 @@ def run(d):
             if q is not None:
                 pts.append((reg.x + int(q.x), reg.y + int(q.y)))
     k0, k1 = min(pts), max(pts)
+    for p in (k0, k1):
+        d.log("knife point", p, "lies in", [r.type for r in area.regions if r.width > 1 and r.height > 1
+                                              and r.x <= p[0] < r.x + r.width and r.y <= p[1] < r.y + r.height])
     before = counts()
 
     def knife_gesture():
@@ -391,6 +394,7 @@ def run(d):
         yield 0.2
         d.key("K", x=k0[0], y=k0[1])
         yield 0.5
+        d.log("knife: running operators", [o.bl_idname for o in d.view3d()[0].modal_operators])
         prev = k0
         for (kx, ky) in (k0, k1):
             for t in (0.25, 0.5, 0.75, 1.0):
