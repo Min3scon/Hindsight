@@ -11,7 +11,7 @@ import bpy
 import numpy as np
 from bpy.app.handlers import persistent
 
-from ..core import delta as D, globaltl, store, topopack
+from ..core import delta as D, globaltl, persist, store, topopack
 from ..core.delta import view_bits
 from ..core.history import History, MeshState
 from ..core.registry import Registry, new_uid
@@ -219,6 +219,7 @@ def step_payload(entry):
         from ..core.step import step_to_bytes  # local: tests patch core.step.step_to_bytes
         return step_to_bytes(st, JOURNAL_CODEC, 0)
     fn.size = entry.nbytes()
+    fn.op = persist._group(entry)
     fn.on_main = MESH_STEPS_ON_MAIN and st is not None and bool((st.extra or {}).get("_snapshots"))
     return fn
 

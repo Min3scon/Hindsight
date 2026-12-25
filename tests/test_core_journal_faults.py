@@ -313,7 +313,7 @@ class Session:
         self.file = (persist.registry_to_bytes(self.reg), dict(self.mesh))
         if journal_reset:
             self.journal.truncate(0)
-            self.journal.append("SAVE", {"blend": "/x.blend", "save_id": self.reg.save_id, "s": self.sid})
+            self.journal.append("SAVE", {"blend": "/x.blend", "save_id": self.reg.save_id, "s": self.sid, "ties": 1})
             self.journal.flush(fsync=True)
 
     def snapshot(self):
@@ -339,11 +339,11 @@ def reopen(s, new_sid):
     if persist.journal_belongs(reg, recs) and any(r[0] == "SAVE" for r in recs):
         persist.replay(reg, recs)
         hurt = persist.damage_seen(recs)
-        j.append("META", {"resync": True, "s": new_sid, **({"damaged": hurt} if hurt else {})})      # this session owns the journal now
+        j.append("META", {"resync": True, "s": new_sid, "ties": 1, **({"damaged": hurt} if hurt else {})})      # this session owns the journal now
         j.flush(fsync=False)
     else:
         j.truncate(0)
-        j.append("SAVE", {"blend": "/x.blend", "save_id": getattr(reg, "save_id", None), "s": new_sid})
+        j.append("SAVE", {"blend": "/x.blend", "save_id": getattr(reg, "save_id", None), "s": new_sid, "ties": 1})
         j.flush(fsync=True)
     j.close()
     s.journal.close()

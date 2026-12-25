@@ -474,6 +474,23 @@ def _ids_from(recs) -> None:
                     idmap.note(idb, u)
 
 
+def _tied(uid) -> list:
+    """What ties a history's objects to others now: the top one of their parents, and data with other users (#646)."""
+    out, h = set(), runtime.reg().histories.get(uid)
+    for m in h.members if h is not None else ():
+        ob = datarec.idmap.find(m)
+        if not isinstance(ob, bpy.types.Object):
+            continue
+        if ob.data is not None and ob.data.users > 1:
+            out.add(f"data {ob.data.session_uid}")
+        while ob.parent is not None:
+            ob = ob.parent
+        top = runtime.obj_uid(ob)
+        if top and top != m:
+            out.add(getattr(runtime.reg().history_for(top), "uid", top))
+    return sorted(out)
+
+
 def _on_journal(rtype, header, payload_fn=None) -> None:
     # Every journal record is something the user just did (a stroke, a jump, a change to a history):
     # the packer's idle recompression keeps off the CPU while they work.
@@ -494,6 +511,8 @@ def _on_journal(rtype, header, payload_fn=None) -> None:
             _J["told"] = False
             log.error_once(("names", str(e)), f"crash-recovery names error: {e}", e)
     header = dict(header, s=_J["sid"])
+    if rtype == "STEP" and (tied := _tied(header["hist"])):
+        header.update(tied=tied, op=payload_fn.op)
     q = _JW["q"]
     if getattr(payload_fn, "on_main", False):
         drain_journal_writer()                 # the records stay in order
@@ -517,7 +536,7 @@ def _mark_saved(j: Journal, blend_path: str, save_id=None) -> None:
     """Start the journal again at a save point: SAVE names the save of the history it follows
     (``save_id``, as the saved history holds it) and the session writing it."""
     drain_journal_writer()
-    header = {"blend": os.path.abspath(blend_path) if blend_path else "", "save_id": save_id or None, "s": _J["sid"]}
+    header = {"blend": os.path.abspath(blend_path) if blend_path else "", "save_id": save_id or None, "s": _J["sid"], "ties": 1}
     if _J["bare"]:
         header["file"], _J["told"] = [*_J["bare"]["file"], _sample(blend_path)], False
     j.append("SAVE", header)
@@ -1370,7 +1389,7 @@ def on_load_post(*args) -> None:
                     back = {e.seq for h in reg.all() for e in h.entries} - had
                     # This session goes on from the recovered state and owns the journal from here:
                     # a second recovery starts again at this record.
-                    j.append("META", {"resync": True, "s": _J["sid"], **({"damaged": hurt} if hurt else {})})
+                    j.append("META", {"resync": True, "s": _J["sid"], "ties": 1, **({"damaged": hurt} if hurt else {})})
                     j.flush(fsync=False)
                     kept = True
                     _report_replay(reg)
