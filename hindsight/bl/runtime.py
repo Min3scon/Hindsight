@@ -390,7 +390,7 @@ def can_record(obj) -> bool:
     if uid in _REG.disabled:
         return False
     h = _REG.history_for(uid)
-    return h is None or (h.enabled and not h.held())
+    return h is None or h.enabled
 
 
 def _scene_props(context=None):
@@ -971,6 +971,7 @@ def commit(obj, label: str | None = None, mode: str | None = None, full: bool = 
         return None
     uid = obj_uid(obj, create=True)
     _DIRTY.pop(uid, None)
+    stroked = uid in _STROKE_SEEN
     _STROKE_SEEN.discard(uid)
     if _mr_step is None and multires.active(obj):
         return None      # a Multires object: its step is the visit's (multires.end_visit), never a stroke's
@@ -989,6 +990,8 @@ def commit(obj, label: str | None = None, mode: str | None = None, full: bool = 
             if ou not in _STATES or not _STATES[ou].counts:
                 ensure_state(o, refresh=True)
                 _STATES[uid] = _STATES[ou]
+                if stroked:
+                    _tell_no_step(obj)
                 return None
             _STATES[uid] = _STATES[ou]
             return commit(o, label=label, mode=mode or obj.mode, full=full)
@@ -1004,6 +1007,8 @@ def commit(obj, label: str | None = None, mode: str | None = None, full: bool = 
         st = ensure_state(obj, refresh=True)      # the state held a Multires snapshot: read the mesh again
     if st is None or not st.counts:          # no mesh baseline yet (or data values only)
         ensure_state(obj, refresh=True)
+        if stroked:
+            _tell_no_step(obj)
         return None
     if _blocking(obj) and not _pause_end:
         if not _keep_paused_baseline(obj, uid, st):
@@ -1014,7 +1019,7 @@ def commit(obj, label: str | None = None, mode: str | None = None, full: bool = 
         full = True
         label = DYNTOPO_VISIT_LABEL
     h = _REG.history_for(uid)
-    if h is not None and (not h.enabled or h.held()):
+    if h is not None and not h.enabled:
         return None
     if h is not None and h.waits:            # only a real change goes after them, entering a mode is none
         return h.step(len(h.entries) - 1) if _changed_while_paused(obj, uid) and after_recovered(h, label, True) else None
@@ -1089,6 +1094,7 @@ def commit(obj, label: str | None = None, mode: str | None = None, full: bool = 
             _put_back_after_native_undo(obj, st, step, NATIVE_UNDO_EDIT_TEXT)
             return None
     if h is not None:
+        keep_ahead(h)
         fut = h.future_count()
         if fut > 0:
             replace = fut == 1 and time.time() - _LAST_UNDO_MATCH[0] < 3.0
@@ -1739,7 +1745,7 @@ def _jump(h, pos: int, final: bool, acc: dict | None, at: dict) -> dict:
                 with suspended():
                     bpy.ops.object.mode_set(mode="EDIT")
             states[m] = ensure_state(ob)
-    tracked = [m for m in h.members if m in datarec.tracked_uids()]
+    tracked = [m for m in h.members if datarec.uid_tracked(m)]
     vb = {m: dict(states[m].values) for m in tracked if m in states}
     before = h.cursor
     changes = {}
@@ -1784,7 +1790,7 @@ def _jump(h, pos: int, final: bool, acc: dict | None, at: dict) -> dict:
                     with suspended(), bpy.context.temp_override(object=ob, active_object=ob):
                         bpy.ops.object.mode_set(mode="OBJECT")
             if data_keys and not relink_last:
-                datarec.write(ob, st, data_keys)
+                datarec.write(ob, st, data_keys, bool(mesh_keys))
                 wrote_data = True
             if not mesh_keys:
                 if relink_last:
@@ -1814,7 +1820,7 @@ def _jump(h, pos: int, final: bool, acc: dict | None, at: dict) -> dict:
                 with suspended(), bpy.context.temp_override(object=editor, active_object=editor):
                     bpy.ops.object.mode_set(mode="EDIT")
             if relink_last:
-                datarec.write(ob, st, data_keys)
+                datarec.write(ob, st, data_keys, True)
                 wrote_data = True
     why = _refused(h, pos) or (NO_MEMORY_TEXT.format(n=h.cursor) if h.cursor != pos else "")
     if why:
@@ -2332,6 +2338,30 @@ def tell_refusal() -> None:
         flash_status("Hindsight: " + _TOLD[0], TOLD_SECONDS)
 
 
+NOT_READ_YET_TEXT = "This stroke on '{name}' isn't a step: its mesh hadn't been read before it. The next stroke is recorded"
+PAUSED_STROKE_TEXT = "This stroke on '{name}' isn't a step: {why}"
+
+
+def _tell_no_step(obj) -> None:
+    """A stroke on a mesh that wasn't read before it. The next one is only promised where it is recorded."""
+    h, why = _REG.history_for(obj_uid(obj)), blocking_reason(obj)
+    if h is None or h.enabled:               # switched off by the user: nothing to say
+        tell(PAUSED_STROKE_TEXT.format(name=obj.name, why=why) if why else NOT_READ_YET_TEXT.format(name=obj.name))
+
+
+HELD_TEXT = "{why}. The steps from there on stay in the file, and your change is recorded after them"
+
+
+def keep_ahead(h) -> None:
+    """#643: called before a change is recorded into h. A step ahead that can't be read is never cut: all of them stay,
+    the change goes after them behind a wall, and that is said."""
+    if h.held() or h.stuck is not None and h.future_count():       # stuck: a join, where nothing was changed
+        tell(HELD_TEXT.format(why=_refused(h, len(h.entries)).rstrip(".")) if h.held()
+             else WAITING_WALL_TEXT.format(name=_name_of(h)))
+        _wall_off(h, h.members[0])
+        h.waits, h.stuck = False, None
+
+
 def _refused(h, pos: int) -> str:
     """Why no jump of h gets to pos, in one sentence; "" when one does."""
     lo, hi = h.reach()
@@ -2644,17 +2674,18 @@ def show_recovered(seqs: set) -> None:
                 log.error_once(("recovered", str(e)), f"could not show the steps that were brought back together: {e}", e)
         failed -= apart
         for h in saved:
-            if h.held() or h.cursor == to[h]:
+            if h.cursor == to[h]:
                 continue
-            if h not in failed:
+            end = min(to[h], h.reach()[1]) if h.held() else to[h]       # up to one that can't be read
+            if h not in failed and end != h.cursor:
                 try:
                     if h is history_of(_ctx_active(context)) and not use_global(context):
-                        goto(context, to[h])
+                        goto(context, end)
                     else:
-                        _goto_history(h, to[h], True)
+                        _goto_history(h, end, True)
                 except Exception as e:
                     _not_shown(h, e)
-            if h.cursor != to[h] and h.future_count() and not h.held():
+            if h.cursor != to[h] and h.future_count() and (not h.held() or h.cursor == saved[h]):    # else shown up to there (#643)
                 _leave_as_saved(h, saved[h])
 
     def later():
@@ -2680,7 +2711,7 @@ def show_recovered(seqs: set) -> None:
                 if h.stuck is None and not h.held():        # play() ended before it: nothing may cut its steps
                     _leave_as_saved(h, h.cursor)
             datarec.mark_changed()
-        kept = {e.seq for h in stuck for e in h.entries if e.seq in seqs} - gone
+        kept = {e.seq for h in stuck for e in h.entries[h.cursor:] if e.seq in seqs} - gone
         if seqs - gone - kept:
             _tell("INFO", RECOVERED_TEXT.format(*_brought_back(seqs - gone - kept)))
         if kept:
@@ -3371,10 +3402,14 @@ def commit_paused(h, label="Changes While Off", always=False) -> int:
 
 def _commit_paused(h, label, always, waits) -> int:
     found = {m: o for m in h.members if (o := find_object(m)) is not None}
+    scenes = {m: idmap.find(m) for m in h.members if datarec.is_scene_state(m)}       # None: deleted
+
+    def touched():
+        return any(o is None or _changed_while_paused(o, m) for m, o in {**found, **scenes}.items())
     n = 0
-    if h.future_count() and not h.held() and (always or any(_changed_while_paused(o, m) for m, o in found.items())):
+    if h.future_count() and not h.held() and (always or touched()):
         from . import joinsep
-        states = {m: ensure_state(o) for m, o in found.items()}
+        states = {**{m: ensure_state(o) for m, o in found.items()}, **{m: _STATES[m] for m in scenes}}
         was, kept = h.cursor, {m: (st, st.to_snapshot(), dict(st.values)) for m, st in states.items()}
 
         def back():
@@ -3397,7 +3432,7 @@ def _commit_paused(h, label, always, waits) -> int:
             if h.future_count() and waits:      # not in memory either: a wall keeps them, unless memory was short for a moment
                 no_memory = NO_MEMORY_TEXT.format(n=h.cursor)
                 back()
-                if not any(_changed_while_paused(o, m) for m, o in found.items()):
+                if not touched():
                     h.stuck, h._span = stuck, None
                     return 0                    # another object was changed (global history): these go on waiting
                 if short:
@@ -3410,9 +3445,11 @@ def _commit_paused(h, label, always, waits) -> int:
         except Exception:
             back()
             h.stuck, h._span = stuck, None
-            if h.held():
+            if not h.held():
+                raise
+            if not touched():
                 return 0
-            raise
+            keep_ahead(h)               # one on the way there turned out to be damaged (#643)
         _journal("CURSOR", {"hist": h.uid, "cursor": h.cursor})
         for m, st in states.items():
             if multires.MR_KEY in st.light:

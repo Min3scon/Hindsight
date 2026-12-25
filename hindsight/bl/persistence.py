@@ -54,7 +54,7 @@ DAMAGED_ALL_TEXT = ("The history of '{obj}' is damaged before the step it was sa
                     "kept ({lost} step{s}). '{obj}' itself is as you saved it")
 UNKNOWN_TEXT = ("{n} step{s} of '{obj}' {were} saved by a newer Hindsight, so {they} kept untouched. Update "
                 "Hindsight to go back past {them}")
-HELD_TEXT = ". Until then '{obj}' isn't recorded, as recording would cut {them}"
+HELD_TEXT = ". What you change on '{obj}' is recorded after {them}"
 LEFT_OUT_TEXT = ("{n} unsaved step{s} of '{obj}' could not be brought back. "
                  "The file on the disk is as it was last saved")
 UNREADABLE_PROP = "hindsight_data_unreadable"

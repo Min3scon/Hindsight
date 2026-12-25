@@ -4,7 +4,7 @@ from __future__ import annotations
 import contextlib
 import bpy
 from .. import log
-from .core import _UI_PROPS, set_struct_values, struct_values
+from .core import refused, _UI_PROPS, set_struct_values, struct_values
 from .keys import _GEOM_CACHE
 
 
@@ -160,7 +160,7 @@ def _write_attrs(owner, want: dict) -> None:
         try:
             owner.attributes.remove(a)
         except Exception:
-            pass
+            refused()
     for name, (domain, dtype, vals) in want.items():
         a = owner.attributes.get(name)
         if a is None or a.data_type != dtype or a.domain != domain:
@@ -168,7 +168,7 @@ def _write_attrs(owner, want: dict) -> None:
                 try:
                     owner.attributes.remove(a)
                 except Exception:
-                    pass
+                    refused()
             a = owner.attributes.new(name, dtype, domain)
         key, width = _ATTR_KEY[dtype]
         if len(a.data) * width == len(vals):
@@ -376,4 +376,4 @@ def write_geometry(d, g) -> None:
                     pts.foreach_set(f, w[f])
             d.update_tag()
     except Exception as e:
-        log.error_once(("geometry", str(e)), f"could not restore the shape of {d.name}: {e}", e)
+        refused(("geometry", str(e)), f"could not restore the shape of {d.name}: {e}", e)
