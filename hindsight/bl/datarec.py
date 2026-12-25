@@ -18,7 +18,7 @@ import bpy
 from ..core.history import DATA_MARK, MeshState, WrongBase
 from ..core.native import ENGINE as _ENGINE
 from ..core.step import SNAPSHOTS_KEY
-from ..core.types import DATA, DELTA, MISSING, DataChange, Entry, Step
+from ..core.types import DATA, DELTA, MISSING, DataChange, Entry, Snapshot, Step
 from .prefs import value as _pref
 from . import adapters, addresses, guard, idmap, log, rigmark
 
@@ -825,6 +825,38 @@ def _mesh_rest(me, snap, through, st=None) -> list:
                          for i in (cols.active_color_index, cols.render_color_index)]}]
 
 
+def _keep_meshes(ob, uid: str, was, now, extra: dict, st=None, mesh_step=None, came=None) -> None:
+    """Keeps the two meshes of a change of mesh in its step's extra. st: the state, when it stays of the mesh ob leaves
+    (mesh_step: its last step there). came: the mesh as it came, when it was changed since."""
+    me = idmap.find(was) if isinstance(was, str) else None
+    if isinstance(me, bpy.types.Mesh) and (st is not None or not me.users):
+        # #160: that state, for a load (prime), and the mesh for remake_mesh when nothing uses it (Blender
+        # won't save it)
+        from . import meshio
+        snap = st.to_snapshot() if st is not None else meshio.read_snapshot(me)
+        if st is not None and mesh_step is not None:     # #164: as this step leaves it
+            left = MeshState(snap.counts, snap.arrays)
+            _rt()._apply_to_state(left, mesh_step)
+            snap = left.to_snapshot()
+        extra.setdefault("_snapshots", {})[was] = snap
+        if not me.users:
+            with _through_object() as through:
+                extra["mesh_left"] = [was, me.name, *_mesh_rest(me, None if st is not None else snap, through)]
+    if isinstance(now, str) and isinstance(ob.data, bpy.types.Mesh) and ob.data.library is None:
+        kept = None
+        try:            # #632: and the mesh it came to: Blender's undo can take it away
+            with _through_object() as through:
+                kept = _mesh_snapshot(uid, {"type": "MESH", "data": now}, through)
+        except Exception as e:                  # an extra: the step is recorded without it
+            log.error_once(("mesh_now", str(e)), f"could not keep the mesh an object changed to: {e}", e)
+        if kept is not None:
+            if came is not None:        # what was painted on it since is the next step's
+                same = kept[0].arrays if kept[0].counts == came.counts else {}
+                kept = Snapshot(came.counts, {**same, **came.arrays}), kept[1]
+            extra.setdefault("_snapshots", {})[now] = kept[0]
+            extra["mesh_now"] = [now, ob.data.name, *kept[1]]
+
+
 def _operation_running(own: bool = False) -> bool:
     """own: only Blender's own operators count; an add-on's can run for the whole session."""
     try:  # runs every timer tick: a try costs nothing, suppress costs a context manager
@@ -1382,7 +1414,6 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
             extra["scene"] = "deleted" if gone else "made"     # runtime: the history of a scene that can be gone
         if "data" in by_adapter.get("rna", ()):
             was = by_adapter["rna"]["data"][0]
-            me = idmap.find(was) if isinstance(was, str) else None
             keeps = mesh_owned_elsewhere(idb) and st.counts     # #156: its mesh state stays of the mesh it leaves
             if keeps and mesh_step is None and mesh and idb.mode == "OBJECT" and adapter_ok("object_mesh"):
                 # #164: and that mesh may have changed in this operation too: its update comes after the owner check
@@ -1395,30 +1426,7 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
             extra["mesh"] = LEFT if keeps and mesh_step is not None else "changed"
             if not keeps and idb.data is not None and _MESH_OF.get(uid) == idb.data.as_pointer():
                 extra["mesh"] = READ        # D230: its state is of the mesh it uses now, the next one leaves it
-            if isinstance(me, bpy.types.Mesh) and (keeps or not me.users):
-                # #160: that state, for a load (prime), and the mesh for remake_mesh when nothing uses it (Blender
-                # won't save it)
-                from . import meshio
-                snap = st.to_snapshot() if keeps else meshio.read_snapshot(me)
-                if keeps and mesh_step is not None:     # #164: as this step leaves it
-                    left = MeshState(snap.counts, snap.arrays)
-                    rt._apply_to_state(left, mesh_step)
-                    snap = left.to_snapshot()
-                extra.setdefault("_snapshots", {})[was] = snap
-                if not me.users:
-                    with _through_object() as through:
-                        extra["mesh_left"] = [was, me.name, *_mesh_rest(me, None if keeps else snap, through)]
-            now = by_adapter["rna"]["data"][1]
-            if isinstance(now, str) and isinstance(idb.data, bpy.types.Mesh) and idb.data.library is None:
-                kept = None
-                try:            # #632: and the mesh it came to: Blender's undo can take it away
-                    with _through_object() as through:
-                        kept = _mesh_snapshot(uid, {"type": "MESH", "data": now}, through)
-                except Exception as e:                  # an extra: the step is recorded without it
-                    log.error_once(("mesh_now", str(e)), f"could not keep the mesh an object changed to: {e}", e)
-                if kept is not None:
-                    extra.setdefault("_snapshots", {})[now] = kept[0]
-                    extra["mesh_now"] = [now, idb.data.name, *kept[1]]
+            _keep_meshes(idb, uid, was, by_adapter["rna"]["data"][1], extra, st if keeps else None, mesh_step)
         records = [DataChange(a, uid, ch) for a, ch in sorted(by_adapter.items())]
         if h is not None and not h.enabled:
             continue
@@ -2213,7 +2221,7 @@ def _across_change_of_mesh(direction: str) -> set:
             link = next((r.changes["data"][not undo] for r in step.records if r.target == uid and r.adapter == "rna"
                          and "data" in r.changes), link)
             p = i if undo else i + 1
-            if link not in (None, now) or not h.fits(uid, p, here) or _switch_of(h, p + (-1 if undo else 1), p):
+            if link != now or not h.fits(uid, p, here) or _switch_of(h, p + (-1 if undo else 1), p):
                 continue
             at, was = h._id(h.cursor), h.cursor
             h.cursor = p
@@ -2222,7 +2230,6 @@ def _across_change_of_mesh(direction: str) -> set:
                 h.cursor = was
                 break
             rt._STATES[uid] = here              # the mesh on screen is the recorded one of p
-            rt._own_mesh(ob, here)              # no step says so when it was picked with Record everything off
             h.loose.discard(uid)
             moved.add(h.uid)
             break

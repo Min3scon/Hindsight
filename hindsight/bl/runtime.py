@@ -827,7 +827,8 @@ def _apply_to_state(st: MeshState, step: Step) -> None:
             st.apply_delta(d, True)
         st.removed.clear()
     else:
-        st.set_snapshot(step.after)
+        if step.kind != DATA:
+            st.set_snapshot(step.after)
         st.removed.clear()
 
 
@@ -1996,7 +1997,7 @@ def _crossings(h, pos: int, states: dict, movers, at: dict, final: bool = True):
     span = range(min(h.cursor, pos), max(h.cursor, pos))
     kinds = {i: x["mesh"] for i in span if (x := es[i].meta.get("extra")) and x.get("mesh")}
     edited = {e.meta["target"] for e in es[span.start:span.stop] if e.meta.get("kind") != DATA} if kinds else ()
-    cuts = [i for i in kinds if datarec.is_switch(es[i].meta) or es[i].target in edited]
+    cuts = [i for i in kinds if datarec.is_switch(es[i].meta) or kinds[i] == datarec.READ or es[i].target in edited]
     for i in (cuts if fwd else cuts[::-1]):
         near, far = (i, i + 1) if fwd else (i + 1, i)
         yield cross(near)
@@ -2084,14 +2085,14 @@ def _of_other_mesh(h, uid: str, pos: int, ob, moves: list | None = None) -> bool
         kind, on = ex.get("mesh"), x.get("on") or ex.get("on") or lent and "?" if x.get("kind") != DATA else None
         if on and f"{uid}:{on}" != stands and not (kept and crossed and here is not None):
             if need not in (None, on) or crossed and here not in (None, on):
-                me = ob.data if not over else idmap.find(here if need in (None, on) else need) if back else _given_back(h, uid, over - 1, True)
+                me = idmap.find(here if need in (None, on) else need) if over else ob.data
                 if me == ob.data:
                     break
-                if _taken(h, uid, top if back else over, ob, me):
+                if _taken(h, uid, top, ob, me):
                     return True             # as a move of one step is refused there
             if not crossed:
                 return False
-            if over and back and here is None and (me := _given_back(h, uid, over - 1)) not in (None, ob.data) and idmap.uid_of(me) != on \
+            if over and here is None and (me := _given_back(h, uid, over - 1)) not in (None, ob.data) and idmap.uid_of(me) != on \
                     and _breaks(h, uid, range(i, pos - 1, -1), meshio.read_snapshot(me, ob=ob, extras=extras_on(ob))):
                 return True
             if here != on:
@@ -2100,7 +2101,7 @@ def _of_other_mesh(h, uid: str, pos: int, ob, moves: list | None = None) -> bool
         if kind:
             same = None
         if kind and crossed and h.enabled:  # the jump gives it its other mesh itself (of an excluded one nobody saw when)
-            here, over = None, i + 1
+            here, over = None, i + 1 if back else 0
         if kind in ("switched", datarec.READ) and h.enabled:    # and its state goes along
             need = None
         if not crossed and need is None:
@@ -2118,11 +2119,11 @@ def _of_other_mesh(h, uid: str, pos: int, ob, moves: list | None = None) -> bool
             or _breaks(h, uid, range(i, pos - 1, -1) if back else range(i, pos), snap))
 
 
-def _given_back(h, uid: str, i: int, forward: bool = False):
-    """The mesh that undoing step i, a change of mesh, (forward: making it again) gives uid's object; None when it isn't there or not known."""
+def _given_back(h, uid: str, i: int):
+    """The mesh that undoing step i, a change of mesh, gives uid's object; None when it isn't there or not known."""
     st, step = MeshState({}, {}), h.step(i)
     if step is not None:
-        History._records(step, forward, {uid: st}, {})
+        History._records(step, False, {uid: st}, {})
     return idmap.find(st.values.get(("rna", "data")) or "")
 
 
@@ -4180,15 +4181,25 @@ def _commit_paused(h, label, always, waits) -> int:
         _NATIVE_PENDING.discard(m)     # a Ctrl+Z made while paused is part of what changed, never a move in the history
         if m in news:
             came, st = _CAME.pop(m, (0,)), _STATES[m]
+            was = st.values[("rna", "data")]
             _own_mesh(o, st)
             whole = multires.active(o)      # its shape is more than the mesh: whole on both sides, or no step of its own
             before = multires.newest(h, m) if whole else st.to_snapshot()
             snap = came[1] if came[0] == o.data.as_pointer() and (not whole or multires.MR_KEY in came[1].arrays) else (
                 multires.whole if whole else read_mesh_snapshot)(o)
             if before is not None and not h.fits(m, h.cursor, MeshState(snap.counts, snap.arrays)):
-                n += commit(o, label=label, mode="OBJECT", _mr_step=Step(
-                    seq=0, label=label, mode="OBJECT", target=m, time=time.time(), kind=TOPO, before=before, after=snap,
-                    extra={"multires": 1} if whole else {})) is not None
+                step = Step(seq=0, label=label, mode="OBJECT", target=m, time=time.time(), kind=TOPO, before=before, after=snap,
+                            extra={"multires": 1} if whole else {})
+                now = st.values[("rna", "data")]
+                if now and not whole and idmap.find(was) is not None:      # #500: the step a recorded change of mesh gets
+                    step = Step(seq=0, label=label, mode="OBJECT", target=m, time=time.time(), kind=DATA, extra={"mesh": datarec.READ},
+                                records=[DataChange("rna", m, {"data": (was, now)})])
+                    datarec._keep_meshes(o, m, was, now, step.extra, came=snap)
+                    if m not in h.sums:
+                        h.note(m, st)
+                    st.set_snapshot(snap)
+                    st.snaps.update(step.extra.get("_snapshots") or {})
+                n += commit(o, label=label, mode="OBJECT", _edit=step.kind == DATA and o.mode == "EDIT", _mr_step=step) is not None
         if o.type == "MESH" and (multires.active(o) or multires.changed(o)):   # changed: applied while paused
             n += m not in news and multires.end_visit(o, label) is not None     # news: a visit is its caller's step
         # #104: in Sculpt Mode the mesh is the sculpt history's even with Record everything
