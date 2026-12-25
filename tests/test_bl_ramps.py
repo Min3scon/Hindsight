@@ -234,9 +234,28 @@ def test_a_lights_nodes():
     assert len(h().entries) == 4, "a step nobody made"
 
 
+def test_video_strips_are_named():
+    """Strips aren't recorded: said once, and only when the scene has one."""
+    from hindsight.bl import warnings as W
+    fresh()
+    said = lambda: [t for _l, t in W.everything_notes(bpy.context, D.objects["B"])].count(W.TXT_EV_STRIPS)
+    assert said() == 0, "said without a Video Editor"
+    se = bpy.context.scene.sequence_editor_create()
+    assert said() == 0, "said without a strip"
+    strips = se.strips if hasattr(se, "strips") else se.sequences
+    for i in (1, 2):
+        end = {"length": 20} if bpy.app.version >= (5, 0) else {"frame_end": 21}
+        strips.new_effect(name=f"S{i}", type="COLOR", channel=i, frame_start=1, **end)
+    assert said() == 1, said()
+    while len(strips):
+        strips.remove(strips[0])
+    assert said() == 0, "said after the last strip was deleted"
+
+
 if __name__ == "__main__":
     for test in (test_ramp, test_curve, test_profile, test_normal_node, test_saved_and_opened,
                  test_a_file_from_before_727, test_back_over_a_deleted_node,
-                 test_a_deleted_node_in_a_file_from_before_727, test_a_lights_nodes):
+                 test_a_deleted_node_in_a_file_from_before_727, test_a_lights_nodes,
+                 test_video_strips_are_named):
         H.run(test)
     H.finish()
