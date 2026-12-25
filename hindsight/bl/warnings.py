@@ -173,6 +173,7 @@ TXT_EV_NOT_ON = ("Only adding and deleting this object is recorded. Switch on Re
                  "object to record its changes too")
 TXT_EV_ANIMATED = "Animated or driven, so not recorded (they follow the animation): {names}"
 TXT_EV_LISTS = "Lists in constraint settings (such as Armature constraint targets) aren't recorded"
+TXT_EV_STRIPS = "Video Editor strips aren't recorded"
 TXT_EV_EDIT_BIG = ("Edit Mode is recorded as one step per visit on this mesh: it has more than {n:,} vertices "
                    "(Edit Mode steps up to, in the preferences)")
 TXT_EV_COMEBACK = ("A deleted {kind} comes back only while its data is still in this session "
@@ -241,6 +242,9 @@ def everything_notes(context, obj) -> list:
         out.append((INFO, TXT_EV_EDIT_BIG.format(n=cap)))
     if not scene_on:
         out.append((INFO, TXT_EV_NEW_COLLECTIONS))
+    se = context.scene.sequence_editor
+    if se is not None and len(se.strips if hasattr(se, "strips") else se.sequences):      # (4.2: sequences)
+        out.append((INFO, TXT_EV_STRIPS))
     if datarec.mesh_owned_elsewhere(obj):
         out.append((INFO, TXT_EV_SHARED_MESH.format(owner=datarec.mesh_owner_name(obj) or "another object")))
     if runtime.obj_uid(obj) in runtime.WEIGHTS_CLAMPED:
