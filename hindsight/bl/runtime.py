@@ -2499,6 +2499,41 @@ def _goto(context, pos: int, final: bool, compared: bool, failed: set | None) ->
     _goto_there(context, pos, final, compared, failed)
 
 
+USERS_WENT_ON_TEXT = ("{name} uses this mesh too and was changed after this step. "
+                      "Switch on Global history to go further back.")
+
+
+def _with_users(h, pos: int, ob) -> tuple:
+    """#722: h's way to pos and, in the order they were made, the changes of its mesh made through others: [(history,
+    cursor)], the place it gets to, and the object that stops it there: its other steps are never crossed."""
+    es, back = h.entries, pos < h.cursor
+    meshes = {idmap.uid_of(ob.data), *(e.meta.get("on") for e in es[min(pos, h.cursor):max(pos, h.cursor)])} - {None}
+    stop = None
+    for to in range(pos, h.cursor, 1 if back else -1):
+        last = float("inf") if to == len(es) else es[to - 1].seq if to else es[0].seq - 1
+        ways, stops = [(e.seq, h, i + (not back)) for i, e in enumerate(es)
+                       if (to <= i < h.cursor if back else h.cursor <= i < to)], None
+        for o in _REG.histories.values():
+            hit = [i for i, e in enumerate(o.entries) if o is not h and e.meta.get("on") in meshes
+                   and e.meta.get("kind") != DATA and (last < e.seq if back else e.seq <= last)
+                   and (i < o.cursor if back else i >= o.cursor)]
+            if not hit:
+                continue
+            if len(hit) != (o.cursor - hit[0] if back else hit[-1] + 1 - o.cursor):
+                stops = find_object(o.members[0])
+                break
+            ways += [(o.entries[i].seq, o, i + (not back)) for i in hit]
+        if stops is None:
+            moves = []
+            for _q, o, cur in sorted(ways, key=lambda w: w[0], reverse=back):
+                if moves and moves[-1][0] is o:
+                    moves.pop()
+                moves.append((o, cur))
+            return moves, to, stop
+        stop = stops
+    return [], h.cursor, stop
+
+
 def _goto_there(context, pos: int, final: bool, compared: bool, failed: set | None) -> None:
     if use_global(context):
         global_goto(context, pos, final, compared, failed)
@@ -2506,13 +2541,22 @@ def _goto_there(context, pos: int, final: bool, compared: bool, failed: set | No
         h = history_of(_ctx_active(context))
         if h is None:
             return
-        acc = None if _DRAGGED is None else _DRAGGED.setdefault("acc", _new_acc())
+        ob, pos = _ctx_active(context), max(0, min(pos, len(h.entries)))
+        moves, stop = [(h, pos)], None
+        if getattr(ob, "type", "") == "MESH" and pos != h.cursor:
+            moves, pos, stop = _with_users(h, pos, ob)
+        if stop is not None:
+            tell(USERS_WENT_ON_TEXT.format(name=stop.name))
+        acc = None if _DRAGGED is None and len(moves) < 2 else (_DRAGGED or {}).get("acc") or _new_acc()
+        if _DRAGGED is not None:
+            _DRAGGED["acc"] = acc
         held = _leave_edit_for_push(context, final, keep=not (acc and acc["wrote"]))
         if acc is not None and _keep_open_edits(list(h.members)):
             pos = min(pos, len(h.entries))
         try:
-            if acc is None or _bases_right([(h, pos)], final):
-                _goto_history(h, pos, final, acc)
+            if acc is None or _bases_right(moves, final):
+                for o, cur in moves:
+                    _goto_history(o, cur, final, acc)
         finally:
             if acc is not None:
                 acc["wrote"] = datarec.resolve_missing_refs() or acc["wrote"]
