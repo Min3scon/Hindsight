@@ -62,7 +62,8 @@ namespace Hindsight.Editor.Tests
         [UnityTest]
         public IEnumerator AChangeInsideAManagedReferenceIsAStep([Values("first edit", "number", "second edit", "at once after another", "after the slider",
             "after Undo", "after Redo", "list", "nested", "held twice", "null to A", "A to null", "A to B", "prefab instance",
-            "A to null 0", "A to null 1", "A to null 5", "A to B 0", "A to B 1", "A to B 5")] string way)
+            "A to null 0", "A to null 1", "A to null 5", "A to B 0", "A to B 1", "A to B 5",
+            "numbers to 0", "list to 0", "list from 0", "held twice A to B")] string way)
         {
             yield return WaitUntil(() => HindsightSceneCapture.IsRecording, "recording");
             string file = Folder + "/" + way.Replace(" ", "") + ".unity";
@@ -72,8 +73,8 @@ namespace Hindsight.Editor.Tests
             int[] numbers = Enumerable.Range(3, counted ? way[way.Length - 1] - '0' : 2).ToArray();
             var fixture = new GameObject("HS_holder").AddComponent<HindsightReferenceFixture>();
             if (way != "null to A") fixture.a = new Node { s = "start", f = 1.1f, numbers = numbers, items = numbers.Select(i => new Item { s = "item" + i, numbers = numbers }).ToList(), to = fixture.gameObject, inner = new Node { s = "within", numbers = new int[0], to = fixture.gameObject } };
-            fixture.b = way == "held twice" ? fixture.a : new Node { s = "other" };
-            fixture.list.Add(new Node { s = "zero" }); fixture.list.Add(new Node { s = "one" });
+            fixture.b = way.StartsWith("held twice") ? fixture.a : new Node { s = "other" };
+            if (way != "list from 0") { fixture.list.Add(new Node { s = "zero" }); fixture.list.Add(new Node { s = "one" }); }
             if (way == "prefab instance") PrefabUtility.SaveAsPrefabAssetAndConnect(fixture.gameObject, Folder + "/holder.prefab", InteractionMode.AutomatedAction);
             EditorSceneManager.SaveScene(scene, file);
             EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
@@ -100,7 +101,10 @@ namespace Hindsight.Editor.Tests
                 case "list": Edit("list.Array.data[1].s", p => p.stringValue = "changed"); break;
                 case "nested": Edit("a.inner.s", p => p.stringValue = "changed"); break;
                 case "A to null": case "A to null 0": case "A to null 1": case "A to null 5": Edit("a", p => p.managedReferenceValue = null); break;
-                case "null to A":
+                case "numbers to 0": Edit("a.numbers", p => p.arraySize = 0); break;
+                case "list to 0": Edit("list", p => p.ClearArray()); break;
+                case "list from 0": Edit("list", p => p.arraySize = 2); break;
+                case "null to A": case "held twice A to B":
                 case "A to B": Edit("a", p => p.managedReferenceValue = new Leaf { s = "leaf", extra = 7 }); break;
                 case "A to B 0": case "A to B 1": case "A to B 5": Edit("a", p => p.managedReferenceValue = new Leaf { s = "start", f = 1.1f, numbers = numbers, extra = 7 }); break;
                 default: Edit("a.s", p => p.stringValue = "changed"); break;
