@@ -26,9 +26,9 @@ jobs:
       - uses: actions/checkout@v4
         with: {sparse-checkout: lab, persist-credentials: false}
       - uses: actions/checkout@v4
-        with: {ref: "8b218aeff4987f4ef87084b1bfa3afad080cc728", path: product, persist-credentials: false}
+        with: {ref: "2816340b0fee3a166b8f5b9da8e50f25fb8a5482", path: product, persist-credentials: false}
       - uses: actions/checkout@v4
-        with: {ref: "8b218aeff4987f4ef87084b1bfa3afad080cc728", path: base, persist-credentials: false}
+        with: {ref: "2816340b0fee3a166b8f5b9da8e50f25fb8a5482", path: base, persist-credentials: false}
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.py }}
