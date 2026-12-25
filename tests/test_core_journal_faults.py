@@ -613,7 +613,11 @@ def test_operation_on_several_objects_is_kept_whole():
         assert not errs, "\n".join(errs)
         assert [[e.seq for e in reg.history_for(m).entries] for m in "AB"] == [[1, 5], [3, 4, 6, 7]]
         assert not reg.replay_report["stopped"], reg.replay_report
-        s.delete_past("A")                # not followed there: A's half is left out
+        s.delete_past("A")                # the steps deleted there are kept: nothing is left out
+        errs, reg = check_replay(*s.file, Journal(s.jpath).read(), "operation")
+        assert not errs and not reg.replay_report["stopped"], (errs, reg.replay_report)
+        assert [[e.seq for e in reg.history_for(m).entries] for m in "AB"] == [[1, 5], [3, 4, 6, 7]]
+        s.clear("A")                      # not followed there: A's half is left out
         recs = Journal(s.jpath).read()
         errs, reg = check_replay(*s.file, recs, "operation")
         assert not errs, "\n".join(errs)

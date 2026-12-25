@@ -173,6 +173,12 @@ def test_steps_that_cannot_be_read_ahead_of_where_it_stood_are_told():
         for n, words in ((back, "brought back"), (4 - back, "can't be shown")):
             assert (words in note) == bool(n), (bad, note)
             assert not n or f"{n} unsaved step" in note.split(words)[0].split("|")[-1], (bad, n, note)
+        if bad:             # the next stroke goes behind them all, with the damaged one still ahead or right there
+            runtime._TOLD[:] = "", 0.0, False
+            stroke(a)
+            now = B.state()["A"]
+            assert now[:5] == was["A"] and h.cursor == len(now) > 5, (bad, "a stroke cut", now, was, h.cursor)
+            assert "recorded after them" in runtime._TOLD[0], (bad, runtime._TOLD)
     BAD.clear()
 
 
@@ -847,6 +853,71 @@ def test_an_edit_made_while_off_on_a_mesh_taken_over_in_edit_mode_is_a_step():
         same(b, was, "back")
         runtime._goto_history(h, 2, True)
         same(b, now, "forward")
+
+
+def test_a_step_from_a_newer_version_in_the_file_and_a_crash():
+    """#671 with #643: one of A's four saved steps can't be read. After a crash A stands where it stood, or as far as it can be read."""
+    read = persist._entry
+    for bad, at, stands in ((4, 2, 1), (3, 1, 2)):
+        path = B.crashes(f"newer_{bad}", f"sB sA sA sA sA {at} save")
+        with open(path + ".state", "rb") as fh:
+            saved, known = pickle.load(fh)
+
+        def entry(blob, meta, crc, *rest, seq=saved["A"][bad - 1]):
+            if meta and meta.get("seq") == seq:
+                blob = as_encoding(blob[:])
+                crc = crc32(blob)
+            return read(blob, meta, crc, *rest)
+        with mock.patch.object(persist, "_entry", entry), mock.patch.object(persistence, "bpy", B.Window()), \
+                mock.patch.object(persistence, "_left", lambda: None):
+            T.opened(path)
+            a, b = (bpy.data.objects[n] for n in "AB")
+            h = runtime.history_of(a)
+            assert (h.cursor, h.reach()[1], h.held()) == (at, bad - 1, True), (bad, h.cursor, h.reach())
+            bpy.context.view_layer.objects.active = a
+            if bad == 4:                    # back to the first step, then a stroke on another object
+                runtime.goto(bpy.context, 1)
+                stroke(b)
+            else:                           # a stroke: it goes behind them all
+                stroke(a)
+            was = B.state()
+            persistence.current_journal().flush()
+            T.opened(path)                  # after a crash
+            a, note = bpy.data.objects["A"], " | ".join(str(n[1]) for n in runtime.load_notes)
+            h = runtime.history_of(a)
+            print("SAY", bad, B.state() == was, len(was["A"]), h.cursor, h.reach(), h.held(), note, flush=True)
+            assert B.state() == was and was["A"][:4] == saved["A"], (bad, "cut", B.state(), was, saved)
+            assert (h.cursor, h.held()) == (stands, True), (bad, "stands at", h.cursor, h.reach())
+            H.assert_same(H.snapshot(a), known[was["A"][stands - 1]], f"{bad}: where it stood, or as far as it can be read")
+            assert bad == 4 or "1 unsaved step of 'A' was kept" in note, (bad, note)
+
+
+def test_a_crash_right_after_steps_could_not_be_shown():
+    """#628 with #671: no memory for the steps that came back, so A went back to the save. After the next crash they are shown."""
+    path = B.crashes("short_twice", "sA save sA sA")
+    with open(path + ".state", "rb") as fh:
+        was, known = pickle.load(fh)
+    play, failed = runtime._goto_history, []
+
+    def once(h, at, *rest):
+        if failed:
+            return play(h, at, *rest)
+        failed.append(at)
+        play(h, h.cursor + 1, *rest)
+        raise MemoryError
+    with mock.patch.object(persistence, "bpy", B.Window()), mock.patch.object(persistence, "_left", lambda: None):
+        with mock.patch.object(runtime, "_goto_history", once):
+            T.opened(path)
+        h = runtime.history_of(bpy.data.objects["A"])
+        assert failed == [3] and h.cursor == 1 and h.stuck is not None, (failed, h.cursor, h.stuck)
+        persistence.current_journal().flush()
+        T.opened(path)
+    a, note = bpy.data.objects["A"], " | ".join(str(n[1]) for n in runtime.load_notes)
+    h = runtime.history_of(a)
+    print("SAY", h.cursor, len(h.entries), note, flush=True)
+    assert B.state()["A"] == was["A"] and h.cursor == 3, (B.state(), was, h.cursor)
+    H.assert_same(H.snapshot(a), known[was["A"][2]], "where it stood")
+    assert "2 unsaved steps were brought back" in note, note
 
 
 if __name__ == "__main__":

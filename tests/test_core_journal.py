@@ -876,7 +876,7 @@ def _seqs(h):
 
 def _numbered(seq, at, no, after, s="s1", **more):
     rtype, header, payload = _step_rec(seq, at)
-    return rtype, dict(header, s=s, no=no, after=after, **more), payload
+    return rtype, {**header, "s": s, "no": no, "after": after, "under": 0, **more}, payload
 
 
 def _replayed(*records):
@@ -936,18 +936,18 @@ def test_earlier_steps_deleted_with_a_damaged_one_among_them():
     """#637: the file's first steps can't be read, "Delete earlier steps" after the save. The first it deleted are those that
     are gone already: no step it left is dropped, and a stroke plays only on the shape it was made on."""
     def drop(n):
-        return "DROP", {"hist": "H1", "n": n, "s": "s1", "no": 1}, b""
-    assert _on_file([drop(1), _numbered(4, 2, 2, 3)], 1) == ([2, 3, 4], False, False)       # 1 can't be read, 1 deleted
-    assert _on_file([drop(2), _numbered(4, 1, 2, 3)], 1) == ([3, 4], False, False)
-    assert _on_file([drop(1), _numbered(4, 2, 2, 3)], 2) == ([3, 4], False, False)
-    assert _on_file([drop(1), _numbered(4, 2, 2, 3)], 3) == ([4], False, False)
-    assert _on_file([drop(3), _numbered(4, 0, 2, 0)], 1) == ([4], False, False)
-    assert _on_file([_numbered(4, 3, 1, 3), ("DROP", {"hist": "H1", "n": 2, "s": "s1", "no": 2}, b""), _numbered(5, 2, 3, 4)], 1) == (
+        return "DROP", {"hist": "H1", "n": n, "s": "s1", "no": 1, "under": n}, b""
+    assert _on_file([drop(1), _numbered(4, 2, 2, 3, under=1)], 1) == ([2, 3, 4], False, False)       # 1 can't be read, 1 deleted
+    assert _on_file([drop(2), _numbered(4, 1, 2, 3, under=2)], 1) == ([3, 4], False, False)
+    assert _on_file([drop(1), _numbered(4, 2, 2, 3, under=1)], 2) == ([3, 4], False, False)
+    assert _on_file([drop(1), _numbered(4, 2, 2, 3, under=1)], 3) == ([4], False, False)
+    assert _on_file([drop(3), _numbered(4, 0, 2, 0, under=3)], 1) == ([4], False, False)
+    assert _on_file([_numbered(4, 3, 1, 3), ("DROP", {"hist": "H1", "n": 2, "s": "s1", "no": 2, "under": 2}, b""), _numbered(5, 2, 3, 4, under=2)], 1) == (
         [3, 4, 5], False, False)
     first = _numbered(4, 0, 1, 0)                                                           # before every step
     assert _on_file([first], 1) == ([2, 3], False, True), "a shape at a place it never had"
-    assert _on_file([drop(1), _numbered(4, 0, 2, 0)], 1) == ([2, 3], True, False)
-    again = [("META", {"resync": True, "s": "s2", "had": 0}, b""), _numbered(4, 0, 1, 0, s="s2")]
+    assert _on_file([drop(1), _numbered(4, 0, 2, 0, under=1)], 1) == ([2, 3], True, False)
+    again = [("META", {"resync": True, "s": "s2", "had": 0}, b""), _numbered(4, 0, 1, 0, s="s2", under=1)]
     assert _on_file(again, 1) == ([2, 3], True, False), "the next session counts from what it opened with"
 
 
@@ -1062,15 +1062,16 @@ def test_replay_keeps_the_saved_state_through_drops():
 def test_replay_stops_where_the_saved_state_is_left_behind():
     """D79: a step recorded after the history was cleared somewhere else starts from a mesh the file doesn't hold. The
     history keeps what it had; the rest is counted. One recorded below the saved cursor can be reached, back through the
-    file's own steps (#637, D78 said it can't): it is in h.branch, unless steps were dropped there."""
+    file's own steps (#637, D78 said it can't): it is in h.branch, with the steps dropped there."""
     from hindsight.core.persist import replay
     reg, h = _saved_history(5, 5)
     n = replay(reg, [("CURSOR", {"hist": "H1", "cursor": 2}, b""), ("TRUNC", {"hist": "H1", "keep": 2}, b""),
                      _step_rec(6, 2), _step_rec(7, 3), ("DROP", {"hist": "H1", "n": 1}, b""),
                      ("CURSOR", {"hist": "H1", "cursor": 3}, b"")])
     assert _seqs(h) == [1, 2, 3, 4, 5] and h.cursor == 5, (_seqs(h), h.cursor)
-    assert reg.replay_report == {"stopped": {"H1": 2}} and n == 5, (reg.replay_report, n)
-    assert reg.next_seq == 8, "numbers of steps left out are never given again"
+    assert reg.replay_report == {"stopped": {}} and n == 6, (reg.replay_report, n)
+    assert h.branch[0] == 2 and [e.seq for e in h.branch[1]] == [1, 2, 6, 7], h.branch
+    assert reg.next_seq == 8
     # the same without a TRUNC record (a STEP below the cursor replaces what follows)
     reg, h = _saved_history(5, 4)
     replay(reg, [_step_rec(6, 3)])

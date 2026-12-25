@@ -815,7 +815,7 @@ def replay(reg, records: list) -> int:
       leading to the saved state (#637). The saved mesh gets there by going back through those steps, so
       the history keeps them and what the session went on with is in ``h.branch``, for the caller to
       take (persistence._take_branches, which writes META "branch"; not taken, a "resync" ends it with
-      the next step). Dropping steps or a clear or join on such a branch isn't followed: ``stopped``. Neither is one of a
+      the next step). Steps dropped there are kept. A clear or join on such a branch isn't followed: ``stopped``. Neither is one of a
       session that ended without saving (META "left" is its last record): that was the person's choice, and a script's
       ("script") ends only what it went on with itself, not the branch of the crash before it (``leave``).
     - The session cleared the history while it stood somewhere else than at the saved state. Nothing
@@ -1078,10 +1078,11 @@ def replay(reg, records: list) -> int:
             skew[uid] = header["under"] - reg.histories[uid].gone
         at = header.get({"STEP": "at", "TRUNC": "keep"}.get(rtype), inf if rtype in ("RESET", "DROP") else -1)
         after = header.get("after") if rtype in ("STEP", "TRUNC") and uid in reg.histories and lost.get(uid, 0) > -2 else None
-        if after is not None and (after and at or uid not in lost and sure.get(uid, 0) == holes):
+        counted = uid not in lost and sure.get(uid, 0) == holes       # no record is missing that its places hang on
+        if after is not None and (after and at or counted):
             h = reg.histories[uid]
             n = place(h, after) if after else None
-            if n is None and at + skew.get(uid, 0) == 0 and after < first:
+            if n is None and counted and at + skew.get(uid, 0) == 0 and after < first:
                 n = 0
             if n is None:
                 if uid not in stopped:
@@ -1159,12 +1160,11 @@ def replay(reg, records: list) -> int:
                 continue
             h = get_hist(uid)
             settle(h)
-            off_branch(h)
             if uid in stopped:
                 continue
             n = skew.get(uid, 0) + (0 if "under" in header else int(header.get("n", 0)))      # "under" counts them already
             n = max(0, min(n, len(h.entries)))
-            d = min(n, h.cursor)                     # only steps before the saved state may go
+            d = 0 if uid in filed else min(n, h.cursor)      # only steps before the saved state may go, none on a branch
             mt = h.morph_target
             if d:
                 h.drop_oldest(d)
