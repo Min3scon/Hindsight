@@ -598,9 +598,9 @@ def _settings_from_doc(reg, doc, found) -> dict:
 
 
 def _entry(blob, meta, crc, strings: dict, max_seq: list, lost=None):
-    """A saved step as an Entry, or None when it has no meta and its own bytes can't give one; a step in an
+    """A saved step as an Entry, or None when it has no meta with a number and its own bytes can't give one; a step in an
     unknown encoding gets the meta `lost()` gives instead, when there is a `lost`."""
-    if meta is None:
+    if type(meta) is not dict or type(meta.get("seq")) is not int:
         from .step import UnknownEncoding, step_from_bytes
         try:
             meta = step_from_bytes(blob[:]).meta()      # a Slice gives a copy
@@ -627,7 +627,10 @@ def _entry(blob, meta, crc, strings: dict, max_seq: list, lost=None):
 def _put_history(reg, h, hd, slots: list, report: dict) -> None:
     """History `h` from its saved header and its steps (None where one is damaged or missing), into `reg`."""
     want = len(slots)
-    runs = hd.get("on") or []
+    runs = hd.get("on")
+    if type(runs) is not list or not all(type(r) is list and len(r) == 2 and type(r[0]) is int and r[0] >= 0
+                                         and (r[1] is None or type(r[1]) is str) for r in runs):
+        runs = []               # damaged: as in a file without it
     for (i, u), (j, _u) in zip(runs, [*runs[1:], (want, None)]):
         for e in slots[i:j] if u else ():
             if e is not None:
@@ -909,8 +912,8 @@ def replay(reg, records: list) -> int:
                     stopped[uid] = 0
                 absorbed.clear()
             entry = _journal_entry(payload, strings, step_from_bytes)
-            if header.get("on"):
-                entry.meta["on"] = header["on"]
+            if type(on := header.get("on")) is str and on:
+                entry.meta["on"] = on
             h = get_hist(uid, entry.target)
             max_seq = entry.seq if max_seq is None else max(max_seq, entry.seq)
             st = resets.get(uid)

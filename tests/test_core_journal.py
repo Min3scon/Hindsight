@@ -510,6 +510,41 @@ def test_the_mesh_a_step_is_of_outlives_a_save_and_a_crash():
     assert on(hurt) == want[2:]
 
 
+def test_values_of_a_damaged_file_are_checked():
+    """#500: the mesh ids of a history's header and of the journal, and a step's number"""
+    from hindsight.core.persist import _entry, _hist_doc, _put_history, replay
+    from hindsight.core.registry import Registry
+    from hindsight.core.step import step_to_bytes
+    rng = np.random.default_rng(3)
+    blobs = [step_to_bytes(_delta_step(i + 1, "objA", rng)) for i in range(3)]
+
+    def read(change, seq=None, blob=None):
+        reg, r2, report = Registry(), Registry(), {"damaged": []}
+        assert replay(reg, [("STEP", {"hist": "H1", "at": i, "on": "m1"}, b) for i, b in enumerate(blobs)]) == 3
+        h = reg.histories["H1"]
+        assert h.cursor == 0
+        metas = [dict(e.meta) for e in h.entries]
+        for m in metas:
+            del m["on"]
+        if seq is not None:
+            metas[1]["seq"] = seq
+        slots = [_entry(blob if blob and i == 1 else b, metas[i], None, {}, [0]) for i, b in enumerate(blobs)]
+        _put_history(r2, type(h)("H1", ["objA"]), {**_hist_doc(h), **change}, slots, report)
+        es = r2.histories["H1"].entries
+        return [e.seq for e in es], [e.meta.get("on") for e in es], len(report["damaged"])
+    assert read({}) == ([1, 2, 3], ["m1"] * 3, 0)
+    assert read({"on": [[0, "m1"], [2, None]]}) == ([1, 2, 3], ["m1", "m1", None], 0)
+    for bad in (5, "abc", [5], [["a", "x"]], [[0, "x", 1]], [[0.5, "x"]], {"a": 1}, [[-1, "x"]], [[0, [1]]], [[0, "m1"], [1, 5]]):
+        assert read({"on": bad}) == ([1, 2, 3], [None] * 3, 0), bad
+    for bad in ([1], "x", 1.5, True, {}):
+        assert read({}, bad) == ([1, 2, 3], ["m1"] * 3, 0), bad         # the step's own bytes have its number
+    assert read({}, [1], b"no step") == ([1], ["m1"], 1)                # they can't be read either: said, as any damaged step
+    for bad in (5, [1], {"a": 1}):
+        reg = Registry()
+        assert replay(reg, [("STEP", {"hist": "H1", "at": 0, "on": bad}, blobs[0])]) == 1
+        assert "on" not in reg.histories["H1"].entries[0].meta, bad
+
+
 def test_registry_roundtrip():
     from hindsight.core.persist import registry_to_bytes, registry_from_bytes
     reg, originals = _build_registry()
@@ -1033,6 +1068,8 @@ TESTS = [
     test_embed_base64,
     test_sidecar_streamed_both_ways,
     test_open_keeping_records,
+    test_the_mesh_a_step_is_of_outlives_a_save_and_a_crash,
+    test_values_of_a_damaged_file_are_checked,
 ]
 
 
