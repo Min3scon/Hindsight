@@ -12,6 +12,11 @@ W = os.environ[sys.argv[1]]; sys.path.insert(0, W); sys.path.insert(0, W + "/tes
 s = importlib.util.spec_from_file_location("t", W + "/tests/test_bl_dyntopo.py"); m = importlib.util.module_from_spec(s); s.loader.exec_module(m)
 import bpy
 rt, C = m.runtime, bpy.context
+def subdivide(me):
+    import bmesh
+    bm = bmesh.new(); bm.from_mesh(me)
+    bmesh.ops.subdivide_edges(bm, edges=bm.edges[:12], cuts=1, use_grid_fill=True)
+    bm.to_mesh(me); bm.free()
 def out(*a): print("RESULT", os.path.basename(W), bpy.app.version_string, sys.argv[2], *a, flush=True)
 def tick():
     for _ in range(3):
@@ -25,12 +30,12 @@ def start(scope):
     m.setup(); bpy.ops.object.mode_set(mode="OBJECT")
     m.prefs.FORCE["record_dyntopo"], m.prefs.FORCE["record_scope"] = False, scope
     if scope == "EVERYTHING": m.datarec.set_file_tracked(True)
-    tick(); return C.active_object
+    tick(); [bpy.ops.ed.undo_push(message="Add") for _ in range(3)]; return C.active_object
 def mode(x):
     bpy.ops.object.mode_set("EXEC_DEFAULT", True, mode=x); tick()
 def visit():
     mode("SCULPT"); bpy.ops.sculpt.dynamic_topology_toggle("EXEC_DEFAULT", True); tick()
-    m.in_object_mode(C.active_object, m.subdivide); tick()
+    m.in_object_mode(C.active_object, subdivide); tick()
 def look(ob): return (*m.state(ob), len(ob.data.uv_layers))
 def walk(ob):
     n = len(hist(ob)[1]); r = []
@@ -64,5 +69,5 @@ def uvmap():
     mode("OBJECT"); a = C.active_object; last = look(a)
     out("list", hist(a), "first", first, "last", last, "walk", walk(a))
 try: {"limit3": lambda: limit(3, True), "noglobal": lambda: limit(32, False), "other": other, "linked": linked, "uvmap": uvmap}[sys.argv[2]]()
-except BaseException: out("ERROR", traceback.format_exc()[-500:])
+except BaseException: out("ERROR", repr(traceback.format_exc()[-300:]))
 sys.stdout.flush(); os._exit(0)
