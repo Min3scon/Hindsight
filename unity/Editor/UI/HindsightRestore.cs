@@ -25,7 +25,7 @@ namespace Hindsight.Editor
 
         /// <summary>Restores the loaded scene to <paramref name="step"/> of <paramref name="branch"/> (the current one when
         /// null): objects, components, values and hierarchy, as one Undo group. Throws, with the scene unchanged, when it
-        /// cannot.</summary>
+        /// cannot. Changes nothing when the user cancels the question about files this computer didn't record.</summary>
         void JumpTo(string sceneId, int step, string branch = null);
 
         /// <summary>Restores one object of the loaded scene to how it was at <paramref name="step"/> of the current branch
@@ -73,22 +73,30 @@ namespace Hindsight.Editor
             int from = writer.Position(sceneId);
             branch = branch ?? fromBranch;
             step = Math.Max(0, Math.Min(step, writer.StepCount(sceneId, branch)));
-            if (branch == fromBranch && step == from) return;
+            // What a script made without Undo and an undo went past is in the scene, but not in the state clicked (#522).
+            List<string> stays = HindsightSceneCapture.StaysIn(scene, writer);
+            if (branch == fromBranch && step == from && stays.Count == 0) return;
 
             SceneState current = writer.StateNow(sceneId);
             SceneState target = writer.StateAt(sceneId, branch, step, out _);
             var walkedBack = writer.ValuesWalkedBack(sceneId, fromBranch, from, branch, step);
             if (walkedBack.Count > 0) target = target.With(walkedBack);
-            HashSet<string> touched = LeaveOut(writer.ObjectsBetween(sceneId, fromBranch, from, branch, step));
+            HashSet<string> between = writer.ObjectsBetween(sceneId, fromBranch, from, branch, step);
+            between.UnionWith(stays);
+            HashSet<string> touched = LeaveOut(between, scene);
             var jump = new Jump { scene = sceneId, fromBranch = fromBranch, from = from, toBranch = branch, to = step };
             var made = new Dictionary<string, GameObject>(StringComparer.Ordinal);
-            GameObject Find(string id) => made.TryGetValue(id, out GameObject g) ? g : HindsightSceneCapture.FindLive(id);
+            GameObject Find(string id) => made.TryGetValue(id, out GameObject g) ? g : HindsightSceneCapture.FindLive(id, scene);
             // Objects on one side only: Undo and Redo bring them back with these instance IDs.
             foreach (string id in touched)
                 if (!target.Objects.ContainsKey(id) && Find(id) != null) jump.Note(id, Find(id));
 
             // The assets first: a scene reference to a sub-asset a step between added (a Timeline track) resolves only then.
-            HindsightAssetHistory.Restore(writer.AssetsBetween(sceneId, fromBranch, from, branch, step));
+            if (!HindsightAssetHistory.Restore(writer.AssetsBetween(sceneId, fromBranch, from, branch, step), true, writer.AllAssets,
+                sceneId, () => writer.AssetsBetween(sceneId, branch, step, fromBranch, from))) return; // canceled
+            // Behind the step of what was changed on disk unnoticed, if there was any (#423): Undo goes back to that.
+            jump.fromBranch = fromBranch = writer.BranchOf(sceneId);
+            jump.from = from = writer.Position(sceneId);
             Undo.IncrementCurrentGroup();
             int group = Undo.GetCurrentGroup();
             string name = "Hindsight: go to step " + step;
@@ -96,6 +104,8 @@ namespace Hindsight.Editor
             HindsightSceneCapture.Suspended = true;
             try
             {
+                // Steps that changed only assets leave Unity's Undo nothing to undo: Undo would take back the user's last edit instead.
+                Undo.RegisterCreatedObjectUndo(new TextAsset { name = name, hideFlags = HideFlags.DontSave }, name);
                 using (var rebuild = new SceneRebuild(scene, current, Find, HindsightSceneCapture.GetObjectIdForHistory,
                            (id, g) => { made[id] = g; HindsightSceneCapture.Bind(g, id); }) { UndoName = name })
                     rebuild.SyncTo(target, touched);
@@ -104,7 +114,7 @@ namespace Hindsight.Editor
             catch (Exception e)
             {
                 Undo.RevertAllDownToGroup(group);
-                HindsightAssetHistory.Restore(writer.AssetsBetween(sceneId, branch, step, fromBranch, from));
+                HindsightAssetHistory.Restore(writer.AssetsBetween(sceneId, branch, step, fromBranch, from), false);
                 throw new InvalidOperationException("Hindsight could not restore step " + step + ", so the scene is unchanged: " + e.Message, e);
             }
             finally { HindsightSceneCapture.Suspended = false; }
@@ -156,7 +166,7 @@ namespace Hindsight.Editor
                 if (target.Objects.TryGetValue(id, out RecordedObject wanted)) target.Objects[id] = WithoutDangling(wanted, target);
 
             var made = new Dictionary<string, GameObject>(StringComparer.Ordinal);
-            GameObject Find(string id) => made.TryGetValue(id, out GameObject g) ? g : HindsightSceneCapture.FindLive(id);
+            GameObject Find(string id) => made.TryGetValue(id, out GameObject g) ? g : HindsightSceneCapture.FindLive(id, scene);
             HindsightSceneCapture.ReadValues(ids, Find);
             Undo.IncrementCurrentGroup();
             int group = Undo.GetCurrentGroup();
@@ -263,7 +273,9 @@ namespace Hindsight.Editor
             foreach (KeyValuePair<string, Dictionary<string, string>> component in recorded.Values)
                 foreach (KeyValuePair<string, string> value in component.Value)
                 {
-                    if (!value.Value.StartsWith("scene:", StringComparison.Ordinal)) continue;
+                    // An object's ID has to follow: a text may begin with "scene:" too (#661).
+                    if (!value.Value.StartsWith("scene:GlobalObjectId_V1-", StringComparison.Ordinal)
+                        && !value.Value.StartsWith("scene:session-object:", StringComparison.Ordinal)) continue;
                     int slash = value.Value.IndexOf('/', 6);
                     if (!target.Objects.ContainsKey(slash < 0 ? value.Value.Substring(6) : value.Value.Substring(6, slash - 6)))
                         dangling.Add(new KeyValuePair<string, string>(component.Key, value.Key));
@@ -292,16 +304,20 @@ namespace Hindsight.Editor
             catch (InvalidOperationException) { return false; }
             string branch = info.isRedo ? jump.toBranch : jump.fromBranch;
             int step = info.isRedo ? jump.to : jump.from;
-            HashSet<string> touched = LeaveOut(writer.ObjectsBetween(jump.scene, writer.BranchOf(jump.scene), writer.Position(jump.scene), branch, step));
+            HashSet<string> touched = LeaveOut(writer.ObjectsBetween(jump.scene, writer.BranchOf(jump.scene), writer.Position(jump.scene), branch, step), scene);
             touched.UnionWith(jump.ids);
-            var instances = new Dictionary<string, int>(StringComparer.Ordinal);
-            for (int i = 0; i < jump.ids.Count; i++) instances[jump.ids[i]] = jump.instances[i];
+            var instances = new Dictionary<string, SessionId>(StringComparer.Ordinal);
+            for (int i = 0; i < jump.ids.Count; i++)
+                if (SessionId.TryParse(jump.instances[i], out SessionId noted)) instances[jump.ids[i]] = noted;
             HindsightSceneCapture.Adopt(scene, touched, id =>
             {
-                GameObject g = instances.TryGetValue(id, out int instance) ? EditorUtility.InstanceIDToObject(instance) as GameObject : null;
-                return g != null ? g : HindsightSceneCapture.FindLive(id);
+                GameObject g = instances.TryGetValue(id, out SessionId instance) ? SessionId.Find(instance) as GameObject : null;
+                return g != null ? g : HindsightSceneCapture.FindLive(id, scene);
             });
-            HindsightAssetHistory.Restore(writer.AssetsBetween(jump.scene, writer.BranchOf(jump.scene), writer.Position(jump.scene), branch, step));
+            string nowBranch = writer.BranchOf(jump.scene);
+            int now = writer.Position(jump.scene);
+            HindsightAssetHistory.Restore(writer.AssetsBetween(jump.scene, nowBranch, now, branch, step), false, null,
+                jump.scene, () => writer.AssetsBetween(jump.scene, branch, step, nowBranch, now));
             writer.MoveCursor(jump.scene, branch, step);
             Instance.Changed?.Invoke();
             return true;
@@ -309,9 +325,9 @@ namespace Hindsight.Editor
 
         /// <summary>Without the loaded objects the filter leaves out (#271): a jump leaves them as they are, and they keep
         /// their last recorded state for the step that includes them again.</summary>
-        private static HashSet<string> LeaveOut(HashSet<string> ids)
+        private static HashSet<string> LeaveOut(HashSet<string> ids, Scene scene)
         {
-            ids.RemoveWhere(id => HindsightSceneCapture.FindLive(id) is GameObject g && HindsightRecordFilter.Excludes(g));
+            ids.RemoveWhere(id => HindsightSceneCapture.FindLive(id, scene) is GameObject g && HindsightRecordFilter.Excludes(g));
             return ids;
         }
 
@@ -335,6 +351,19 @@ namespace Hindsight.Editor
             return jumps ?? new Jumps();
         }
 
+        /// <summary>The open scene got a new ID (#522): Undo of a jump from before still finds it.</summary>
+        internal static void Renamed(string from, string to, FreshIds fresh)
+        {
+            Jumps jumps = Load();
+            foreach (Jump jump in jumps.items)
+            {
+                if (jump.scene != from) continue;
+                jump.scene = to;
+                if (fresh != null) jump.ids = jump.ids.ConvertAll(fresh.Text);
+            }
+            SessionState.SetString(JumpsKey, JsonUtility.ToJson(jumps));
+        }
+
         private static void Save(Jump jump)
         {
             Jumps jumps = Load();
@@ -356,12 +385,12 @@ namespace Hindsight.Editor
             public string scene, fromBranch, toBranch;
             public int from, to;
             public List<string> ids = new List<string>();
-            public List<int> instances = new List<int>();
+            public List<string> instances = new List<string>(); // SessionIds as text: JsonUtility leaves the struct out
 
             public void Note(string id, GameObject gameObject)
             {
                 ids.Add(id);
-                instances.Add(gameObject.GetInstanceID());
+                instances.Add(SessionId.Of(gameObject).ToString());
             }
         }
     }

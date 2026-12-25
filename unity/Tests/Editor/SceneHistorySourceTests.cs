@@ -114,6 +114,18 @@ namespace Hindsight.Editor.Tests
         }
 
         [UnityTest]
+        public IEnumerator RemovingTheScenesLastObjectKeepsRecording()
+        {
+            int start = source.Read(TimelineScope.Global).Length;
+            var go = new GameObject("HS_Last");
+            yield return WaitUntil(() => source.Read(TimelineScope.Global).Length > start, "the new object's step");
+            int made = source.Read(TimelineScope.Global).Length;
+            UnityEngine.Object.DestroyImmediate(go);
+            yield return WaitUntil(() => HindsightSceneCapture.LastError != null || source.Read(TimelineScope.Global).Length > made, "the removal's step");
+            Assert.IsNull(HindsightSceneCapture.LastError, "a scene without objects must not stop the recorder (Unity 6000.7)");
+        }
+
+        [UnityTest]
         public IEnumerator BranchesAreListedAndAnotherOneCanBeRestored()
         {
             int start = Jumps.Length(sceneId);
@@ -152,6 +164,50 @@ namespace Hindsight.Editor.Tests
                 Object.DestroyImmediate(window);
                 TimelineSources.Use(was is SceneHistorySource ? null : was);
             }
+        }
+
+        // By hand on #541: after an undone delete, the next step showed the delete's name, and an object's own steps were the old branch's.
+        [UnityTest]
+        public IEnumerator AStepAfterAnUndoneDeleteHasItsOwnNameAndTheDeleteStaysOnItsBranch([Values(true, false)] bool sameObject)
+        {
+            GameObject go = null;
+            int start = Jumps.Length(sceneId);
+            yield return MadeAndMoved(g => go = g, start);
+            Undo.IncrementCurrentGroup();
+            var other = new GameObject("HS_TlOther");
+            Undo.RegisterCreatedObjectUndo(other, "Create HS_TlOther");
+            yield return WaitUntil(() => Jumps.Length(sceneId) == start + 3, "the second creation");
+            string main = Jumps.Branch(sceneId);
+            TimelineScope scope = TimelineScope.Object(HindsightSceneCapture.GetObjectIdForHistory(other), "HS_TlOther");
+
+            Selection.activeGameObject = go;
+            Undo.IncrementCurrentGroup();
+            Unsupported.DeleteGameObjectSelection();
+            yield return WaitUntil(() => Jumps.Length(sceneId) == start + 4, "the delete");
+            Assert.AreEqual("Deleted HS_TlRestore", source.StepLabel(TimelineScope.Global, start + 4));
+            Assert.AreEqual(1, source.Read(scope).Length, "the other object's own steps");
+            Undo.PerformUndo();
+            yield return WaitUntil(() => Jumps.Position(sceneId) == start + 3, "the undo");
+            double end = EditorApplication.timeSinceStartup + 2;
+            while (EditorApplication.timeSinceStartup < end) yield return null;
+
+            GameObject changed = sameObject ? GameObject.Find("HS_TlRestore") : other;
+            Undo.IncrementCurrentGroup();
+            var values = new SerializedObject(changed.transform);   // as the Inspector's Position X does
+            values.FindProperty("m_LocalPosition.x").floatValue = 9;
+            values.ApplyModifiedProperties();
+            yield return WaitUntil(() => Jumps.Branch(sceneId) != main, "the change's step on a new branch");
+            Assert.AreEqual((start + 4, start + 4), (Jumps.Position(sceneId), Jumps.Length(sceneId)));
+            Assert.AreEqual("Moved " + changed.name, source.StepLabel(TimelineScope.Global, start + 4), "the change's own name");
+            Assert.AreEqual(sameObject ? 1 : 2, source.Read(scope).Length, "the other object's own steps on this branch");
+
+            // The window's menu: Branches > 1 main.
+            Assert.AreEqual(main, source.Branches(out _)[0]);
+            source.JumpToBranch(main);
+            Assert.AreEqual(main, Jumps.Branch(sceneId));
+            Assert.AreEqual(start + 4, Jumps.Position(sceneId), "at the delete");
+            Assert.IsNull(GameObject.Find("HS_TlRestore"), "the delete is still a step that can be shown");
+            Assert.AreEqual("Deleted HS_TlRestore", source.StepLabel(TimelineScope.Global, start + 4));
         }
 
         [UnityTest]
@@ -262,6 +318,81 @@ namespace Hindsight.Editor.Tests
                           $"preview catch-up after release {settleMs:F0} ms");
                 Assert.Less(median, 2.0, "median per move");
                 Assert.Less(p95, 16.7, "95th percentile per move: inside one 60 fps frame");
+            }
+        }
+
+        // By hand on #541: Branches > 1 main put the scene right, but the window's list kept the other line's name under the same number.
+        [UnityTest]
+        public IEnumerator TheWindowsListShowsTheNamesOfTheLineItIsOn([Values(true, false)] bool global)
+        {
+            GameObject go = null;
+            int start = Jumps.Length(sceneId);
+            yield return MadeAndMoved(g => go = g, start);
+            string main = Jumps.Branch(sceneId), id = HindsightSceneCapture.GetObjectIdForHistory(go);
+            Undo.PerformUndo();
+            yield return WaitUntil(() => Jumps.Position(sceneId) == start + 1, "the undo");
+            double end = EditorApplication.timeSinceStartup + 2;
+            while (EditorApplication.timeSinceStartup < end) yield return null;
+            Undo.IncrementCurrentGroup();
+            Undo.RecordObject(go, "Rename");
+            go.name = "HS_TlRenamed";
+            yield return WaitUntil(() => Jumps.Branch(sceneId) != main, "the rename's step on a new branch");
+            string other = Jumps.Branch(sceneId);
+
+            var vm = new TimelineViewModel(source) { UseGlobal = global };
+            if (!global) vm.SelectObject(id, "HS_TlRestore");
+            var view = new TimelineView(vm);
+            try
+            {
+                int length = vm.Length;
+                void Shows(string line, string name)
+                {
+                    Assert.AreEqual((line, start + 2, length), (Jumps.Branch(sceneId), Jumps.Length(sceneId), vm.Length), "two lines of the same length");
+                    Assert.AreEqual(length + "  " + name, view.StepRows[0].text);
+                }
+                Shows(other, "Changed HS_TlRenamed");
+                source.JumpToBranch(main);      // what the window's menu calls
+                Shows(main, "Moved HS_TlRestore");
+                source.JumpToBranch(other);
+                Shows(other, "Changed HS_TlRenamed");
+            }
+            finally
+            {
+                view.Dispose();
+                vm.Dispose();
+            }
+        }
+
+        // The step limit drops the oldest steps as new ones come: as many as before, each under another number.
+        [Test]
+        public void AfterTheOldestStepsAreDroppedEachNameAndObjectGoesWithItsStep()
+        {
+            var writer = (EngineStepWriter)HindsightSceneCapture.DefaultWriter;
+            int start = writer.StepCount(sceneId);
+            Write(Step(("a", "HS_A", ObjectChangeType.Created)), 0);
+            Write(Step(("b", "HS_B", ObjectChangeType.Created)), 1);
+            Write(Step(("b", "HS_B", ObjectChangeType.Changed)), 2);
+            TimelineScope a = TimelineScope.Object("a", "HS_A"), b = TimelineScope.Object("b", "HS_B");
+            var vm = new TimelineViewModel(source) { UseGlobal = true };
+            var view = new TimelineView(vm);
+            try
+            {
+                Assert.AreEqual("Added HS_A", source.StepLabel(a, 1));
+                Assert.AreEqual("Moved HS_B", source.StepLabel(b, 2));
+                Assert.AreEqual(start + 1, writer.TrimOldest(sceneId, start + 1));
+                for (int i = 0; i <= start; i++) Write(Step(("a", "HS_A", ObjectChangeType.Changed)), 3 + i);
+                Assert.AreEqual(start + 3, writer.StepCount(sceneId), "as many as before");
+                vm.Refresh();
+                for (int step = start + 3, row = 0; step > 0; step--, row++)
+                    Assert.AreEqual(step + "  " + SceneHistorySource.Label(writer.RecordAt(sceneId, step - 1)), view.StepRows[row].text);
+                Assert.AreEqual("Moved HS_A", source.StepLabel(a, 1), "the object's own steps");
+                Assert.AreEqual("Added HS_B", source.StepLabel(b, 1), "the object's own steps");
+                Assert.AreEqual((start + 1, 2), (source.Read(a).Length, source.Read(b).Length));
+            }
+            finally
+            {
+                view.Dispose();
+                vm.Dispose();
             }
         }
 

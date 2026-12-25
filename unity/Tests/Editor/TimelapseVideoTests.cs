@@ -97,7 +97,7 @@ namespace Hindsight.Editor.Tests
                 string path = Temp("dedup.mp4");
                 using (var video = new HindsightTimelapseVideo(path, 1280, 720))
                 {
-                    StringAssert.Contains(ffmpeg ? "libx265" : "MediaEncoder", video.Encoder, "H.265 by default (#173)");
+                    StringAssert.Contains(ffmpeg ? "libx264" : "MediaEncoder", video.Encoder, "H.264 by default (#283 decision 27)");
                     kept.Add(video.AddFrame(a, true));
                     kept.Add(video.AddFrame(a, false));
                     kept.Add(video.AddFrame(almostA, false));
@@ -161,14 +161,15 @@ namespace Hindsight.Editor.Tests
             }
         }
 
-        // The review on #173, problem 9: #173 and #174 ask for H.265 by default and AV1 as an option.
+        // #283 decision 27 (the recommendation): H.264 by default, the same as Blender; H.265 and AV1 stay options (#173, #174).
         [Test]
-        public void FfmpegGetsH265ByDefaultAndAV1AsAnOption()
+        public void FfmpegGetsH264ByDefaultAndH265AndAV1AsOptions()
         {
             HindsightPreferences prefs = ScriptableObject.CreateInstance<HindsightPreferences>();
-            try { Assert.AreEqual(HindsightVideoCodec.H265, prefs.timelapseCodec, "H.265 by default"); }
+            try { Assert.AreEqual(HindsightVideoCodec.H264, prefs.timelapseCodec, "H.264 by default (decision 27)"); }
             finally { UnityEngine.Object.DestroyImmediate(prefs); }
-            string h265 = HindsightTimelapseVideo.CodecArguments(1280, 720);
+            StringAssert.Contains("-c:v libx264", HindsightTimelapseVideo.CodecArguments(1280, 720), "the default");
+            string h265 = HindsightTimelapseVideo.CodecArguments(1280, 720, HindsightVideoCodec.H265);
             StringAssert.Contains("-c:v libx265", h265);
             StringAssert.Contains("-tag:v hvc1", h265, "the HEVC tag Apple's players need");
             StringAssert.Contains("-c:v libaom-av1", HindsightTimelapseVideo.CodecArguments(1280, 720, HindsightVideoCodec.AV1));
@@ -243,6 +244,31 @@ namespace Hindsight.Editor.Tests
             finally { UnityEngine.Object.DestroyImmediate(frame); }
         }
 
+        // #283 decision 28: without ffmpeg the bigger file is accepted, and the user is told.
+        [Test]
+        public void WithoutFfmpegAFileOverTheSizeBudgetSaysSo()
+        {
+            string path = Temp("overbudget.mp4");
+            var frame = new Texture2D(1280, 720, TextureFormat.RGBA32, false);
+            var random = new System.Random(28);
+            var noise = new byte[1280 * 720 * 4];
+            random.NextBytes(noise);
+            frame.SetPixelData(noise, 0);
+            try
+            {
+                using (var video = new HindsightTimelapseVideo(path, 1280, 720, null, null))
+                {
+                    Assert.IsNull(video.SizeNotice, "nothing to say before the file exists");
+                    Assert.IsTrue(video.AddFrame(frame, true));
+                    video.Complete();
+                    Assert.Greater(new FileInfo(path).Length, HindsightTimelapseVideo.BudgetBytes(1280, 720) / HindsightTimelapseVideo.FramesPerSecond / SecondsPerBudget,
+                        "one noisy frame is over its share of the budget");
+                    StringAssert.Contains("ffmpeg", video.SizeNotice, "it names the missing ffmpeg");
+                    StringAssert.Contains("size budget", video.SizeNotice);
+                }
+            }
+            finally { UnityEngine.Object.DestroyImmediate(frame); }
+        }
         // ---- A short rendered clip
 
         [Test]
@@ -257,7 +283,7 @@ namespace Hindsight.Editor.Tests
             using (var clip = new TimelapseClip(1280, 720, frames))
             using (var video = new HindsightTimelapseVideo(path, 1280, 720))
             {
-                StringAssert.Contains(ffmpeg ? "libx265" : "MediaEncoder", video.Encoder, "H.265 by default (#173)");
+                StringAssert.Contains(ffmpeg ? "libx264" : "MediaEncoder", video.Encoder, "H.264 by default (#283 decision 27)");
                 for (int i = 0; i < frames; i++) video.AddFrame(clip.Next(), i == 0 || i == frames - 1);
                 video.Complete();
                 encoded = video.EncodedFrames;
@@ -265,7 +291,12 @@ namespace Hindsight.Editor.Tests
             double bytesPerSecond = new FileInfo(path).Length / (encoded / (double)HindsightTimelapseVideo.FramesPerSecond);
             TestContext.WriteLine("720p clip: " + new FileInfo(path).Length + " bytes, " + encoded + " frames, "
                 + (bytesPerSecond * SecondsPerBudget / 1e6).ToString("F2", CultureInfo.InvariantCulture) + " MB per 3 minutes");
-            Assert.LessOrEqual(bytesPerSecond * SecondsPerBudget, 10e6, "under 10 MB per 3 minutes at 720p");
+            double perBudget = bytesPerSecond * SecondsPerBudget;
+            if (!ffmpeg && perBudget > 10e6)
+                Assert.Ignore("#283 decision 28: Unity's MediaEncoder overshoots the rate it is given (U007), "
+                    + (perBudget / 1e6).ToString("F2", CultureInfo.InvariantCulture) + " MB per 3 minutes on this clip against 10 MB; without ffmpeg the bigger file "
+                    + "is accepted and the user is told (WithoutFfmpegAFileOverTheSizeBudgetSaysSo). It asserts for real once the encoder fits.");
+            Assert.LessOrEqual(perBudget, 10e6, "under 10 MB per 3 minutes at 720p");
         }
 
         [Test]

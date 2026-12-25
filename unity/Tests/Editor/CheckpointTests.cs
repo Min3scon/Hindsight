@@ -230,7 +230,7 @@ namespace Hindsight.Editor.Tests
         }
 
         /// <summary>A codec that takes its time, so a checkpoint is still packing on its worker when the test jumps.</summary>
-        private sealed class SlowCodec : ICheckpointCodec
+        internal sealed class SlowCodec : ICheckpointCodec
         {
             private readonly ICheckpointCodec inner = new EngineCheckpointCodec();
             public byte[] Compress(byte[] raw) { System.Threading.Thread.Sleep(300); return inner.Compress(raw); }
@@ -273,7 +273,7 @@ namespace Hindsight.Editor.Tests
             Scene scene = EditorSceneManager.NewPreviewScene();
             try
             {
-                var ids = new Dictionary<int, string>();
+                var ids = new Dictionary<SessionId, string>();
                 var all = new List<GameObject>();
                 for (int i = 0; i < 5000; i++)
                 {
@@ -282,11 +282,11 @@ namespace Hindsight.Editor.Tests
                     SceneManager.MoveGameObjectToScene(go, scene);
                     if (i >= 10 && i % 10 != 0) go.transform.SetParent(all[i - i % 10].transform, false);
                     go.transform.localPosition = new Vector3(i % 71, i % 13, i % 29);
-                    ids[go.GetInstanceID()] = "o" + i;
+                    ids[SessionId.Of(go)] = "o" + i;
                     all.Add(go);
                 }
                 var clock = Stopwatch.StartNew();
-                SceneState baseline = SceneState.Read(scene, go => ids[go.GetInstanceID()]);
+                SceneState baseline = SceneState.Read(scene, go => ids[SessionId.Of(go)]);
                 double readMs = clock.Elapsed.TotalMilliseconds;
 
                 EngineStepWriter.CheckpointEvery = EngineStepWriter.DefaultCheckpointEvery;

@@ -19,6 +19,8 @@ namespace Hindsight.Editor
             this.sceneId = sceneId ?? string.Empty;
         }
 
+        internal byte[] FirstStep => store?.FirstStep(sceneId);
+
         public HistoryRecord ReadAt(int index)
         {
             if (store == null) throw new ArgumentOutOfRangeException(nameof(index));

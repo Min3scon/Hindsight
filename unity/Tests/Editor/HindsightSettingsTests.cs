@@ -47,6 +47,62 @@ namespace Hindsight.Editor.Tests
         }
 
         [Test]
+        public void EverySettingCanBeEdited() => AssertEditable(Load(path, null));   // #431
+
+        [UnityTest]
+        public IEnumerator SettingsMadeByAnOlderVersionCanBeEditedAfterTheReload()   // #431: an update in an open editor
+        {
+            HindsightPreferences prefs = HindsightSettings.Preferences;
+            prefs.hideFlags = prefs.colours.hideFlags = HideFlags.HideAndDontSave;
+            SessionState.SetInt("HS_OldFrames", prefs.timelapseFrameCount);
+            prefs.timelapseFrameCount = 777;     // not saved, so only this same object has it
+            EditorUtility.RequestScriptReload();
+            yield return new WaitForDomainReload();
+            prefs = HindsightSettings.Preferences;
+            int frames = prefs.timelapseFrameCount;
+            prefs.timelapseFrameCount = SessionState.GetInt("HS_OldFrames", frames);
+            Assert.AreEqual(777, frames, "the same object is used again");
+            AssertEditable(prefs);
+        }
+
+        private static void AssertEditable(HindsightPreferences prefs)
+        {
+            foreach (Object o in new Object[] { prefs, prefs.colours })
+                using (var serialized = new SerializedObject(o))
+                {
+                    SerializedProperty property = serialized.GetIterator();
+                    for (bool enter = true; property.NextVisible(enter); enter = false)
+                        if (property.propertyPath != "m_Script") Assert.IsTrue(property.editable, o.name + ": " + property.propertyPath + " is greyed out");
+                }
+        }
+
+        [UnityTest]
+        public IEnumerator AClickInTheSettingsWindowChangesTheSetting()   // #431
+        {
+            HindsightPreferences prefs = HindsightSettings.Preferences;
+            bool was = prefs.recordingEnabled;
+            var window = ScriptableObject.CreateInstance<HindsightSettingsWindow>();
+            try
+            {
+                window.ShowPopup();     // no tab, so the window's own coordinates
+                window.position = new Rect(50, 50, 420, 600);
+                yield return null;
+                yield return null;
+                // Record Everything is the first tick box under the "Preferences Setup" heading; its exact row depends on the recorder's state.
+                for (float y = 36; y < 160 && prefs.recordingEnabled == was; y += 6)
+                    foreach (EventType type in new[] { EventType.MouseDown, EventType.MouseUp })
+                        window.SendEvent(new Event { type = type, mousePosition = new Vector2(160, y), button = 0, clickCount = 1 });
+                Assert.AreNotEqual(was, prefs.recordingEnabled, "a click on Record Everything changes it");
+            }
+            finally
+            {
+                window.Close();
+                prefs.recordingEnabled = was;
+                HindsightSettings.Save();
+            }
+        }
+
+        [Test]
         public void TheShippedDefaultsSeedAFreshStoreWithoutBeingShared()
         {
             var shipped = AssetDatabase.LoadAssetAtPath<HindsightPreferences>(HindsightSettings.PreferencesPath);

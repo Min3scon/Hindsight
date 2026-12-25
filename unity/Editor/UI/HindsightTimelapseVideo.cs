@@ -12,7 +12,7 @@ using Debug = UnityEngine.Debug;
 namespace Hindsight.Editor
 {
     /// <summary>#185, #173 and #174: writes the time-lapse MP4 as small as it can. Through an ffmpeg already on PATH:
-    /// H.265 by default, AV1 or H.264 as chosen (constant quality capped at the budget's rate, long key frame interval),
+    /// H.264 by default (#283 decision 27), H.265 or AV1 as chosen (constant quality capped at the budget's rate, long key frame interval),
     /// and a first pass over the size budget is encoded again in two passes inside it. Else Unity's MediaEncoder (H.264)
     /// at a bit rate inside the budget, which it overshoots (U007). A frame that barely differs from the last one written
     /// is dropped.</summary>
@@ -41,8 +41,9 @@ namespace Hindsight.Editor
 
         internal int EncodedFrames { get; private set; }
         internal string Encoder { get; private set; }
+        internal string SizeNotice { get; private set; }
 
-        internal HindsightTimelapseVideo(string path, int width, int height, HindsightVideoCodec codec = HindsightVideoCodec.H265)
+        internal HindsightTimelapseVideo(string path, int width, int height, HindsightVideoCodec codec = HindsightVideoCodec.H264)
             : this(path, width, height, UseFfmpeg ? FindFfmpeg() : null, null, null, codec, true) { }
 
         /// <summary>With <paramref name="ffmpegPath"/> null, or an ffmpeg that does not start, Unity's MediaEncoder writes
@@ -50,7 +51,7 @@ namespace Hindsight.Editor
         /// <paramref name="codecArguments"/>: <paramref name="codec"/>'s, or H.264's when that ffmpeg lacks its encoder.
         /// <paramref name="fitToBudget"/>: an ffmpeg video over the size budget is encoded again (not a lossless master).</summary>
         internal HindsightTimelapseVideo(string path, int width, int height, string ffmpegPath, string codecArguments,
-            VideoTrackEncoderAttributes? mediaSettings = null, HindsightVideoCodec codec = HindsightVideoCodec.H265, bool fitToBudget = false)
+            VideoTrackEncoderAttributes? mediaSettings = null, HindsightVideoCodec codec = HindsightVideoCodec.H264, bool fitToBudget = false)
         {
             this.fitToBudget = fitToBudget;
             this.path = path;
@@ -119,6 +120,13 @@ namespace Hindsight.Editor
                 return;
             }
             Dispose();
+            // #283 decision 28: MediaEncoder overshoots the budget (U007); the bigger file is kept and the user is told.
+            if (EncodedFrames > 0 && new FileInfo(path).Length > Budget(EncodedFrames))
+            {
+                SizeNotice = "Without ffmpeg on PATH the video is " + EditorUtility.FormatBytes(new FileInfo(path).Length) + ", over its size budget of "
+                    + EditorUtility.FormatBytes((long)Budget(EncodedFrames)) + "; install ffmpeg for a smaller file.";
+                Debug.LogWarning("Hindsight: " + SizeNotice);
+            }
         }
 
         /// <summary>The size budget for this clip's length (#174's rate).</summary>
@@ -258,7 +266,7 @@ namespace Hindsight.Editor
         /// the budget, and hard footage (a camera that never stops) still stays inside it. H.264 at CRF 26 (Blender's),
         /// H.265 at CRF 28 (x265's default) tagged hvc1 for Apple's players, AV1 at CRF 40 (Blender's R100) with the rate
         /// as its constrained-quality ceiling.</summary>
-        internal static string CodecArguments(int width, int height, HindsightVideoCodec codec = HindsightVideoCodec.H265)
+        internal static string CodecArguments(int width, int height, HindsightVideoCodec codec = HindsightVideoCodec.H264)
         {
             uint rate = TargetBitRate(width, height) / 1000;
             string cap = "-maxrate " + rate + "k -bufsize " + rate * 2 + "k -g " + KeyFrameInterval + " -pix_fmt yuv420p";

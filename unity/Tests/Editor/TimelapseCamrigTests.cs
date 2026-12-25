@@ -121,6 +121,44 @@ namespace Hindsight.Editor.Tests
         // ---- The export
 
         [UnityTest]
+        public IEnumerator TheWindowsButtonStartsATimeLapse()   // #431: it was greyed out with the settings above it
+        {
+            yield return OpenScene();
+            yield return Change(() => Cube("HS_Part", Vector3.zero, 1f));
+            HindsightPreferences prefs = HindsightSettings.Preferences;
+            HindsightTimelapseResolution savedResolution = prefs.timelapseResolution;
+            prefs.timelapseResolution = 0;      // the smallest video: 720p, two frames
+            prefs.timelapseFrameCount = 2;
+            prefs.timelapseFormat = HindsightTimelapseFormat.MP4;
+            int seen = 0;
+            HindsightTimelapseExport.FrameRendering += hook = (camera, frame) => seen++;
+            var window = ScriptableObject.CreateInstance<HindsightSettingsWindow>();
+            try
+            {
+                typeof(HindsightSettingsWindow).GetField("showTimelineExport", BindingFlags.NonPublic | BindingFlags.Instance).SetValue(window, true);
+                window.ShowPopup();     // no tab, so the window's own coordinates
+                window.position = new Rect(50, 50, 420, 300);
+                yield return null;
+                yield return null;
+                window.SendEvent(new Event { type = EventType.ScrollWheel, mousePosition = new Vector2(200, 150), delta = new Vector2(0, 1000) });
+                yield return null;
+                // The button is the last thing above the closed "Clear Timeline" heading; how far depends on the last export's message.
+                for (float y = window.position.height - 34; y > window.position.height - 90 && !HindsightTimelapseExport.IsRunning; y -= 6)
+                    foreach (EventType type in new[] { EventType.MouseDown, EventType.MouseUp })
+                        window.SendEvent(new Event { type = type, mousePosition = new Vector2(320, y), button = 0, clickCount = 1 });
+                Assert.IsTrue(HindsightTimelapseExport.IsRunning, "a click on Capture Timelapse starts it: " + HindsightTimelapseExport.Status);
+                // Stopped after its first frame: a finished one opens its folder on the desktop, and other tests finish exports.
+                yield return WaitUntil(() => seen > 0 || !HindsightTimelapseExport.IsRunning, "a frame");
+                Assert.Greater(seen, 0, "a frame is rendered: " + HindsightTimelapseExport.Status);
+            }
+            finally
+            {
+                window.Close();
+                prefs.timelapseResolution = savedResolution;
+            }
+        }
+
+        [UnityTest]
         public IEnumerator ExportFramesEveryChangeAndLeavesTheSceneLightingAndUndoUntouched()
         {
             yield return OpenScene();
@@ -222,7 +260,7 @@ namespace Hindsight.Editor.Tests
             Manifest manifest = JsonUtility.FromJson<Manifest>(File.ReadAllText(Path.Combine(folder, "timelapse.json")));
             Assert.AreEqual(steps + 1, manifest.frameCount, "a frame for every step and the start");
             Assert.That(manifest.encodedFrames, Is.InRange(2, manifest.frameCount));
-            StringAssert.Contains(ffmpeg ? "libx265" : "MediaEncoder", manifest.encoder, "H.265 by default (#173)");
+            StringAssert.Contains(ffmpeg ? "libx264" : "MediaEncoder", manifest.encoder, "H.264 by default (#283 decision 27)");
             AssertNothingLeft();
             Assert.AreEqual(sceneBefore, SceneDigest(), "the user's scene is untouched");
             Assert.AreEqual(undoBefore, UndoDigest(), "nothing lands on Undo");
