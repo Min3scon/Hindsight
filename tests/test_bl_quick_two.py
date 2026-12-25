@@ -483,6 +483,24 @@ def test_a_scene_setting_joins_the_drag():
     assert own == 1 and got == [(0, 0), (3, -3)], f"{own} {got}"
 
 
+def test_an_object_deleted_in_the_drag():
+    """One is dragged with B, B is deleted while the drag goes on: One's drag stays one step."""
+    ob, one = two_objects()
+    n = steps_of("One")[0]
+    ob.location.x = one.location.x = 1
+    bpy.context.view_layer.update()
+    wait(0.5)
+    bpy.data.objects.remove(ob)
+    for x in (2, 3):
+        one.location.x = x
+        bpy.context.view_layer.update()
+        wait(0.5)
+    wait(2)
+    got = steps_of("One")[0] - n
+    print(f"RESULT {bpy.app.version_string[:3]} deleted in the drag: steps of One {got}", flush=True)
+    assert got == 1 and "B" not in bpy.data.objects
+
+
 def test_a_third_object_joins_the_second():
     """Two at once share a place; the second of them goes on with a third: all three share it."""
     two_objects()
@@ -729,6 +747,52 @@ def test_an_error_with_a_mesh_change():
     got = places(ob, first, read)
     print(f"RESULT {bpy.app.version_string[:3]} error with a mesh change: {got}", flush=True)
     assert hits and got == [was, now], got
+
+
+def test_an_object_added_with_a_modifier_that_points_at_it():
+    """#731: one operation adds an object and a modifier of B that points at it, after B moved (or in the middle of
+    its drag): one place back and forward in Global, the modifier points at the object again."""
+    def target():
+        return [m.object and m.object.name for m in bpy.data.objects["B"].modifiers]
+
+    def hook():
+        bpy.ops.object.mode_set(mode="EDIT")
+        bpy.ops.mesh.select_all(action="SELECT")
+        bpy.ops.object.hook_add_newob()
+        bpy.ops.object.mode_set(mode="OBJECT")
+
+    def script():
+        e = bpy.data.objects.new("New", None)
+        bpy.context.scene.collection.objects.link(e)
+        bpy.data.objects["B"].modifiers.new("Hook", "HOOK").object = e
+
+    wrong = []
+    for add in (hook, script):
+        for how in ("operator", "settled", "dragged"):
+            ob, _one = two_objects()
+            bpy.context.view_layer.objects.active = ob
+            for o in bpy.context.view_layer.objects:
+                o.select_set(o == ob)
+            ob.location.x = 1
+            bpy.context.view_layer.update()
+            wait(0.6 if how == "dragged" else 3)
+            if how == "dragged":
+                ob.location.x = 2
+            add()
+            bpy.context.view_layer.update()
+            if how == "operator":
+                datarec.finish_operation("Add")
+            wait(3)
+            made, end = target(), globaltl.global_length(runtime.reg())
+            runtime.set_global(bpy.context, True)
+            runtime.global_goto(bpy.context, end - 1)
+            runtime.global_goto(bpy.context, end)
+            got = target()
+            runtime.set_global(bpy.context, False)
+            print(f"RESULT {bpy.app.version_string[:3]} added with a modifier: {add.__name__} {how}: {made} {got}", flush=True)
+            if got != made or None in made or not made:
+                wrong.append((add.__name__, how, made, got))
+    assert not wrong, wrong
 
 
 if __name__ == "__main__":

@@ -1120,11 +1120,11 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
     began = _CLOCK["batch"]          # when the changes recorded now began (D147)
     _CLOCK["batch"] = None
     _scenes_made(targets)
-    # first the steps that may be continued: what joins a drag shares their place in Global (#731);
-    # then the scene: a collection or object it brings back gets the lower step number, so it
-    # exists before an object's own step from the same operation is replayed (and is removed last)
-    scenes = set(_scene_uids_in(targets))
-    targets.sort(key=lambda u: (u not in _RECENT, u not in scenes, u))
+    # the scene first: a collection or object it brings back gets the lower step number, so it
+    # exists before an object's own step from the same operation is replayed (and is removed last);
+    # then the steps that may be continued: what joins a drag shares their place in Global (#731)
+    scenes, late = set(_scene_uids_in(targets)), set()
+    targets.sort(key=lambda u: (u not in scenes, u not in _RECENT, u))
     steps = []
     for u in targets:
         h = rt.reg().history_for(u)
@@ -1200,6 +1200,11 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
         else:
             new = capture(idb)
             changes = {} if fast and _same_values(st.values, new) else _diff(st.values, new)
+        if (is_scene and changes and settled and not made and uid not in late
+                and (_RECENT.keys() - {uid}) & set(targets) and not _brings(changes)):
+            late.add(uid)            # #731: nothing another step points at: after the drag it joins,
+            targets.append(uid)      # else the drag would get a second step
+            return
         if changes and not (made or gone):
             _owner_moves(st, changes)         # (made or deleted: everything comes or goes with it)
         if changes:
@@ -1354,6 +1359,12 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
         drop_undone_jumps()   # a new step: Blender can no longer redo the jumps it undid
         rt.tag_redraw_all()
     return steps
+
+
+def _brings(changes: dict) -> bool:
+    """Does this step of a scene add an object, or change the collections? Then steps after it may point at them."""
+    old, new = changes.get(("scene", "objects"), ((), ()))
+    return ("scene", "collections") in changes or MISSING in (old, new) or bool(set(new) - set(old))
 
 
 _SCENES_SEEN = [None]   # #110: the ids of the local scenes at the last commit (None: not read yet)
