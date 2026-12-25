@@ -491,6 +491,8 @@ def set_struct_values(st, values: dict, owner=None, prefix: str = "", apath: str
         if v == ANIMATED:
             return
         cur = getattr(st, ident)
+        if cur is v:
+            return                # (most are bools and small numbers)
         if isinstance(v, dict) and "ref" in v:
             ref = v["ref"]
             v = idmap.find(ref) if ref else None
