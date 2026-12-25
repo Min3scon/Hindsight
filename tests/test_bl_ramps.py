@@ -182,10 +182,15 @@ def test_a_file_from_before_727():
         L.tick_like("opened")
 
 
+def older_file():
+    """Saved by the same Blender, or the last one before it: one from a newer Blender loses settings on opening, and that is a change of its own."""
+    return max(f for f in os.listdir(os.path.join(os.path.dirname(__file__), "fixtures", "older_builds", "ramps")) if f <= "ramp_%d%d.blend" % bpy.app.version[:2])
+
+
 def test_a_ramp_changed_in_an_older_version():
     """The file: a handle to 0.7 here, saved; to 0.4 in the version before #727 (d76f9636), saved there. That is a change from outside."""
     fresh()
-    name = f"ramp_{'42' if bpy.app.version < (5, 0) else '53'}.blend"
+    name = older_file()
     path = shutil.copy(os.path.join(os.path.dirname(__file__), "fixtures", "older_builds", "ramps", name), tempfile.mkdtemp())
     bpy.ops.wm.open_mainfile(filepath=path)
     L.tick_like("opened")
@@ -218,7 +223,7 @@ def test_a_ramp_changed_in_an_older_version():
 
 def test_a_ramp_changed_in_an_older_version_with_the_position_back():
     """The same file with the slider back, before the step in which the older version took the ramp out. Its slider doesn't move a ramp: 0.7 is untouched."""
-    name = f"ramp_{'42' if bpy.app.version < (5, 0) else '53'}.blend"
+    name = older_file()
     fresh()
     for at in (0, 1):
         for put in (0.4, 0.7):
@@ -249,7 +254,7 @@ def test_a_ramp_changed_in_an_older_version_with_the_position_back():
 
 def test_a_ramp_changed_in_an_older_version_takes_every_history_to_its_end():
     """One position for all and it is back: with only B's ramp changed C's position goes to its end too, what is on screen stays, and C's step is kept."""
-    name = f"ramp_{'42' if bpy.app.version < (5, 0) else '53'}.blend"
+    name = older_file()
     fresh()
     path = shutil.copy(os.path.join(os.path.dirname(__file__), "fixtures", "older_builds", "ramps", name), tempfile.mkdtemp())
     with before_727(), mock.patch.object(runtime, "_saved_or_dropped", lambda rec, u, left: runtime._saved_values(rec)):
@@ -695,7 +700,7 @@ def test_a_lights_nodes():
     D.lights.remove(D.lights["L"])
     settings.write_settings(D.lights.new("L", "POINT"), was)
     assert light() == want and settings.settings_of(D.lights["L"], objects._DATA_SKIP) == was, light()
-    assert was["use_nodes"] is (bpy.app.version >= (5, 0)), "(a light always has its nodes on from 5.0)"
+    assert was["use_nodes"] is (bpy.app.version >= (5, 1)), "(a light always has its nodes on from 5.1)"
 
 
 def test_video_strips_are_named():
