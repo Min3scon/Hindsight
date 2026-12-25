@@ -296,6 +296,34 @@ except Exception:
     ZSTD_PY = (0, 0, 0)
 
 
+def test_steps_with_extras_are_handed_over_once():
+    """The engine stops at a step with extras (a sculpted step names its mesh, #500). Each blob goes to it at most once:
+    handed over again after every stop, one jump over 6,000 steps took 7 seconds."""
+    entries, start, cur = build(60, n_steps=200, n=300, targets=("A",), mix=False)
+    named = []
+    for e in entries:
+        st = stepmod.step_from_bytes(e.blob)
+        st.extra = {"on": "0123456789abcdef"}
+        named.append(Entry(blob=stepmod.step_to_bytes(st, "zstd", delta.NORMAL), meta=st.meta()))
+    h, states = twin(named, start, 0)
+    real, handed = native.ENGINE, []
+
+    class Counted:
+        def __getattr__(self, name):
+            return getattr(real, name)
+
+        def apply_steps(self, blobs, *a):
+            handed.append(len(blobs))
+            return real.apply_steps(blobs, *a)
+    native.ENGINE = Counted()
+    try:
+        h.goto(len(named), states)
+    finally:
+        native.ENGINE = real
+    assert sum(handed) <= len(named), sum(handed)
+    assert all(states["A"].arrays[k].tobytes() == v.tobytes() for k, v in cur["A"].items())
+
+
 def test_damaged_blobs():
     """A damaged step in the middle of a run: the same exception and the same state on every
     engine (steps before it applied, cursor kept)."""
@@ -573,7 +601,7 @@ def test_old_module_and_loader():
 def main():
     tests = [test_old_module_and_loader, test_ends_are_exact, test_threads_agree, test_mixed_histories,
              test_damaged_blobs, test_crafted_blobs, test_empty_records_count_as_changed, test_hostile_calls,
-             test_property]
+             test_property, test_steps_with_extras_are_handed_over_once]
     for t in tests:
         R.run(t)
     R.finish()
