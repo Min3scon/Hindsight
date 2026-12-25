@@ -1708,6 +1708,11 @@ def sync_taken_names() -> None:
 _NAME_KEYS = (("rna", "name"), ("scene", adapters.SCENE_NAME))     # a scene's name is its own key (#110)
 
 
+_ID_DATA = {"OBJECT": "objects", "MESH": "meshes", "MATERIAL": "materials", "COLLECTION": "collections",
+            "NODETREE": "node_groups", "WORLD": "worlds", "SCENE": "scenes", "CAMERA": "cameras",
+            "LIGHT": "lights", "IMAGE": "images", "TEXT": "texts", "ACTION": "actions"}
+
+
 def resolve_taken_names() -> int:
     """D105: after a jump, a datablock that couldn't get its recorded name because another one held
     it gets it now if that one has moved on (two objects that swapped names, a chain of renames).
