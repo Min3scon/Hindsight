@@ -477,16 +477,17 @@ def _ids_from(recs) -> None:
 def _once(op) -> dict:
     """What the steps of one operation found out: looked up once, and named by the first of them only (#646)."""
     if (_J.get("op") or (None,))[0] != (_J["sid"], op):
-        _J["op"] = (_J["sid"], op), {"gone": set(), "said": set(), "whole": False}
+        _J["op"] = (_J["sid"], op), {"gone": set(), "said": set(), "left": set(), "whole": False}
     return _J["op"][1]
 
 
 def _leans_on(o, once) -> set:
     """What o's place or shape is made from: the objects and collections that its parent, modifiers, constraints and
-    drivers point at, also in their settings and in a node group; of a collection its objects.
+    drivers point at, also in their settings and in a node group; of a collection its objects and collections.
     shortcut: not the targets of bones' constraints and shape keys' drivers, when a lost step shows there."""
     if o.session_uid not in once:
         out = once[o.session_uid] = {*getattr(o, "all_objects", ()), getattr(o, "parent", None)} - {None}
+        out.update(o.children_recursive if isinstance(o, bpy.types.Collection) else ())
         rows = [*getattr(o, "modifiers", ()), *getattr(o, "constraints", ()),
                 *(t for c in getattr(o, "constraints", ()) for t in getattr(c, "targets", ())),
                 *(x for n in getattr(o, "nodes", ()) for x in (n, *n.inputs) if x.type in ("GROUP", "OBJECT", "COLLECTION")),
@@ -503,14 +504,12 @@ def _leans_on(o, once) -> set:
 
 
 def _called(o, member=False) -> set:
-    """What ties call o: its history, and a number for one without an id. One of a collection only if it has steps."""
+    """What ties call o: its history, and a number for one without an id (not in a collection, there are many)."""
     if isinstance(o, bpy.types.Collection):
         return {f"collection {o.session_uid}"}
     u = runtime.obj_uid(o) or idmap.uid_of(o)
     h = runtime.reg().history_for(u) if u else None
-    if member:
-        return {h.uid} if h is not None and h.entries else set()
-    return {f"object {o.session_uid}", getattr(h, "uid", u)} - {None}
+    return ({getattr(h, "uid", u)} if member else {f"object {o.session_uid}", getattr(h, "uid", u)}) - {None}
 
 
 def _chain(ob, once, said) -> set:
@@ -564,7 +563,13 @@ def _was_tied(step, op) -> list:
     many steps would say (the deleted, the parents of parents, a mesh's other users) the first says for its operation."""
     reg, once, out, ups, all_ = runtime.reg(), _once(op), set(), set(), set()
     hist = lambda u: getattr(reg.history_for(u), "uid", u)
-    for p, v in [(p, v[0]) for r in (step.records if step else None) or () for p, v in getattr(r, "changes", {}).items()]:
+    for p, v, new in [(p, *v[:2]) for r in (step.records if step else None) or () for p, v in getattr(r, "changes", {}).items()]:
+        if p == "collections" or p.startswith("body:"):        # what it left and what it came into; of a scene its tree
+            a, b = ({tuple(r) if isinstance(r, (list, tuple)) else (r,) for r in (x.get("collections") if isinstance(x, dict) else x if isinstance(x, (list, tuple)) else ()) or ()}
+                    for x in (v, new))
+            at = {c.session_uid for r in a ^ b for u in r[::2] if (c := idmap.find(u))} - once["left"]
+            out.update(f"collection {n}" for n in at)
+            once["left"] |= at if isinstance(v, dict) else set()        # a deletion says it once
         if p.startswith("body:") and isinstance(v, dict):
             once["gone"].add(p[5:])
             all_.add(hist(p[5:]))
@@ -574,8 +579,6 @@ def _was_tied(step, op) -> list:
         elif p == "data" and type(v) is str and v not in once and (d := idmap.find(v)):
             once[v] = True
             all_.update(hist(u) for ob in bpy.data.objects if ob.data == d and (u := idmap.uid_of(ob)))
-        elif p == "collections":
-            out.update(f"collection {c.session_uid}" for u in v or () if (c := idmap.find(u)))
         elif p.split(":")[0] in ("mod", "constraints", "anim", "@ng"):
             more = _ended(v, once)
             if len(more) <= 100:
