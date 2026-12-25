@@ -3953,7 +3953,7 @@ def _own_mesh(ob, st) -> None:
     datarec._MESH_OF[obj_uid(ob)] = ob.data.as_pointer()
 
 
-def bridge_paused(hists) -> int:
+def bridge_paused(hists, save=False) -> int:
     """commit_paused for the paused ones of hists, which stay paused: before a save, and before a jump writes over
     the objects."""
     n = 0
@@ -3963,6 +3963,9 @@ def bridge_paused(hists) -> int:
         for m in h.members if h.enabled else ():
             if datarec.mesh_unrecorded(m) and is_paused(m):     # the same content is no change; else _of_other_mesh refuses
                 ob = find_object(m)
+                if save:                # the shape at the slider's place isn't in the file: a stroke after opening would tear
+                    n += commit_paused(h, datarec.CHANGES_WHILE_OFF, True)
+                    continue
                 idmap.claim(ob.data)            # a copy has its original's id until then
                 snap = read_mesh_snapshot(ob)
                 if ob.data.users == 1 and h.fits(m, h.cursor, MeshState(snap.counts, snap.arrays)):
