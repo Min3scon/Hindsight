@@ -824,7 +824,8 @@ def _said(raw):
     try:
         said = json.JSONDecoder().raw_decode(raw[raw.index(b'{"'):].decode("utf-8", "replace"))[0]
         tied, op = said.get("tied", []), said.get("op", 0)
-        return said if type(tied) is list and all(type(t) is str for t in tied) and type(op) is int else None
+        return said if (type(tied) is list and all(type(t) is str for t in tied) and type(op) is int
+                        and ("tied" in said) == ("op" in said)) else None       # written together: one alone is damaged
     except (ValueError, RecursionError):
         return None
 
@@ -903,8 +904,9 @@ def replay(reg, records: list) -> int:
       knew of the damage ("damaged", damage_seen): else its steps start from steps that are lost.
     - A whole record whose step can't be read (damaged before it was written) counts as one. A newer version's step is no
       damage: UnknownEncoding, and the caller keeps the whole record for that version (reg may be half changed then).
-    - Both rules at once: a step plays when no damage stopped its history and the step it names is there. A step whose record's
-      header is damaged names none: it is left out and said. It stops the others only if its header may have named ties.
+    - Both rules at once: a step plays when no damage stopped its history and the step it names is there. A whole step whose
+      record has one wrong byte in its header plays if the rest is what the records before it say it must be (``meant``);
+      else it names none: it is left out and said. It stops the others only if its header may have named ties.
     A changed record can have anything in these fields: what no Hindsight writes there reads as a missing record
     (``_WRITTEN``), and what is there plays.
     A META record with "resync" and no history (written when a recovered file is opened) says that the
@@ -986,6 +988,7 @@ def replay(reg, records: list) -> int:
     severed = set()       # the same of all histories that lost steps
     knows = [start and (records[start - 1][1] or {}).get("ties")]     # older records don't say it: all stop, as before
     played = [None]     # the operation of the last step played
+    origin = None       # "from" in the records of the session that writes now
 
     uncut = {}        # uid -> its ties, while the record of a cut of it is damaged: until its next step it isn't where it was
 
@@ -1070,6 +1073,28 @@ def replay(reg, records: list) -> int:
         return (seq > 0 and seq not in home and not any(e.seq == seq for h in reg.histories.values() for e in h.entries)
                 and all(d["uid"] == uid for d in (getattr(reg, "load_report", None) or {}).get("damaged", ())))
 
+    def meant(uid, head, payload):
+        """The header of a whole step whose record has one wrong byte in it: what the records before it say it must be
+        (its object, the step it stands on, its number, ties and operation). None: it differs, so nobody can say (#646)."""
+        if not uid or uid in astray or not _sound(payload):
+            return None
+        try:
+            op = _group(_journal_entry(payload, {}, step_from_bytes))
+        except (CorruptStep, UnknownEncoding):
+            return None
+        h, k = reg.histories.get(uid) or History(uid, []), skew.get(uid, 0)
+        at = cuts.get(uid, len(h.entries))
+        want = {"hist": uid, "at": at - k, **({"s": owner} if owner else {})}
+        new = {**want, **({"from": origin} if origin else {}), "no": number + 1, "under": h.gone + k,
+               "after": h.entries[at - 1].seq if at else h.below}
+        tied = {"tied": list(ties[uid]), "op": op} if ties.get(uid) else {}
+        for said in ({**new, **tied}, {**want, **tied}):         # older builds write no number and no name
+            for more in ({"len": len(payload)}, {}):             # Journal.append's, the oldest have none
+                text = json.dumps({**said, **more}, separators=(",", ":")).encode()
+                if len(text) == len(head) and sum(map(operator.ne, text, head)) < 2:
+                    return said
+        return None
+
     def as_before(h):
         before[h.uid] = view(h), h.gone, list(h.members), stopped.get(h.uid, 0)
 
@@ -1087,7 +1112,7 @@ def replay(reg, records: list) -> int:
         """A record of uid is damaged: nothing after it is played, nor of the histories tied to it, and a join it is
         part of never happened. said: the record's header."""
         halfway = uid in resets or bool(absorbed)
-        if not knows[0] or (said is None and uid not in ties):
+        if not knows[0] or (said is None and not ties.get(uid)):
             everything[0] = True
         names, more = set(), {uid, *ties.get(uid, ()), *([f"op {played[0]}"] if said is None else said.get("tied", ()))}
         said = said or {}
@@ -1202,6 +1227,7 @@ def replay(reg, records: list) -> int:
             if key == b'{"last":' and not head.startswith(key) and b'"end":' not in head:
                 key = None                             # {"hist": with one wrong byte can look the same
             uid = None if key else _names_one(header, uids)
+            whole = meant(uid, head, payload)
             left = None
             if key == _KEYS[0]:
                 first_version()
@@ -1218,6 +1244,8 @@ def replay(reg, records: list) -> int:
                 astray.add(uid)
                 if b'"keep"' in head[:len(uid) + 20]:
                     uncut[uid] = {uid, *ties.get(uid, ())}
+            elif whole:
+                rtype, header = "STEP", whole           # only its header is damaged
             elif uid:
                 number += b'"no"' in head or not _said(header["raw"])       # it had one: not missing too
                 untied = b"tied" not in head and b'"op"' not in head        # both are there or neither: one wrong byte hides one
@@ -1230,8 +1258,11 @@ def replay(reg, records: list) -> int:
                 for u in {n for u, t in ties.items() if t for n in (u, *t)} & uids:
                     half(u, played[0])
                 everything[0] = True
-            applied += 1
-            continue
+            if not whole:
+                applied += 1
+                continue
+        if "s" in header:
+            origin = header.get("from")
         if odd:
             missing, known = missing + 1, True
         if "last" in header:
