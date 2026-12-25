@@ -133,6 +133,26 @@ def test_a_change_after_going_back_replaces_the_later_steps():
     print("PASS test_a_change_after_going_back_replaces_the_later_steps")
 
 
+def test_a_change_behind_many_steps_puts_dyntopo_on_and_off():
+    """#647: Dyntopo is on in the later steps and off in the change that comes after them: both ways it goes with the step."""
+    ob, _states = recorded_session()
+    h = runtime.history_of(ob)
+    was, runtime.SETTINGS.truncation_threshold = runtime.SETTINGS.truncation_threshold, 2
+    try:
+        n = len(h.entries)
+        runtime.goto(C, 0)
+        assert not ob.use_dynamic_topology_sculpting
+        H.fake_stroke(ob, 700, n=20)
+        assert runtime.commit(ob) is not None
+        assert (h.cursor, len(h.entries)) == (n + 1, n + 1), (h.cursor, len(h.entries))
+        for pos, on in ((n, True), (n + 1, False), (0, False), (n + 1, False)):
+            runtime.goto(C, pos)
+            assert ob.use_dynamic_topology_sculpting == on, ("Dyntopo state", pos, on)
+    finally:
+        runtime.SETTINGS.truncation_threshold = was
+    print("PASS test_a_change_behind_many_steps_puts_dyntopo_on_and_off")
+
+
 def test_big_mesh_still_pauses():
     ob = setup()
     old = runtime.DYNTOPO_TRIS_MAX
@@ -226,6 +246,7 @@ def test_paused_visit_becomes_one_step():
 if __name__ == "__main__":
     for t in (test_off_by_default_pauses_as_before, test_each_change_is_a_step_and_exact,
               test_a_change_after_going_back_replaces_the_later_steps, test_big_mesh_still_pauses,
+              test_a_change_behind_many_steps_puts_dyntopo_on_and_off,
               test_dyntopo_layers_are_not_recorded, test_paused_visit_becomes_one_step):
         H.run(t)
     prefs.FORCE["record_dyntopo"] = None

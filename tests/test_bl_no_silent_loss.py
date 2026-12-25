@@ -7,6 +7,7 @@ from types import SimpleNamespace
 import bpy
 import tests.harness as H
 from hindsight.bl import runtime, ui_menu
+from hindsight.core import persist
 from hindsight.core.types import SETTINGS
 
 C = bpy.context
@@ -170,6 +171,75 @@ def test_sculpt_after_going_back_when_memory_is_short():
     H.assert_same(H.snapshot(ob), done, "the stroke")
 
 
+def many_then_back(name="Cube"):
+    """12 strokes, the slider to 1, a stroke that is not recorded yet."""
+    ob = H.make_mesh(1500, name=name)
+    H.enter(ob, "SCULPT")
+    for s in range(12):
+        H.fake_stroke(ob, s, n=60)
+        assert runtime.commit(ob) is not None
+    last = H.snapshot(ob)
+    runtime.goto(C, 1)
+    H.fake_stroke(ob, 700, n=60)
+    return ob, runtime.history_of(ob), last
+
+
+def test_the_status_bar_says_the_later_steps_are_kept():
+    """The person reads that the later steps are kept and how many, and the step has the name of the stroke."""
+    H.fresh()
+    ob, h, _last = many_then_back()
+    said, was = [], runtime.flash_status
+    runtime.flash_status = lambda text, *a, **k: said.append(text)
+    try:
+        assert runtime.commit(ob, label="Clay Strips") is not None
+    finally:
+        runtime.flash_status = was
+    assert any("11 later steps are kept" in t for t in said), said
+    assert h.entries[-1].label == "Clay Strips", h.entries[-1].label
+
+
+def test_a_history_that_is_off_stays_where_it_is():
+    """Global history, the other object's recording is off with later steps ahead: a stroke here leaves it alone."""
+    H.fresh()
+    C.scene.hindsight.use_global = True
+    off, h_off, _last = many_then_back("Off")
+    with runtime.suspended():
+        H.enter(off, "OBJECT")
+    h_off.enabled = False
+    at, shown = h_off.cursor, H.snapshot(off)
+    ob = H.make_mesh(1500, name="On")
+    H.enter(ob, "SCULPT")
+    for s in range(12):
+        H.fake_stroke(ob, s, n=60)
+        assert runtime.commit(ob) is not None
+    h = runtime.history_of(ob)
+    h.goto(1, {h.uid: runtime.ensure_state(ob)})
+    with runtime.suspended():
+        runtime._write_state(ob, runtime.ensure_state(ob), {d.key for d in h.step(1).deltas})
+    H.fake_stroke(ob, 700, n=60)
+    assert runtime.commit(ob) is not None
+    assert (h.cursor, len(h.entries)) == (13, 13), (h.cursor, len(h.entries))
+    assert (h_off.cursor, len(h_off.entries), h_off.waits) == (at, 12, False), (h_off.cursor, h_off.waits)
+    H.assert_same(H.snapshot(off), shown, "the object whose recording is off")
+
+
+def test_steps_that_wait_still_wait_after_a_save():
+    """Memory is short for the stroke and for the save: the file says from where the steps wait."""
+    H.fresh()
+    ob, h, _last = many_then_back()
+
+    def short(*a, **k):
+        raise MemoryError("planted")
+    h.goto = short
+    try:
+        runtime.commit(ob)
+        raise AssertionError("the planted fault was not reached")
+    except MemoryError:
+        assert persist._hist_doc(h).get("waits") == 1, "the file does not say that they wait"
+    finally:
+        del h.goto
+
+
 def test_save_while_paused():
     ob, h, states = paused_in_the_middle(4, 1)
     bpy.ops.wm.save_as_mainfile(filepath=os.path.join(tempfile.mkdtemp(prefix="hs_loss_"), "paused.blend"))
@@ -226,6 +296,7 @@ if __name__ == "__main__":
               test_delete_earlier_steps_asks, test_sculpt_after_going_back_over_many_steps,
               test_sculpt_after_going_back_over_exactly_ten_steps, test_sculpt_after_going_back_to_the_start_and_a_save,
               test_sculpt_after_going_back_over_many_steps_with_global_history,
-              test_sculpt_after_going_back_when_memory_is_short):
+              test_sculpt_after_going_back_when_memory_is_short, test_the_status_bar_says_the_later_steps_are_kept,
+              test_a_history_that_is_off_stays_where_it_is, test_steps_that_wait_still_wait_after_a_save):
         H.run(t)
     H.finish()
