@@ -1588,7 +1588,6 @@ def _note_absent(ou, aid: str, path: str, absent: set) -> None:
     d = adapters.MISSING_REFS.setdefault(ou, {})
     for k in [k for k, (ref, a, ap) in d.items() if (a, ap) == (aid, path) and k == f"{path}: {ref}"]:
         del d[k]
-    absent = absent - {ref for ref, a, ap in d.values() if (a, ap) == (aid, path)}      # the adapter noted it
     d.update({f"{path}: {ref}": (ref, aid, path) for ref in absent})
     if not d:
         del adapters.MISSING_REFS[ou]
