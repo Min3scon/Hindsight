@@ -3457,7 +3457,7 @@ def turn_off(context, obj) -> None:
     tag_redraw_all()
 
 
-BACK_LABEL = "Back in Global history"
+BACK_LABEL = globaltl.BACK_LABEL
 
 
 def drop_back(removed) -> None:
