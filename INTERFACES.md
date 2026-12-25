@@ -286,7 +286,7 @@ Add-on preferences (`bl/prefs.py`): class `HINDSIGHT_AP_prefs(bpy.types.AddonPre
 of the extension root (`base_package` passed from `__init__`), properties (each `update=` copies into
 `core.types.SETTINGS` via `bl.prefs.sync_settings(prefs)`):
 `crash_recovery` Enum LAST_SAVED/INTERRUPTED ("Crash Recovery",
-items "Last Saved", "Interrupted Session", default INTERRUPTED since #128), `truncation_threshold` Int 10 ("Truncation Warning Threshold"),
+items "Last Saved", "Interrupted Session", default INTERRUPTED since #128), `truncation_threshold` Int 10 ("Keep later steps from": with this many later steps a change goes after them, else it replaces them),
 `memory_limit_mb` Int 4096 ("Memory Limit (MB)"),
 `raw_steps` Int 64 ("Uncompressed Recent Steps"), `compression` Enum AUTO/ZSTD/LZ4/ZLIB/NONE ("Compression"),
 scrubber appearance: `scrub_height` Int 6 px, `scrub_margin` Int 18 px, `scrub_color` FloatVector(4, COLOR_GAMMA)
