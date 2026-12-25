@@ -67,7 +67,7 @@ def last_ok(name):
 def fail(name, exc, where=""):
     text = f"{type(exc).__name__}: {exc}"
     label = LABELS.get(name, name)
-    if name in ("recorder", "datarec") or name.startswith("adapter:") or where.startswith("could not record"):
+    if where != "apply" and (name in ("recorder", "datarec") or name.startswith("adapter:") or where.startswith("could not record")):
         with contextlib.suppress(Exception):    # a change can be missing now: never without a word
             from . import runtime
             runtime.tell(LOST_TEXT.format(label))
@@ -75,7 +75,7 @@ def fail(name, exc, where=""):
     if name in SOFT:
         _FAILED[name] = (time.time(), text)
         return
-    if name in _FAILED:
+    if name in _FAILED or where == "apply":     # a jump that can't put a value back: recording goes on
         return
     _FAILED[name] = (time.time(), text)
     log.warn(f"{label} is switched off for this session. Run Self-check in the Undo History tab to retry.")
