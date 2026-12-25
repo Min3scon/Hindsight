@@ -24,8 +24,9 @@ from . import adapters, guard, idmap, log, rigmark
 
 SETTLE = 0.3
 CONTINUE = 1.5               # a "Change" step is continued, not followed by another, if the next update comes this soon
-_CLOCK = {"last": None, "gap": 0.0, "batch": None}    # time of the last update that made something dirty, the
-                                                      # gap before it, and when the changes now waiting began
+_CLOCK = {"last": None, "gap": 0.0, "batch": None, "next": None}    # time of the last update that made something dirty, the
+                                                      # gap before it, when the changes now waiting began,
+                                                      # and the next step's number after the last commit
 _RECENT: dict = {}           # uid -> (seq, time) of its newest settle-committed "Change" step
 
 
@@ -1130,6 +1131,8 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
     steps = []
     group = rt.OP_GROUP[0]   # set while one operator's changes are recorded (shared with Edit Mode steps)
     op_first = group[0] if group else None   # this operation's first step (global timeline: one position)
+    if _CLOCK["next"] != rt.reg().next_seq:
+        _RECENT.clear()      # #731: a step was recorded elsewhere since (a stroke, ...)
     tracked = tracked_uids()  # read again after _track_new adds objects
     fast = _fast_diff_ok()
 
@@ -1137,6 +1140,7 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
         nonlocal op_first
         if op_first is None:
             op_first = step.seq
+            _RECENT.clear()  # #731: a new place in Global: no step before it is continued
             if group is not None:
                 group[0] = op_first
         else:
@@ -1311,21 +1315,24 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
                 cont = _continue(h, uid, records, began)
                 if cont is not None:
                     _apply_continued(h, st, uid, cont, records)
+                    if op_first is None:     # #731: what else changed now shares its place in Global
+                        op_first = (cont.extra or {}).get("op", cont.seq)
                     steps.append(cont)
                     continue
             step = Step(seq=rt.reg().new_seq(), label=label, mode=mode, target=uid, time=_now(),
                         kind=DATA, records=records, extra=extra)
-            if settled and label == "Change" and not extra and group is None:
-                _RECENT[uid] = (step.seq, _now())
         if mesh_step is not None:
             rt._apply_to_state(st, mesh_step)
         for r in records:
             st.apply_record(r, True)
         st.snaps.update(extra.get("_snapshots") or {})
         place(h, step)
+        if settled and label == "Change" and not extra and group is None:
+            _RECENT[uid] = (step.seq, _now())
         if switch is not None:
             switch.seq = rt.reg().new_seq()
             place(h, switch)
+    _CLOCK["next"] = rt.reg().next_seq
     if steps:
         drop_undone_jumps()   # a new step: Blender can no longer redo the jumps it undid
         rt.tag_redraw_all()
@@ -1433,7 +1440,8 @@ def _continue(h, uid, records, began=None):
     if h.entries[-1].seq != rec[0]:
         return None
     prev = h.step(len(h.entries) - 1)
-    if prev is None or prev.kind != DATA or prev.label != "Change" or prev.extra or prev.target != uid:
+    if prev is None or prev.kind != DATA or prev.label != "Change" or set(prev.extra or ()) - {"op"} \
+            or prev.target != uid:
         return None
     by = {}
     for r in prev.records:
@@ -1458,7 +1466,8 @@ def _continue(h, uid, records, began=None):
         d = {p: (o, n) for p, (o, n) in d.items() if not _same_value(o, n)}
         if d:
             out.append(DataChange(a, uid, d))
-    return Step(seq=prev.seq, label="Change", mode=prev.mode, target=uid, time=_now(), kind=DATA, records=out)
+    return Step(seq=prev.seq, label="Change", mode=prev.mode, target=uid, time=_now(), kind=DATA, records=out,
+                extra=prev.extra)
 
 
 def _apply_continued(h, st, uid, step, records) -> None:

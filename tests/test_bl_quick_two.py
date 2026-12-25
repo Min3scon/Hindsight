@@ -6,6 +6,7 @@ import bpy
 import tests.harness as H
 from tests import t1_gate_lib as L
 from hindsight.bl import datarec, idmap, runtime
+from hindsight.core import globaltl
 
 clock = [100.0]
 
@@ -264,6 +265,162 @@ def test_quaternion_w_then_x():
     wait(2)
     got = places(ob, first, read)
     assert got == want, got
+
+
+def two_objects():
+    """B and One, both at x = 0, recorded and long ago."""
+    ob = fresh()
+    ob.location = (0, 0, 0)
+    one = bpy.data.objects.new("One", None)
+    bpy.context.scene.collection.objects.link(one)
+    made(ob)
+    return ob, one
+
+
+def both_x():
+    return tuple(plain(bpy.data.objects[n].location.x) for n in ("B", "One"))
+
+
+def steps_of(*names):
+    return [len(hist(o).entries) if hist(o) else 0 for o in (bpy.data.objects[n] for n in names)]
+
+
+def global_places(first, read=both_x):
+    """What `read` gives at every place of Global history from `first` to the end."""
+    runtime.set_global(bpy.context, True)
+    out = []
+    for g in range(first, globaltl.global_length(runtime.reg()) + 1):
+        runtime.global_goto(bpy.context, g)
+        out.append(read())
+    runtime.set_global(bpy.context, False)
+    return out
+
+
+def check_between(kind, between, read=both_x):
+    """#731: B to 1, something else, B to 3, half a second apart: each is a step, no place is a mix."""
+    ob, _one = two_objects()
+    between = between(ob)
+    first, g0 = len(hist(ob).entries) if hist(ob) else 0, globaltl.global_length(runtime.reg())
+    want = [read()]
+    for write in (lambda: setattr(ob.location, "x", 1), between, lambda: setattr(ob.location, "x", 3)):
+        write()
+        bpy.context.view_layer.update()
+        want.append(read())
+        wait(0.5)
+    wait(2)
+    own, got = places(ob, first, lambda: plain(ob.location.x)), global_places(g0, read)
+    print(f"RESULT {bpy.app.version_string[:3]} {kind} in between: own {own} Global {got}", flush=True)
+    assert own == [0, 1, 3], f"{kind}: {own}"
+    assert got == want, f"{kind}: {got} instead of {want}"
+
+
+def test_another_object_in_between():
+    check_between("another object", lambda ob: lambda: setattr(bpy.data.objects["One"].location, "x", 1))
+
+
+def test_a_mesh_change_in_between():
+    """A stroke is a step of the mesh's own kind."""
+    def between(_ob):
+        o = bpy.data.objects.new("M", bpy.data.meshes.new("M"))
+        o.data.from_pydata([(0, 0, 0), (1, 0, 0), (0, 1, 0)], [], [(0, 1, 2)])
+        bpy.context.scene.collection.objects.link(o)
+        made(o)
+
+        def write():
+            o.data.vertices[0].co.z = 1
+            o.data.update()
+            bpy.context.view_layer.update()
+            datarec.finish_operation("Stroke")
+        return write
+    check_between("a mesh change", between, lambda: (*both_x(), plain(bpy.data.objects["M"].data.vertices[0].co.z)))
+
+
+def test_an_added_object_in_between():
+    def write():
+        bpy.context.scene.collection.objects.link(bpy.data.objects.new("New", None))
+        bpy.context.view_layer.update()
+        datarec.finish_operation("Add")
+    check_between("an added object", lambda _ob: write, lambda: (*both_x(), "New" in bpy.context.scene.objects))
+
+
+def test_a_scene_setting_in_between():
+    def write():
+        bpy.context.scene.gravity[2] = -1
+        bpy.context.scene.update_tag()
+    check_between("a scene setting", lambda _ob: write, lambda: (*both_x(), plain(bpy.context.scene.gravity[2])))
+
+
+def check_drag(kind, write):
+    """A slow drag: one step for each object that was dragged, one place in Global."""
+    first, g0, before = steps_of("B", "One"), globaltl.global_length(runtime.reg()), both_x()
+    drag(write, [1.0, 2.0, 3.0, 4.0], 0.44)
+    after = both_x()
+    wait(2)
+    own, got = [b - a for a, b in zip(first, steps_of("B", "One"))], global_places(g0)
+    print(f"RESULT {bpy.app.version_string[:3]} drag, {kind}: own steps {own} Global {got}", flush=True)
+    assert own == [1, 1] and got == [before, after], f"{kind}: {own} {got}"
+
+
+def test_a_drag_while_another_object_changes_by_itself():
+    for kind in ("a driver", "an animation", "a constraint"):
+        ob, one = two_objects()
+        if kind == "a driver":
+            d = one.driver_add("location", 0).driver
+            v = d.variables.new()
+            v.targets[0].id, v.targets[0].data_path, d.expression = ob, "location.x", v.name
+        elif kind == "an animation":
+            for f in (1, 50):
+                one.location.x = f
+                one.keyframe_insert("location", index=0, frame=f)
+        else:
+            one.constraints.new("COPY_LOCATION").target = ob
+        made(ob)
+
+        def write(v):
+            if kind == "an animation":
+                bpy.context.scene.frame_set(1 + int(v))
+            ob.location.x = v
+        (first,), g0 = steps_of("B"), globaltl.global_length(runtime.reg())
+        drag(write, [1.0, 2.0, 3.0, 4.0], 0.44)
+        wait(2)
+        n, g = steps_of("B")[0] - first, globaltl.global_length(runtime.reg()) - g0
+        print(f"RESULT {bpy.app.version_string[:3]} drag beside {kind}: {n} own, {g} in Global", flush=True)
+        assert (n, g) == (1, 1), f"{kind}: {n} own steps, {g} in Global"
+
+
+def test_two_objects_dragged_at_once():
+    """G on both: Blender's operator ends once. A field of both (Alt held): the timer commits in the drag."""
+    ob, one = two_objects()
+
+    def write(v):
+        ob.location.x = one.location.x = v
+    check_drag("a field of two objects", write)
+    wait(3)
+    first, g0 = steps_of("B", "One"), globaltl.global_length(runtime.reg())
+    write(7.0)
+    bpy.context.view_layer.update()
+    datarec.finish_operation("Move")
+    wait(2)
+    assert steps_of("B", "One") == [n + 1 for n in first]
+    assert global_places(g0) == [(4, 4), (7, 7)]
+
+
+def test_another_object_joins_the_drag():
+    """B alone, then B and One at once: no place has the one without the other. Both names, both orders."""
+    for a, b in (("B", "One"), ("One", "B")):
+        two_objects()
+        g0, o = globaltl.global_length(runtime.reg()), bpy.data.objects
+        live = [both_x()]
+        for names, v in (((a,), 1.0), ((a, b), 2.0), ((a, b), 3.0)):
+            for n in names:
+                o[n].location.x = v
+            bpy.context.view_layer.update()
+            live.append(both_x())
+            wait(0.5)
+        wait(2)
+        got = global_places(g0)
+        print(f"RESULT {bpy.app.version_string[:3]} {b} joins {a}: Global {got}", flush=True)
+        assert [p for p in got if p not in live] == [] and got[-1] == live[-1], got
 
 
 class QuickTwoGroup(bpy.types.PropertyGroup):
