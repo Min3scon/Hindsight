@@ -601,6 +601,24 @@ def test_forward_over_a_change_onto_a_mesh_another_object_records():
         assert p in known or look == looks[p] or p == 2 and look == looks[1], f"slider to {p}: not what it looked like"
 
 
+def test_the_refusal_says_back_going_back():
+    """#500: the sentence for a step that doesn't fit the mesh names the way the slider went (forward: the next test),
+    and isn't said for another failure"""
+    _sculpted_on_anothers_mesh()
+    runtime.goto(C, 2, True)
+    _did("Slider")
+    said = runtime.UNFIT_TEXT.format(way="back", n=2, name="'Ball'")
+    for error, want in (("index 65 out of range (42)", [said]), ("another failure", [])):
+        told = []
+        with mock.patch.object(runtime, "tell", lambda text, *a, **k: told.append(text)), \
+                mock.patch.object(runtime, "_jump", side_effect=ValueError(error)):
+            try:
+                runtime.goto(C, 1, True)
+            except ValueError:
+                pass
+        assert told == want, (error, told)
+
+
 def test_a_step_that_does_not_fit_the_mesh_is_refused_and_said():
     """#500: its state is of a mesh with fewer points and nothing knows: the step isn't written in part, and it is said"""
     ball, other, looks = _sculpted_on_anothers_mesh()
