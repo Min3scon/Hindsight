@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include: [{"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 0, "args": "new test_bl_shared_jump test_bl_shared_mesh_jump test_bl_slider_change_of_mesh"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 1, "args": "base test_bl_shared_jump test_bl_shared_mesh_jump test_bl_slider_change_of_mesh"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 2, "args": "new test_bl_one_stroke test_bl_slider_held test_bl_linked_mesh test_bl_dyntopo test_bl_t1_added"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 3, "args": "base test_bl_one_stroke test_bl_slider_held test_bl_linked_mesh test_bl_dyntopo test_bl_t1_added"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 0, "args": "new test_bl_shared_jump test_bl_shared_mesh_jump test_bl_slider_change_of_mesh"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 1, "args": "base test_bl_shared_jump test_bl_shared_mesh_jump test_bl_slider_change_of_mesh"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 2, "args": "new test_bl_one_stroke test_bl_slider_held test_bl_linked_mesh test_bl_dyntopo test_bl_t1_added"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 3, "args": "base test_bl_one_stroke test_bl_slider_held test_bl_linked_mesh test_bl_dyntopo test_bl_t1_added"}]
+        include: [{"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 0, "args": "new test_bl_shared_jump"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 1, "args": "new test_bl_shared_mesh_jump test_bl_slider_change_of_mesh test_bl_one_stroke test_bl_slider_held test_bl_linked_mesh test_bl_dyntopo test_bl_t1_added"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 2, "args": "new 0/6"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 3, "args": "new 1/6"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 4, "args": "new 2/6"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 5, "args": "new 3/6"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 6, "args": "new 4/6"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 7, "args": "new 5/6"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 0, "args": "new test_bl_shared_jump"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 1, "args": "new test_bl_shared_mesh_jump test_bl_slider_change_of_mesh test_bl_one_stroke test_bl_slider_held test_bl_linked_mesh test_bl_dyntopo test_bl_t1_added"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 2, "args": "new 0/6"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 3, "args": "new 1/6"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 4, "args": "new 2/6"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 5, "args": "new 3/6"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 6, "args": "new 4/6"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 7, "args": "new 5/6"}]
     env:
       PIP_DISABLE_PIP_VERSION_CHECK: "1"
       PYTHONHASHSEED: "0"
@@ -26,7 +26,7 @@ jobs:
       - uses: actions/checkout@v4
         with: {sparse-checkout: lab, persist-credentials: false}
       - uses: actions/checkout@v4
-        with: {ref: "7614d3b52230c82a766d9e69574cd42d6a3da621", path: product, persist-credentials: false}
+        with: {ref: "4651ebc0331a6b1b9dd59d88defa561944cef863", path: product, persist-credentials: false}
       - uses: actions/checkout@v4
         with: {ref: "ce17e9dce4d2f749df11d96053b500cf1cb5df39", path: base, persist-credentials: false}
       - uses: actions/setup-python@v5
