@@ -652,6 +652,37 @@ def test_operation_on_several_objects_is_kept_whole():
         shutil.rmtree(d, ignore_errors=True)
 
 
+def test_killed_again_after_steps_deleted_on_a_branch_came_back():
+    """#639: the first crash leaves a branch with deleted steps in front; the second comes at any record after that."""
+    for k, ops in enumerate((("stroke", "delete_past", "stroke"), ("stroke", "stroke", "clear", "stroke"), ("clear",), ("stroke", "delete_past"))):
+        d = tempfile.mkdtemp(prefix="hs_faults_")
+        try:
+            s = Session(d)
+            s.add("A")
+            for _ in range(3):
+                s.stroke("A")
+            s.save()
+            s.scrub("A", 1)
+            for op in ops:
+                getattr(s, op)("A")
+            lives = {}
+            for op in ("reopen", "stroke", "delete_past", "stroke", "clear", "stroke"):
+                live = [e.seq for e in s.hist("A").entries]
+                reopen(s, "s2") if op == "reopen" else getattr(s, op)("A")
+                now = [e.seq for e in s.hist("A").entries]
+                assert op != "reopen" or now == live, (k, live, now)
+                lives[len(Journal(s.jpath).read())] = now
+            recs, first = Journal(s.jpath).read(), min(lives)
+            for n in range(first - 1, len(recs) + 1):       # from the record in front of META "branch"
+                errs, reg = check_replay(*s.file, recs[:n], f"{ops}, {n} records")
+                assert not errs, "\n".join(errs)
+                assert not reg.replay_report["stopped"], (ops, n, reg.replay_report)
+                live = lives.get(max(n, first))
+                assert live is None or [e.seq for e in reg.history_for("A").entries] == live, (ops, n, live, reg.history_for("A").entries)
+        finally:
+            shutil.rmtree(d, ignore_errors=True)
+
+
 def _join_session(d, b_steps=1, before=None):
     """A [1, 2, 3] and B saved; `before(s)` runs after the save; then B is joined into A."""
     s = Session(d)
@@ -821,7 +852,7 @@ def run_seed(seed, n_actions=60, d=None):
             shutil.rmtree(d, ignore_errors=True)
 
 
-REGRESSION_SEEDS = [34, 350, 1633, 1868, 2157]    # failed before the replay fixes of this round
+REGRESSION_SEEDS = [34, 350, 352, 1233, 1633, 1868, 2157]    # failed before the replay fixes of this round
 
 
 def test_random_sessions():
@@ -842,6 +873,7 @@ TESTS = [
     test_journal_of_another_save_is_not_replayed,
     test_two_sessions_on_one_journal,
     test_operation_on_several_objects_is_kept_whole,
+    test_killed_again_after_steps_deleted_on_a_branch_came_back,
     test_crash_in_the_middle_of_a_join,
     test_join_after_steps_the_session_dropped,
     test_join_of_a_history_that_was_left_out,

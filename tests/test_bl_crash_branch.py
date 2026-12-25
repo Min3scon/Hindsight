@@ -28,18 +28,18 @@ def child(path, ops):
     """ops, one word each: sA a stroke on A, 0 or 12 the slider, save, global, cut (killed before the step after it), full (no room
     on the disk for the next cut), nostep (none for the next step), norec (none for
     anything) until room, later (Delete later steps), earlier (Delete earlier steps), clear (the history of A),
-    undo (Ctrl+Z), leave (closed without saving)."""
+    undo (Ctrl+Z), leave (closed without saving). window: this session opens the file in a window."""
     R.setup()
     known = {}
     if os.path.exists(path):
-        bpy.ops.wm.open_mainfile(filepath=path)
+        opened(path) if "window" in ops else bpy.ops.wm.open_mainfile(filepath=path)
         with open(path + ".state", "rb") as fh:
             known = pickle.load(fh)[1]
     else:
         for name in NAMES:
             H.make_mesh(1500, name=name)
     seed = 10 + 10 * len(known)
-    for op in ops.split():
+    for op in ops.replace("window", "").split():
         if op == "global":
             runtime.set_global(bpy.context, True)
         elif op == "save":
@@ -395,6 +395,14 @@ def test_clearing_the_history_on_the_way():
     back(crashes("clear_back", "sA sA sA save 1 clear sA sA", "clear sA"))
     back(crashes("clear_middle", "sA sA sA save 1 sA sA 2 clear sA"))
     back(crashes("clear_last", "sA sA sA save 1 sA clear"))
+
+
+def test_killed_again_right_after_the_file_was_opened():
+    for tag, ops, left in (("taken_earlier", "sA sA sA save 1 sA sA earlier sA", [6]), ("taken_clear", "sA sA sA save 1 sA clear", [])):
+        path = crashes(tag, ops, "window")
+        back(path, {"A": left, "B": []})
+        path = crashes(tag + "_again", ops, "window", "window sA earlier sA")
+        back(path)
 
 
 def test_a_script_saves_after_steps_were_deleted():

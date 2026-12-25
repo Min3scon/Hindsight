@@ -109,10 +109,10 @@ _ROOT_PACKAGE = (__package__ or "hindsight").rsplit(".bl", 1)[0]
 # file's path, see _pick_record (this .blend's path, else None). "path" is the name of the file's first record,
 # journal.path the one this Blender writes (_names); "hold", "sure": core.journal.hold. "bare": see _bare_file, None for a
 # file with a history; "named": see _named_file, None for a file without one; "told": the journal has the names of all
-# ids but the newest (_tell_ids)
+# ids but the newest (_tell_ids). "took": in the background the steps of a branch were taken since the last save (_left)
 _J = {"journal": None, "path": None, "sid": uuid.uuid4().hex[:12], "unsaved": False, "beside": None,
       "hold": None, "sure": False, "bare": None, "named": None, "told": False,
-      "lost": {}, "left": False, "no": 0, "from": None}
+      "lost": {}, "left": False, "no": 0, "from": None, "took": False}
 MAX_OPEN = 256        # records of one file, one for each Blender that has it open
 # the history couldn't be stored in the .blend, which keeps the last save's: on_save_post keeps the journal
 _FALLBACK = {"kept": False}
@@ -488,7 +488,7 @@ def _on_journal(rtype, header, payload_fn=None) -> None:
     if _J["from"]:
         header["from"] = _J["from"]             # the session this one went on from, if its "resync" is missing
     if "branch" in header:
-        header["members"] = persist.NEWER
+        header["members"], _J["took"] = persist.NEWER, bpy.app.background
     if rtype in ("STEP", "DROP", "RESET"):
         _J["no"] += 1
         header["no"] = _J["no"]                 # a number left out: that record is missing
@@ -531,7 +531,7 @@ def _new_session() -> None:
     keyed by the file's path, so the same file open in two Blenders shares one: replay keeps to the
     records of the session that saved or opened it last (core.persist.replay)."""
     _J["sid"], _J["lost"], _J["left"] = uuid.uuid4().hex[:12], {}, False
-    _J["no"], _J["from"] = 0, None
+    _J["no"], _J["from"], _J["took"] = 0, None, False
     runtime.UNWRITTEN.update(fails=False, why=None)
 
 
@@ -545,7 +545,7 @@ def _mark_saved(j: Journal, blend_path: str, save_id=None) -> None:
     j.append("SAVE", header)
     j.flush(fsync=True)
     _J["lost"].clear()
-    _J["no"], _J["from"] = 0, None
+    _J["no"], _J["from"], _J["took"] = 0, None, False
 
 
 # ----------------------------------------------------------------------------- helpers
@@ -1048,8 +1048,9 @@ def _folder_message(path) -> None:
 
 def _left() -> None:
     """#496: the person leaves this file (another one, Revert, Blender closes): not saving was their choice, no crash.
-    A script in the background that only read a crashed file says nothing: its steps wait for the next window (#637)."""
-    if bpy.app.background and not _J["left"] and any(h.waits for h in runtime._REG.all()):
+    A script in the background that only read a crashed file says nothing: its steps wait for the next window (#637).
+    Nor does one that took a branch: a file that was left doesn't get those back (#639)."""
+    if bpy.app.background and not _J["left"] and (_J["took"] or any(h.waits for h in runtime._REG.all())):
         return
     if _J["journal"] is not None and not _J["journal"].closed:
         runtime._journal("META", {"left": True})

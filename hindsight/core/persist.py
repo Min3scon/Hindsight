@@ -1211,9 +1211,12 @@ def replay(reg, records: list, follow: bool = True) -> int:
             break
         left_ops |= more
     for u, (at, v) in filed.items():
-        entries, _cursor, mt, unknown = view(reg.histories[u])
-        show(reg.histories[u], v)
-        reg.histories[u].branch = (at, entries, mt, unknown, min(skew.get(u, 0), len(entries)))
+        h = reg.histories[u]
+        entries, _cursor, mt, unknown = view(h)
+        show(h, v)
+        h.entries = h.entries[:next((i for i in range(h.cursor, len(h.entries)) if _group(h.entries[i]) in left_ops), None)]
+        _clamp_hist(h)
+        h.branch = (at, entries, mt, unknown, min(skew.get(u, 0), len(entries)))
     reg.replay_report ={"stopped": {u: n for u, n in stopped.items() if n}}
     if max_seq is not None and reg.next_seq <= max_seq:
         reg.next_seq = int(max_seq) + 1
