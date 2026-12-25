@@ -3,6 +3,7 @@ only continues the step before it (D147) when it changes the same settings, comp
 several (a constraint stack, a modifier, a vector). A colour is one value: its wheel moves any of its channels."""
 import os, sys; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import bpy
+import bmesh
 import tests.harness as H
 from tests import t1_gate_lib as L
 from hindsight.bl import datarec, idmap, runtime
@@ -285,6 +286,11 @@ def steps_of(*names):
     return [len(hist(o).entries) if hist(o) else 0 for o in (bpy.data.objects[n] for n in names)]
 
 
+def by_id(*names):
+    """The names in the order in which one commit records them."""
+    return sorted(names, key=lambda n: idmap.uid_of(bpy.data.objects[n]))
+
+
 def global_places(first, read=both_x):
     """What `read` gives at every place of Global history from `first` to the end."""
     runtime.set_global(bpy.context, True)
@@ -333,6 +339,37 @@ def test_a_mesh_change_in_between():
             datarec.finish_operation("Stroke")
         return write
     check_between("a mesh change", between, lambda: (*both_x(), plain(bpy.data.objects["M"].data.vertices[0].co.z)))
+
+
+def test_an_edit_mode_stroke_in_between():
+    """Edit Mode records its step itself, not with the settled changes."""
+    def between(_ob):
+        o = bpy.data.objects.new("M", bpy.data.meshes.new("M"))
+        o.data.from_pydata([(0, 0, 0), (1, 0, 0), (0, 1, 0)], [], [(0, 1, 2)])
+        bpy.context.scene.collection.objects.link(o)
+        bpy.context.view_layer.objects.active = o
+        made(o)
+        bpy.ops.object.mode_set(mode="EDIT")
+        wait(3)
+
+        def write():
+            bm = bmesh.from_edit_mesh(o.data)
+            bm.verts.ensure_lookup_table()
+            bm.verts[0].co.z = 1
+            bmesh.update_edit_mesh(o.data)
+            assert runtime.commit_edit(o, "Move")
+        return write
+
+    def read():
+        o = bpy.data.objects["M"]
+        if o.mode == "EDIT":
+            o.update_from_editmode()
+        return (*both_x(), plain(o.data.vertices[0].co.z))
+    try:
+        check_between("an Edit Mode stroke", between, read)
+    finally:
+        if bpy.context.mode != "OBJECT":
+            bpy.ops.object.mode_set(mode="OBJECT")
 
 
 def test_an_added_object_in_between():
@@ -406,10 +443,11 @@ def test_two_objects_dragged_at_once():
 
 
 def test_another_object_joins_the_drag():
-    """B alone, then B and One at once: no place has the one without the other. Both names, both orders."""
-    for a, b in (("B", "One"), ("One", "B")):
+    """One alone, then both at once: one step each, one place. Whichever of the two is recorded first."""
+    for turn in (1, -1):
         two_objects()
-        g0, o = globaltl.global_length(runtime.reg()), bpy.data.objects
+        a, b = by_id("B", "One")[::turn]
+        first, g0, o = steps_of(a, b), globaltl.global_length(runtime.reg()), bpy.data.objects
         live = [both_x()]
         for names, v in (((a,), 1.0), ((a, b), 2.0), ((a, b), 3.0)):
             for n in names:
@@ -419,8 +457,27 @@ def test_another_object_joins_the_drag():
             wait(0.5)
         wait(2)
         got = global_places(g0)
-        print(f"RESULT {bpy.app.version_string[:3]} {b} joins {a}: Global {got}", flush=True)
-        assert [p for p in got if p not in live] == [] and got[-1] == live[-1], got
+        own = [n - m for m, n in zip(first, steps_of(a, b))]
+        print(f"RESULT {bpy.app.version_string[:3]} {b} joins {a}: own steps {own} Global {got}", flush=True)
+        assert own == [1, 1] and got == [live[0], live[-1]], f"{own} {got}"
+
+
+def test_a_third_object_joins_the_second():
+    """Two at once share a place; the second of them goes on with a third: all three share it."""
+    two_objects()
+    three = bpy.data.objects.new("Three", None)
+    bpy.context.scene.collection.objects.link(three)
+    made(three)
+    names, g0 = by_id("B", "One", "Three"), globaltl.global_length(runtime.reg())
+    for who, v in ((names[:2], 1.0), (names[1:], 2.0)):
+        for n in who:
+            bpy.data.objects[n].location.x = v
+        bpy.context.view_layer.update()
+        wait(0.5)
+    wait(2)
+    got = global_places(g0, lambda: tuple(plain(bpy.data.objects[n].location.x) for n in names))
+    print(f"RESULT {bpy.app.version_string[:3]} a third joins the second: Global {got}", flush=True)
+    assert got == [(0, 0, 0), (1, 2, 2)], got
 
 
 class QuickTwoGroup(bpy.types.PropertyGroup):
