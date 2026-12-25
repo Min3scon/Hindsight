@@ -1132,6 +1132,7 @@ def replay(reg, records: list, follow: bool = True) -> int:
                     joined.clear()
                     before.update((u, (list(x.members), view(x),
                                        filed.get(u), skew.get(u, 0))) for u, x in reg.histories.items())
+                    before["torn"] = True
                 clean = uid not in stopped and not skew.get(uid) and uid not in filed
                 filed.pop(uid, None)
             else:
@@ -1203,8 +1204,6 @@ def replay(reg, records: list, follow: bool = True) -> int:
                 h.cursor = int(header["file_at"]) + skew.get(uid, 0)
                 live[uid] = h.cursor
             if header.get("members") not in (None, NEWER):
-                if not header["members"] and uid in before:
-                    before["torn"] = True
                 if uid not in apart:
                     h.members = list(header["members"])
                     known_members[uid] = list(h.members)
