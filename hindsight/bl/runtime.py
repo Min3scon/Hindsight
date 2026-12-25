@@ -980,7 +980,7 @@ def commit(obj, label: str | None = None, mode: str | None = None, full: bool = 
                 ensure_state(o, refresh=True)
                 _STATES[uid] = _STATES[ou]
                 if stroked:
-                    tell(NOT_READ_YET_TEXT.format(name=obj.name))
+                    _tell_no_step(obj)
                 return None
             _STATES[uid] = _STATES[ou]
             return commit(o, label=label, mode=mode or obj.mode, full=full)
@@ -997,7 +997,7 @@ def commit(obj, label: str | None = None, mode: str | None = None, full: bool = 
     if st is None or not st.counts:          # no mesh baseline yet (or data values only)
         ensure_state(obj, refresh=True)
         if stroked:
-            tell(NOT_READ_YET_TEXT.format(name=obj.name))
+            _tell_no_step(obj)
         return None
     if _blocking(obj) and not _pause_end:
         if not _keep_paused_baseline(obj, uid, st):
@@ -2325,6 +2325,16 @@ def tell_refusal() -> None:
 
 
 NOT_READ_YET_TEXT = "This stroke on '{name}' isn't a step: its mesh hadn't been read before it. The next stroke is recorded"
+PAUSED_STROKE_TEXT = "This stroke on '{name}' isn't a step: {why}"
+
+
+def _tell_no_step(obj) -> None:
+    """A stroke on a mesh that wasn't read before it. The next one is only promised where it is recorded."""
+    h, why = _REG.history_for(obj_uid(obj)), blocking_reason(obj)
+    if h is None or h.enabled:               # switched off by the user: nothing to say
+        tell(PAUSED_STROKE_TEXT.format(name=obj.name, why=why) if why else NOT_READ_YET_TEXT.format(name=obj.name))
+
+
 HELD_TEXT = "{why}. The steps from there on stay in the file, and your change is recorded after them"
 
 

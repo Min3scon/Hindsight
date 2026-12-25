@@ -305,6 +305,28 @@ def test_a_stroke_on_a_mesh_not_read_yet_is_said():
         assert runtime.commit(a) is not None, (shared, "the next stroke")
 
 
+def test_the_next_stroke_is_only_promised_where_it_is_recorded():
+    """Dyntopo or Multires pauses the recording (both preferences are off by default), or the user switched it off."""
+    for kind, said in (("dyntopo", "Dyntopo is on"), ("multires", "this object has a Multires modifier"), ("off", None)):
+        H.fresh()
+        a = H.make_mesh(300, name="A")
+        bpy.context.view_layer.objects.active = a
+        if kind == "multires":
+            a.modifiers.new("Multires", "MULTIRES")
+            bpy.ops.object.multires_subdivide(modifier="Multires", mode="CATMULL_CLARK")
+        H.enter(a, "SCULPT")
+        if kind == "dyntopo":
+            bpy.ops.sculpt.dynamic_topology_toggle()
+        elif kind == "off":
+            runtime.turn_off(bpy.context, a)
+        runtime._STATES.clear()
+        runtime._TOLD[:] = "", 0.0, False
+        for _ in range(2):                  # the first stroke, and the next one: neither is a step
+            runtime._STROKE_SEEN.add(runtime.obj_uid(a))
+            assert runtime.commit(a) is None, kind
+        assert runtime._TOLD[0] == (runtime.PAUSED_STROKE_TEXT.format(name="A", why=said) if said else ""), (kind, runtime._TOLD)
+
+
 class OBJECT_OT_hs_apply_all(bpy.types.Operator):
     """What add-ons that apply modifiers do: leave Edit Mode, then change the mesh."""
     bl_idname, bl_label, bl_options = "object.hs_apply_all", "Apply All", {"REGISTER", "UNDO"}
