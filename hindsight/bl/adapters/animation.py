@@ -64,14 +64,24 @@ def _driver_values(fc) -> dict:
     return out
 
 
+def _slot_name(x):
+    """The slot x (AnimData or strip) plays; "" for an action without one; None says nothing (4.2, no action, before #810)."""
+    return getattr(getattr(x, "action_slot", None), "identifier", "" if x.action and hasattr(x, "action_slot") else None)
+
+
+def _write_slot(x, ident) -> None:
+    slot = _slot_of(x.action, ident)
+    if x.action is not None and (slot is not None or ident == "" and hasattr(x, "action_slot")) and x.action_slot != slot:
+        x.action_slot = slot
+
+
 def _nla_values(ad) -> list:
     out = []
     for t in ad.nla_tracks:
         strips = []
         for st in t.strips:
             v = struct_values(st, _STRIP_SKIP)
-            slot = getattr(st, "action_slot", None)
-            v["slot"] = slot.identifier if slot is not None else None
+            v["slot"] = _slot_name(st)
             strips.append([st.name, v])
         out.append({"name": t.name, "mute": bool(t.mute), "is_solo": bool(t.is_solo), "lock": bool(t.lock),
                     "strips": strips})
@@ -85,8 +95,7 @@ def anim_values(ob):
     if ad is None:
         return None
     v = struct_values(ad, _AD_SKIP)
-    slot = getattr(ad, "action_slot", None)
-    v["slot"] = slot.identifier if slot is not None else None
+    v["slot"] = _slot_name(ad)
     if len(ad.drivers):
         v["drivers"] = [_driver_values(fc) for fc in ad.drivers]
     if len(ad.nla_tracks):
@@ -161,11 +170,7 @@ def _write_nla(ad, want: list) -> None:
             t.is_solo = tw.get("is_solo", False)
         for st, (name, sv) in zip(t.strips, tw["strips"]):
             set_struct_values(st, {k: x for k, x in sv.items() if k != "slot"})
-            ident = sv.get("slot")
-            if ident and hasattr(st, "action_slot") and st.action is not None:
-                slot = _slot_of(st.action, ident)
-                if slot is not None and st.action_slot != slot:
-                    st.action_slot = slot
+            _write_slot(st, sv.get("slot"))
 
 
 def _slot_of(action, ident):
@@ -238,8 +243,12 @@ def _fcurve_coll(action, ident, create: bool):
             if not create or not ident:
                 return None, None
             slot = action.slots.new(id_type=_SLOT_TYPES.get(ident[:2], "OBJECT"), name=ident[2:])
-        cb = (anim_utils.action_ensure_channelbag_for_slot(action, slot) if create
-              else anim_utils.action_get_channelbag_for_slot(action, slot))
+        if create:                  # by hand: 4.4 and 4.5 have no action_ensure_channelbag_for_slot (#804)
+            layer = action.layers[0] if len(action.layers) else action.layers.new("Layer")
+            strip = layer.strips[0] if len(layer.strips) else layer.strips.new(type="KEYFRAME")
+            cb = strip.channelbag(slot, ensure=True)
+        else:
+            cb = anim_utils.action_get_channelbag_for_slot(action, slot)
         return (cb.fcurves if cb is not None else None), cb
     return action.fcurves, None
 
@@ -299,11 +308,7 @@ def write_anim(ob, want) -> None:
         act = idmap.find(ref) if ref else None
         if ad.action != act:
             ad.action = act
-        ident = want.get("slot")
-        if act is not None and ident and hasattr(ad, "action_slot"):
-            slot = _slot_of(act, ident)
-            if slot is not None and ad.action_slot != slot:
-                ad.action_slot = slot
+        _write_slot(ad, want.get("slot"))
         set_struct_values(ad, {k: v for k, v in want.items() if k not in ("action", "slot", "drivers", "nla")})
         if want.get("drivers") or len(ad.drivers):
             # #682: a channel that is keyed too follows its keys again (a modifier's or node's value is recorded, keyed or not)
