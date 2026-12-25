@@ -292,15 +292,38 @@ def test_a_step_from_before_681_is_not_cut():
     assert not s.wrong, s.wrong
 
 
+def test_a_step_from_before_681_leaves_a_hidden_object_as_driven():
+    """The driver is there before and after the step, and Blender doesn't evaluate a hidden object: a value put there stays."""
+    s = Session("location", False)
+    with mock.patch.object(datarec, "_plays", lambda path: False):      # recorded as before #681
+        s.do("Move", lambda: setattr(A().location, "z", 1.0))
+        s.do("Add Driver", lambda: add("location"))
+        s.do("Hide", lambda: setattr(A(), "hide_viewport", True))
+        s.do("Expression", lambda: expression("location", "0.375"))
+    s.look(3)
+    assert not s.wrong, s.wrong
+
+
 def test_a_modifier_with_a_keyframe_keeps_what_its_driver_left():
     """4.2 too, walked, saved and opened: the value is recorded, and following the keyframe again would put the keyframe's there."""
-    s = Session("modifier", False)
-    keyed(s)
-    s.walk()
-    s.reopen(4)
-    s.walk("opened, ")
-    bad = [w for w in s.wrong if w.startswith("opened, 3:")]     # 4.2: other places are wrong, #694
+    bad = []
+    for name in ("modifier", "node"):
+        s = Session(name, False)
+        keyed(s)
+        s.walk()
+        s.reopen(4)
+        s.walk("opened, ")
+        bad += [f"{name}: {w}" for w in s.wrong if w.startswith("opened, 3:")]     # 4.2: other places are wrong, #694
     assert not bad, bad
+
+
+def test_a_keyed_channel_follows_its_key_beside_a_modifiers_driver():
+    s = Session("location", False)
+    s.do("Keyframe", lambda: A().keyframe_insert("location", frame=1))
+    s.do("Modifier Driver", lambda: add("modifier"))
+    s.do("Add Driver", lambda: add("location"))
+    s.look(2)
+    assert not s.wrong, s.wrong
 
 
 def test_a_step_with_a_driver_holds_no_value_that_stayed():
@@ -320,7 +343,9 @@ if __name__ == "__main__":
         os._exit(0)
     for test in (test_a_driver_that_is_the_last_step, test_a_driver_changed_muted_and_removed,
                  test_a_driver_on_a_keyed_channel, test_a_driver_whose_source_is_deleted,
-                 test_a_step_from_before_681_is_not_cut, test_a_modifier_with_a_keyframe_keeps_what_its_driver_left,
+                 test_a_step_from_before_681_is_not_cut, test_a_step_from_before_681_leaves_a_hidden_object_as_driven,
+                 test_a_modifier_with_a_keyframe_keeps_what_its_driver_left,
+                 test_a_keyed_channel_follows_its_key_beside_a_modifiers_driver,
                  test_a_step_with_a_driver_holds_no_value_that_stayed):
         H.run(test)
     H.finish()
