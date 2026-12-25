@@ -1192,8 +1192,8 @@ def commit(obj, label: str | None = None, mode: str | None = None, full: bool = 
     if visit:
         datarec.take_uvmaps(obj, st, step)
         _DYN_NATIVE.discard(uid)
-    if step.kind != DELTA or step.mode == "EDIT":
-        datarec.take_hooks(obj, st, step)
+    if step.kind != DELTA or step.mode == "EDIT" or datarec._HOOKS_LEFT:
+        datarec.take_hooks(obj, st, uid, step=step)
     _number(step)
     at = h.cursor
     removed = h.push(step)
@@ -1933,7 +1933,7 @@ def _jump(h, pos: int, final: bool, acc: dict | None, at: dict) -> dict:
             elif final:
                 log.warn(OWNER_EDITED_TEXT.format(obj=ob.name, owner=datarec.mesh_owner_name(ob)))
             _after_mesh_write(ob)
-            if hooks and not relink_last:       # #773: their points count in the mesh written just now
+            if hooks and editor is None and not relink_last:        # #773: their points count in the mesh written just now
                 st.values.update(hooks)
                 datarec.write(ob, st, {"object": {k[1] for k in hooks}})
             if fp:

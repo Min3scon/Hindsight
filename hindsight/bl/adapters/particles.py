@@ -87,6 +87,8 @@ def _set_physics_modifier(ob, m, w) -> None:
     for name, vals in (w.get("nested") or {}).items():
         st = getattr(m, name, None)
         if name == "hook":      # #773. The object and the bone, set before, reset the rest position
+            if ob.data.is_editmode:     # Blender's own while somebody edits (datarec.take_hooks)
+                continue
             if vals["of"][0] == idprops.hook_mesh(ob.data)[0]:      # else they are of another mesh: it keeps those it has
                 m.vertex_indices_set(np.frombuffer(base64.b64decode(vals["points"]), np.int32).cumsum().tolist())
             set_struct_values(m, {"matrix_inverse": vals["matrix_inverse"]})

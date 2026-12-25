@@ -353,14 +353,23 @@ def take_uvmaps(obj, st, step) -> None:
         st.values[UVMAPS] = new
 
 
-def take_hooks(ob, st, step=None) -> None:
-    """#773: a Hook's points as Blender renumbered them go with the step of the mesh. No step: as a jump left them."""
+_HOOKS_LEFT: dict = {}      # #773: (object, key) -> a Hook with the points its place has: the next step takes what they are now
+
+
+def take_hooks(ob, st, uid, keys=None, step=None) -> None:
+    """#773: a Hook's points as Blender renumbered them, or as the slider left them in Edit Mode, go with this step."""
     for m in getattr(ob, "modifiers", ()):
-        old = st.values.get(k := ("object", adapters.MOD_PREFIX + m.name)) if m.type == "HOOK" else None
-        if old and (new := {**old, "nested": adapters._nested_values(m)}) != old and (step is None or _renumbered(old, new)):
-            st.values[k] = new
-            if step is not None:
-                step.records.append(DataChange(k[0], step.target, {k[1]: (old, new)}))
+        k = ("object", adapters.MOD_PREFIX + m.name)
+        old = st.values.get(k) if m.type == "HOOK" and (step or k[1] in keys) else None
+        if old:
+            left, new = _HOOKS_LEFT.pop((uid, k), None), {**old, "nested": adapters._nested_values(m)}
+            o = {**old, "nested": left["nested"]} if left else old
+            if o != new and (step is None or left or _renumbered(o, new)):
+                st.values[k] = new
+                if step is None:
+                    _HOOKS_LEFT[uid, k] = old
+                else:
+                    step.records.append(DataChange(k[0], uid, {k[1]: (o, new)}))
 
 
 def _renumbered(o, n) -> bool:
@@ -1207,15 +1216,14 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
         else:
             new = capture(idb)
             changes = {} if fast and _same_values(st.values, new) else _diff(st.values, new)
-        if changes and mesh_step is None and (getattr(idb, "type", None) == "MESH" or all(k[1].startswith(adapters.MOD_PREFIX) for k in changes)):
-            for k, (o, n) in [c for c in changes.items() if _renumbered(*c[1])]:    # #773: by Blender, no step of its own
-                if (uid in _MESH_DIRTY or _mesh_busy(idb)) and not mesh_owned_elsewhere(idb):
-                    changes[k] = o, {**n, "nested": o["nested"]}        # the step of the mesh is still to come: it takes them
-                else:
-                    changes[k] = {**o, "nested": n["nested"]}, n
-                    st.values[k] = changes[k][0]
-                if changes[k][0] == changes[k][1]:
-                    del changes[k]
+        own = mesh_step is None and (getattr(idb, "type", None) == "MESH" or all(k[1].startswith(adapters.MOD_PREFIX) for k in changes))
+        for k, (o, n) in list(changes.items()):
+            if own and _renumbered(o, n) and {**o, "nested": n["nested"]} == n:     # #773: by Blender, no step of its own
+                st.values[k] = changes.pop(k)[1]
+                if not mesh_owned_elsewhere(idb):
+                    _HOOKS_LEFT.setdefault((uid, k), o)
+            elif left := _HOOKS_LEFT.pop((uid, k), None):
+                changes[k] = {**o, "nested": left["nested"]}, n
         if changes and not (made or gone):
             _owner_moves(st, changes)         # (made or deleted: everything comes or goes with it)
         if changes:
@@ -1580,7 +1588,7 @@ def write(idb, st: MeshState, data_keys: dict, shape: bool = False) -> None:
                 _adapter_failed("rna", e, "apply")
     with contextlib.suppress(Exception):
         idb.update_tag()
-    take_hooks(idb, st)
+    take_hooks(idb, st, idmap.uid_of(idb), data_keys.get("object", ()))
     sync_taken_names()
     sync_missing_refs(idb, st, data_keys)
     if failed:
