@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import bpy
 import contextlib
+import math
 import struct
 from ...core.types import MISSING
 from .. import idmap, log
@@ -157,6 +158,7 @@ def to_rna(v):
     return v
 
 
+NEAREST = [0]        # how many values can only be near what was recorded (put_value): no message, its state all the same
 REFUSED = [0]        # how many values Blender didn't take: datarec.write looks what the object really has when it grew
 
 
@@ -167,13 +169,30 @@ def refused(key=None, text: str = "", exc=None) -> None:
         log.error_once(key, text, exc)
 
 
+_COMPUTED = {"order_u", "order_v", "active_textbox"}     # their limit is a count of points or boxes, a new one is over it
+
+
+def _nearest(owner, attr: str, now, v) -> bool:
+    """Did Blender only round v to now, or can nobody set v: a finite number out of the property's own limits, which
+    Blender itself gives some new items (the seed of a Build modifier is 0, its least is 1)?"""
+    if isinstance(v, list):
+        return isinstance(now, list) and len(now) == len(v) and all(map(_nearest, [owner] * len(v), [attr] * len(v), now, v))
+    if type(now) is not type(v) or type(v) not in (int, float) or not math.isfinite(v):
+        return False
+    p = owner.bl_rna.properties[attr]
+    return math.isclose(now, v, rel_tol=1e-6, abs_tol=1e-6) or attr in _COMPUTED or not p.hard_min <= v <= p.hard_max
+
+
 def put_value(owner, attr: str, v) -> None:
-    """Set a recorded value. A number out of Blender's limits, which it sets to the limit, is refused too: as it was,
-    and an error (see put_each)."""
+    """Set a recorded value. A number that Blender sets to another one, though it is in its limits, is refused too: as
+    it was, and an error (see put_each)."""
     was = normalise(getattr(owner, attr))
     setattr(owner, attr, to_rna(v))
     number = v[0] if isinstance(v, list) and v else v
-    if isinstance(number, (int, float, list)) and not same(normalise(getattr(owner, attr)), v):
+    if isinstance(number, (int, float, list)) and not same(now := normalise(getattr(owner, attr)), v):
+        if _nearest(owner, attr, now, v):
+            NEAREST[0] += 1
+            return
         setattr(owner, attr, to_rna(was))
         raise ValueError(f"{attr} is out of its limits")
 

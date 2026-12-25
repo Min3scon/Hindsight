@@ -1,6 +1,6 @@
 """#653: a step holds a value Blender refuses when a jump puts it back (from a newer Blender, or a damaged file): the
 person is told once, what the object really has is its state, no step is made for the difference, none ahead is lost."""
-import os, sys; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+import copy, os, sys; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from unittest import mock
 
 import bpy
@@ -23,14 +23,15 @@ VALUES = {      # name: (path, the value in the step, what the person reads)
 }
 
 
-def made(aid, path, bad, before=lambda ob: None):
-    """An object with three moves; the second one's step holds `bad`: a value, or a function of the real one."""
+def made(aid, path, bad, before=lambda ob: None, each=lambda ob, x: None, at=(2,)):
+    """An object with three moves; the second one's step (or those of `at`) holds `bad`: a value, or a function of the
+    real one. before(ob) can give another object, each(ob, x) does more in every move."""
     H.fresh()
     prefs.FORCE["record_scope"] = "EVERYTHING"
     datarec.set_file_tracked(True)
     a = H.make_mesh(300, name="A")
+    a = before(a) or a
     bpy.context.view_layer.objects.active = a
-    before(a)
     datarec.commit("Add")
     cls = type(adapters.ADAPTERS[aid])
     real = cls.capture
@@ -43,8 +44,9 @@ def made(aid, path, bad, before=lambda ob: None):
         return out
     for x in 1, 2, 3:
         a.location.x = x
+        each(a, x)
         bpy.context.view_layer.update()
-        with mock.patch.object(cls, "capture", capture) if x == 2 else mock.patch.object(cls, "capture", real):
+        with mock.patch.object(cls, "capture", capture) if x in at else mock.patch.object(cls, "capture", real):
             assert datarec.commit("Move", uids=[idmap.uid_of(a)])
     return a
 
@@ -59,7 +61,7 @@ def slide(a, want, why):
             assert h.cursor == pos, (why, pos, h.cursor)
             bpy.context.view_layer.update()
             assert not datarec.commit("Nobody", uids=[u]) and len(h.entries) == n, (why, "a step nobody made at", pos)
-    said = [s for s in said if s in TOLD + PART]
+    said = [s for s in said if "Could not show" in s]
     assert said == want, (why, said)
     assert tuple(a.location) == (3.0, 0.0, 0.0), (why, a.location[:])
     a.location.z = 9
@@ -95,15 +97,109 @@ def value(**new):
     return lambda rec: {**rec, "values": {**rec["values"], **new}}
 
 
+def strip(ob):
+    ob.keyframe_insert("location", index=1, frame=1)
+    ad = ob.animation_data
+    ad.nla_tracks.new().strips.new("S", 1, ad.action)
+    ad.action = None
+    frames(ob, 0)
+    return ob
+
+
+def frames(ob, x):
+    st = ob.animation_data.nla_tracks[0].strips[0]
+    for _ in 1, 2:      # Blender doesn't take a start after the end, or an end before the start
+        st.action_frame_start, st.action_frame_end = 1 + 100 * x, 51 + 100 * x
+
+
+def start_after_end(rec):
+    rec = copy.deepcopy(rec)
+    rec["nla"][0]["strips"][0][1]["action_frame_start"] = 9999.0
+    return rec
+
+
 def test_the_parts_of_an_object_too():
     every({
         "a modifier's value": ("object", "mod:Sub", value(levels="abc"), PART, parts),
-        "a modifier's limit": ("object", "mod:Sub", value(levels=99), PART, parts),
+        "out of anybody's reach": ("object", "mod:Sub", value(levels=99), [], parts),      # the nearest is its state
+        "inf": ("object", "mod:Sub", value(uv_smooth=float("inf")), PART, parts),
+        "in its limits, not taken": ("object", "anim", start_after_end, PART, strip),
         "an unknown modifier": ("object", "modifiers", lambda v: [*v, ["NOPE", "New"]], PART, parts),
         "a constraint's value": ("object", "constraints", lambda v: [{**v[0], "values": {**v[0]["values"], "influence": "abc"}}], PART, parts),
         "an unknown constraint": ("object", "constraints", lambda v: [*v, {**v[0], "type": "NOPE", "name": "New"}], PART, parts),
         "a property": ("object", "idprops", lambda v: {**v, "mine": [1, "a", None]}, PART, parts),
     })
+
+
+def test_values_that_limit_each_other_are_both_put_back():
+    a = made("rna", "location", lambda v: v, strip, frames)
+    for pos in 1, 3, 0, 2, 1, 3:
+        runtime.goto(bpy.context, pos)
+        st = a.animation_data.nla_tracks[0].strips[0]
+        assert (st.action_frame_start, st.action_frame_end) == (100 * pos + 1, 100 * pos + 51), (pos, st.action_frame_start, st.action_frame_end)
+    slide(a, [], "a strip's frames")
+
+
+def new_of(data):
+    def before(_a):
+        ob = bpy.data.objects.new("New", data())
+        bpy.context.scene.collection.objects.link(ob)
+        return ob
+    return before
+
+
+def bezier():
+    cu = bpy.data.curves.new("C", "CURVE")
+    cu.splines.new("BEZIER")
+    return cu
+
+
+def test_what_blender_gives_a_new_item_is_no_message():
+    """Blender makes these with a value that it doesn't take back: ordinary work says nothing, makes no step."""
+    bad = []
+    for why, before, each in (
+            ("build", lambda a: a.modifiers.new("B", "BUILD") and None, lambda a, x: setattr(a.modifiers[0], "seed", x)),
+            ("particles", lambda a: a.modifiers.new("P", "PARTICLE_SYSTEM") and None,
+             lambda a, x: setattr(a.particle_systems[0].settings, "trail_count", x)),
+            ("text", new_of(lambda: bpy.data.curves.new("T", "FONT")), lambda a, x: setattr(a.data, "active_textbox", 0)),
+            ("curve", new_of(bezier), lambda a, x: setattr(a.data.splines[0], "order_v", 2)),
+            ("ball", new_of(lambda: bpy.data.metaballs.new("M")), turn_ball)):
+        try:
+            slide(made("rna", "location", lambda v: v, before, each), [], why)
+        except Exception as e:
+            bad.append(why)
+            print("RESULT", why, type(e).__name__, str(e)[:170])
+    assert not bad, bad
+
+
+def turn_ball(ob, x):       # a rotation is made a unit again each time it is set: the last digit differs
+    for i in range(len(ob.data.elements), 9):
+        ob.data.elements.new()
+    for i, e in enumerate(ob.data.elements):
+        e.rotation = (.1 * x, .3 + i, .5, .7 - x)
+
+
+def test_a_shape_beside_a_refused_value_is_a_part():
+    def bend(ob, x):
+        ob.data.vertices[0].co.z = x
+        ob.data.update()
+    a = made("rna", "location", [1.0], lambda ob: H.commit(ob) and None, bend)
+    slide(a, PART, "a shape")
+
+
+def test_a_rotation_refused_because_the_mode_changed():
+    """The step changes only the mode: the rotation is written because of it, and what it really has is its state."""
+    def mode(ob, x):
+        ob.rotation_mode = "XYZ" if x < 3 else "QUATERNION"
+    a = made("rna", "rotation_euler", [1.0], lambda ob: None, mode, (2, 3))
+    h, said = runtime.history_of(a), []
+    n = len(h.entries)
+    runtime._TOLD[:] = "", 0.0, False
+    with mock.patch.object(log, "warn", said.append):
+        runtime.goto(bpy.context, n - 1)
+    assert h.cursor == n - 1 and a.rotation_mode == "XYZ"
+    assert [s for s in said if "Could not show" in s] == PART, said
+    assert not datarec.commit("Nobody", uids=[idmap.uid_of(a)]) and len(h.entries) == n, "a step nobody made"
 
 
 if __name__ == "__main__":
