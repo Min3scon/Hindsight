@@ -280,7 +280,8 @@ _AS_IT_CAME: dict = {}       # uid -> Snapshot of its new mesh before the stroke
 
 
 def record_new_mesh(ob, uid: str, came, label: str | None = None) -> bool:
-    """Record everything is off, or nobody looked yet (#655), and the first stroke on another mesh is to be recorded: the change of mesh is a step of
+    """Record everything is off, or nobody looked yet (#655), and the first stroke on another mesh is to be recorded: the
+    change of mesh is a step of
     its own before it, with the mesh as it came."""
     reg = _rt().reg()
     _AS_IT_CAME[uid] = came
