@@ -518,6 +518,9 @@ class History:
             if rs is not None:
                 if snaps:
                     rs.snaps.update(snaps)
+                    # #500: another mesh: in memory its state is that one's from here on, as on screen (runtime._crossings)
+                    if step.extra.get("mesh") == "read" and (came := snaps.get(rec.changes.get("data", (None, None))[forward])):
+                        rs.set_snapshot(came)
                 changed.setdefault(rec.target, set()).update(rs.apply_record(rec, forward))
 
     @staticmethod

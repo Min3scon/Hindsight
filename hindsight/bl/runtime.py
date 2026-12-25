@@ -4189,11 +4189,13 @@ def _commit_paused(h, label, always, waits) -> int:
             before = multires.newest(h, m) if whole else st.to_snapshot()
             snap = came[1] if came[0] == o.data.as_pointer() and (not whole or multires.MR_KEY in came[1].arrays) else (
                 multires.whole if whole else read_mesh_snapshot)(o)
-            if before is not None and not h.fits(m, h.cursor, MeshState(snap.counts, snap.arrays)):
+            # #500: the step a recorded change of mesh gets, of the same content too when a step follows; not when the old
+            # mesh missed steps played in memory: it is read going back
+            named = not whole and not played and (now := st.values[("rna", "data")]) and idmap.find(old) is not None
+            if before is not None and (named and always or not h.fits(m, h.cursor, MeshState(snap.counts, snap.arrays))):
                 step = Step(seq=0, label=label, mode="OBJECT", target=m, time=time.time(), kind=TOPO, before=before, after=snap,
                             extra={"multires": 1} if whole else {})
-                # #500: the step a recorded change of mesh gets; not when the old mesh missed steps played in memory: it is read going back
-                if not whole and not played and (now := st.values[("rna", "data")]) and idmap.find(old) is not None:
+                if named:
                     step = Step(seq=0, label=label, mode="OBJECT", target=m, time=time.time(), kind=DATA, extra={"mesh": datarec.READ},
                                 records=[DataChange("rna", m, {"data": (old, now)})])
                     datarec._keep_meshes(o, m, old, now, step.extra, came=snap)

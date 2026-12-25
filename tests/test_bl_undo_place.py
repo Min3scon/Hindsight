@@ -1,6 +1,6 @@
 """After Ctrl+Z an object can hold a mesh that no step has any more (its steps were cut). The strokes that follow are
 recorded all the same, recording stays on, and no step goes (#500)"""
-import os, sys; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+import os, sys, tempfile; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from unittest import mock
 
 import bpy
@@ -161,10 +161,10 @@ def test_later_steps_that_cannot_be_crossed_in_sculpt_mode():
     later_steps_that_cannot_be_crossed(True)
 
 
-def undone_with_everything_off(picked_off, undos):
+def undone_with_everything_off(picked_off, undos, everywhere=False):
     """Record everything is off: Ctrl+Z over a change of mesh takes the history to the mesh that is back, and the next
     stroke is one step there"""
-    d = Desk((NAME, "Cube"), everywhere=False)
+    d = Desk((NAME, "Cube"), everywhere=everywhere)
     try:
         another(d, 70)
         stroke(d, 1)
@@ -199,25 +199,75 @@ def test_undone_with_everything_off_mesh_picked_after():
     undone_with_everything_off(True, 4)
 
 
-def test_jump_over_a_mesh_picked_with_everything_off():
-    """One jump crosses what the slider crosses place by place: a recorded change of mesh, then one picked with it off"""
-    d = Desk((NAME, "Cube"), everywhere=False)
+def test_undone_with_everything_off_mesh_picked_after_global():
+    undone_with_everything_off(True, 4, True)
+
+
+def same_content(d):
+    """the picked mesh is a copy: nothing to see, but the stroke on it isn't on the mesh before"""
+    ob = bpy.data.objects[NAME]
+    ob.data = ob.data.copy()
+    did(d, "Change Mesh")
+    stroke(d, 2)
+
+
+def other_content(d):
+    another(d, 100)
+    stroke(d, 2)
+
+
+def saved_and_opened(d):
+    other_content(d)
+    f = os.path.join(tempfile.mkdtemp(), "m.blend")
+    bpy.ops.wm.save_as_mainfile(filepath=f)
+    bpy.ops.wm.open_mainfile(filepath=f)
+    C.view_layer.update()
+    for _ in range(3):
+        runtime._tick_once()
+        datarec.tick()
+
+
+def third_with_later_steps(d):
+    """the slider back over the picked mesh, then a stroke on yet another one: the later steps stay, played in memory"""
+    other_content(d)
+    h = d.hist(NAME)
+    was = [e.seq for e in h.entries]
+    runtime.goto(C, len(was) - 2, True)
+    another(d, 130)
+    ob = bpy.data.objects[NAME]
+    H.enter(ob, "SCULPT")
+    did(d, "Mode")
+    H.fake_stroke(ob, 3)
+    did(d, "Stroke")
+    H.enter(ob, "OBJECT")
+    did(d, "Mode")
+    assert [e.seq for e in h.entries][:len(was)] == was, "a stroke dropped later steps"
+
+
+def slider_over_a_picked_mesh(then, everywhere):
+    """A mesh picked with Record everything off belongs to the next step: the slider crosses it place by place and in one jump"""
+    d = Desk((NAME, "Cube"), everywhere=everywhere)
     try:
         another(d, 70)
         stroke(d, 1)
         datarec.set_file_tracked(False)
-        another(d, 100)
-        stroke(d, 2)
+        then(d)
         h, end = d.hist(NAME), d.look(NAME)
-        n = len(h.entries)
+        was = [e.seq for e in h.entries]
+        n = len(was)
         for p in (*range(n - 1, -1, -1), n, 0, n):
             runtime.goto(C, p, True)
+            C.view_layer.update()
             seen = d.truth.get((NAME, _id(h, h.cursor)))
             assert h.cursor == p and (seen is None or d.look(NAME) == seen), f"slider at {h.cursor} of {n}, asked {p}"
-        assert d.look(NAME) == end and len(h.entries) == n
+        assert d.look(NAME) == end and [e.seq for e in h.entries] == was
     finally:
         d.close()
 
+
+for _f in (same_content, other_content, saved_and_opened, third_with_later_steps):
+    for _e, _w in ((False, "own"), (True, "global")):
+        globals()[f"test_picked_off_{_f.__name__}_{_w}"] = lambda f=_f, e=_e: slider_over_a_picked_mesh(f, e)
 
 for _w, _e in (("own", False), ("global", True)):
     for _n, _kw in {"two": {}, "one": {"keys": "z"}, "three": {"keys": "zzz"}, "redo_between": {"keys": "zyzz"},
