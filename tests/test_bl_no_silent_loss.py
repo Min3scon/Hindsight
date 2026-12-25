@@ -6,7 +6,8 @@ import tempfile
 from types import SimpleNamespace
 import bpy
 import tests.harness as H
-from hindsight.bl import runtime, ui_menu
+from hindsight.bl import datarec, guard, joinsep, morph, runtime, ui_menu
+from hindsight.core import persist
 from hindsight.core.types import SETTINGS
 
 C = bpy.context
@@ -68,6 +69,507 @@ def test_resume_with_nothing_changed():
     H.assert_same(H.snapshot(ob), states[1])
 
 
+def back_and_sculpt(steps, at, save=False, again=1):
+    """`steps` strokes, the slider to `at`, then `again` strokes with the default preferences: every one is a step, no
+    later step goes, and every position shows what it showed."""
+    H.fresh()
+    assert SETTINGS.truncation_threshold == 10, "the default"
+    ob = H.make_mesh(1500, name="Cube")
+    H.enter(ob, "SCULPT")
+    states = [H.snapshot(ob)]
+    for s in range(steps):
+        H.fake_stroke(ob, s, n=60)
+        assert runtime.commit(ob) is not None
+        states.append(H.snapshot(ob))
+    if save:
+        bpy.ops.wm.save_as_mainfile(filepath=os.path.join(tempfile.mkdtemp(prefix="hs_loss_"), "many.blend"))
+    runtime.goto(C, at)
+    for s in range(again):
+        H.fake_stroke(ob, 700 + s, n=60)
+        done = H.snapshot(ob)
+        step = runtime.commit(ob)
+        H.assert_same(H.snapshot(ob), done, "the stroke stays on the mesh")
+        assert step is not None, "the stroke is recorded"
+        states.append(done)
+    h = runtime.history_of(ob)
+    assert (h.cursor, len(h.entries)) == (steps + again, steps + again), (h.cursor, len(h.entries))
+    for i in [*range(len(states) - 1, -1, -1), len(states) - 1]:
+        runtime.goto(C, i)
+        H.assert_same(H.snapshot(ob), states[i], f"position {i}")
+
+
+def test_sculpt_after_going_back_over_many_steps():
+    back_and_sculpt(25, 1)
+
+
+def test_sculpt_after_going_back_over_exactly_ten_steps():
+    back_and_sculpt(11, 1, again=2)
+
+
+def test_sculpt_after_going_back_to_the_start_and_a_save():
+    back_and_sculpt(21, 0, save=True, again=3)
+
+
+def test_sculpt_after_going_back_over_many_steps_with_global_history():
+    H.fresh()
+    C.scene.hindsight.use_global = True
+    obs = [H.make_mesh(400, name=n) for n in ("A", "B")]
+    states = [[H.snapshot(o) for o in obs]]
+    for s in range(24):
+        ob = obs[s // 12]
+        if s % 12 == 0:
+            H.enter(obs[0], "OBJECT")
+            H.enter(ob, "SCULPT")
+        H.fake_stroke(ob, s, n=40)
+        assert runtime.commit(ob) is not None
+        states.append([H.snapshot(o) for o in obs])
+    runtime.goto(C, 1)
+    H.enter(obs[0], "SCULPT")
+    H.fake_stroke(obs[0], 700, n=40)
+    done = [H.snapshot(o) for o in obs]
+    assert runtime.commit(obs[0]) is not None, "the stroke is recorded"
+    count = runtime.scrub_info(C)["len"]
+    assert count >= 25 and runtime.scrub_info(C)["pos"] == count, runtime.scrub_info(C)
+    for i, want in [*enumerate(states), (count, done), (3, states[3]), (count, done)]:
+        runtime.goto(C, i)
+        for o, w in zip(obs, want):
+            H.assert_same(H.snapshot(o), w, f"position {i}, {o.name}")
+
+
+def short_of_memory(h, how="raise"):
+    """The way to the end of h can't be played. Returns what makes it work again."""
+    def no(*a, **k):
+        raise (ValueError if how == "value" else MemoryError)("planted")
+    name = "cross" if how == "cross" else "goto"
+    setattr(h, name, (lambda *a, **k: 0) if how == "cross" else no)
+    return lambda: vars(h).pop(name, None)
+
+
+def timer(n):
+    for _ in range(n):
+        for dirty in (runtime._DIRTY, datarec._DIRTY):
+            dirty.update(dict.fromkeys(dirty, 0.0))
+        runtime._tick_once()
+        datarec.tick()
+
+
+def far_and_short(how, use_global, way, after=3):
+    """A far stroke on A while the way to the end can't be played, noticed by `way`; then memory is back."""
+    guard.reset()
+    a, b, _ = far_back_with_b(lambda b, k: H.fake_stroke(b, 60 + k, n=40))
+    if not use_global:
+        C.scene.hindsight.use_global = False
+        runtime.goto(C, 1)
+        H.fake_stroke(a, 900, n=40)
+    h, n = runtime.history_of(a), len(runtime.history_of(a).entries)
+    runtime._DIRTY[runtime.obj_uid(a)] = 0.0
+    told, tell = [], runtime.tell
+    runtime.tell = lambda why, *x, **k: told.append(why)
+    again = short_of_memory(h, how)
+    try:
+        way(a)
+    finally:
+        again()
+        runtime.tell = tell
+    what = f"{how}, global {use_global}"
+    assert not guard.failed(), (what, "the recorder is off", guard.failed())
+    assert told.count(runtime.PUT_BACK_TEXT) == 1, (what, told)
+    assert len(h.entries) == n and not h.waits, (what, len(h.entries), n, h.waits)
+    a = bpy.data.objects["A"]
+    shapes = [H.snapshot(a)]
+    h.enabled = True                    # turn_off is one of the ways
+    for i in range(after):
+        H.enter(a, "SCULPT")
+        H.fake_stroke(a, 300 + i, n=40)
+        shapes.append(H.snapshot(a))
+        runtime._DIRTY[runtime.obj_uid(a)] = 0.0
+        timer(2)
+        assert len(runtime.history_of(a).entries) == n + i + 1, (what, "stroke", i)
+    path = os.path.join(tempfile.mkdtemp(prefix="hs_far_"), "after.blend")
+    bpy.ops.wm.save_as_mainfile(filepath=path)
+    bpy.ops.wm.open_mainfile(filepath=path)
+    timer(2)
+    a = bpy.data.objects["A"]
+    assert len(runtime.history_of(a).entries) == n + after, (what, "after opening", len(runtime.history_of(a).entries))
+    places = []
+    for i in range(runtime.scrub_info(C)["len"] + 1):
+        runtime.goto(C, i)
+        places.append(H.snapshot(a))
+
+    def same(x, y):
+        try:
+            H.assert_same(x, y, "")
+            return True
+        except AssertionError:
+            return False
+    for i, x in enumerate(shapes):
+        assert any(same(x, y) for y in places), (what, "shape", i, "is at no place")
+
+
+def test_far_stroke_is_put_back_by_the_timer():
+    for how in ("cross", "raise", "value"):
+        for use_global in (False, True):
+            for ticks in (1, 30):
+                far_and_short(how, use_global, lambda a: timer(ticks))
+
+
+def test_far_stroke_is_put_back_for_every_caller():
+    def off(a):
+        runtime.turn_off(C, a)
+
+    def brush(a):
+        runtime.history_of(a).morph_target = 0
+        morph.begin(a)
+        morph.end(a)
+
+    def visit(a):
+        H.enter(a, "OBJECT")
+        runtime.check_mode_transition()
+
+    def save(a):
+        bpy.ops.wm.save_as_mainfile(filepath=os.path.join(tempfile.mkdtemp(prefix="hs_far_"), "far.blend"))
+    for way in (off, brush, visit, save, lambda a: runtime.commit(a)):
+        far_and_short("raise", False, way)
+
+
+def test_only_the_far_stroke_is_put_back():
+    """Another object's change that waits, a stroke or a script's, is recorded all the same, and nothing older goes."""
+    for what in ("stroke", "move", "shape", "both"):
+        a, b, _ = far_back_with_b(lambda b, k: H.fake_stroke(b, 60 + k, n=40))
+        ha, hb = (runtime.history_of(o) for o in (a, b))
+        if what != "stroke":
+            H.enter(b, "OBJECT")
+            H.enter(a, "OBJECT")
+            for o in (a, b):
+                datarec.set_tracked(o, True)
+            timer(2)
+        runtime.goto(C, 1)
+        timer(2)
+        was, na = H.snapshot(a), [e.seq for e in ha.entries]
+        first, nb = (H.snapshot(b), b.location.x), [e.seq for e in hb.entries]
+        if what == "stroke":
+            H.fake_stroke(b, 902, n=40)
+        if what in ("move", "both"):
+            b.location.x += 5
+        if what in ("shape", "both"):
+            b.data.vertices[5].co.z += 2
+            b.data.update()
+        C.view_layer.update()
+        if what == "stroke":
+            runtime._DIRTY[runtime.obj_uid(b)] = 0.0
+        made = H.snapshot(b), b.location.x
+        H.enter(a, "SCULPT")
+        H.fake_stroke(a, 901, n=40)
+        again, told, tell = short_of_memory(ha), [], runtime.tell
+        runtime.tell = lambda why, *x, **k: told.append(why)
+        try:
+            assert runtime.commit(a) is None, what
+        finally:
+            runtime.tell = tell
+            again()
+        assert told == ["The later steps can't be played right now, so your last change was put back. "
+                        "Close something and make it again"], (what, told)
+        if what == "stroke":                 # B is in Object Mode by now: the timer leaves its mesh alone
+            assert runtime.obj_uid(b) in runtime._DIRTY, "it still waits"
+            assert runtime.commit(b) is not None
+        timer(3)
+        H.assert_same(H.snapshot(a), was, what)
+        assert [e.seq for e in ha.entries] == na, what
+        new = [e.seq for e in hb.entries if e.seq not in nb]
+        assert len(new) == 1, (what, len(new))
+        H.assert_same(H.snapshot(b), made[0], what)
+        assert b.location.x == made[1], what
+        i = [e.seq for e in hb.entries].index(new[0])
+        for at, (shape, x) in ((i, first), (i + 1, made)):
+            runtime.goto(C, runtime.scrub_info(C)["len"] if at > i else 1)
+            H.assert_same(H.snapshot(b), shape, (what, at))
+            assert b.location.x == x, (what, at, b.location.x)
+
+
+def test_sculpt_after_going_back_when_memory_is_short():
+    """The later steps can't be played right now: the stroke is put back, and with memory back the next is the last step."""
+    H.fresh()
+    ob = H.make_mesh(1500, name="Cube")
+    H.enter(ob, "SCULPT")
+    for s in range(12):
+        H.fake_stroke(ob, s, n=60)
+        assert runtime.commit(ob) is not None
+    last = H.snapshot(ob)
+    runtime.goto(C, 1)
+    h, was = runtime.history_of(ob), H.snapshot(ob)
+    H.fake_stroke(ob, 700, n=60)
+    again = short_of_memory(h)
+    assert runtime.commit(ob) is None
+    again()
+    H.assert_same(H.snapshot(ob), was, "the stroke is put back")
+    assert (h.cursor, len(h.entries), h.waits) == (1, 12, False), (h.cursor, len(h.entries), h.waits)
+    H.fake_stroke(ob, 700, n=60)
+    done = H.snapshot(ob)
+    assert runtime.commit(ob) is not None
+    assert (h.cursor, len(h.entries), h.waits) == (13, 13, False), (h.cursor, len(h.entries), h.waits)
+    runtime.goto(C, 12)
+    H.assert_same(H.snapshot(ob), last, "the last of the later steps")
+    runtime.goto(C, 13)
+    H.assert_same(H.snapshot(ob), done, "the stroke")
+
+
+def many_then_back(name="Cube"):
+    """12 strokes, the slider to 1, a stroke that is not recorded yet."""
+    ob = H.make_mesh(1500, name=name)
+    H.enter(ob, "SCULPT")
+    for s in range(12):
+        H.fake_stroke(ob, s, n=60)
+        assert runtime.commit(ob) is not None
+    last = H.snapshot(ob)
+    runtime.goto(C, 1)
+    H.fake_stroke(ob, 700, n=60)
+    return ob, runtime.history_of(ob), last
+
+
+def test_the_status_bar_says_the_later_steps_are_kept():
+    """The person reads that the later steps are kept and how many, and the step has the name of the stroke."""
+    H.fresh()
+    ob, h, _last = many_then_back()
+    said, was = [], runtime.flash_status
+    runtime.flash_status = lambda text, *a, **k: said.append(text)
+    try:
+        assert runtime.commit(ob, label="Clay Strips") is not None
+    finally:
+        runtime.flash_status = was
+    assert any("11 later steps are kept" in t and "not at the end" not in t for t in said), said
+    assert h.entries[-1].meta.get("label") == "Clay Strips", h.entries[-1].meta
+
+
+def test_a_history_that_is_off_stays_where_it_is():
+    """Global history, the other object's recording is off with later steps ahead: a stroke here leaves it alone."""
+    H.fresh()
+    C.scene.hindsight.use_global = True
+    off, h_off, _last = many_then_back("Off")
+    with runtime.suspended():
+        H.enter(off, "OBJECT")
+    h_off.enabled = False
+    at, shown = h_off.cursor, H.snapshot(off)
+    ob = H.make_mesh(1500, name="On")
+    H.enter(ob, "SCULPT")
+    for s in range(12):
+        H.fake_stroke(ob, s, n=60)
+        assert runtime.commit(ob) is not None
+    h = runtime.history_of(ob)
+    h.goto(1, {h.uid: runtime.ensure_state(ob)})
+    with runtime.suspended():
+        runtime._write_state(ob, runtime.ensure_state(ob), {d.key for d in h.step(1).deltas})
+    H.fake_stroke(ob, 700, n=60)
+    assert runtime.commit(ob) is not None
+    assert (h.cursor, len(h.entries)) == (13, 13), (h.cursor, len(h.entries))
+    assert (h_off.cursor, len(h_off.entries), h_off.waits) == (at, 12, False), (h_off.cursor, h_off.waits)
+    H.assert_same(H.snapshot(off), shown, "the object whose recording is off")
+
+
+def test_steps_that_wait_still_wait_after_a_save():
+    """Memory is short for the stroke and for the save: the file says from where the steps wait."""
+    H.fresh()
+    ob, h, _last = many_then_back()
+    h.waits = h.entries[h.cursor]           # as after a crash
+
+    def short(*a, **k):
+        raise MemoryError("planted")
+    h.goto = short
+    try:
+        runtime.commit(ob)
+        raise AssertionError("the planted fault was not reached")
+    except MemoryError:
+        assert persist._hist_doc(h).get("waits") == 1, "the file does not say that they wait"
+    finally:
+        del h.goto
+
+
+def test_a_stroke_far_back_is_one_place_in_global_history():
+    """Four objects, back at place 2, a stroke on A: one new place, with the others as they were on screen; one Ctrl+Z takes
+    all of it back, and every place shows what it showed before, also after save and open."""
+    H.fresh()
+    C.scene.hindsight.use_global = True
+    names = "ABCD"
+    for n in names:
+        H.make_mesh(300, name=n)
+    shown = [{n: H.snapshot(bpy.data.objects[n]) for n in names}]
+
+    def stroke(n, seed):
+        ob = bpy.data.objects[n]
+        if ob.mode != "SCULPT" or C.view_layer.objects.active != ob:
+            H.enter(ob, "SCULPT")
+        H.fake_stroke(ob, seed, n=40)
+        assert runtime.commit(ob, label="Sculpt") is not None
+        shown.append({n: H.snapshot(bpy.data.objects[n]) for n in names})
+    for i in range(13):
+        stroke("A", i)
+        for n in "BCD" if i in (4, 6) else "":
+            stroke(n, 50 + i)
+    assert runtime.scrub_info(C)["len"] == 19
+    own = {n: len(runtime.history_of(bpy.data.objects[n]).entries) for n in names}
+    runtime.goto(C, 2)
+    stroke("A", 900)
+    assert all(H.snapshot(bpy.data.objects[n])[k].tobytes() == v.tobytes() for n in "BCD" for k, v in shown[2][n].items())
+
+    def check(where):
+        info = runtime.scrub_info(C)
+        assert info["len"] == 20, (where, info)
+        for i in [*range(20, -1, -1), *range(21)]:
+            runtime.goto(C, i)
+            for n in names:
+                H.assert_same(H.snapshot(bpy.data.objects[n]), shown[i][n], f"{where}, place {i}, {n}")
+        assert runtime.step_list(C)[0][:2] == (20, "Sculpt"), runtime.step_list(C)[0]
+    assert (info := runtime.scrub_info(C))["pos"] == info["len"] == 20, info
+    last = {n: runtime.history_of(bpy.data.objects[n]).entries[-1].meta["label"] for n in names}
+    assert last == {"A": "Sculpt", **dict.fromkeys("BCD", "Back in Global history")}, last
+    assert all(len(runtime.history_of(bpy.data.objects[n]).entries) == own[n] + 1 for n in names)
+    for back, place in ((-1, 19), (1, 20)):         # one Ctrl+Z, one redo
+        assert runtime.step(C, back) and runtime.scrub_info(C)["pos"] == place
+        for n in names:
+            H.assert_same(H.snapshot(bpy.data.objects[n]), shown[place][n], f"after {back}, {n}")
+    check("now")
+    path = os.path.join(tempfile.mkdtemp(prefix="hs_loss_"), "global.blend")
+    bpy.ops.wm.save_as_mainfile(filepath=path)
+    bpy.ops.wm.open_mainfile(filepath=path)
+    check("after save and open")
+
+
+def test_a_recorded_scene_with_later_steps_goes_along():
+    """Global history and Record everything: the later steps move B and change the scene. A stroke on A far back is one
+    place, nothing more comes at the next look, and every place shows the scene and B as they were."""
+    H.fresh()
+    C.scene.hindsight.use_global = True
+    a, b = (H.make_mesh(300, name=n) for n in "AB")
+    for x in (a, b, C.scene):
+        datarec.set_tracked(x, True)
+    datarec.commit()
+
+    def shot():
+        return C.scene.frame_end, tuple(bpy.data.objects["B"].location), H.snapshot(bpy.data.objects["A"])
+    shown = [shot()]
+
+    def stroke(seed):
+        ob = bpy.data.objects["A"]
+        H.enter(ob, "SCULPT")
+        H.fake_stroke(ob, seed, n=40)
+        done = shot()
+        assert runtime.commit(ob, label="Sculpt") is not None
+        shown.append(done)
+    for i in range(12):
+        stroke(i)
+        if i in (4, 7):
+            H.enter(a, "OBJECT")
+            b.location.x += 1
+            datarec.commit("Move", uids={runtime.obj_uid(b)})
+            shown.append(shot())
+            C.scene.frame_end += 10
+            datarec.commit("Frames", uids={datarec.idmap.uid_of(C.scene)})
+            shown.append(shot())
+    end = len(shown) - 1
+    assert runtime.scrub_info(C)["len"] == end == 16, (runtime.scrub_info(C), end)
+    runtime.goto(C, 2)
+    stroke(900)
+    assert runtime.scrub_info(C)["len"] == end + 1, runtime.scrub_info(C)
+    datarec.commit()
+    assert runtime.scrub_info(C)["len"] == end + 1, ("a step nobody made", runtime.scrub_info(C))
+    for i in [*range(end + 1, -1, -1), *range(end + 2)]:
+        runtime.goto(C, i)
+        now = shot()
+        assert now[:2] == shown[i][:2], (i, now[:2], shown[i][:2])
+        H.assert_same(now[2], shown[i][2], f"place {i}, A")
+
+
+def far_back_with_b(edit_b):
+    """Global history: A has 12 strokes, B two steps between them (edit_b(B, 0 and 1)); the slider to 1."""
+    H.fresh()
+    C.scene.hindsight.use_global = True
+    a, b = (H.make_mesh(300, name=n) for n in "AB")
+    shown = [[H.snapshot(o) for o in (a, b)]]
+    for i in range(12):
+        for ob, change in [(a, lambda: H.fake_stroke(a, i, n=40)), *([(b, lambda: edit_b(b, i - 4))] if i in (4, 5) else [])]:
+            H.enter(ob, "SCULPT")
+            change()
+            assert runtime.commit(ob, label="Sculpt") is not None
+            shown.append([H.snapshot(o) for o in (a, b)])
+    runtime.goto(C, 1)
+    H.enter(a, "SCULPT")
+    H.fake_stroke(a, 900, n=40)
+    shown.append([H.snapshot(o) for o in (a, b)])
+    return a, b, shown
+
+
+def test_an_object_that_ends_as_it_is_on_screen_gets_no_step():
+    """B's later steps lead back to the shape it has at the place: the stroke on A makes no step on B."""
+    def there_and_back(b, k):
+        if k == 0:
+            H.fake_stroke(b, 50, n=40)
+        else:
+            b.data.vertices.foreach_set("co", start)
+            b.data.update()
+    make = H.make_mesh
+    start = [c for v in make(300, name="Start").data.vertices for c in v.co]
+    a, b, shown = far_back_with_b(there_and_back)
+    assert runtime.commit(a, label="Sculpt") is not None
+    h = runtime.history_of(b)
+    assert (h.cursor, len(h.entries), h.waits) == (2, 2, False), (h.cursor, len(h.entries), h.waits)
+    assert runtime.scrub_info(C)["len"] == len(shown) - 1 == 15, runtime.scrub_info(C)
+    for i in [*range(15, -1, -1), *range(16)]:
+        runtime.goto(C, i)
+        for o, w in zip((a, b), shown[i]):
+            H.assert_same(H.snapshot(o), w, f"place {i}, {o.name}")
+
+
+def test_another_object_with_a_step_that_cannot_be_read():
+    """B's later steps can't be played: the stroke on A is recorded, B stays as it is on screen with all its steps, they
+    wait, and the log says it."""
+    a, b, shown = far_back_with_b(lambda b, k: H.fake_stroke(b, 50 + k, n=40))
+    h, said, was, flash, shown_text = runtime.history_of(b), [], runtime.log.error_once, runtime.flash_status, []
+
+    def no(*_a, **_k):
+        raise ValueError("planted: damaged")
+    h.goto, runtime.log.error_once = no, lambda key, text, *_a: said.append(text)
+    runtime.flash_status = lambda text, *_a, **_k: shown_text.append(text)
+    try:
+        assert runtime.commit(a, label="Sculpt") is not None, "the stroke on A is recorded"
+    finally:
+        del h.goto
+        runtime.log.error_once, runtime.flash_status = was, flash
+    at = runtime.scrub_info(C)
+    assert at["pos"] < at["len"], at
+    assert len(shown_text) == 1 and "slider is not at the end" in shown_text[0] and "'B'" in shown_text[0], shown_text
+    assert any("could not play the steps of" in t and "B" in t for t in said), said
+    assert (h.cursor, len(h.entries)) == (0, 2) and h.waits, (h.cursor, len(h.entries), h.waits)
+    for o, w in zip((a, b), shown[-1]):
+        H.assert_same(H.snapshot(o), w, f"on screen, {o.name}")
+    h_a = runtime.history_of(a)
+    assert (h_a.cursor, len(h_a.entries)) == (13, 13), (h_a.cursor, len(h_a.entries))
+
+
+def cleared_while_steps_wait(short):
+    """Steps ahead wait (memory was short for a stroke, or a crash was just before), then Clear: strokes are recorded."""
+    H.fresh()
+    ob, h, _last = many_then_back()
+    if short:
+        again = short_of_memory(h)
+        assert runtime.commit(ob) is None
+        again()
+    else:
+        h.waits = h.stuck = h.entries[h.cursor]     # what opening after a crash leaves (_leave_as_saved)
+        assert h.waits, "nothing waits: proves nothing"
+    runtime.reset_history(C, ob)
+    assert not h.waits and h.stuck is None, (h.waits, h.stuck)
+    for i in range(4):
+        H.fake_stroke(ob, i, n=60)
+        assert runtime.commit(ob) is not None and len(h.entries) == h.cursor == i + 1, (i, h)
+
+
+def test_clear_while_memory_is_short():
+    cleared_while_steps_wait(True)
+
+
+def test_clear_while_steps_wait_after_a_crash():
+    cleared_while_steps_wait(False)
+
+
 def test_save_while_paused():
     ob, h, states = paused_in_the_middle(4, 1)
     bpy.ops.wm.save_as_mainfile(filepath=os.path.join(tempfile.mkdtemp(prefix="hs_loss_"), "paused.blend"))
@@ -118,9 +620,362 @@ def test_delete_earlier_steps_asks():
     assert click("HINDSIGHT_OT_delete_past") is None, "nothing to lose, no question"
 
 
+def test_every_kind_of_history_goes_back_with_a_far_stroke():
+    """Global history and Record everything: each kind of object moves in the later steps, and so do the values of the
+    world, the material and the scene. A stroke on A far back is one place, and every place shows all of them as seen."""
+    D = bpy.data
+    kinds = {"MESH": lambda: D.meshes.new("k"), "CURVE": lambda: D.curves.new("k", "CURVE"),
+             "SURFACE": lambda: D.curves.new("k", "SURFACE"), "FONT": lambda: D.curves.new("k", "FONT"),
+             "META": lambda: D.metaballs.new("k"), "ARMATURE": lambda: D.armatures.new("k"),
+             "LATTICE": lambda: D.lattices.new("k"), "EMPTY": lambda: None, "LIGHT": lambda: D.lights.new("k", "POINT"),
+             "CAMERA": lambda: D.cameras.new("k"), "SPEAKER": lambda: D.speakers.new("k"),
+             "LIGHT_PROBE": lambda: D.lightprobes.new("k", "SPHERE"), "VOLUME": lambda: D.volumes.new("k"),
+             "CURVES": lambda: D.hair_curves.new("k"), "POINTCLOUD": lambda: D.pointclouds.new("k")}
+    H.fresh()
+    C.scene.hindsight.use_global = True
+    a = H.make_mesh(300, name="A")
+    for k, make in kinds.items():
+        C.scene.collection.objects.link(D.objects.new(k, make()))
+        assert D.objects[k].type == k, (k, D.objects[k].type)
+    C.scene.world = C.scene.world or D.worlds.new("W")
+    a.data.materials.append(D.materials.new("M"))
+    for x in (*D.objects, C.scene):
+        datarec.set_tracked(x, True)
+    datarec.commit()
+
+    def shot():
+        r = {k: D.objects[k].location.x if k in D.objects else None for k in (*kinds, "late")}
+        return {**r, "energy": D.objects["LIGHT"].data.energy, "lens": D.objects["CAMERA"].data.lens,
+                "text": D.objects["FONT"].data.body, "world": tuple(C.scene.world.color),
+                "material": tuple(D.materials["M"].diffuse_color), "scene": C.scene.frame_end}
+    shown = [shot()]
+
+    def stroke(seed):
+        H.enter(a, "SCULPT")
+        H.fake_stroke(a, seed, n=40)
+        want = shot()
+        assert runtime.commit(a, label="Sculpt") is not None
+        assert shot() == want
+        shown.append(want)
+    for i in range(12):
+        stroke(i)
+        if i in (4, 7):
+            H.enter(a, "OBJECT")
+            if i == 4:      # one that isn't there yet at the place of the stroke, and has later steps of its own
+                C.scene.collection.objects.link(D.objects.new("late", D.lights.new("late", "POINT")))
+                datarec.commit()
+                shown.append(shot())
+            for k in (*kinds, "late"):
+                D.objects[k].location.x += 1
+            D.objects["LIGHT"].data.energy += 5
+            D.objects["CAMERA"].data.lens += 5
+            D.objects["FONT"].data.body += "x"
+            C.scene.world.color[0] += 0.25
+            D.materials["M"].diffuse_color[0] -= 0.25
+            C.scene.frame_end += 10
+            C.view_layer.update()
+            datarec.commit("Move")
+            n = runtime.scrub_info(C)["len"]
+            shown += [None] * (n - len(shown)) + [shot()]       # operations without a group: only the last place is known
+    end = len(shown) - 1
+    runtime.goto(C, 2)
+    stroke(900)
+    datarec.commit()
+    assert runtime.scrub_info(C)["len"] == end + 1, (runtime.scrub_info(C), end)
+    for i in [*range(end + 1, -1, -1), *range(end + 2)]:
+        runtime.goto(C, i)
+        now = shot()
+        assert shown[i] is None or now == shown[i], (i, {k: (now[k], v) for k, v in shown[i].items() if now[k] != v})
+
+
+def test_back_goes_with_the_stroke_it_belongs_to():
+    """A far stroke on A, one place back, another stroke on A: the first one is replaced, and B's "Back" goes with it."""
+    a, b, _ = far_back_with_b(lambda b, k: H.fake_stroke(b, 60 + k, n=40))
+    assert runtime.commit(a, label="Sculpt") is not None
+    end = runtime.scrub_info(C)["len"]
+    assert runtime.history_of(b).entries[-1].meta["label"] == runtime.BACK_LABEL
+    runtime.step(C, -1)
+    H.enter(a, "SCULPT")
+    H.fake_stroke(a, 901, n=40)
+    want = [H.snapshot(o) for o in (a, b)]
+    assert runtime.commit(a, label="Sculpt") is not None
+    info = runtime.scrub_info(C)
+    assert info["pos"] == info["len"] == end, (info, end)
+    assert [e.meta["label"] for e in runtime.history_of(b).entries] == ["Sculpt"] * 2
+    for i in (0, end):
+        runtime.goto(C, i)
+    for o, w in zip((a, b), want):
+        H.assert_same(H.snapshot(o), w, f"the last place, {o.name}")
+
+
+def test_back_goes_when_a_move_replaces_the_stroke():
+    a, b, _ = far_back_with_b(lambda b, k: H.fake_stroke(b, 60 + k, n=40))
+    assert runtime.commit(a, label="Sculpt") is not None
+    assert runtime.history_of(b).entries[-1].meta["label"] == runtime.BACK_LABEL
+    runtime.step(C, -1)
+    H.enter(a, "OBJECT")
+    datarec.set_tracked(a, True)
+    a.location.x += 5
+    bpy.context.view_layer.update()
+    assert datarec.commit("Move"), "nothing recorded: proves nothing"
+    assert [e.meta["label"] for e in runtime.history_of(b).entries] == ["Sculpt"] * 2
+    info = runtime.scrub_info(C)
+    assert info["pos"] == info["len"], info
+
+
+def test_a_morph_target_on_a_back_step_goes_with_it():
+    a, b, _ = far_back_with_b(lambda b, k: H.fake_stroke(b, 60 + k, n=40))
+    assert runtime.commit(a, label="Sculpt") is not None
+    hb = runtime.history_of(b)
+    C.scene.hindsight.use_global = False
+    H.enter(b, "SCULPT")
+    runtime.set_morph_target(C)
+    assert hb.morph_target == len(hb.entries) == 3, (hb.morph_target, len(hb.entries))
+    C.scene.hindsight.use_global = True
+    runtime.step(C, -1)
+    H.enter(a, "SCULPT")
+    H.fake_stroke(a, 901, n=40)
+    assert runtime.commit(a, label="Sculpt") is not None
+    assert len(hb.entries) == 2, "Back went with the stroke"
+    C.scene.hindsight.use_global = False
+    H.enter(b, "SCULPT")
+    info = runtime.scrub_info(C)
+    assert (info["len"], info["morph_target"]) == (2, None), info
+
+
+def test_a_deleted_object_that_cannot_be_played_does_not_stop_a_far_stroke():
+    a, b, _ = far_back_with_b(lambda b, k: H.fake_stroke(b, 60 + k, n=40))
+    ha, hb = (runtime.history_of(o) for o in (a, b))
+    bpy.data.objects.remove(b)
+    C.view_layer.update()
+    again = short_of_memory(hb, "value")
+    try:
+        assert runtime.commit(a, label="Sculpt") is not None, "the stroke on A is recorded"
+    finally:
+        again()
+    assert (len(ha.entries), len(hb.entries)) == (13, 2) and hb.waits and hb.enabled
+
+
+def test_steps_that_waited_before_a_put_back_still_wait():
+    """B's steps wait since a far stroke that could not play them. After a put-back on A they do: a stroke on B cuts none."""
+    a, b, _ = far_back_with_b(lambda b, k: H.fake_stroke(b, 60 + k, n=40))
+    ha, hb = (runtime.history_of(o) for o in (a, b))
+    again = short_of_memory(hb, "value")
+    assert runtime.commit(a, label="Sculpt") is not None
+    runtime.goto(C, 1)
+    again()
+    seqs = [e.seq for e in hb.entries]
+    H.enter(a, "SCULPT")
+    H.fake_stroke(a, 901, n=40)
+    again = short_of_memory(ha)
+    try:
+        assert runtime.commit(a) is None
+    finally:
+        again()
+    H.enter(b, "SCULPT")
+    H.fake_stroke(b, 902, n=40)
+    runtime._DIRTY[runtime.obj_uid(b)] = 0.0
+    timer(2)
+    assert [e.seq for e in hb.entries][:2] == seqs and len(hb.entries) == 3, ("B's steps", len(hb.entries))
+
+
+def test_back_goes_when_a_join_replaces_the_stroke():
+    a, b, _ = far_back_with_b(lambda b, k: H.fake_stroke(b, 60 + k, n=40))
+    assert runtime.commit(a, label="Sculpt") is not None
+    assert runtime.history_of(b).entries[-1].meta["label"] == runtime.BACK_LABEL
+    runtime.step(C, -1)
+    H.enter(a, "OBJECT")
+    c = H.make_mesh(300, name="C")
+    for o in (a, b, c):
+        o.select_set(o is not b)
+    C.view_layer.objects.active = a
+    assert joinsep.join_with_history(C), "not joined: proves nothing"
+    assert [e.meta["label"] for e in runtime.history_of(b).entries] == ["Sculpt"] * 2
+
+
+def test_a_stroke_after_an_applied_modifier_is_one_step():
+    """An applied Remesh among the later steps: the new step holds the mesh and the values, and one Ctrl+Z takes it back."""
+    H.fresh()
+    ob = H.make_mesh(400)
+    datarec.set_tracked(ob, True)
+    datarec.commit()
+    for i in range(13):
+        H.enter(ob, "SCULPT")
+        H.fake_stroke(ob, i, n=40)
+        runtime.commit(ob, label="Stroke")
+        if i == 5:
+            H.enter(ob, "OBJECT")
+            m = ob.modifiers.new("R", "REMESH")
+            m.mode, m.octree_depth = "SMOOTH", 4
+            bpy.ops.object.modifier_apply(modifier="R")
+            assert datarec.commit("Apply"), "nothing recorded: proves nothing"
+    h = runtime.history_of(ob)
+    n, last = len(h.entries), H.snapshot(ob)
+    runtime.goto(bpy.context, 1)
+    H.fake_stroke(ob, 90, n=40)
+    now = H.snapshot(ob)
+    runtime.commit(ob, label="Stroke")
+    assert (len(h.entries), h.cursor) == (n + 1, n + 1), (n, h)
+    for pos, want in ((n, last), (n + 1, now)):
+        runtime.goto(bpy.context, pos)
+        H.assert_same(H.snapshot(ob), want, pos)
+
+
+def test_a_history_without_members_does_not_stop_a_far_stroke():
+    a, b, _ = far_back_with_b(lambda b, k: H.fake_stroke(b, 60 + k, n=40))
+    runtime.history_of(b).members[:] = []
+    n = len(runtime.history_of(a).entries)
+    assert runtime.commit(a, label="Sculpt") is not None
+    assert len(runtime.history_of(a).entries) == n + 1
+
+
+def after_a_crash(names, act):
+    """Save, act(), and the file is opened again without a save: every history has the steps it had. Returns the objects."""
+    path = os.path.join(tempfile.mkdtemp(prefix="hs_cut_"), "cut.blend")
+    bpy.ops.wm.save_as_mainfile(filepath=path)
+    act()
+    want = {n: [e.seq for e in runtime.history_of(bpy.data.objects[n]).entries] for n in names}
+    bpy.ops.wm.open_mainfile(filepath=path)
+    timer(2)
+    got = {n: [e.seq for e in runtime.history_of(bpy.data.objects[n]).entries] for n in names}
+    assert got == want, (got, want)
+    return [bpy.data.objects[n] for n in names]
+
+
+def test_a_crash_after_a_far_stroke_was_put_back():
+    """B's "Back" was written to the journal before A couldn't be played: it is taken out there too, and nothing waits."""
+    a, b, _ = far_back_with_b(lambda b, k: H.fake_stroke(b, 60 + k, n=40))
+    again = short_of_memory(runtime.history_of(a))
+    assert runtime.commit(a, label="Sculpt") is None
+
+    def act():
+        H.fake_stroke(a, 901, n=40)
+        assert runtime.commit(a, label="Sculpt") is None
+        again()
+        assert not [x for x in runtime._REG.all() if x.waits], "a history still waits"
+    after_a_crash("AB", act)
+
+
+def test_a_crash_after_back_went_with_its_stroke():
+    a, b, _ = far_back_with_b(lambda b, k: H.fake_stroke(b, 60 + k, n=40))
+    runtime.goto(C, 1)                      # what far_back_with_b changed is recorded: a save while it is not would do that
+    runtime.commit(a)
+    runtime.goto(C, 1)
+
+    def act():
+        for ob, at in ((a, 1), (a, runtime.scrub_info(C)["len"])):
+            runtime.goto(C, at)
+            H.enter(ob, "SCULPT")
+            H.fake_stroke(ob, 910 + at, n=40)
+            assert runtime.commit(ob, label="Sculpt") is not None
+        assert runtime.history_of(b).entries[-1].meta["label"] == runtime.BACK_LABEL, "no Back: proves nothing"
+        while runtime.history_of(b).entries[-1].meta["label"] == runtime.BACK_LABEL and runtime.history_of(b).future_count() == 0:
+            runtime.step(C, -1)
+        H.enter(a, "SCULPT")
+        H.fake_stroke(a, 990, n=40)
+        assert runtime.commit(a, label="Sculpt") is not None
+        assert runtime.history_of(b).entries[-1].meta["label"] != runtime.BACK_LABEL
+    after_a_crash("AB", act)
+
+
+def test_a_crash_after_a_stroke_behind_an_applied_modifier():
+    """The step that holds the mesh and the values is written after the two it replaces are cut."""
+    H.fresh()
+    ob = H.make_mesh(400, name="A")
+    datarec.set_tracked(ob, True)
+    datarec.commit()
+    for i in range(13):
+        H.enter(ob, "SCULPT")
+        H.fake_stroke(ob, i, n=40)
+        runtime.commit(ob, label="Stroke")
+        if i == 5:
+            H.enter(ob, "OBJECT")
+            m = ob.modifiers.new("R", "REMESH")
+            m.mode, m.octree_depth = "SMOOTH", 4
+            bpy.ops.object.modifier_apply(modifier="R")
+            assert datarec.commit("Apply"), "nothing recorded: proves nothing"
+    n = len(runtime.history_of(ob).entries)
+    runtime.goto(C, 1)
+    now = []
+
+    def act():
+        H.fake_stroke(ob, 90, n=40)
+        now.append(H.snapshot(ob))
+        runtime.commit(ob, label="Stroke")
+        assert len(runtime.history_of(ob).entries) == n + 1
+    ob, = after_a_crash("A", act)
+    H.enter(ob, "SCULPT")
+    runtime.goto(C, n + 1)
+    H.assert_same(H.snapshot(ob), now[0], "the stroke, after the crash")
+
+
+def test_another_object_that_was_played_already_is_as_on_screen():
+    """B is at its end in memory when recording it fails: its shape and values are read again, and B's next stroke is right."""
+    def edit_b(b, k):
+        if k:
+            c = H.make_mesh(300, name="C")          # played after B: it only waits when B fails
+            H.enter(c, "SCULPT")
+            H.fake_stroke(c, 70, n=40)
+            assert runtime.commit(c, label="Sculpt") is not None
+            H.enter(b, "SCULPT")
+            b.location.x += 2
+            assert datarec.commit("Move"), "nothing recorded: proves nothing"
+        else:
+            datarec.set_tracked(b, True)
+            datarec.commit()
+        H.fake_stroke(b, 60 + k, n=40)
+    a, b, _ = far_back_with_b(edit_b)
+    ha, hb = runtime.history_of(a), runtime.history_of(b)
+    n, shape, place, real = (len(ha.entries), len(hb.entries)), H.snapshot(b), tuple(b.location), datarec.catch_up
+    failed = []
+
+    def catch_up(ob, *x, **k):
+        if ob == b:
+            failed.append(hb.cursor)
+            raise MemoryError("planted")
+        return real(ob, *x, **k)
+    datarec.catch_up = catch_up
+    try:
+        assert runtime.commit(a, label="Sculpt") is None
+    finally:
+        datarec.catch_up = real
+    assert failed and failed[0] == n[1], "B was not at its end: proves nothing"
+    assert not [x for x in runtime._REG.all() if x.waits], "a history still waits"
+    timer(3)
+    assert (len(ha.entries), len(hb.entries)) == n, ("a step nobody made", len(ha.entries), len(hb.entries), n)
+    H.assert_same(H.snapshot(b), shape, "B on screen")
+    H.enter(b, "SCULPT")
+    H.fake_stroke(b, 902, n=40)
+    want = H.snapshot(b)
+    assert runtime.commit(b, label="Sculpt") is not None
+    end = runtime.scrub_info(C)["len"]
+    for i, w in ((1, shape), (end, want)):
+        runtime.goto(C, i)
+        H.assert_same(H.snapshot(b), w, f"B, place {i} of {end}")
+        assert tuple(b.location) == place, (tuple(b.location), place)
+
+
 if __name__ == "__main__":
     for t in (test_resume_with_many_later_steps, test_resume_with_a_few_later_steps, test_resume_after_ctrl_z_while_paused,
               test_resume_with_nothing_changed, test_save_while_paused, test_clear_history_asks,
-              test_delete_earlier_steps_asks):
+              test_delete_earlier_steps_asks, test_sculpt_after_going_back_over_many_steps,
+              test_sculpt_after_going_back_over_exactly_ten_steps, test_sculpt_after_going_back_to_the_start_and_a_save,
+              test_sculpt_after_going_back_over_many_steps_with_global_history,
+              test_sculpt_after_going_back_when_memory_is_short, test_the_status_bar_says_the_later_steps_are_kept,
+              test_a_history_that_is_off_stays_where_it_is, test_steps_that_wait_still_wait_after_a_save,
+              test_a_stroke_far_back_is_one_place_in_global_history, test_clear_while_memory_is_short,
+              test_clear_while_steps_wait_after_a_crash, test_a_recorded_scene_with_later_steps_goes_along,
+              test_an_object_that_ends_as_it_is_on_screen_gets_no_step,
+              test_another_object_with_a_step_that_cannot_be_read,
+              test_every_kind_of_history_goes_back_with_a_far_stroke,
+              test_back_goes_with_the_stroke_it_belongs_to,
+              test_a_stroke_after_an_applied_modifier_is_one_step,
+              test_back_goes_when_a_join_replaces_the_stroke,
+              test_a_history_without_members_does_not_stop_a_far_stroke, test_far_stroke_is_put_back_by_the_timer,
+              test_far_stroke_is_put_back_for_every_caller, test_only_the_far_stroke_is_put_back,
+              test_a_crash_after_a_far_stroke_was_put_back,
+              test_a_crash_after_back_went_with_its_stroke,
+              test_a_crash_after_a_stroke_behind_an_applied_modifier,
+              test_another_object_that_was_played_already_is_as_on_screen):
         H.run(t)
     H.finish()

@@ -1245,11 +1245,30 @@ def commit(obj, label: str | None = None, mode: str | None = None, full: bool = 
             replace = fut == 1 and time.time() - _LAST_UNDO_MATCH[0] < 3.0
             thr = SETTINGS.truncation_threshold
             if not replace and thr > 0 and fut >= thr:
-                # Discard this stroke, ask first; the user repeats the stroke after confirming.
-                _revert(obj, st, step)
-                _PENDING_TRUNCATE[uid] = fut
-                _ask_truncate(fut)
-                return None
+                # Never throw the stroke away and never cut that many steps: it goes after the last one.
+                _DYN_LAST[uid] = was
+                hists, dirty = [], [(d, d.copy()) for d in (_DIRTY, datarec._DIRTY, datarec._MESH_DIRTY)]
+                try:
+                    for x in _REG.all() if use_global(bpy.context) else [h]:
+                        if x is h or x.enabled and x.future_count():
+                            hists.append((x, x.cursor, len(x.entries), x.waits, {
+                                m: (s, s.to_snapshot() if (o := find_object(m)) and (o == obj or _changed_while_paused(o, m))
+                                    else None, dict(s.values)) for m in x.members if (s := _STATES.get(m))}))
+                            if x is not h:
+                                x.waits = x.waits or x.entries[x.cursor]
+                    if not after_recovered(h, label, True):
+                        return None
+                except Exception as e:
+                    log.error_once(("far", h.uid, str(e)), f"could not play the later steps of {_name_of(h)}: {e}", e)
+                    _put_back_far(obj, step, hists, dirty)
+                    return None
+                text = KEPT_LATER_TEXT.format(n=fut)
+                if behind := [_name_of(x) for x, *_ in hists if x.future_count()]:
+                    text += BEHIND_TEXT.format(names=", ".join(behind))
+                log.info(text)
+                with contextlib.suppress(Exception):
+                    flash_status("Hindsight: " + text, 10.0)
+                return h.step(len(h.entries) - 1)
     else:
         h = _REG.create(uid)
         _journal("META", {"hist": h.uid, "members": list(h.members), "enabled": True,
@@ -1270,6 +1289,7 @@ def commit(obj, label: str | None = None, mode: str | None = None, full: bool = 
         _SHAPES_STALE.add(uid)   # D106: a stroke can change a shape key; read again when leaving
     if removed:
         _journal("TRUNC", {"hist": h.uid, "keep": at})
+        drop_back(removed)
     entry = h.entries[-1]
     _journal("STEP", {"hist": h.uid, "at": at}, step_payload(entry))
     _enforce(h)
@@ -1319,6 +1339,36 @@ def keep_later(h) -> bool:
     return True
 
 
+PUT_BACK_TEXT = ("The later steps can't be played right now, so your last change was put back. "
+                 "Close something and make it again")
+
+
+def _put_back_far(obj, step: Step, hists, dirty) -> None:
+    """The steps ahead can't be played now: what was changed before them is put back, the next change is an ordinary one."""
+    for x, at, n, waits, kept in hists:
+        if played := x.cursor != at:         # to its end, before the error
+            del x.entries[n:]
+            x.cursor = at
+            _journal("TRUNC", {"hist": x.uid, "keep": n})
+            _journal("CURSOR", {"hist": x.uid, "cursor": at})
+        x.waits = waits
+        for m, (st, snap, values) in kept.items():
+            o, st.values = find_object(m), values
+            if snap is not None:
+                st.set_snapshot(snap)
+                if o == obj:
+                    _revert(o, st, step)     # another object's change stays: it is recorded at the next tick
+            elif played and o is not None:   # nobody changed it: on screen it is as it was here
+                ensure_state(o, True, True)
+    for d, was in dirty:
+        d.update(was)
+    tell(PUT_BACK_TEXT)
+
+
+KEPT_LATER_TEXT = "The {n} later steps are kept. Your change comes after them, as the last step"
+BEHIND_TEXT = ". The slider is not at the end: the later steps of {names} could not be played"
+
+
 def _put_back_after_native_undo(obj, st: MeshState, step: Step, text: str = NATIVE_UNDO_TEXT) -> None:
     keys = {d.key for d in step.deltas} | set(st.removed) if step.kind == DELTA else {"__TOPO__"}
     if obj.mode == "EDIT":
@@ -1356,6 +1406,7 @@ def _revert(obj, st: MeshState, step: Step) -> None:
         _write_state(obj, st, {"__TOPO__"})
 
 
+# The only caller is keep_later (#500): a far stroke goes after the later steps and never asks (#647)
 def _ask_truncate(n: int) -> None:
     if bpy.app.background:
         return
@@ -2924,10 +2975,10 @@ def step_list(context, around: int = 12) -> list:
             cur = _position(vis, groups)
             n = len(groups)
 
-            def label(k):                            # one position per operation
-                _seq, hid, i = groups[k][0]
-                h = _REG.histories.get(hid)
-                return h.entries[i].meta.get("label", "Step") if h else "Step"
+            def label(k):                            # one position per operation, named after what the person did
+                names = [h.entries[i].meta.get("label", "Step") if (h := _REG.histories.get(hid)) else "Step"
+                         for _seq, hid, i in groups[k]]
+                return next((x for x in names if x != BACK_LABEL), names[0])
         else:
             h = history_of(_ctx_active(context))
             if h is None:
@@ -4077,14 +4128,38 @@ def turn_off(context, obj) -> None:
     tag_redraw_all()
 
 
+BACK_LABEL = globaltl.BACK_LABEL
+
+
+def drop_back(removed) -> None:
+    """removed: steps a new one just replaced. The "Back" steps of their operation go with them: nobody made those."""
+    ops = {globaltl._group_key(e) for e in removed if e.meta.get("label") != BACK_LABEL}
+    for x in _REG.all():
+        # shortcut: a Back with a later step after it stays, that step is made on it
+        if x.future_count() and (e := x.entries[-1]).meta.get("label") == BACK_LABEL and globaltl._group_key(e) in ops:
+            del x.entries[-1]
+            if x.morph_target == len(x.entries) + 1:
+                x.morph_target = None
+            _journal("TRUNC", {"hist": x.uid, "keep": len(x.entries)})
+
+
 def after_recovered(h, label: str | None = None, force: bool = False) -> int:
     """#496: a script in the background changed h's objects while the steps that came back after a crash are ahead: the
     change goes after them. With global history all of them go to their end, like a change made without Hindsight."""
-    n, hists = 0, [x for x in _REG.all() if x.waits and (x is h or x.stuck is None)] if use_global(bpy.context) else [h]
-    if not force and not any(_changed_while_paused(o, m) for x in hists for m in x.members if (o := idmap.find(m))):
+    def changed(x):
+        return any(_changed_while_paused(o, m) for m in x.members if (o := idmap.find(m)))
+    n, hists = 0, [x for x in _REG.all() if x.members and (x is h or x.waits and x.stuck is None)] if use_global(bpy.context) else [h]
+    if not force and not any(changed(x) for x in hists):
         return 0                # Blender said "changed" (a mode, the file just opened) and nothing is (#572)
-    for x in hists:
-        n += commit_paused(x, label or "Change", True)
+    # scenes first, as datarec._commit has them; h last: while another one can't be played yet, h goes on waiting too
+    hists.sort(key=lambda x: (x is h, not datarec.is_scene_state(x.members[0])))
+    was = OP_GROUP[0]
+    OP_GROUP[0] = was or [None]     # one global position: the change, and the others as they were on screen with it
+    try:
+        for x in hists:
+            n += commit_paused(x, (label or "Change") if x is h or changed(x) else BACK_LABEL, True)
+    finally:
+        OP_GROUP[0] = was
     return n
 
 
@@ -4132,14 +4207,16 @@ def _commit_paused(h, label, always, waits) -> int:
         return 0
     news = {m for m, o in found.items() if m in _STATES and not _lent(o) and datarec.other_mesh(o, _STATES[m])
             and (h.future_count() or datarec.mesh_unrecorded(m))}
-    scenes = {m: idmap.find(m) for m in h.members if datarec.is_scene_state(m)}       # None: deleted
+    # what has no mesh (a scene, a light, an empty ...). None: not in the file now, its state is played all the same
+    others = {m: idmap.find(m) for m in h.members if m not in there and m in _STATES}
 
     def touched():
-        return bool(news) or any(o is None or _changed_while_paused(o, m) for m, o in {**found, **scenes}.items())
+        return bool(news) or any(datarec.is_scene_state(m) if o is None else _changed_while_paused(o, m)
+                                 for m, o in {**found, **others}.items())
     n, played = 0, h.future_count() and not h.held() and (always or touched())
     if played:
         from . import joinsep
-        states = {**{m: ensure_state(o) for m, o in there.items()}, **{m: _STATES[m] for m in scenes}}
+        states = {**{m: ensure_state(o) for m, o in there.items()}, **{m: _STATES[m] for m in others}}
         was, kept = h.cursor, {m: (st, st.to_snapshot(), dict(st.values)) for m, st in states.items()}
 
         half = set(h.half)
@@ -4188,6 +4265,7 @@ def _commit_paused(h, label, always, waits) -> int:
                 multires.rebase(m, st.light[multires.MR_KEY])
         n += joinsep.record_members(h, found, states, label)
     for m, o in found.items():
+        s = None
         _NATIVE_PENDING.discard(m)     # a Ctrl+Z made while paused is part of what changed, never a move in the history
         if m in news:
             came, st = _CAME.pop(m, (0,)), _STATES[m]
@@ -4216,9 +4294,14 @@ def _commit_paused(h, label, always, waits) -> int:
         # #104: in Sculpt Mode the mesh is the sculpt history's even with Record everything
         elif m in _STATES and not (datarec.is_tracked(o) and datarec.one_step(o)):     # else catch_up reads it
             # _pause_end: with Dyntopo still on too, or the jump writes over what was changed (#514)
-            n += commit(o, label=label, full=True, _edit=o.mode == "EDIT", _pause_end=True) is not None
+            s = commit(o, label=label, full=True, _edit=o.mode == "EDIT", _pause_end=True)
+            n += s is not None
         if datarec.is_tracked(o):
-            n += len(datarec.catch_up(o, label) or ())
+            d = datarec.catch_up(o, label) or ()
+            n += len(d) - (s is not None and len(d) == 1 and datarec.one_step(h, s, d[0]))
+    for o in others.values():
+        if o is not None and always:
+            n += len(datarec.catch_up(o, label))
     return n
 
 

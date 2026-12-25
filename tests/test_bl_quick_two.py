@@ -382,6 +382,38 @@ def test_a_change_right_after_a_slider_move_is_a_step_of_its_own():
             assert got[1:] == ([1.0, 2.0, 2.5] if moves else [2.5]), got
 
 
+def test_values_typed_after_a_far_stroke():
+    """#647: a stroke with 12 later steps goes after them. A value typed 0.8 s later is a step of its own, also when the
+    stroke's step holds a value too (`along`), and the stroke's step stays as it was made."""
+    for along in (None, 5.0):
+        for typed, want in (([(0, 1.0)], [1.0]), ([(0, 1.0), (1, 4.0)], [1.0, (1.0, 4.0)]), ([(0, 1.0), (0, 3.0)], [3.0])):
+            ob, what = fresh(), (along, typed)
+            H.enter(ob, "SCULPT")
+            for i in range(13):
+                H.fake_stroke(ob, i, n=3)
+                assert runtime.commit(ob) is not None, what
+            h = hist(ob)
+            n = len(h.entries)
+            runtime.goto(bpy.context, n - 12)
+            if along:
+                ob.location.x = along
+            H.fake_stroke(ob, 90, n=3)
+            shape = H.snapshot(ob)
+            step = runtime.commit(ob)
+            assert (h.cursor, len(h.entries)) == (n + 1, n + 1), (what, h.cursor, len(h.entries), n)
+            assert bool(step.records) == bool(along), (what, "the stroke's step holds the value made with it")
+            seq, far = step.seq, tuple(ob.location)
+            for axis, value in typed:
+                wait(0.8)
+                ob.location[axis] = value
+                bpy.context.view_layer.update()
+            wait(3)
+            assert h.entries[n].seq == seq, what
+            shown = [far] + [(w if isinstance(w, tuple) else (w, far[1])) + far[2:] for w in want]
+            got = places(ob, n + 1, lambda: (plain(tuple(ob.location)), H.assert_same(H.snapshot(ob), shape, what)))
+            assert [g[0] for g in got] == [plain(x) for x in shown], (what, got, shown)
+
+
 if __name__ == "__main__":
     for t in [f for n, f in list(globals().items()) if n.startswith("test_")]:
         H.run(t)

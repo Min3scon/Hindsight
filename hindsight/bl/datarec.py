@@ -1268,11 +1268,13 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
     # exists before an object's own step from the same operation is replayed (and is removed last)
     scenes = set(_scene_uids_in(targets))
     targets.sort(key=lambda u: (u not in scenes, u))
+    steps = []
     for u in targets:
         h = rt.reg().history_for(u)
         if h is not None and h.waits and h.enabled and not h.held():
+            n = len(h.entries)
             rt.after_recovered(h, label, force=is_scene_state(u) and idmap.find(u) is None)     # deleted: its steps stay
-    steps = []
+            steps += [h.step(i) for i in range(n, len(h.entries))]      # the change is recorded there
     group = rt.OP_GROUP[0]   # set while one operator's changes are recorded (shared with Edit Mode steps)
     op_first = group[0] if group else None   # this operation's first step (global timeline: one position)
     tracked = tracked_uids()  # read again after _track_new adds objects
@@ -1287,8 +1289,9 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
         else:
             step.extra = dict(step.extra or {}, op=op_first)
         at = h.cursor
-        if h.push(step):
+        if dropped := h.push(step):
             rt._journal("TRUNC", {"hist": h.uid, "keep": at})
+            rt.drop_back(dropped)
         rt._journal("STEP", {"hist": h.uid, "at": at}, rt.step_payload(h.entries[-1]))
         rt._enforce(h)
         steps.append(step)
@@ -1410,7 +1413,7 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
             if snaps:
                 extra["_snapshots"] = snaps
             _BODY_DIRTY.clear()
-        if is_scene and MISSING in by_adapter.get("scene", {}).get(adapters.SCENE_NAME, ()):
+        if is_scene and (gone or made) and MISSING in by_adapter.get("scene", {}).get(adapters.SCENE_NAME, ()):
             extra["scene"] = "deleted" if gone else "made"     # runtime: the history of a scene that can be gone
         if "data" in by_adapter.get("rna", ()):
             was = by_adapter["rna"]["data"][0]
@@ -1514,6 +1517,8 @@ def scene_here(uid: str, sc, st):
     name = st.values.get(("scene", adapters.SCENE_NAME))
     if sc is not None and not isinstance(sc, bpy.types.Scene):
         return sc
+    if name is None and sc is not None and (("scene", "objects") in st.values or ("scene", "collections") in st.values):
+        return sc          # #765: beta 2 didn't note the name. Not known, never "not made yet": that has no values at all
     try:
         if name is None:
             if sc is not None:
@@ -1626,6 +1631,20 @@ def _apply_continued(h, st, uid, step, records) -> None:
     rt.tag_redraw_all()
 
 
+def one_step(h, step, data) -> bool:
+    """step (the mesh) and data (the values), the last two of h, are one change: one step holds both, as in _commit."""
+    if [e.seq for e in h.entries[-2:]] != [step.seq, data.seq] or data.kind != DATA or set(data.extra or ()) - {"op"}:
+        return False
+    step.records = data.records
+    del h.entries[-2:]
+    h.entries.append(Entry(step))
+    h.cursor = len(h.entries)
+    rt = _rt()
+    rt._journal("TRUNC", {"hist": h.uid, "keep": h.cursor - 1})
+    rt._journal("STEP", {"hist": h.uid, "at": h.cursor - 1}, rt.step_payload(h.entries[-1]))
+    return True
+
+
 # ----------------------------------------------------------------------------- playback
 def split_keys(keys) -> tuple:
     """(mesh keys, {adapter: {paths}}) from the changed keys History.goto returns."""
@@ -1694,6 +1713,18 @@ def write(idb, st: MeshState, data_keys: dict, shape: bool = False) -> None:
             st.values.pop(k, None)
             if b is not MISSING:
                 st.values[k] = b
+    lacks = [(aid, p) for aid, ps in data_keys.items() for p in ps if (aid, p) not in st.values]
+    if any(p in (adapters.IDPROPS_KEY, adapters.SYSPROPS_KEY) for _aid, p in lacks):
+        # Only a place from beta 2 (or 4.2, opened in 5) lacks these ({} when there are none). Its steps can't take away what
+        # it doesn't hold: what is still there is the baseline, or the next look records it and cuts every step ahead
+        # But not what is taken away when the jump is done (flush_loose_removals)
+        waits = adapters._LOOSE_GONE
+        now = {k: v for k, v in capture(idb).items() if k[1].rpartition(":")[2] not in waits}
+        dna = {adapters.keys.DNA_PREFIX + v[1] for k, v in now.items() if k[1].startswith(adapters.keys.SNAP_PREFIX)}
+        for k in lacks:
+            if k in now and (k[1] in dna or not k[1].startswith(adapters.keys.DNA_PREFIX)):
+                inv = k[1] in (adapters.INV_LOOSE, adapters.INV_GROUPS)
+                st.values[k] = [u for u in now[k] if u not in waits] if inv else now[k]
     _DIRTY.pop(idmap.uid_of(idb), None)
     objects = st.values.get(("scene", "objects")) if "objects" in data_keys.get("scene", ()) else None
     if isinstance(objects, (list, tuple, set, frozenset)):
