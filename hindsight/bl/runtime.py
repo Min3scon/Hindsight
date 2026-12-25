@@ -4289,7 +4289,10 @@ def _commit_paused(h, label, always, waits) -> int:
                     me.users or not h.fits(m, was, MeshState((x := meshio.read_snapshot(me)).counts, x.arrays))):
                 idmap.unnote(me)        # others use it, or it was changed by hand: it stays as it is, under an id of its own
                 del me[idmap.UID_PROP]
-                me = idmap.uid_of(me, create=True) and None
+                new, me = idmap.uid_of(me, create=True), None
+                for x in _STATES.values():      # an object with steps of its own on it didn't change its mesh
+                    if x.values.get(("rna", "data")) == old:
+                        x.values[("rna", "data")] = new
             named = not whole and isinstance(old, str) and (now := st.values[("rna", "data")])
             if before is not None and (named and always or not h.fits(m, h.cursor, MeshState(snap.counts, snap.arrays))):
                 step = Step(seq=0, label=label, mode="OBJECT", target=m, time=time.time(), kind=TOPO, before=before, after=snap,
