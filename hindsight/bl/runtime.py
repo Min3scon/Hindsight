@@ -2084,7 +2084,7 @@ def _of_other_mesh(h, uid: str, pos: int, ob, moves: list | None = None) -> bool
             same = None
         if kind and crossed and h.enabled:  # the jump gives it its other mesh itself (of an excluded one nobody saw when)
             here, over = None, i + 1 if back else 0
-        if kind in ("switched", datarec.READ) and h.enabled:    # and its state goes along
+        if kind and h.enabled:    # and its state goes along: read from the mesh it comes to (#722)
             need = None
         if not crossed and need is None:
             return False
