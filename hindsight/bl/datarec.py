@@ -1205,6 +1205,9 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
             hidden = {}
             changes = {} if fast and _same_values(st.values, new) else _diff(st.values, new, hidden)
             _driver_broke(uid, st, changes, hidden)
+            if label == rt.OUTSIDE_LABEL and not any(_plays(k[1]) for k in changes):
+                # #715: just opened, Blender calls a broken driver valid until it has run it: the value stays as saved
+                changes = {k: (a, b if a is MISSING else adapters.core.with_current(b, a)) for k, (a, b) in changes.items()}
         if changes and not (made or gone):
             _owner_moves(st, changes)         # (made or deleted: everything comes or goes with it)
         if changes:

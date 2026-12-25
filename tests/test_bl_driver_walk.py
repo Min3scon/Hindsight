@@ -219,7 +219,7 @@ def test_a_modifiers_own_property_with_a_driver_comes_back_with_its_modifier():
     want = steps("A")
     for k in (len(want) - 1, len(want), len(want) - 1):
         go("A", k)
-        assert "GN" not in mods if k == len(want) else mods["GN"].get("mine") == 1.0, (k, steps("A"))
+        assert "GN" not in mods if k == len(want) else mods["GN"].get("mine") == 1.0, (k, mods["GN"].get("mine"), [f.driver.is_valid for f in D.objects["A"].animation_data.drivers])
     assert steps("A") == want, (want, steps("A"))
 
 
@@ -227,7 +227,7 @@ def test_a_value_typed_after_opening_a_file_with_a_broken_driver_is_a_step():
     """The driver broke before the file was saved: what the person types first is theirs, not the break."""
     bad = []
     for use_global in (False, True):
-        for name in ("one item of an input", "Bevel", "Geometry Nodes input"):
+        for name in TARGETS.keys() - {"mine"}:
             scene(use_global)
             do("Move E", lambda: D.objects["E"].location.__setitem__(0, 1))
             do("Add driver", lambda: drive(name, "1/far"))
@@ -242,7 +242,7 @@ def test_a_value_typed_after_opening_a_file_with_a_broken_driver_is_a_step():
             made = []
             for v in (0.7, 0.4):
                 t = total()
-                do("Typed", lambda: exec(f"x.{path}{item or ''} = {v}" if path[0] != "[" else "", {"x": get()}))
+                do("Typed", lambda: exec(f"x{'' if path[0] == '[' else '.'}{path}{item or ''} = {v}", {"x": get()}))
                 made.append((total() - t, round(value(name), 3)))
             if made != [(1, 0.7), (1, 0.4)]:
                 bad.append((name, use_global, made))

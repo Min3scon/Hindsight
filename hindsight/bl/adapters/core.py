@@ -112,6 +112,10 @@ def with_current(v, cur):
     """A recorded value to write: what is ANIMATED in it stays what it is now."""
     if v == ANIMATED:
         return cur
+    if isinstance(v, dict) and isinstance(cur, dict):
+        return {k: with_current(x, cur.get(k, x)) for k, x in v.items()}
+    if isinstance(v, list) and isinstance(cur, list) and len(v) == len(cur):
+        return list(map(with_current, v, cur))
     return [c if x == ANIMATED else x for x, c in zip(v, cur)] if isinstance(v, list) and ANIMATED in v else v
 
 
