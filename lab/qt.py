@@ -1,0 +1,259 @@
+"""#719: two different changes 0.8 s apart are two steps, and the value in between is on the slider. A change
+only continues the step before it (D147) when it changes the same settings, compared inside a value that holds
+several (a constraint stack, a modifier, a vector). A colour is one value: its wheel moves any of its channels."""
+import os, sys; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+import bpy
+import tests.harness as H
+from tests import t1_gate_lib as L
+from hindsight.bl import datarec, idmap, runtime
+
+clock = [100.0]
+
+
+def wait(dt):
+    """Blender's timer for dt seconds."""
+    end = clock[0] + dt
+    while clock[0] < end - 1e-9:
+        clock[0] = min(end, clock[0] + 0.05)
+        runtime._tick_once()
+        datarec.tick()
+
+
+def fresh():
+    L.fresh_scene()
+    L.track_all()
+    clock[0] = 100.0
+    datarec._now = lambda: clock[0]
+    datarec._CLOCK.update(last=None, gap=0.0, batch=None)
+    L.tick_like("baseline")
+    datarec._RECENT.clear()
+    wait(3)
+    return bpy.data.objects["B"]
+
+
+def drag(write, values, gap=0.05):
+    """A slider in a panel: an update for each value. A gap of 0.44 s is a slow redraw: the timer commits in it."""
+    for i, v in enumerate(values):
+        if i:
+            wait(gap)
+        write(v)
+        bpy.context.view_layer.update()
+
+
+def hist(idb):
+    return runtime.reg().history_for(idmap.uid_of(idb))
+
+
+def places(idb, first, read):
+    """What `read` gives at every place from step `first` to the end."""
+    h = hist(idb)
+    n, out = len(h.entries), []
+    for i in range(first, n + 1):
+        runtime._goto_history(h, i, True)
+        out.append(read())
+    runtime._goto_history(h, n, True)
+    return out
+
+
+def setter(owner, attr, index=None):
+    if index is None:
+        return lambda v: setattr(owner(), attr, v)
+    return lambda v: getattr(owner(), attr).__setitem__(index, v)
+
+
+def plain(v):
+    if isinstance(v, (bool, int, str)):
+        return v
+    return round(v, 3) if isinstance(v, float) else tuple(round(x, 3) for x in v)
+
+
+def con(ob, i=0):
+    return lambda: ob.constraints[i]
+
+
+def scene_of(kind):
+    """(owner of the history, first setting, its values, second setting, its values, what to read)"""
+    ob = fresh()
+    if kind in ("one constraint", "two constraints"):
+        ob.constraints.new("COPY_LOCATION")
+        ob.constraints.new("COPY_ROTATION")
+        a, b = con(ob), con(ob, 1)
+        read = lambda: (plain(a().influence), a().invert_x, plain(b().influence))
+        second = (setter(a, "invert_x"), [True]) if kind == "one constraint" else (setter(b, "influence"), [0.7, 0.3])
+        return ob, setter(a, "influence"), [0.8, 0.6, 0.4], *second, read
+    if kind == "one modifier":
+        ob.modifiers.new("Array", "ARRAY")
+        m = lambda: ob.modifiers["Array"]
+        return (ob, setter(m, "count"), [3, 4, 5], setter(m, "use_merge_vertices"), [True],
+                lambda: (m().count, m().use_merge_vertices))
+    if kind in ("location", "rotation_euler", "scale"):
+        o = lambda: ob
+        return ob, setter(o, kind, 0), [2.5], setter(o, kind, 1), [3.5], lambda: plain(getattr(ob, kind))
+    if kind == "colour, roughness":
+        mat = bpy.data.materials.new("M")
+        mat.use_nodes = True
+        ob.data.materials.append(mat)
+        s = lambda name: lambda: bpy.data.materials["M"].node_tree.nodes["Principled BSDF"].inputs[name]
+        c, r = s("Base Color"), s("Roughness")
+        return (ob, setter(c, "default_value"), [(0.9, 0.2, 0.1, 1), (0.7, 0.3, 0.1, 1)], setter(r, "default_value"),
+                [0.3, 0.1], lambda: (plain(c().default_value), plain(r().default_value)))
+    if kind == "two shape keys":
+        for n in ("Basis", "K1", "K2"):
+            ob.shape_key_add(name=n)
+        k = lambda n: lambda: ob.data.shape_keys.key_blocks[n]
+        return (ob, setter(k("K1"), "value"), [0.2, 0.5], setter(k("K2"), "value"), [0.3, 0.6],
+                lambda: (plain(k("K1")().value), plain(k("K2")().value)))
+    raise KeyError(kind)
+
+
+def made(ob):
+    """The set-up is recorded and long ago."""
+    L.track_all()
+    bpy.context.view_layer.update()
+    datarec.finish_operation("Add")
+    wait(3)
+
+
+def check_two(kind):
+    ob, w1, v1, w2, v2, read = scene_of(kind)
+    made(ob)
+    first = len(hist(ob).entries) if hist(ob) else 0
+    want = [read()]
+    drag(w1, v1)
+    want.append(read())
+    wait(0.8)
+    drag(w2, v2)
+    want.append(read())
+    wait(2)
+    got = places(ob, first, read)
+    print(f"RESULT {bpy.app.version_string[:3]} {kind}: {len(got) - 1} steps", got, flush=True)
+    assert got == want, f"{kind}: {got} instead of {want}"
+
+
+def test_one_constraint():
+    check_two("one constraint")
+
+
+def test_two_constraints():
+    check_two("two constraints")
+
+
+def test_one_modifier():
+    check_two("one modifier")
+
+
+def test_x_then_y():
+    for kind in ("location", "rotation_euler", "scale"):
+        check_two(kind)
+
+
+def test_x_y_z_typed_with_tab():
+    """X, Tab, Y, Tab, Z: Blender makes three undo steps of them."""
+    ob = fresh()
+    ob.location = (0, 0, 0)
+    made(ob)
+    first = len(hist(ob).entries) if hist(ob) else 0
+    for i in range(3):
+        drag(setter(lambda: ob, "location", i), [i + 1.0])
+        wait(0.7)
+    wait(2)
+    got = places(ob, first, lambda: plain(ob.location))
+    assert got == [(0, 0, 0), (1, 0, 0), (1, 2, 0), (1, 2, 3)], got
+
+
+def test_colour_then_roughness():
+    check_two("colour, roughness")
+
+
+def test_two_shape_keys():
+    check_two("two shape keys")
+
+
+def test_two_objects():
+    fresh()
+    a, b = (bpy.data.objects.new(n, None) for n in ("One", "Two"))
+    for o in (a, b):
+        bpy.context.scene.collection.objects.link(o)
+    made(b)
+    na, nb = (len(hist(o).entries) if hist(o) else 0 for o in (a, b))
+    drag(setter(lambda: a, "location", 0), [1.0, 2.0])
+    wait(0.8)
+    drag(setter(lambda: b, "location", 0), [1.5, 2.5])
+    wait(2)
+    assert (len(hist(a).entries) - na, len(hist(b).entries) - nb) == (1, 1)
+
+
+def check_one(kind, write, values, read, idb):
+    first = len(hist(idb).entries) if hist(idb) else 0
+    before = read()
+    drag(write, values, 0.44)
+    after = read()
+    wait(2)
+    got = places(idb, first, read)
+    print(f"RESULT {bpy.app.version_string[:3]} drag of {kind}: {len(got) - 1} steps", got, flush=True)
+    assert got == [before, after], f"{kind}: {got}"
+
+
+def test_a_slow_drag_stays_one_step():
+    for kind in ("one constraint", "one modifier", "location", "colour, roughness", "two shape keys"):
+        ob, w1, v1, _w2, _v2, read = scene_of(kind)
+        made(ob)
+        check_one(kind, w1, v1 if len(v1) > 1 else [2.5, 2.7, 3.0], read, ob)
+
+
+def test_all_axes_at_once_are_one_step():
+    """Ctrl held on the three fields, or a tool that moves all three; one of them stands still for a moment."""
+    ob = fresh()
+    ob.location = (0, 0, 0)
+    made(ob)
+    check_one("three axes", setter(lambda: ob, "location"), [(1, 1, 1), (2, 1, 2), (0, 3, 3), (4, 4, 4)],
+              lambda: plain(ob.location), ob)
+
+
+def test_a_colour_wheel_is_one_step():
+    """Round the rim of the wheel one channel moves at a time."""
+    ob = scene_of("colour, roughness")[0]
+    mat = bpy.data.materials["M"]
+    made(ob)
+    s = lambda: bpy.data.materials["M"].node_tree.nodes["Principled BSDF"].inputs["Base Color"]
+    drag(setter(s, "default_value"), [(1, 0, 0, 1)])
+    wait(3)
+    check_one("a wheel", setter(s, "default_value"), [(1, 0.5, 0, 1), (1, 1, 0, 1), (0.5, 1, 0, 1), (0, 1, 0.5, 1)],
+              lambda: plain(s().default_value), ob)
+    drag(setter(lambda: mat, "diffuse_color"), [(1, 0, 0, 1)])
+    wait(3)
+    check_one("the viewport colour", setter(lambda: mat, "diffuse_color"),
+              [(1, 0.5, 0, 1), (0.5, 0.5, 0, 1), (0.5, 0.5, 1, 1)], lambda: plain(mat.diffuse_color), ob)
+
+
+def test_a_custom_colour_is_one_step():
+    """An add-on's colour of three numbers, dragged round the rim of its wheel."""
+    ob = fresh()
+    ob["tint"] = [1.0, 0.0, 0.0]
+    made(ob)
+
+    def write(v):
+        ob["tint"] = v
+        ob.update_tag()
+    check_one("a custom colour", write, [[1.0, 0.5, 0.0], [0.5, 0.5, 0.0], [0.5, 0.5, 1.0]], lambda: plain(ob["tint"]), ob)
+
+
+def test_an_operation_and_its_redo_panel():
+    """G, then its panel (X, then Y, 0.8 s apart): each is Blender's operator ending, never a settled change."""
+    ob = fresh()
+    made(ob)
+    first = len(hist(ob).entries) if hist(ob) else 0
+    for v in ((1, 1, 1), (2, 1, 1), (2, 3, 1)):
+        ob.location = v
+        bpy.context.view_layer.update()
+        datarec.finish_operation("Move")
+        wait(0.8)
+    got = places(ob, first, lambda: plain(ob.location))
+    print(f"RESULT {bpy.app.version_string[:3]} redo panel: {len(got) - 1} steps", got, flush=True)
+    assert got[-3:] == [(1, 1, 1), (2, 1, 1), (2, 3, 1)]
+
+
+if __name__ == "__main__":
+    for t in [f for n, f in list(globals().items()) if n.startswith("test_")]:
+        H.run(t)
+    H.finish()
