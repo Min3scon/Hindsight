@@ -6,7 +6,7 @@ import tempfile
 from types import SimpleNamespace
 import bpy
 import tests.harness as H
-from hindsight.bl import datarec, runtime, ui_menu
+from hindsight.bl import datarec, joinsep, runtime, ui_menu
 from hindsight.core import persist
 from hindsight.core.types import SETTINGS
 
@@ -568,6 +568,20 @@ def test_back_goes_with_the_stroke_it_belongs_to():
         H.assert_same(H.snapshot(o), w, f"the last place, {o.name}")
 
 
+def test_back_goes_when_a_join_replaces_the_stroke():
+    a, b, _ = far_back_with_b(lambda b, k: H.fake_stroke(b, 60 + k, n=40))
+    assert runtime.commit(a, label="Sculpt") is not None
+    assert runtime.history_of(b).entries[-1].meta["label"] == runtime.BACK_LABEL
+    runtime.step(C, -1)
+    H.enter(a, "OBJECT")
+    c = H.make_mesh(300, name="C")
+    for o in (a, b, c):
+        o.select_set(o is not b)
+    C.view_layer.objects.active = a
+    assert joinsep.join_with_history(C), "not joined: proves nothing"
+    assert [e.meta["label"] for e in runtime.history_of(b).entries] == ["Sculpt"] * 2
+
+
 def test_a_stroke_after_an_applied_modifier_is_one_step():
     """An applied Remesh among the later steps: the new step holds the mesh and the values, and one Ctrl+Z takes it back."""
     H.fresh()
@@ -618,6 +632,8 @@ if __name__ == "__main__":
               test_another_object_with_a_step_that_cannot_be_read,
               test_every_kind_of_history_goes_back_with_a_far_stroke,
               test_back_goes_with_the_stroke_it_belongs_to,
+              test_a_stroke_after_an_applied_modifier_is_one_step,
+              test_back_goes_when_a_join_replaces_the_stroke,
               test_a_history_without_members_does_not_stop_a_far_stroke):
         H.run(t)
     H.finish()
