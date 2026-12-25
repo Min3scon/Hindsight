@@ -325,8 +325,9 @@ class Adapter:
         raise NotImplementedError
 
     def changed(self, path: str, old, new) -> bool:
-        """True if a recorded value differs from the one read now (exact by default)."""
-        return not same(old, new)
+        """True if a recorded value differs from the one read now (exact). Keying a value, or a driver taking
+        it over, is not a change of the value: it goes with the step that does it (datarec._diff)."""
+        return _without_animated(old, new)
 
 
 def _without_animated(a, b) -> bool:
@@ -335,6 +336,8 @@ def _without_animated(a, b) -> bool:
         return False
     if isinstance(a, list) and isinstance(b, list) and len(a) == len(b) and (ANIMATED in a or ANIMATED in b):
         return any(not same(x, y) for x, y in zip(a, b) if x != ANIMATED and y != ANIMATED)
+    if isinstance(a, dict) and isinstance(b, dict) and a.keys() == b.keys():       # (older versions recorded the frame's value in a struct)
+        return any(_without_animated(a[k], b[k]) for k in a)
     return not same(a, b)
 
 
@@ -344,12 +347,6 @@ _SIMPLE_PATH: dict = {}      # RNA path -> True when it is one attribute name (n
 class RNAAdapter(Adapter):
     """Properties from ALLOWLIST, read and written by RNA path."""
     id = "rna"
-
-    def changed(self, path, old, new) -> bool:
-        # Keying a value, or a driver taking it over, is not a change the user made: it isn't a step
-        return _without_animated(old, new)
-
-    changed.equal_means_unchanged = True    # identical values are never a change (datarec's fast path)
 
     @property
     def id_types(self):
