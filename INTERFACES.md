@@ -190,6 +190,8 @@ class Journal:
     def close(self) -> None
 RTYPES = {"STEP": 1, "CURSOR": 2, "TRUNC": 3, "DROP": 4, "RESET": 5, "META": 6, "SAVE": 7}
 # STEP   header {"hist": uid, "at": cursor_before_push}, payload = step_to_bytes(step)
+#        with ties (#646) also "tied": [history uid of the top parent, "data N" (a mesh with other users),
+#        "op N" (an operation that changed the scene too)] and "op": the number of its operation
 # CURSOR header {"hist": uid, "cursor": int}
 # TRUNC  header {"hist": uid, "keep": int}          (entries[keep:] removed)
 # DROP   header {"hist": uid, "n": int}             (n oldest removed)
@@ -197,13 +199,14 @@ RTYPES = {"STEP": 1, "CURSOR": 2, "TRUNC": 3, "DROP": 4, "RESET": 5, "META": 6, 
 #                "mesh": {object uid: fingerprint} (optional: cleared at load, mesh changed without Hindsight)}
 # META   header {"hist": uid, "members": [...], "enabled": bool, "morph_target": int|None, "objects": {...},
 #                "file_at": int (optional: the file's state is this position, after a step made at load)}
-# META   header {"resync": true}                    (no hist: a recovered file was opened; replay starts
+# META   header {"resync": true, "ties": 1}                    (no hist: a recovered file was opened; replay starts
 #                                                    its bookkeeping again here)
 # META   header {"saved": {object uid: {...}}}      (no hist: recorded objects as the file holds them now)
 # A mesh fingerprint (here and in the registry's "saved") is "x3:" + 32 hex digits (xxh3-128, R060); 32 hex
 # digits without a tag are blake2b-128 (builds before R060) and are compared by hashing that way; another
 # tag is not known to this build and never counts as a change.
-# SAVE   header {"blend": path}                     (marks a successful save point)
+# SAVE   header {"blend": path, "ties": 1}                     (marks a successful save point)
+# "ties": 1 says that the steps behind it name their ties; without it damage stops every history.
 def atomic_write(path: str, data: bytes) -> None   # tmp file in same dir + flush + fsync + os.replace
 def atomic_write_json(path: str, obj) -> None
 

@@ -875,7 +875,7 @@ def replay(reg, records: list) -> int:
     - A damaged record (#646) stops its own history until the next "resync", the join it is part of, and the histories
       tied to it ("tied" in the records: the same data, a parent), not the other objects of its operation. One that
       nobody can place stops them all, and so does any in a record that doesn't tell ties ("ties" in SAVE and
-      "resync": 1.0.0-beta.6 and later say them). A "resync" counts only if its session
+      "resync": 2.0.0 and later say them). A "resync" counts only if its session
       knew of the damage ("damaged", damage_seen): else its steps start from steps that are lost.
     - A whole record whose step can't be read (damaged before it was written) counts as one. A newer version's step is no
       damage: UnknownEncoding, and the caller keeps the whole record for that version (reg may be half changed then).
