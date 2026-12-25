@@ -370,7 +370,7 @@ def _no_shape_of_another(ob, everywhere, end, looks, other=None):
     """Every place, one by one and in one go: ob has a shape it had (in `looks`), or the move is refused and said. No step is
     made or cut, and the object `other` keeps its shape."""
     steps, said, tell = seqs(), [], runtime.tell
-    keeps = shape(other) if other is not None else None
+    keeps = other if other is None or isinstance(other, tuple) else (other, [shape(other)])
     runtime.tell = lambda text: said.append(text)
     try:
         for p in [*range(end, -1, -1), *range(end + 1), 0, end]:
@@ -381,7 +381,7 @@ def _no_shape_of_another(ob, everywhere, end, looks, other=None):
             assert at == p or said, (everywhere, p, at, "not there, and not said")
             assert seqs() == steps, "the slider made or cut a step"
             assert any(np.array_equal(shape(ob), x) for x in looks), (everywhere, p, at, "a shape it never had")
-            assert keeps is None or np.array_equal(shape(other), keeps), (everywhere, p, at, "the other object's shape changed")
+            assert keeps is None or any(np.array_equal(shape(keeps[0]), x) for x in keeps[1]), (everywhere, p, at, "the other object's shape changed")
         assert at == end, (everywhere, at, end)
     finally:
         runtime.tell = tell
@@ -412,11 +412,13 @@ def test_one_go_is_refused_where_single_steps_are():
     stroke(1)
     ob.data = other.data
     did("Mesh")
+    before = shape(other)
     stroke(5)
     ob.data = ob.data.copy()
     did("Own")
     stroke(7)
-    _no_shape_of_another(ob, False, len(runtime.history_of(ob).entries), looks, other)
+    # #722: A's stroke on B's mesh is one step, A's, so A's slider takes it out of B's mesh too: B has one of its two shapes
+    _no_shape_of_another(ob, False, len(runtime.history_of(ob).entries), looks, (other, [before, shape(other)]))
 
 
 def test_a_deleted_object_does_not_stop_the_slider():
@@ -581,8 +583,8 @@ def _sculpted_on_anothers_mesh():
     H.fake_stroke(ball, 7, n=20)
     H.enter(ball, "OBJECT")
     _did("Stroke")
-    assert runtime.scrub_info(C)["len"] == 3
-    return ball, other, looks + [_points(ball, other)] * 2      # the stroke is a step of each of the two that use the mesh
+    assert runtime.scrub_info(C)["len"] == 2
+    return ball, other, looks + [_points(ball, other)]      # #722: the stroke is one step, not one of each user of the mesh
 
 
 def test_forward_over_a_change_onto_a_mesh_another_object_records():

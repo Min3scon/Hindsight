@@ -1459,6 +1459,8 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
             pass                            # #722: from here on its state is its new mesh's
         elif mesh_step is not None:
             h.note(uid, st)
+            if not extra.get("mesh"):
+                rt.share_mesh(idb, uid)
         elif knew:
             st.at = (h.uid, step.seq)       # its mesh is as it was
         if switch is not None:

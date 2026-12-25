@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import contextlib
-import itertools
 import os
 import struct
 import sys
@@ -1845,98 +1844,6 @@ def _put_right(h, at: dict) -> None:
             st.values = datarec.capture(idb)
 
 
-OWNER_EDITED_TEXT = ("'{obj}' crossed steps that change the topology of the mesh '{owner}' records now: they weren't "
-                     "written, so '{owner}' keeps its changes of it")
-
-
-def _elsewhere(owner: str, ob, h, b: int, goals: dict) -> bool:
-    """#303: at the steps h just crossed (from b to its cursor) of a global jump, owner, which recorded ob's mesh
-    before the jump, isn't on that mesh: it left it already, or the jump takes it (goals: history -> position) over a
-    change of mesh made before those steps (after them, going back). The path is the order the steps were made in,
-    not the order the histories are moved in"""
-    o = find_object(owner)
-    if o is None:
-        return False
-    if o.data is not ob.data:
-        return True
-    oh = _REG.history_for(owner)
-    goal = goals.get(id(oh), oh.cursor) if oh is not None else None
-    part = [e.seq for e in h.entries[min(b, h.cursor):max(b, h.cursor)]]
-    if goal is None or goal == oh.cursor or not part:
-        return False
-    changes = [e.seq for e in oh.entries[min(goal, oh.cursor):max(goal, oh.cursor)]
-               if (e.meta.get("extra") or {}).get("mesh")]
-    return any(c < max(part) for c in changes) if goal > oh.cursor else any(c > min(part) for c in changes)
-
-
-def _owner_merge(ob, target: str, st: MeshState, keys, was, ordered: bool = False,
-                 path=None) -> MeshState | None | bool:
-    """D204: target's mesh steps written onto a mesh another object records now: that object's state with only what
-    the steps changed (was: target's state before them), so its later edits stay and its next tick finds nothing.
-    D232: steps that change more (the topology, the counts) are written whole only while that object changed nothing
-    of the mesh since (its state is was, its history holds no mesh step), and its state takes them; else False:
-    nothing is written. None: target's own state is written (nothing to merge). ordered (#363): a global jump, which
-    crosses the steps of both in the order they were made, so only that object's steps up to its cursor count"""
-    owner = datarec._MESH_OWNER.get(ob.data.as_pointer()) if was is not None and ob.type == "MESH" else None
-    ost = _STATES.get(owner) if owner not in (None, target) else None
-    if ost is None or path is not None and _elsewhere(owner, ob, *path):
-        return None
-    now, old, theirs = st.light, was.arrays, ost.light
-    if not st.removed and ost.counts == st.counts == was.counts and not any(
-            k in meshio.TOPO_KEYS or k not in now or k not in old or k not in theirs
-            or not now[k].shape == old[k].shape == theirs[k].shape for k in keys):    # "__TOPO__", topology keys
-        for k in keys:
-            i = np.flatnonzero(old[k] != now[k])
-            ost._ensure(k)[i] = now[k][i]       # its own copy where a step holds the array (#497)
-            ost.sums.pop(k, None)
-        return ost
-    if _owner_went_on(owner, ost, target, was, ordered):
-        return False
-    ost.set_snapshot(st.to_snapshot())
-    return ost
-
-
-def _owner_went_on(owner: str, ost: MeshState, target: str, was: MeshState, ordered: bool) -> bool:
-    """Did the object that records target's mesh change it since (was: target's state)? Then steps of target that change
-    the topology aren't written into it."""
-    h, mine, old = _REG.history_for(owner), ost.arrays, was.arrays
-    return (ost.counts != was.counts or set(mine) != set(old) or any(not np.array_equal(mine[k], old[k]) for k in old)
-            or h is not None and h is not _REG.history_for(target)      # one history for both: its own jump
-            and any(e.meta.get("kind") != DATA for e in (h.entries[:h.cursor] if ordered else h.entries)))
-
-
-def _not_written(h, uid: str, pos: int, ob, moves: list | None) -> bool:
-    """Will _owner_merge refuse what h's way to pos would write into the mesh ob uses now? moves: of a global jump, in
-    their order."""
-    owner, was = datarec._MESH_OWNER.get(ob.data.as_pointer()), _STATES.get(uid)
-    ost = _STATES.get(owner) if owner not in (None, uid) else None
-    if ost is None or was is None:
-        return False
-    back, end, topology = pos < h.cursor, h.cursor, False
-    for i in range(h.cursor - 1, pos - 1, -1) if back else range(h.cursor, pos):
-        x = h.entries[i].meta
-        if h.entries[i].target != uid:
-            continue
-        if (x.get("extra") or {}).get("mesh"):
-            break                           # from here on it uses another one
-        if x.get("kind", DELTA) != DATA:
-            topology |= x.get("kind", DELTA) != DELTA
-            end = i if back else i + 1
-    if moves is not None and _elsewhere(owner, ob, h, pos, {id(x): c for x, c in moves}):
-        return False
-    oh = _REG.history_for(owner)
-    if not topology:                        # values only: not written into a mesh of another size, and the others go on
-        return moves is not None and ost.counts != was.counts and not any(
-            x is oh and x is not h and any(e.meta.get("kind", DELTA) not in (DATA, DELTA) for e in
-                                           x.entries[min(x.cursor, c):max(x.cursor, c)]) for x, c in moves)
-    if moves is not None:
-        first = itertools.takewhile(lambda m: m[0] is not h or (m[1] > end if back else m[1] < end), moves)
-        to = [c for x, c in first if x is oh and x is not h]
-        if to:                              # the owner has moved by then: only the steps it keeps count
-            return any(e.meta.get("kind") != DATA for e in oh.entries[:min(oh.cursor, *to)])
-    return _owner_went_on(owner, ost, uid, was, moves is not None)
-
-
 def _hand_over(uid: str, ob, states: dict) -> None:
     """#303: ob crossed its change of mesh forward, so a mesh it recorded and left is the next user's from here on, as
     the tick after that change made it: else the tick after the jump finds ob as owner of a mesh its state isn't of
@@ -1969,7 +1876,7 @@ def _crossings(h, pos: int, states: dict, movers, at: dict, final: bool = True):
     of the mesh it leaves, what is written after it of the mesh it starts. #375: a change of mesh of an object whose
     mesh steps are crossed too is a part of its own, so each mesh step is written to the mesh it was recorded on, never
     to a later one. D233: at has what was there before the part: the cursor, the mesh state of each of movers and of
-    each object written whole (for _owner_merge and _put_right), and the marks of the history"""
+    each object written whole (for _put_right), and the marks of the history"""
     es, fwd = h.entries, pos > h.cursor
 
     def cross(to):
@@ -2051,8 +1958,7 @@ AFTER_OLD_MESH_TEXT = '"{name}" uses another mesh now. The steps made on its old
 
 def _of_other_mesh(h, uid: str, pos: int, ob, moves: list | None = None) -> bool:
     """Would h's way to pos write what was read from another mesh into the one ob uses now? A sculpted step knows its mesh
-    (its meta's "on", not in older files); over a recorded change of mesh the jump changes it itself. Steps that won't be
-    written (_not_written) can't damage it."""
+    (its meta's "on", not in older files); over a recorded change of mesh the jump changes it itself."""
     if ob is None or ob.type != "MESH":
         return False
     lent = _lent(ob)
@@ -2060,7 +1966,6 @@ def _of_other_mesh(h, uid: str, pos: int, ob, moves: list | None = None) -> bool
     need = here if uid in h.loose or uid in h.half or not h.enabled else None     # the mesh the state below must be of
     pos = min(pos, len(h.entries))          # a slider dragged past the end
     back = pos <= h.cursor
-    kept = _not_written(h, uid, pos, ob, moves)
     stands, same = None if lent else ob.data.get(idmap.STANDS_PROP), None
     over = top = 0                          # over: back over this step, a change of mesh: what is written there is another mesh
     for i in range(h.cursor - 1, -1, -1) if back else range(h.cursor, pos):
@@ -2069,7 +1974,7 @@ def _of_other_mesh(h, uid: str, pos: int, ob, moves: list | None = None) -> bool
             continue                        # (as the step before it)
         ex, crossed = x.get("extra") or {}, not back or i >= pos
         kind, on = ex.get("mesh"), x.get("on") or ex.get("on") or lent and "?" if x.get("kind") != DATA else None
-        if on and f"{uid}:{on}" != stands and not (kept and crossed and here is not None):
+        if on and f"{uid}:{on}" != stands:
             if need not in (None, on) or crossed and here not in (None, on):
                 me = idmap.find(here if need in (None, on) else need) if over else ob.data
                 if me == ob.data:
@@ -2225,8 +2130,6 @@ def _jump(h, pos: int, final: bool, acc: dict | None, at: dict) -> dict:
     if stop != near:
         tell(GONE_TEXT.format(way="back" if stop > pos else "forward", n=stop))
         pos = stop
-        if acc.get("goals"):
-            acc["goals"][id(h)] = pos
     # within reach: a stop past it would never be got to. Record Multires on or off: the restores don't ask either
     stops = [] if plain else _multires_stops(h, max(lo, min(pos, hi)))
     if stops:                                # one jump in parts, one entry on Blender's undo (as global_goto)
@@ -2258,7 +2161,7 @@ def _jump(h, pos: int, final: bool, acc: dict | None, at: dict) -> dict:
     pushing = (final or _DRAGGED is not None) and not IN_HANDLER[0] and datarec.can_push()
     meshes = acc["meshes"]
     # D204: objects whose mesh steps the jump crosses, which may land on a mesh another object records (one it left,
-    # #156, #164): they use one now, or (D233) change mesh in between. _owner_merge writes them
+    # #156, #164): they use one now, or (D233) change mesh in between.
     crossed = h.entries[min(h.cursor, pos):max(h.cursor, pos)]
     swapped = {e.target for e in crossed if (x := e.meta.get("extra")) and x.get("mesh")}
     shaped = {e.meta["target"] for e in crossed if e.meta.get("kind") != DATA}
@@ -2310,19 +2213,14 @@ def _jump(h, pos: int, final: bool, acc: dict | None, at: dict) -> dict:
                 meshes[target] = [mesh_fingerprint(ob), None, ob.data.session_uid]     # D205: the mesh written
             if ob.type == "MESH":
                 _DYN_WANT[target] = _dyn_at(h, pos)
-            merged = None
-            if merged is not False:
-                alone = multires.MR_KEY in st.light
-                _write_state(ob, merged or st, mesh_keys, final)
-                if merged is None:
-                    share_mesh(ob, target)
-                acc["written"].add(target)
-                if datarec.TOUCHED[0] is not None:
-                    datarec.TOUCHED[0].add(target)
-                if alone and final and multires.MR_KEY not in st.light:
-                    h.note(target, st)          # the snapshot's mesh, read back
-            elif final:
-                log.warn(OWNER_EDITED_TEXT.format(obj=ob.name, owner=datarec.mesh_owner_name(ob)))
+            alone = multires.MR_KEY in st.light
+            _write_state(ob, st, mesh_keys, final)
+            share_mesh(ob, target)
+            acc["written"].add(target)
+            if datarec.TOUCHED[0] is not None:
+                datarec.TOUCHED[0].add(target)
+            if alone and final and multires.MR_KEY not in st.light:
+                h.note(target, st)          # the snapshot's mesh, read back
             _after_mesh_write(ob)
             if fp:
                 meshes[target][1] = mesh_fingerprint(ob) if final else None     # a drag: read once, at its end
@@ -2810,7 +2708,6 @@ def global_goto(context, g: int, final: bool = True, compared: bool = False, fai
     if not _bases_right(moves, final, everywhere=True):
         _reenter_edit(context, held)
         return
-    acc["goals"] = {id(h): cur for h, cur in moves}
     datarec.CAME.clear()
 
     def go(h, move) -> None:
