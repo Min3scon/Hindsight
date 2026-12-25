@@ -385,6 +385,8 @@ def _without_animated(a, b) -> bool:
     """True if a and b differ outside what an animation sets (ANIMATED, at any depth)."""
     if a == ANIMATED or b == ANIMATED or same(a, b):
         return False
+    if {type(a), type(b)} == {bool, int} and (5, 0) <= bpy.app.version < (5, 2):
+        return a != b       # those two save a custom True as 1: opening the file is no change
     if isinstance(a, dict) and isinstance(b, dict) and a.keys() ^ b.keys() <= {"in"}:       # (no "in": no rows)
         return any(_without_animated(a.get(k, []), b.get(k, [])) for k in a.keys() | b.keys())
     if isinstance(a, list) and isinstance(b, list):
