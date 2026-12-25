@@ -1777,6 +1777,40 @@ def resolve_missing_refs() -> None:
     adapters.drop_recreated_orphans()
 
 
+def unrecorded(uids) -> dict:
+    """#793: uid -> {(adapter, path): (recorded, now)} that differs: all of what a jump moves (uids), what waits for a look and
+    the scenes; if it moves a scene, also where every object is and is hidden (reading all of them is 4 times the jump)."""
+    out = {}
+    with idmap.frame():
+        wide = not all(isinstance(idmap.find(u), bpy.types.Object) for u in uids)
+        full = {*uids, *_DIRTY, *map(idmap.uid_of, bpy.data.scenes)}
+        for u in tracked_uids() if wide else tracked_uids() & full:
+            idb, st = idmap.find(u), _rt()._STATES.get(u)
+            if idb is None or st is None or not st.values or is_linked(idb):
+                continue
+            if u in full:
+                out[u] = _diff(st.values, capture(idb))
+            else:
+                now = {("object", p): v for p, v in adapters.objects.place(idb).items()}
+                out[u] = {k: (st.values.get(k, MISSING), v) for k, v in now.items() if st.values.get(k, MISSING) != v}
+    return out
+
+
+def settle_jump(uids, before: dict) -> None:
+    """#793: end of a jump: what differs only now is the jump's own rest: the next look compares with it, or it would become a
+    step that cuts every step ahead. What differed before the jump is the person's and stays."""
+    adapters.forget_loose_groups()
+    adapters.forget_loose_data()
+    for u, diff in unrecorded(uids).items():
+        rest = {k: v for k, (_was, v) in diff.items() if k not in before.get(u, ())}
+        for k, v in rest.items():
+            _state(u).values.pop(k, None)
+            if v is not MISSING:
+                _state(u).values[k] = v
+        if rest:
+            log.info(f"{idmap.find(u).name}: left by a jump, no step: {', '.join(sorted(p for _a, p in rest))[:200]}")
+
+
 def _recorded(st: MeshState, aid: str, path: str):
     if path.startswith("snapshot:"):
         return st.snaps.get(path[9:])
