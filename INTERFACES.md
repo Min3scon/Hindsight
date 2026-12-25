@@ -190,7 +190,7 @@ class Journal:
     def close(self) -> None
 RTYPES = {"STEP": 1, "CURSOR": 2, "TRUNC": 3, "DROP": 4, "RESET": 5, "META": 6, "SAVE": 7}
 # STEP   header {"hist": uid, "at": cursor_before_push}, payload = step_to_bytes(step)
-#        with ties (#646) also "tied": [history uid (if any) and "object N" of the top parent, "data N" (a mesh with other users),
+#        with ties (#646) also "tied": [history uid (if any) and "object N" of all it leans on (parents, targets of constraints, modifiers, drivers), "data N" (a mesh with other users),
 #        "op N" (an operation that changed the scene too)] and "op": the number of its operation, "was": what a step that changes a parent or a mesh, or deletes, tied its objects to before it
 # CURSOR header {"hist": uid, "cursor": int}
 # TRUNC  header {"hist": uid, "keep": int}          (entries[keep:] removed)
