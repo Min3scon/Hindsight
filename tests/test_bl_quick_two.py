@@ -238,6 +238,65 @@ def test_a_custom_colour_is_one_step():
     check_one("a custom colour", write, [[1.0, 0.5, 0.0], [0.5, 0.5, 0.0], [0.5, 0.5, 1.0]], lambda: plain(ob["tint"]), ob)
 
 
+def test_a_lights_colour_is_one_step():
+    """A colour of three numbers (a light's), dragged round the rim of its wheel."""
+    fresh()
+    ob = bpy.data.objects.new("Lamp", bpy.data.lights.new("Lamp", "POINT"))
+    bpy.context.scene.collection.objects.link(ob)
+    data = lambda: bpy.data.lights["Lamp"]
+    data().color = (1, 0, 0)
+    made(ob)
+    check_one("a light's colour", setter(data, "color"), [(1, 0.5, 0), (0.5, 0.5, 0), (0.5, 0.5, 1)],
+              lambda: plain(data().color), ob)
+
+
+def test_quaternion_w_then_x():
+    ob = fresh()
+    ob.rotation_mode = "QUATERNION"
+    made(ob)
+    first = len(hist(ob).entries) if hist(ob) else 0
+    read = lambda: plain(ob.rotation_quaternion)
+    want = [read()]
+    for i, v in ((0, 0.5), (1, 0.25)):
+        drag(setter(lambda: ob, "rotation_quaternion", i), [v])
+        want.append(read())
+        wait(0.8)
+    wait(2)
+    got = places(ob, first, read)
+    assert got == want, got
+
+
+class QuickTwoGroup(bpy.types.PropertyGroup):
+    a: bpy.props.FloatProperty()
+    b: bpy.props.FloatProperty()
+
+
+def test_an_addons_group():
+    """Its values are stored by the first move of a slider: that drag is one step, the next slider another."""
+    bpy.utils.register_class(QuickTwoGroup)
+    bpy.types.Object.quick_two = bpy.props.PointerProperty(type=QuickTwoGroup)
+    try:
+        ob = fresh()
+        made(ob)
+        first = len(hist(ob).entries) if hist(ob) else 0
+        read = lambda: (plain(ob.quick_two.a), plain(ob.quick_two.b))
+
+        def write(name):
+            def w(v):
+                setattr(ob.quick_two, name, v)
+                ob.update_tag()
+            return w
+        drag(write("a"), [0.2, 0.4, 0.6], 0.44)
+        wait(0.8)
+        drag(write("b"), [0.3])
+        wait(2)
+        got = places(ob, first, read)
+        assert got == [(0, 0), (0.6, 0), (0.6, 0.3)], got
+    finally:
+        del bpy.types.Object.quick_two
+        bpy.utils.unregister_class(QuickTwoGroup)
+
+
 def test_an_operation_and_its_redo_panel():
     """G, then its panel (X, then Y, 0.8 s apart): each is Blender's operator ending, never a settled change."""
     ob = fresh()
