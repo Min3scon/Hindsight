@@ -198,14 +198,20 @@ class History:
         self.enabled = True
         self.morph_target = None
         self._span = None       # reach(), kept: (first, last, the steps that bound it, steps, unknown)
-        self.branch = None      # (position, entries, morph target, unknown) the session went on with below the file's state (#637)
+        self.branch = None      # (position, entries, morph target, unknown, deleted) the session went on with away from the file's
+                                # state (#637); the first `deleted` entries only lead the mesh there (#639)
         self.waits = False      # the first recovered step ahead that nobody was shown (its entry): a change goes after them all (#496)
         self.stuck = None       # the first step that couldn't be shown after a crash (its entry): reach() ends there (#628)
         self.unknown = 0        # steps read at open in an encoding this build doesn't know (#66)
 
-    def take_branch(self) -> None:
-        """The interrupted session's steps, from where it went on (#637). For an object that is there again."""
-        (self.cursor, self.entries, self.morph_target, self.unknown), self.branch, self._span = self.branch, None, None
+    def take_branch(self, go) -> int:
+        """The interrupted session's steps, from where it went on (#637). For an object that is there again. go(position)
+        moves it on past the steps the person had deleted, which then go (#639). Returns how many went: 0 when it can't pass."""
+        self.cursor, self.entries, self.morph_target, self.unknown, gone = self.branch
+        self.branch = self._span = None
+        if self.cursor < gone:
+            go(gone)
+        return self.drop_oldest(gone) if self.cursor >= gone else 0
 
     def __len__(self) -> int:
         return len(self.entries)
@@ -307,6 +313,7 @@ class History:
         self.entries = []
         self.cursor = 0
         self.morph_target = None
+        self.branch = None      # steps that wait are part of what is cleared, as replay has it (#639)
 
     def positions_of(self, target: str) -> list:
         return [i for i, e in enumerate(self.entries) if e.target == target]

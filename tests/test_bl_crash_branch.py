@@ -19,7 +19,8 @@ NAMES = "A", "B"
 def state():
     out = {}
     for name in NAMES:
-        h = runtime.history_of(bpy.data.objects[name])
+        ob = bpy.data.objects.get(name)                 # none: joined into the other
+        h = runtime.history_of(ob) if ob is not None else None
         out[name] = [e.seq for e in h.entries] if h is not None else []
     return out
 
@@ -27,7 +28,8 @@ def state():
 def child(path, ops):
     """ops, one word each: sA a stroke on A, 0 or 12 the slider, save, global, cut (killed before the step after it), full (no room
     on the disk for the next cut), nostep (none for the next step), norec (none for
-    anything) until room, later (Delete later steps), undo (Ctrl+Z), leave (closed without saving)."""
+    anything) until room, later (Delete later steps), earlier (Delete earlier steps), clear (the history of A), join (B into A),
+    undo (Ctrl+Z), leave (closed without saving)."""
     R.setup()
     known = {}
     if os.path.exists(path):
@@ -70,6 +72,14 @@ def child(path, ops):
             journal.Journal.append = write
         elif op == "later":
             assert runtime.confirm_truncate(bpy.data.objects["A"]), "nothing deleted"
+        elif op == "earlier":
+            assert runtime.delete_past(bpy.context, bpy.data.objects["A"]), "nothing deleted"
+        elif op == "clear":
+            runtime.reset_history(bpy.context, bpy.data.objects["A"])
+        elif op == "join":
+            bpy.ops.object.mode_set(mode="OBJECT")
+            bpy.ops.object.select_all(action="SELECT")
+            assert bpy.ops.hindsight.join("EXEC_DEFAULT") == {"FINISHED"}
         elif op == "undo":
             bpy.ops.ed.undo()
         elif op == "leave":
@@ -153,13 +163,13 @@ def test_a_script_gets_the_file_as_saved_and_the_steps_wait():
     H.assert_same(H.snapshot(ob()), known[was["A"][1]], "the new stroke")
 
 
-def back(path, want=None):
-    """The file, opened again in a window, has the steps it had, each with its shape."""
+def back(path, want=None, note=False):
+    """The file, opened again in a window, has the steps it had, each with its shape. note: it says what is missing."""
     with open(path + ".state", "rb") as fh:
         was, known = pickle.load(fh)
     opened(path)
     assert state() == (want or was), f"{state()}, before the crash {was}"
-    assert not R.notes(), R.notes()
+    assert bool(R.notes()) == note, R.notes()
     for name in NAMES:
         ob = bpy.data.objects[name]
         h = runtime.history_of(ob)
@@ -376,6 +386,35 @@ def test_a_step_nobody_could_write_is_told_at_that_moment_and_once():
             stroke(6, True)
     finally:
         runtime.flash_status, persistence.BIG_RECORD[0], journal.Journal.append = was, big, append
+
+
+def test_deleting_the_earlier_steps_on_the_way():
+    back(crashes("earlier", "sA sA sA save 1 sA sA earlier sA"))
+    back(crashes("earlier_part", "sA sA sA sA save 3 sA 1 earlier 1 sA", "earlier sA", "0 sA sA 1 earlier sA"))
+    back(crashes("earlier_last", "sA sA sA save 1 sA earlier"))         # killed before the next step
+    back(crashes("earlier_global", "global sA sB sA save 1 sA sB earlier sA"))
+
+
+def test_clearing_the_history_on_the_way():
+    back(crashes("clear", "sA sA sA save 1 sA sA clear sA"))
+    back(crashes("clear_back", "sA sA sA save 1 clear sA sA", "clear sA"))
+    back(crashes("clear_middle", "sA sA sA save 1 sA sA 2 clear sA"))
+    back(crashes("clear_last", "sA sA sA save 1 sA clear"))
+
+
+def test_a_script_saves_after_steps_were_deleted():
+    path = crashes("script_earlier", "sA sA sA save 1 sA earlier sA")
+    with open(path + ".state", "rb") as fh:
+        was, known = pickle.load(fh)
+    bpy.ops.wm.open_mainfile(filepath=path)
+    bpy.ops.wm.save_mainfile()
+    bpy.ops.wm.open_mainfile(filepath=path)
+    ob = bpy.data.objects["A"]
+    h = runtime.history_of(ob)
+    H.assert_same(H.snapshot(ob), known[3], "the scene stays as saved")
+    assert state()["A"][:1] == was["A"] and h.cursor == len(h.entries) == 2, (state(), was, h.cursor)
+    runtime._goto_history(h, 1, True)
+    H.assert_same(H.snapshot(ob), known[was["A"][0]], "the last stroke")
 
 
 if __name__ == "__main__":
