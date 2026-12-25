@@ -49,6 +49,7 @@ KINDS = {
     "text": (bpy.ops.object.text_add, seti("data.body", "Back")),
     "volume": (put("volumes"), seti("data.display.density", 0.5)),
     "armature": (bpy.ops.object.armature_add, seti("data.display_type", "STICK")),
+    "posed armature": (bpy.ops.object.armature_add, lambda ob: setattr(ob.pose.bones[0], "location", (1, 2, 3))),
     "lattice": (lambda: add(type="LATTICE"), seti("data.points_u", 3)),
     "empty": (lambda: add(type="EMPTY"), seti("empty_display_size", 2.0)),
     "image empty": (lambda: bpy.ops.object.empty_add(type="IMAGE"), seti("empty_image_depth", "BACK")),
@@ -77,6 +78,7 @@ def look():
             continue
         s = O.object_state(ob)
         s["field"] = O.rna_dump(ob.field, 0) if ob.field else None
+        s["pose"] = [O.rna_dump(b, 0) for b in ob.pose.bones] if ob.pose else None
         d = ob.data
         if d is not None and ob.type != "MESH":
             s["data"] = O.rna_dump(d, 1)
@@ -178,6 +180,11 @@ def test_saved_after_deleting():
         go(top)
         if look() != was:
             wrong[kind] = "GONE" if not look() else str(O.diff(was, look())[:2])[-170:]
+        for n in (top + 1, top, top + 1, top):
+            go(n)
+            if length() != top + 1 or look() != (was if n == top else {}):
+                wrong.setdefault(kind, f"at {n}: steps {top + 1} -> {length()}, {str(O.diff(was, look())[:2])[-170:]}")
+        if kind in wrong:
             print("RESULT", bpy.app.version_string[:4], kind, "| deleted |", wrong[kind], flush=True)
     assert not wrong, f"{len(wrong)} of {len(KINDS)} wrong"
 
@@ -210,8 +217,20 @@ def test_what_no_step_needs_leaves_the_file():
         assert not bones(), (how, bones())
 
 
+def test_data_that_is_gone_is_said_in_the_sidebar():
+    low, top, _was = begin("armature")
+    go(low)
+    D.orphans_purge()
+    for n in (top, low, top):
+        go(n)
+        assert length() == top and not look()
+    said = [t for _sev, t in runtime.load_notes if "its data is gone" in t]
+    assert said == ["Armature can't be brought back: its data is gone"], said
+
+
 if __name__ == "__main__":
     for t in (test_saved_before_the_step, test_saved_at_the_start_twice, test_saved_in_the_middle,
-              test_saved_after_deleting, test_a_copy_leaves_the_session_as_it_was, test_what_no_step_needs_leaves_the_file):
+              test_saved_after_deleting, test_a_copy_leaves_the_session_as_it_was, test_what_no_step_needs_leaves_the_file,
+              test_data_that_is_gone_is_said_in_the_sidebar):
         H.run(t)
     H.finish()
