@@ -10,6 +10,7 @@ import numpy as np
 
 import tests.harness as H
 from hindsight.bl import datarec, idmap, runtime
+from hindsight.bl.meshio import POSITION_KEY
 from tests.test_bl_position_cases import Desk, _id, another_mesh, delete_ball
 
 C = bpy.context
@@ -219,6 +220,110 @@ def test_a_change_of_mesh_is_recorded_when_the_mesh_it_came_to_cannot_be_kept():
     assert asked.called
     h = runtime.history_of(ob)
     assert h is not None and len(h.entries) == 1, "the change of mesh was not recorded"
+
+
+def found_in_the_middle(everywhere, change, then):
+    """Four strokes, Record everything off, the slider back 2, a change nobody records, then what finds it: the strokes
+    stay in front of it, and the slider still shows each of them."""
+    H.fresh()
+    ob = H.make_mesh(60, "A")
+    C.view_layer.objects.active = ob
+    tick("Add")
+    datarec.set_tracked(ob, True)
+    looks = []
+    for i in range(4):
+        H.enter(ob, "SCULPT")
+        H.fake_stroke(ob, i, n=30)
+        tick("Stroke")
+        H.enter(ob, "OBJECT")
+        tick("Mode")
+        looks.append(shape(ob))
+    h = runtime.history_of(ob)
+    strokes = [e.seq for e in h.entries]
+    assert [(e.meta["on"], e.meta["extra"]) for e in h.entries] == [(idmap.uid_of(ob.data), {})] * 4, "not for the engine's batch"
+    first = len(strokes) - 4
+    runtime.set_global(C, everywhere)
+    datarec.set_tracked(ob, False)
+    end = size() if everywhere else len(strokes)
+    runtime.goto(C, end - 2)
+    H.enter(ob, "OBJECT")
+    tick("Mode")
+    if change == "move":
+        ob.location.x += 1
+    else:
+        ob.data = ob.data.copy() if change == "single" else H.make_mesh(90, "Z").data
+        C.view_layer.objects.active = ob        # (Z was made active)
+    tick("Mesh")
+    now = shape(ob)
+    if then == "slider":
+        runtime.goto(C, end - 1)
+        assert np.array_equal(shape(ob), looks[2]), "the slider's place doesn't show its stroke"
+    elif then == "save":
+        bpy.ops.wm.save_as_mainfile(filepath=os.path.join(tempfile.mkdtemp(), "m.blend"))
+    elif then == "on":
+        datarec.set_tracked(ob, True)
+    else:
+        H.enter(ob, "SCULPT")
+        tick("Mode")
+        H.fake_stroke(ob, 9, n=30)
+        tick("Stroke")
+        H.enter(ob, "OBJECT")
+        tick("Mode")
+        now = shape(ob)
+    kept = [e.seq for e in h.entries]
+    assert kept[:len(strokes)] == strokes, f"cut: {[e.meta['label'] for e in h.entries]}"
+    assert len(kept) > len(strokes), "the change is recorded nowhere"
+    if everywhere:
+        return
+    for p, look in enumerate(looks, first + 1):
+        runtime.goto(C, p)
+        assert np.array_equal(shape(ob), look), f"slider to {p}: not that stroke"
+    runtime.goto(C, len(kept))
+    assert np.array_equal(shape(ob), now), "the slider to the end: not the change"
+    assert [e.seq for e in h.entries] == kept, "the slider made or cut a step"
+
+
+def shape(ob):
+    return runtime.read_mesh_snapshot(ob).arrays[POSITION_KEY].copy()
+
+
+def tick(what):
+    bpy.ops.ed.undo_push(message=what)
+    C.view_layer.update()
+    runtime._tick_once()
+    runtime._tick_once()
+
+
+def test_a_change_found_in_the_middle_goes_after_the_later_steps():
+    bad = []
+    for case in [(g, c, t) for g in (False, True) for c in ("single", "other") for t in ("slider", "save", "stroke", "on")] + [
+            (False, "move", "on")]:
+        try:
+            found_in_the_middle(*case)
+        except Exception as e:
+            bad.append(f"{case}: {type(e).__name__} {e}"[:220])
+    assert not bad, f"{len(bad)} wrong: " + " | ".join(bad)
+
+
+def test_a_mesh_with_a_vertex_that_is_no_number_goes_back_and_forward():
+    H.fresh()
+    ob = H.make_mesh(60, "A")
+    C.view_layer.objects.active = ob
+    ob.data.vertices[5].co.x = float("nan")
+    tick("Add")
+    datarec.set_tracked(ob, True)
+    looks = [shape(ob)]
+    bpy.ops.object.mode_set(mode="EDIT")
+    tick("Mode")
+    bpy.ops.mesh.select_all(action="SELECT")
+    bpy.ops.mesh.subdivide()
+    bpy.ops.object.mode_set(mode="OBJECT")
+    tick("Mode")
+    looks.append(shape(ob))
+    n = len(runtime.history_of(ob).entries)
+    for p, look in ((n - 1, looks[0]), (n, looks[1])):
+        runtime.goto(C, p)
+        assert np.array_equal(shape(ob), look, equal_nan=True), f"slider to {p}"
 
 
 if __name__ == "__main__":

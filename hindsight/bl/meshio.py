@@ -538,8 +538,6 @@ def check_snapshot(snap: Snapshot) -> None:
     but no valid indices, so this comes before anything is cleared."""
     if not adds_up(snap.counts, snap.arrays):
         raise ValueError(f"this recorded mesh is incomplete (counts {snap.counts}); the mesh was left as it is")
-    if not np.isfinite(snap.arrays.get(POSITION_KEY, 0)).all():
-        raise ValueError("this recorded mesh holds positions that aren't finite; the mesh was left as it is")
 
 
 def write_snapshot(me, snap: Snapshot, ob=None) -> None:

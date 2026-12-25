@@ -178,8 +178,11 @@ def _hist_steps(h, pre, codec: str):
 
 def _hist_doc(h) -> dict:
     mt = h.morph_target
+    on = [e.meta.get("on") for e in h.entries]
+    on = [[i, u] for i, u in enumerate(on) if u != (on[i - 1] if i else None)]      # #500: from which step on which mesh
     return {"uid": h.uid, "members": list(h.members), "cursor": int(h.cursor), "enabled": bool(h.enabled),
             "morph_target": None if mt is None else int(mt), "n_entries": len(h.entries),
+            **({"on": on} if on else {}),
             **({} if (at := h.waits_at()) is None else {"waits": at})}      # #628: a change goes after the steps ahead
 
 
@@ -624,6 +627,11 @@ def _entry(blob, meta, crc, strings: dict, max_seq: list, lost=None):
 def _put_history(reg, h, hd, slots: list, report: dict) -> None:
     """History `h` from its saved header and its steps (None where one is damaged or missing), into `reg`."""
     want = len(slots)
+    runs = hd.get("on") or []
+    for (i, u), (j, _u) in zip(runs, [*runs[1:], (want, None)]):
+        for e in slots[i:j] if u else ():
+            if e is not None:
+                e.meta["on"] = u
     saved_cursor = max(0, min(int(hd.get("cursor", want)), want))
     bad = [i for i, e in enumerate(slots) if e is None]
     mt = hd.get("morph_target")
@@ -901,6 +909,8 @@ def replay(reg, records: list) -> int:
                     stopped[uid] = 0
                 absorbed.clear()
             entry = _journal_entry(payload, strings, step_from_bytes)
+            if header.get("on"):
+                entry.meta["on"] = header["on"]
             h = get_hist(uid, entry.target)
             max_seq = entry.seq if max_seq is None else max(max_seq, entry.seq)
             st = resets.get(uid)

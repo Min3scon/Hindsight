@@ -251,6 +251,12 @@ def catch_up(idb, label: str = CHANGES_WHILE_OFF) -> list:
     uid = idmap.uid_of(idb)
     if uid is None or uid not in tracked_uids() or not _state(uid).values:
         return []
+    rt = _rt()
+    h = rt.reg().history_for(uid)
+    if h is not None and h.enabled and h.future_count() and rt.find_object(uid) and rt._changed_while_paused(idb, uid):
+        n = rt.commit_paused(h, label, True, stop=True)     # after the later steps
+        if n:
+            return h.entries[len(h.entries) - n:]
     refresh_mesh_users()
     in_mode = False
     if isinstance(idb, bpy.types.Object) and idb.type == "MESH":
@@ -1392,7 +1398,7 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
             step = mesh_step
             step.seq = rt.reg().new_seq()
             if extra.get("mesh") != LEFT:
-                step.extra = dict(step.extra or {}, on=idmap.uid_of(idb.data, create=True))   # #500: the mesh it is of
+                step.on = idmap.uid_of(idb.data, create=True) or ""     # #500: the mesh it is of
             step.records = records
             if extra:
                 step.extra = dict(step.extra or {}, **extra)

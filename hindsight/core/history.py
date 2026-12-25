@@ -353,7 +353,7 @@ class History:
         cur = self.cursor
         order = range(cur, pos) if pos > cur else range(cur - 1, pos - 1, -1)
         entries = [self.entries[i] for i in order]
-        moving = {e.target for e in entries if e.meta.get("kind", DELTA) == DELTA} & set(states)
+        moving = {e.meta["target"] for e in entries if e.meta.get("kind", DELTA) == DELTA} & set(states)
         for target in moving | (self.loose | self.half) & set(states):     # what is written whole is checked too
             self.check(target, states[target])
         whole = self.loose & set(states)
@@ -466,8 +466,9 @@ class History:
             j = i
             while j < n:
                 x = entries[j]
+                m = x.meta
                 # the engine stops at a step with extras: handing it the rest again after each is n * n
-                if x.step is not None or x.target != target or x.meta.get("kind", DELTA) != DELTA or x.meta.get("extra"):
+                if x.step is not None or m["target"] != target or m.get("kind", DELTA) != DELTA or m.get("extra"):
                     break
                 b = x.blob
                 if type(b) is not bytes:
