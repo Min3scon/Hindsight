@@ -273,7 +273,9 @@ namespace Hindsight.Editor
             foreach (KeyValuePair<string, Dictionary<string, string>> component in recorded.Values)
                 foreach (KeyValuePair<string, string> value in component.Value)
                 {
-                    if (!value.Value.StartsWith("scene:", StringComparison.Ordinal)) continue;
+                    // An object's ID has to follow: a text may begin with "scene:" too (#661).
+                    if (!value.Value.StartsWith("scene:GlobalObjectId_V1-", StringComparison.Ordinal)
+                        && !value.Value.StartsWith("scene:session-object:", StringComparison.Ordinal)) continue;
                     int slash = value.Value.IndexOf('/', 6);
                     if (!target.Objects.ContainsKey(slash < 0 ? value.Value.Substring(6) : value.Value.Substring(6, slash - 6)))
                         dangling.Add(new KeyValuePair<string, string>(component.Key, value.Key));

@@ -305,10 +305,10 @@ namespace Hindsight.Editor
 
         private static Dictionary<string, string> Recorded(Dictionary<string, string> values, Func<GameObject, string> idOf)
         {
-            List<string> references = null;
+            List<string> marked = null;
             foreach (KeyValuePair<string, string> pair in values)
-                if (HindsightPropertyValues.IsReference(pair.Value)) (references ??= new List<string>()).Add(pair.Key);
-            if (references != null) foreach (string key in references) values[key] = HindsightPropertyValues.ForHistory(values[key], idOf);
+                if (HindsightPropertyValues.IsMarked(pair.Value)) (marked ??= new List<string>()).Add(pair.Key);
+            if (marked != null) foreach (string key in marked) values[key] = HindsightPropertyValues.ForHistory(values[key], idOf);
             return values;
         }
 

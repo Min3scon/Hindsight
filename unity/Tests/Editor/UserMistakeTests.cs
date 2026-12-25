@@ -305,6 +305,80 @@ namespace Hindsight.Editor.Tests
             Assert.IsEmpty(missing);
         }
 
+        [UnityTest]
+        public IEnumerator AnObjectDraggedToAnotherOpenSceneIsAStepInBoth()
+        {
+            yield return Make("a");
+            yield return Make("b", NewSceneMode.Additive);
+            Scene a = Get("a"), b = Get("b");
+            SceneState headA = Live(a), headB = Live(b);
+            int a0 = Jumps.Position(Id(a)) - 3, b0 = Jumps.Position(Id(b)) - 3;
+            // An object dragged from one scene to the other: a step in both, and each alone goes back.
+            Undo.IncrementCurrentGroup();
+            Undo.MoveGameObjectToScene(In(b, "HS_b").gameObject, a, "Drag over");
+            yield return Quiet(Own, Id(a));
+            yield return Quiet(Own, Id(b));
+            Assert.AreEqual(0, b.rootCount);
+            Assert.AreEqual(a0 + 4, Jumps.Position(Id(a)), "it arrives in a step");
+            Assert.AreEqual(b0 + 4, Jumps.Position(Id(b)), "it leaves in a step");
+            Jumps.JumpTo(Id(a), a0 + 3);
+            yield return null;
+            AssertSame(headA, Live(a), "the first scene before the drag");
+            Jumps.JumpTo(Id(b), b0 + 3);
+            yield return null;
+            AssertSame(headB, Live(b), "the second scene before the drag");
+            EditorSceneManager.SaveScene(a);
+            EditorSceneManager.SaveScene(b);
+            string idA = Id(a), idB = Id(b);
+            Reopen("a");
+            EditorSceneManager.OpenScene(PathOf("b"), OpenSceneMode.Additive);
+            yield return Quiet(Own, idA);
+            AssertSame(headA, Live(Get("a")), "the first scene opened again");
+            AssertSame(headB, Live(Get("b")), "the second scene opened again");
+            Assert.AreEqual(a0 + 3, Jumps.Position(idA));
+            Assert.AreEqual(b0 + 3, Jumps.Position(idB));
+            Assert.IsNull(HindsightSceneCapture.LastError);
+        }
+
+        /// <summary>#661: a text is recorded and written back letter by letter, also when it looks like a recorded reference.</summary>
+        [UnityTest]
+        public IEnumerator ATextThatLooksLikeAReferenceStaysThatText([Values("ref:0", "ref:5", "ref:", "ref:99999999999", "text:", "text:ref:0",
+            "null", "missing", "", "asset:x", "scene:x", "type:x", "lines", "long")] string text)
+        {
+            if (text == "lines") text = "ref:0\ntwo\r\nlines\n";
+            if (text == "long") text = "ref:" + new string('x', 9996);
+            yield return Make("a");
+            string id = Id(Get("a"));
+            var made = new GameObject("HS_text");
+            TextMesh mesh = made.AddComponent<TextMesh>();
+            mesh.text = "before";
+            Undo.RegisterCreatedObjectUndo(made, "Create");
+            yield return Quiet(Own, id);
+            int before = Jumps.Position(id);
+            Undo.IncrementCurrentGroup();
+            Undo.RecordObject(mesh, "Text");
+            mesh.text = text;
+            Undo.FlushUndoRecordObjects();
+            yield return WaitUntil(() => Jumps.Position(id) > before, "the text as a step");
+            yield return Quiet(Own, id);
+            int after = Jumps.Position(id);
+            Undo.IncrementCurrentGroup();
+            Undo.DestroyObjectImmediate(made);
+            yield return WaitUntil(() => Jumps.Position(id) > after, "the deletion as a step");
+            yield return Quiet(Own, id);
+            string TextAt(int step) { Jumps.JumpTo(id, step); return In(Get("a"), "HS_text").GetComponent<TextMesh>().text; }
+            Assert.AreEqual(text, TextAt(after), "made again after the deletion");
+            Assert.AreEqual("before", TextAt(before));
+            Assert.AreEqual(text, TextAt(after));
+            yield return Quiet(Own, id);
+            EditorSceneManager.SaveScene(Get("a"));
+            Reopen("a");
+            yield return Quiet(Own, id);
+            Assert.AreEqual("before", TextAt(before), "after opening again");
+            Assert.AreEqual(text, TextAt(after), "after opening again");
+            Assert.IsNull(HindsightSceneCapture.LastError);
+        }
+
         [Test]
         public void AHistoryFileOfAnyVersionWithWrongBytesNeverStopsOpening([Values("6000.0.56f1", "6000.7.1f1")] string version)
         {
