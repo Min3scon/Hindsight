@@ -1856,14 +1856,22 @@ namespace Hindsight.Editor
             Held held = ScriptableObject.CreateInstance<Held>();
             using (var old = new SerializedObject(held))
                 if (HindsightPropertyValues.TryWrite(old, "value", values[path], null, out _) && old.ApplyModifiedPropertiesWithoutUndo())
+                {
+                    // A new object's lists have its own defaults: empty them, and let each reported element make room for itself.
+                    foreach (string key in HindsightPropertyValues.Read(held).Keys)
+                        if (key.StartsWith("value.", StringComparison.Ordinal) && key.EndsWith(".Array.size", StringComparison.Ordinal) && HindsightPropertyValues.TryWrite(old, key, "0", null, out _)) values[path + key.Substring(5)] = "0";
                     foreach (PropertyModification part in previous.FindAll(m => In(m.propertyPath, root) && m.propertyPath != root))
                     {
                         string rest = part.propertyPath.Substring(root.Length);
+                        for (int i = rest.IndexOf(".Array.data[", StringComparison.Ordinal); i >= 0; i = rest.IndexOf(".Array.data[", i + 1, StringComparison.Ordinal))
+                            if (old.FindProperty("value" + rest.Substring(0, i)) is SerializedProperty list && list.arraySize <= ElementIndex(rest, i + 12))
+                                values[path + rest.Substring(0, i) + ".Array.size"] = (list.arraySize = ElementIndex(rest, i + 12) + 1).ToString(CultureInfo.InvariantCulture);
                         SerializedProperty property = old.FindProperty("value" + rest);
                         if (property?.propertyType == SerializedPropertyType.ManagedReference) PutBack(serialized, values, now, others, path + rest, part.value);
                         else if (HindsightPropertyValues.TryReadPrevious(property, part, out string value)) values[path + rest] = value;
                         if (rest.EndsWith(".Array.size", StringComparison.Ordinal)) HindsightPropertyValues.TryWrite(old, "value" + rest, part.value, null, out _);
                     }
+                }
             UnityEngine.Object.DestroyImmediate(held);
         }
 

@@ -34,7 +34,7 @@ namespace Hindsight.Editor.Tests
 
         private static string State() => string.Join("\n", HindsightPropertyValues.Read(Holder)
             .Where(p => p.Key == "a" || p.Key == "b" || p.Key.StartsWith("a.") || p.Key.StartsWith("b.") || p.Key.StartsWith("list"))
-            .Select(p => p.Key + "=" + (HindsightPropertyValues.IsReference(p.Value) ? Named(p.Key) : p.Value)).OrderBy(l => l, StringComparer.Ordinal));
+            .Select(p => p.Key + "=" + (p.Value.StartsWith("ref:") ? Named(p.Key) : p.Value)).OrderBy(l => l, StringComparer.Ordinal));
 
         // Session IDs change when the scene is opened again, names don't.
         private static string Named(string path)
@@ -66,7 +66,7 @@ namespace Hindsight.Editor.Tests
             string file = Folder + "/" + way.Replace(" ", "") + ".unity";
             Scene scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
             var fixture = new GameObject("HS_holder").AddComponent<HindsightReferenceFixture>();
-            if (way != "null to A") fixture.a = new Node { s = "start", f = 1.1f, numbers = new[] { 3, 4 }, to = fixture.gameObject, inner = new Node { s = "within", to = fixture.gameObject } };
+            if (way != "null to A") fixture.a = new Node { s = "start", f = 1.1f, numbers = new[] { 3, 4 }, to = fixture.gameObject, inner = new Node { s = "within", numbers = new int[0], to = fixture.gameObject } };
             fixture.b = way == "held twice" ? fixture.a : new Node { s = "other" };
             fixture.list.Add(new Node { s = "zero" }); fixture.list.Add(new Node { s = "one" });
             if (way == "prefab instance") PrefabUtility.SaveAsPrefabAssetAndConnect(fixture.gameObject, Folder + "/holder.prefab", InteractionMode.AutomatedAction);
