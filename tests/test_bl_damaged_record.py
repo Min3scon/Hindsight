@@ -538,6 +538,21 @@ def test_the_steps_of_an_operation_that_changed_the_scene_are_tied():
         del histories["scene"]
 
 
+def test_an_object_is_tied_to_what_its_constraints_modifiers_and_drivers_point_at():
+    """Its place or shape comes from them, so it must not go on when they stop. Also through one more object."""
+    two_objects("leans")
+    ob, last = bpy.data.objects[R.NAME], bpy.data.objects.new("Last", None)
+    a, targets = runtime.history_of(ob).uid, [bpy.data.objects.new("Target%d" % i, None) for i in range(3)]
+    con, mod = ob.constraints.new("COPY_LOCATION"), ob.modifiers.new("m", "MIRROR")
+    var = ob.driver_add("location", 2).driver.variables.new()
+    assert persistence._tied(a, 7) == []
+    con.target, mod.mirror_object, var.targets[0].id, targets[0].parent = *targets, last
+    want = {f"object {o.session_uid}" for o in (*targets, last)}
+    assert want <= set(persistence._tied(a, 7)), (want, persistence._tied(a, 7))
+    last.constraints.new("COPY_LOCATION").target = ob          # round in a circle
+    assert want <= set(persistence._tied(a, 7))
+
+
 if __name__ == "__main__":
     try:
         for name, fn in list(globals().items()):

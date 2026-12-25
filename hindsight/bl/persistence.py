@@ -474,8 +474,17 @@ def _ids_from(recs) -> None:
                     idmap.note(idb, u)
 
 
+def _leans_on(ob) -> set:
+    """What ob's place or shape is made from: its parent, the targets of its constraints, modifiers and drivers.
+    shortcut: not the targets of bones' constraints and shape keys' drivers, when a lost step shows there."""
+    ad = ob.animation_data
+    rows = [ob, *ob.constraints, *ob.modifiers, *(t for f in (ad.drivers if ad else ()) for v in f.driver.variables for t in v.targets)]
+    return {o for r in rows for p in (("parent",) if r is ob else [p.identifier for p in r.bl_rna.properties if p.type == "POINTER"])
+            if isinstance(o := getattr(r, p), bpy.types.Object)}
+
+
 def _tied(uid, op) -> list:
-    """What ties a step's objects to others now: the top one of their parents, data with other users, and the operation
+    """What ties a step's objects to others now: all they lean on, data with other users, and the operation
     if it changed the scene too (it joined or separated them, #646)."""
     out, h = set(), runtime.reg().histories.get(uid)
     for m in h.members if h is not None else ():
@@ -486,13 +495,13 @@ def _tied(uid, op) -> list:
             continue
         if ob.data is not None and ob.data.users > 1:
             out.add(f"data {ob.data.session_uid}")
-        if ob.parent is None:
-            continue
-        while ob.parent is not None:
-            ob = ob.parent
-        out.add(f"object {ob.session_uid}")        # also one without an id
-        if top := runtime.obj_uid(ob) or idmap.uid_of(ob):
-            out.add(getattr(runtime.reg().history_for(top), "uid", top))
+        todo = [ob]
+        for o in todo:                             # grows: also what those lean on
+            todo += _leans_on(o) - set(todo)
+        for o in todo[1:]:
+            out.add(f"object {o.session_uid}")     # also one without an id
+            if u := runtime.obj_uid(o) or idmap.uid_of(o):
+                out.add(getattr(runtime.reg().history_for(u), "uid", u))
     if _J.get("scene_op") == op:
         out.add(f"op {op}")
     return sorted(out)

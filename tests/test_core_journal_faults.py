@@ -588,12 +588,14 @@ def test_tied_objects_stop_together_the_others_go_on():
         reg = Registry()
         persist.replay(reg, recs)
         return {u: [e.seq for e in h.entries] for u, h in reg.histories.items() if h.entries}
-    mesh = [(1, "A", None, ["data 7"]), (2, "B", 1, ["data 7"]), (3, "C", 1, []), (4, "A", None, ["data 7"]), (5, "C", None, [])]
+    pair = [(1, "A", None, ["object 7"]), (2, "B", 1, ["object 7"]), (3, "C", 1, []), (4, "A", None, ["object 7"]), (5, "C", None, [])]
     for bad in (1, 2):
-        assert left(mesh, bad) == {"C": [3, 5]}, (bad, left(mesh, bad))
-    assert left(mesh, 3) == {"A": [1, 4], "B": [2]}, left(mesh, 3)
-    assert left(mesh, 4) == {"A": [1], "B": [2], "C": [3, 5]}, left(mesh, 4)
-    assert left(mesh, 3, 0) == {"A": [1], "B": [2]}, left(mesh, 3, 0)     # an older record says no ties: all stop there
+        assert left(pair, bad) == {"C": [3, 5]}, (bad, left(pair, bad))
+    assert left(pair, 3) == {"A": [1, 4], "B": [2]}, left(pair, 3)
+    assert left(pair, 4) == {"A": [1], "B": [2], "C": [3, 5]}, left(pair, 4)
+    assert left(pair, 3, 0) == {"A": [1], "B": [2]}, left(pair, 3, 0)     # an older record says no ties: all stop there
+    mesh = [(s, u, o, ["data 7"] if t else []) for s, u, o, t in pair]
+    assert left(mesh, 1) == {} and left(mesh, 4) == {"A": [1], "B": [2], "C": [3]}, left(mesh, 4)     # until #722: all stop
     apart = [(1, "A", None, []), (2, "Scene", None, ["op 2"]), (3, "A", 2, ["op 2"]), (4, "C", None, []), (5, "A", None, [])]
     for bad in (2, 3):
         assert left(apart, bad) == {"A": [1], "C": [4]}, (bad, left(apart, bad))
