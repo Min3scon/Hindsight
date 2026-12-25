@@ -1360,6 +1360,12 @@ def _enter(obj) -> None:
         multires.begin_visit(obj)
     h = _REG.history_for(uid)
     st = _STATES.get(uid)
+    if obj.mode != "EDIT" and _mesh_owned_elsewhere(obj) and h is not None and any(e.target == uid for e in h.entries):
+        # #837, #722: with steps of its own (of the mesh it used before) its strokes are steps of its own: it records
+        # this mesh now, unless another object has steps of it, and the switch (#157) keeps the two meshes apart
+        datarec._MESH_OWNER[obj.data.as_pointer()] = uid
+        datarec._refresh_mesh_users()
+        st = _STATES.get(uid)
     if _mesh_owned_elsewhere(obj):
         # D39: a linked duplicate's mesh is recorded by its owner; this object starts from the mesh
         # as it is (nothing done through the owner becomes a step here)
