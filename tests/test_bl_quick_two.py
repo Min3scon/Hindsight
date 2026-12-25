@@ -403,6 +403,10 @@ def test_two_values_beside_driven_ones():
     assert got == want, f"{got} instead of {want}"
     assert names == [["count"], ["constant_offset_displace"]], names
     assert [at for at in told[1] if at[-1] == 0] == [], told      # (the driven item of that vector)
+    for old, new in ((datarec.adapters.ANIMATED, 0.0), (0.0, datarec.adapters.ANIMATED)):
+        out = set()                 # the driver breaks or runs again during the drag: that is not a setting they share
+        datarec._settings([1.0, old, 0.5], [2.0, new, 0.5], ("rna", "limits"), out)
+        assert out == {("rna", "limits", 0)}, out
 
 
 def test_a_colour_with_a_driven_channel_is_one_step():

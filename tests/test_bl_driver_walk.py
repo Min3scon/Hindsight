@@ -3,6 +3,7 @@ driven object gets no step, and no step after its place is lost. What the person
 import os, sys, tempfile, time; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from types import SimpleNamespace
 import bpy
+import hindsight
 import tests.harness as H
 from hindsight.core import globaltl
 from hindsight.bl import datarec, prefs, runtime
@@ -665,6 +666,103 @@ def test_a_driver_that_breaks_by_itself_leaves_the_value_to_the_person():
     assert not bad, bad
 
 
+def test_a_driver_that_breaks_and_runs_again_makes_no_step_and_hides_none():
+    """1/far by turns: only what the person does is a step: under the broken driver, after going back there, and beside."""
+    bad = []
+    for name in ("one item of an input", "Bevel", "Geometry Nodes input"):
+        scene()
+        get, path, *item = TARGETS[name]
+        put = lambda p, v: (exec(f"x{'' if p[0] == '[' else '.'}{p} = {v}", {"x": get()}), get().update_tag())
+        far = lambda x: D.objects["E"].location.__setitem__(0, x)
+
+        def again():
+            far(1)
+            f = get().animation_data.drivers[0]
+            f.driver.expression = f.driver.expression
+            get().update_tag()
+        do("Move E", lambda: far(1))
+        do("Add driver", lambda: drive(name, "1/far"))
+        made = []
+        for label, fn in (("breaks", lambda: far(0)), ("typed", lambda: put(path + str(item or ""), 0.7)), ("back", None),
+                          ("typed there", lambda: put(path + str(item or ""), 0.3)),
+                          ("beside", lambda: put(BESIDE[name], 2)), ("runs again", again), ("breaks again", lambda: far(0)),
+                          ("typed again", lambda: put(path + str(item or ""), 0.6))):
+            if fn is None:
+                go("A", len(steps("A")) - 1)
+                continue
+            was = {o: len(steps(o)) for o in "AE"}
+            do(label, fn)
+            made.append((label, *(len(steps(o)) - was[o] for o in "AE")))
+        want = [("breaks", 0, 1), ("typed", 1, 0), ("typed there", 0, 0), ("beside", 1, 0), ("runs again", 0, 1),
+                ("breaks again", 0, 1), ("typed again", 1, 0)]
+        go("A", len(steps("A")) - 2)
+        if made != want or round(value(name), 3) != 0.3:
+            bad.append((name, made, value(name)))
+    assert not bad, bad
+
+
+def test_a_materials_own_value_is_the_persons_again_when_its_driver_goes():
+    """4.2 tells nobody that a driver is removed."""
+    scene()
+    do("Add driver", lambda: drive("roughness"))
+    do("Remove", lambda: D.materials["Paint"].driver_remove("roughness"))
+    for v in (0.7, 0.4):
+        t = total()
+        do("Typed", lambda: setattr(D.materials["Paint"], "roughness", v))
+        assert total() - t == 1, (v, total() - t)
+    go("A", len(steps("A")) - 1)
+    assert abs(value("roughness") - 0.7) < 1e-6, value("roughness")
+
+
+def test_a_change_made_without_hindsight_beside_a_driver():
+    """The file was changed where Hindsight is not installed. A broken driver in the same material: what the person types
+    after opening is a step. A driver that was added there: that it breaks later is none."""
+    made, vec = {}, 'nodes["Vec"].inputs[0].default_value'
+    for way in ("broken", "added"):
+        scene()
+        far = lambda x: D.objects["E"].location.__setitem__(0, x)
+
+        def driver():
+            f = (NODES().driver_add(vec, 1) if way == "broken" else D.objects["A"].driver_add('modifiers["Bevel"].width'))
+            v = f.driver.variables.new()
+            v.name, v.type, v.targets[0].id = "far", "TRANSFORMS", D.objects["E"]
+            f.driver.expression = "1/far"
+        do("Move E", lambda: far(1))
+        if way == "broken":
+            do("Add driver", driver)
+            do("Broke", lambda: far(0))
+        f = os.path.join(tempfile.mkdtemp(), "x.blend")
+        bpy.ops.wm.save_as_mainfile(filepath=f)
+        hindsight.unregister()
+        H._registered[0] = False
+        bpy.ops.wm.open_mainfile(filepath=f)
+        NODES().nodes["Math"].inputs[1].default_value = 3
+        if way == "added":
+            driver()
+        C.view_layer.update()
+        bpy.ops.wm.save_as_mainfile(filepath=f)
+        H.fresh()
+        prefs.FORCE["record_scope"] = "EVERYTHING"
+        bpy.ops.wm.open_mainfile(filepath=f)
+        timer()
+        assert steps("A")[-1] == runtime.OUTSIDE_LABEL, (way, steps("A"))
+        for label, fn in ((("typed", lambda: NODES().path_resolve(vec).__setitem__(1, 0.7)),) if way == "broken" else
+                          (("breaks", lambda: far(0)),)):
+            n = len(steps("A"))
+            do(label, fn)
+            made[way] = len(steps("A")) - n
+    assert made == {"broken": 1, "added": 0}, made
+
+
+def test_a_datablock_that_comes_back_keeps_its_identity():
+    """Blender uses the address of a removed datablock again: a material's own tree that stands there now is another one."""
+    scene()
+    idmap, g, tree = datarec.idmap, D.node_groups["G"], D.materials["Paint"].node_tree
+    u, other = idmap.claim(g), idmap.claim(tree)
+    idmap._own(u, tree, tree.as_pointer())      # (played: the group stood where the tree is)
+    assert (idmap.claim(g), idmap.claim(tree)) == (u, other) and u != other
+
+
 if __name__ == "__main__":
     H.run(test_what_a_driver_reads_moves_and_the_driven_object_gets_no_step)
     H.run(test_what_the_person_changes_beside_a_driver_is_a_step)
@@ -681,4 +779,8 @@ if __name__ == "__main__":
     H.run(test_a_jump_goes_onto_blenders_undo_after_its_drivers_have_run)
     H.run(test_only_the_adapters_asked_for_are_read)
     H.run(test_a_driver_that_breaks_by_itself_leaves_the_value_to_the_person)
+    H.run(test_a_driver_that_breaks_and_runs_again_makes_no_step_and_hides_none)
+    H.run(test_a_materials_own_value_is_the_persons_again_when_its_driver_goes)
+    H.run(test_a_change_made_without_hindsight_beside_a_driver)
+    H.run(test_a_datablock_that_comes_back_keeps_its_identity)
     H.finish()
