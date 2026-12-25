@@ -410,6 +410,57 @@ def test_the_value_set_after_a_light_loses_its_driver_is_a_step():
     print("RESULT light 2 of 2")
 
 
+def test_a_jump_that_puts_drivers_back_updates_the_scene_once():
+    """However many drivers come back: once per object made a jump over 1,000 of them take many times as long."""
+    H.fresh()
+    prefs.FORCE["record_scope"] = "EVERYTHING"
+    C.scene.hindsight.use_global = True
+    bpy.ops.mesh.primitive_cube_add()
+    obs = [bpy.data.objects.new(f"D{i}", C.object.data) for i in range(6)]
+    for o in obs:
+        C.scene.collection.objects.link(o)
+    datarec.set_file_tracked(True)
+    timer()
+    do("Start", lambda: None)
+
+    def add():
+        for o in obs:
+            o.driver_add("location", 0).driver.expression = "0.375"
+            o.update_tag()
+
+    def place():
+        vis = runtime._visible_uids()
+        return runtime._gpos(vis, runtime._groups(vis))
+    before = place()
+    do("Drive", add)
+    after = place()
+    runtime.goto(C, before)
+    timer()
+    assert not any(o.animation_data and o.animation_data.drivers for o in obs)
+    updates, inside, real = [], [False], datarec.let_drivers_run
+
+    def count(*_):
+        if inside[0]:
+            updates.append(1)
+
+    def watched():
+        inside[0] = True
+        try:
+            real()
+        finally:
+            inside[0] = False
+    bpy.app.handlers.depsgraph_update_post.append(count)
+    datarec.let_drivers_run = watched
+    try:
+        runtime.goto(C, after)
+    finally:
+        datarec.let_drivers_run = real
+        bpy.app.handlers.depsgraph_update_post.remove(count)
+    print("RESULT scene updates for 6 drivers put back:", len(updates), flush=True)
+    assert all(len(o.animation_data.drivers) == 1 for o in obs)
+    assert len(updates) == 1, len(updates)
+
+
 if __name__ == "__main__":
     H.run(test_what_a_driver_reads_moves_and_the_driven_object_gets_no_step)
     H.run(test_what_the_person_changes_beside_a_driver_is_a_step)
@@ -418,4 +469,5 @@ if __name__ == "__main__":
     H.run(test_what_the_person_changes_in_a_list_with_a_keyed_item_is_a_step)
     H.run(test_a_broken_or_muted_driver_leaves_the_value_to_the_person)
     H.run(test_the_value_set_after_a_light_loses_its_driver_is_a_step)
+    H.run(test_a_jump_that_puts_drivers_back_updates_the_scene_once)
     H.finish()
