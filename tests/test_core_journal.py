@@ -932,6 +932,25 @@ def test_a_step_on_a_damaged_saved_state():
     assert _on_file([_numbered(5, 3, 2, 3)], 3)[0] == [], "a step before it is missing"
 
 
+def test_earlier_steps_deleted_with_a_damaged_one_among_them():
+    """#637: the file's first steps can't be read, "Delete earlier steps" after the save. The first it deleted are those that
+    are gone already: no step it left is dropped, and a stroke plays only on the shape it was made on."""
+    def drop(n):
+        return "DROP", {"hist": "H1", "n": n, "s": "s1", "no": 1}, b""
+    assert _on_file([drop(1), _numbered(4, 2, 2, 3)], 1) == ([2, 3, 4], False, False)       # 1 can't be read, 1 deleted
+    assert _on_file([drop(2), _numbered(4, 1, 2, 3)], 1) == ([3, 4], False, False)
+    assert _on_file([drop(1), _numbered(4, 2, 2, 3)], 2) == ([3, 4], False, False)
+    assert _on_file([drop(1), _numbered(4, 2, 2, 3)], 3) == ([4], False, False)
+    assert _on_file([drop(3), _numbered(4, 0, 2, 0)], 1) == ([4], False, False)
+    assert _on_file([_numbered(4, 3, 1, 3), ("DROP", {"hist": "H1", "n": 2, "s": "s1", "no": 2}, b""), _numbered(5, 2, 3, 4)], 1) == (
+        [3, 4, 5], False, False)
+    first = _numbered(4, 0, 1, 0)                                                           # before every step
+    assert _on_file([first], 1) == ([2, 3], False, True), "a shape at a place it never had"
+    assert _on_file([drop(1), _numbered(4, 0, 2, 0)], 1) == ([2, 3], True, False)
+    again = [("META", {"resync": True, "s": "s2", "had": 0}, b""), _numbered(4, 0, 1, 0, s="s2")]
+    assert _on_file(again, 1) == ([2, 3], True, False), "the next session counts from what it opened with"
+
+
 def test_a_field_of_a_wrong_type_costs_no_step():
     """#637: a changed record. A value no Hindsight writes there reads as "some steps are missing": everything there is plays and it is told."""
     from hindsight.core.persist import replay
@@ -1226,6 +1245,7 @@ TESTS = [
     test_last_number_in_place,
     test_left_without_saving_on_a_full_disk,
     test_a_step_on_a_damaged_saved_state,
+    test_earlier_steps_deleted_with_a_damaged_one_among_them,
     test_crash_tolerance,
     test_atomic_write,
     test_registry_roundtrip,

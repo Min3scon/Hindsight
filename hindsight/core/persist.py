@@ -1025,6 +1025,8 @@ def replay(reg, records: list) -> int:
         if left:
             leave()
         skew.clear(); stopped.clear(); live.clear(); cuts.clear(); lost.clear(); gaps.clear(); sure.clear()
+        for h in reg.histories.values():
+            h.gone = 0                          # it counts from what it opened with
         holes = 0
         for u, (at, v) in filed.items():        # opened as the file is; a branch taken before stays offered
             offered[u] = (at, view(reg.histories[u]))
@@ -1075,7 +1077,7 @@ def replay(reg, records: list) -> int:
             lost[u] = min(at, lost.get(u, at))
         at = header.get({"STEP": "at", "TRUNC": "keep"}.get(rtype), inf if rtype in ("RESET", "DROP") else -1)
         after = header.get("after") if rtype in ("STEP", "TRUNC") and uid in reg.histories and lost.get(uid, 0) > -2 else None
-        if after is not None and (after or at + skew.get(uid, 0) < 0):
+        if after is not None and (after or at + skew.get(uid, -reg.histories[uid].gone) < 0):
             h = reg.histories[uid]
             n = place(h, after) if after else None
             if n is None and after and at == h.gone + h.cursor and h.gone and uid not in adrift | filed.keys() and (
@@ -1161,8 +1163,12 @@ def replay(reg, records: list) -> int:
             off_branch(h)
             if uid in stopped:
                 continue
+            gone = max(0, min(int(header.get("n", 0)), h.gone))      # the oldest: those that can't be read from the file
+            h.gone -= gone
+            if uid in skew:
+                skew[uid] += gone
             k = skew.get(uid, 0)
-            n = max(0, min(int(header.get("n", 0)), len(h.entries) - k))
+            n = max(0, min(int(header.get("n", 0)) - gone, len(h.entries) - k))
             d = min(n, h.cursor)                     # only steps before the saved state may go
             mt = h.morph_target
             if d:
@@ -1205,7 +1211,7 @@ def replay(reg, records: list) -> int:
                     rec = reg.saved.get(m)
                     reg.saved[m] = dict(rec, mesh=fp) if isinstance(rec, dict) else {"mesh": fp}
             h.entries = []
-            h.cursor = 0
+            h.cursor = h.gone = 0
             h.morph_target = None
             spot.pop(uid, None)
             skew.pop(uid, None)
