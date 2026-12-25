@@ -56,6 +56,7 @@ _PASSIVE_PREFIXES = ("VIEW3D_OT_rotate", "VIEW3D_OT_move", "VIEW3D_OT_zoom", "VI
                      "GRAPH_OT_view", "ACTION_OT_view", "ANIM_OT_change_frame")
 
 _DIRTY: dict = {}            # uid -> time of the last update seen
+_IDS = re.compile("[0-9a-f]{16}").findall     # the uids in a path or a value
 _BODIES: dict = {}           # object uid -> its latest body, packed (see _body): to bring it back if deleted
 _BODY_DIRTY: set = set()     # object uids whose body must be read again
 _OPS = {"marker": None}      # (count, pointer of the newest) of window_manager.operators
@@ -1778,28 +1779,26 @@ def resolve_missing_refs() -> None:
     adapters.drop_recreated_orphans()
 
 
-_IDS = re.compile("[0-9a-f]{16}").findall
-
-
 def touched(moves) -> tuple:
-    """#793: what a jump of these (history, position) can leave a rest in: (what to read whole: what it moves, who records or
-    points to what its steps name; does it move where objects are; what differs there already)."""
+    """#793: what a jump of these (history, position) can leave a rest in: (what to read whole, every place too, what differs)."""
     full, names, places = {*_DIRTY, *adapters.MISSING_REFS}, set(), False
     for h, pos in moves:
-        full.update(h.members)
         for i in range(min(h.cursor, pos), min(max(h.cursor, pos), len(h.entries))):
             step = h.step(i) if h.entries[i].meta.get("kind") == DATA else None
             for r in step.records if step is not None else ():
                 for p, (old, new) in r.changes.items():
-                    places |= r.adapter == "scene" and p in (adapters.SCENE_NAME, "collections", adapters.COLL_SETTINGS)
+                    places |= r.adapter == "scene" and (p in (adapters.SCENE_NAME, "collections", adapters.COLL_SETTINGS) or p[:4] == "@ls:")
                     names.update(_IDS(p), () if p[0] == "@" else {*_IDS(repr(old))} ^ {*_IDS(repr(new))})
-    if names:
-        with idmap.frame():
-            full.update(names, map(idmap.uid_of, bpy.data.scenes))
-            obs = [o for o in map(idmap.find, names) if isinstance(o, bpy.types.Object)]
-            full.update(idmap.uid_of(x) for us in (bpy.data.user_map(subset=obs) if obs else {}).values() for x in us)
-            full.update(u for u, st in _rt()._STATES.items() if any(
-                p[0] == "@" and not names.isdisjoint(_IDS(p)) for _a, p in st.values or ()))
+    with idmap.frame():
+        full.update(map(idmap.uid_of, bpy.data.scenes) if names or places else ())
+        full.update(names := names | {u for h, _pos in moves for u in h.members})
+        obs = {o for o in map(idmap.find, names) if isinstance(o, bpy.types.Object)}
+        for _ in range(2):      # a camera points to it: the object that has the camera is one further
+            obs = {x for us in (bpy.data.user_map(subset=obs) if obs else {}).values() for x in us
+                   if not isinstance(x, (bpy.types.Scene, bpy.types.Collection))}
+            full.update(map(idmap.uid_of, obs))
+        full.update(u for u, st in _rt()._STATES.items() if any(
+            p[:4] == "@ls:" or p[0] == "@" and not names.isdisjoint(_IDS(p)) for _a, p in st.values or ()))
     return full, places, unrecorded(full, places)
 
 
@@ -1812,10 +1811,8 @@ def unrecorded(full, places) -> dict:
             idb, st = idmap.find(u), _rt()._STATES.get(u)
             if idb is None or st is None or not st.values or is_linked(idb):
                 continue
-            now = capture(idb) if u in full else {
-                ("object", "collections"): sorted(refs[c] for c in A.users_collection(idb)), ("object", "hide"): A._hidden(idb)}
-            out[u] = _diff(st.values, now) if u in full else {
-                k: (st.values[k], v) for k, v in now.items() if st.values.get(k, v) != v}
+            out[u] = _diff(st.values, capture(idb) if u in full else {**st.values, ("object", "hide"): A._hidden(idb),
+                ("object", "collections"): sorted(refs[c] for c in A.users_collection(idb))})
     return out
 
 
@@ -1824,8 +1821,7 @@ def settle_jump(full, places, before: dict) -> None:
     step that cuts every step ahead. What differed before the jump is the person's and stays."""
     adapters.forget_loose_groups()
     adapters.forget_loose_data()
-    if any(getattr(x, "type", "") == "ARMATURE" or isinstance(x, bpy.types.Scene) for x in map(idmap.find, full - before.keys())):
-        bpy.context.view_layer.update()     # brought back: a pose has its bones, a scene its layers after it
+    bpy.context.view_layer.update()     # a driven value follows, a pose brought back has its bones, a scene its layers
     for u, diff in unrecorded(full, places).items():
         rest = {k: v for k, (_was, v) in diff.items() if k not in before.get(u, ())}
         if rest:
