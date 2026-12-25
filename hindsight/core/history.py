@@ -200,6 +200,7 @@ class History:
         self._span = None       # reach(), kept: (first, last, the steps that bound it, steps, unknown)
         self.waits = False      # the first recovered step ahead that nobody was shown (its entry): a change goes after them all (#496)
         self.stuck = None       # the first step that couldn't be shown after a crash (its entry): reach() ends there (#628)
+        self.late: dict = {}    # {uid: (its note, was it going to the end?)}: not compared with the file yet, no memory (#654)
         self.unknown = 0        # steps read at open in an encoding this build doesn't know (#66)
 
     def __len__(self) -> int:
@@ -219,6 +220,8 @@ class History:
         """(first, last) position the cursor can reach. Every step undoes and redoes itself, so the cursor can't
         cross a step in an encoding this build doesn't know (dev/FORMAT5_ENCODINGS.md)."""
         es, n = self.entries, len(self.entries)
+        if self.late:           # nobody knows yet whether the object is as the steps have it
+            return self.cursor, self.cursor
         if not self.unknown and self.stuck is None:
             return 0, n
         if self._span is not None:          # asked at every redraw: looked through again only after a change
@@ -266,7 +269,7 @@ class History:
         """Is a step this build can't read after the cursor? Recording would cut it, so the history is held: kept
         as it is and not recorded into. Not so before a step that couldn't be shown after a crash: a change goes after
         it, behind a wall (runtime.commit_paused)."""
-        return self.stuck is None and self.reach()[1] < len(self.entries)
+        return bool(self.late) or self.stuck is None and self.reach()[1] < len(self.entries)
 
     # ----------------------------------------------------------- editing list
     def truncate_future(self) -> list:

@@ -1079,6 +1079,8 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
     targets.sort(key=lambda u: (u not in scenes, u))
     for u in targets:
         h = rt.reg().history_for(u)
+        if h is not None and h.late:
+            rt.look_again()
         if h is not None and h.waits and h.enabled and not h.held():
             rt.after_recovered(h, label)
     steps = []

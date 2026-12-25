@@ -1003,6 +1003,10 @@ def commit(obj, label: str | None = None, mode: str | None = None, full: bool = 
         full = True
         label = DYNTOPO_VISIT_LABEL
     h = _REG.history_for(uid)
+    if h is not None and h.late:
+        n = len(h.entries)
+        look_again()                         # what was done since the opening is in that step too
+        return h.step(len(h.entries) - 1) if len(h.entries) > n else None
     if h is not None and (not h.enabled or h.held()):
         return None
     if h is not None and h.waits:            # only a real change goes after them, entering a mode is none
@@ -1329,6 +1333,7 @@ def _on_depsgraph(scene, depsgraph=None) -> None:
 
 @guard.guarded("recorder")
 def _tick_once() -> bool:
+    look_again(LATE_SECONDS)
     check_mode_transition()
     painting = _watch_image_paint()
     multires.flush()
@@ -1846,6 +1851,7 @@ def stroke_running() -> bool:
 def commit_waiting() -> bool | None:
     """#107: a change the timer hasn't recorded yet becomes a step now, before a jump or a save. True when one
     still waits for memory (datarec.flush_pending)."""
+    look_again()
     _commit_dirty(0.0)
     return datarec.flush_pending()
 
@@ -2215,6 +2221,7 @@ def step_list(context, around: int = 12) -> list:
 
 
 def step(context, delta: int) -> bool:
+    look_again()
     info = scrub_info(context)
     if info is None or info["locked"]:
         return False
@@ -2325,6 +2332,8 @@ def _refused(h, pos: int) -> str:
     if lo <= pos <= hi:
         return ""
     back = pos < lo
+    if h.late:
+        return NO_MEMORY_TEXT.format(n=h.cursor)
     e = h.entries[lo - 1 if back else hi]
     text = DAMAGED_TEXT if e.sound is False else WALL_TEXT if is_wall(e._bc[0]) else STOPPED_TEXT
     return text.format(way="back" if back else "forward", n=lo if back else hi)
@@ -2385,10 +2394,20 @@ def _plays_alone(h, uid, lo: int, hi: int) -> bool:
     return True
 
 
+def _short(h, i: int) -> bool:
+    """h.step(i) gave None: was it only memory? A step with something wrong ends reach(). Whoever does something lasting
+    on that None asks this first (#654)."""
+    lo, hi = h.reach()
+    return lo <= i < hi
+
+
 def _play_alone(h, uid, st, a: int, b: int) -> None:
     """Take st, uid's mesh at position a of h, to position b."""
     order = range(a, b) if b > a else range(a - 1, b - 1, -1)
-    if h.cross(order, {uid: st}, None, {}) < len(order) or not meshio.adds_up(st.counts, st.arrays):
+    n = h.cross(order, {uid: st}, None, {})
+    if n < len(order) and _short(h, order[n]):
+        raise MemoryError
+    if n < len(order) or not meshio.adds_up(st.counts, st.arrays):
         raise ValueError("a recorded mesh doesn't add up")
 
 
@@ -2433,6 +2452,8 @@ def _saved_mesh(h, uid, fp, n: int, left) -> MeshState | None:
             continue
         step = h.step(i)
         if step is None:
+            if _short(h, i):
+                raise MemoryError
             continue
         st = MeshState({}, {})
         st.set_snapshot(getattr(step, side))
@@ -2458,6 +2479,8 @@ def _rebuild_from_history(ob, uid, h, fp, vals, left) -> dict | None:
         st.values = dict(vals)
         _play_alone(h, uid, st, c, n)
         step = _outside_step(ob, uid, st, False)
+    except MemoryError:
+        raise
     except Exception as e:
         log.error_once(("outside_rebuild", str(e)), f"could not rebuild the saved mesh of {ob.name}: {e}", e)
         return None
@@ -2754,6 +2777,9 @@ def saved_prints() -> dict:
             log.error_once(("saved_prints", str(e)), f"could not note {getattr(ob, 'name', u)} for saving: {e}", e)
             rec = None                         # not noted: never taken as unchanged when the file is opened
         out[u] = rec
+    for h in _REG.histories.values():           # #654: not compared yet: the next opening does it with the same note
+        for u, (rec, _end) in h.late.items():
+            out[u] = rec
     ov = override_ids()
     if ov:
         out[OVERRIDES_KEY] = ov               # D109: their ids, which Blender drops on load
@@ -2787,6 +2813,8 @@ def _copy_meshes(ids) -> dict:
                         out[u] = meshio.read_snapshot(was.data, ob=was, extras=extras_on(now[u])).copy()
             finally:
                 bpy.data.batch_remove([d for k in kinds for d in getattr(bpy.data, k) if d.as_pointer() not in ours])
+    except MemoryError:
+        raise
     except Exception as e:
         log.error_once(("blend1_bridge", type(e).__name__), f"could not read the backup copy of the file ({type(e).__name__})")
         return {}
@@ -2826,6 +2854,8 @@ def _bridge_from_backup(ob, uid, h, fp, vals, left, copy) -> dict | None:
             return None
         _append_outside(h, step)
         return st.values
+    except MemoryError:
+        raise
     except Exception as e:
         log.error_once(("blend1_bridge", type(e).__name__), f"could not use the backup copy of the file ({type(e).__name__})")
         return None
@@ -2837,6 +2867,8 @@ def _as_recorded(ob, uid, h, left) -> bool:
         return False
     try:
         return _saved_mesh(h, uid, mesh_fingerprint(ob), h.cursor, left) is not None
+    except MemoryError:
+        raise
     except Exception as e:
         log.error_once(("outside_rebuild", str(e)), f"could not rebuild the saved mesh of {ob.name}: {e}", e)
         return False
@@ -2906,6 +2938,8 @@ def _to_the_end(ob, u, h, st, left) -> bool:
         return False
     h.goto(n, {u: st})
     if h.cursor < n:                        # a step that can't be read (History.step)
+        if _short(h, h.cursor):
+            raise MemoryError               # _check_each puts the position back
         h.goto(c, {u: st})
         return False
     return True
@@ -2916,16 +2950,17 @@ def _values_changed(old, now) -> bool:
     return len(changes) > len(list(datarec._moves_only(changes)))
 
 
-def _back_together(saved, changed, left, same) -> dict:
+def _back_together(saved, changed, left, same, again) -> dict:
     """#459: one position for all (global history) and it is back: a change made without Hindsight takes every history to
     its end, so the position is what is on screen. {history with steps ahead: bytes of left kept for it}, empty when
     nothing changed or none is back. Each on its own: one that can't be read to its end isn't in it and stops no other.
     same: gets the objects whose values are as they were saved."""
     vis = _visible_uids() if use_global() else set()
-    back = [h for h in _REG.histories.values() if h.cursor < len(h.entries) and not vis.isdisjoint(h.members)]
+    back = [h for h in _REG.histories.values() if h.cursor < len(h.entries) and not vis.isdisjoint(h.members)
+            and (again is None or not saved.keys().isdisjoint(h.members))]
     if not back:
         return {}
-    tracked, old, differs = datarec.tracked_uids(), set(), any(changed.values())
+    tracked, old, differs = datarec.tracked_uids(), set(), bool(again) or any(changed.values())
     for u, rec in saved.items():
         ob = idmap.find(u) or find_object(u)
         if u in tracked and ob is not None and isinstance(rec, dict) and rec.get("values") and not (
@@ -2939,6 +2974,8 @@ def _back_together(saved, changed, left, same) -> dict:
                     differs = _values_changed(was, now)
                     if isinstance(ob, bpy.types.Object) and not rec.get("missing") and not datarec._diff(was, now):
                         same.add(u)
+                except MemoryError:
+                    raise
                 except Exception as e:      # _check_outside says so for this one
                     differs = True
                     log.error_once(("outside_back", str(e)), f"could not compare {ob.name} with how it was saved: {e}", e)
@@ -2951,6 +2988,8 @@ def _back_together(saved, changed, left, same) -> dict:
         ob = idmap.find(u) or find_object(u)
         try:
             ready = _ready(h, u, ob, saved, old, left)
+        except MemoryError:
+            raise
         except Exception as e:
             ready = False
             log.error_once(("outside_ready", str(e)), f"could not read the steps ahead of the position: {e}", e)
@@ -2985,6 +3024,8 @@ def _after_all(h, left) -> bool:
         return False
     try:
         commit_paused(h, OUTSIDE_LABEL, True)
+    except MemoryError:
+        raise
     except Exception as e:
         log.error_once(("outside_after", str(e)), f"could not go to the end of a history: {e}", e)
         return False
@@ -2999,6 +3040,8 @@ def _note_names(h, i) -> bool:
     _ready reads the steps ahead anyway, and _mesh_users then doesn't unpack them again."""
     step = h.step(i)
     if step is None:
+        if _short(h, i):
+            raise MemoryError
         return False
     e, out = h.entries[i], []
     for r in step.records or ():
@@ -3178,18 +3221,23 @@ def _check_outside(ob, u, rec, left, changed, copy, back, same) -> bool:
     return outside
 
 
-def check_outside_changes(saved: dict) -> None:
+def check_outside_changes(saved: dict, again: set | None = None) -> None:
     """D46: after opening a file, compare every recorded object with how Hindsight saved it. Values
     changed in a session without Hindsight become one step, and so does a changed mesh when the saved one can be
-    had again; when it can't, the steps stay behind one that can't be crossed (#309), never played back onto it."""
+    had again; when it can't, the steps stay behind one that can't be crossed (#309), never played back onto it. An object there
+    is no memory for waits (_compare_later). again: from look_again, those whose history was going to its end."""
     outside, left, changed, copies = set(), [OPENING_MAX], {}, []
-    saved = {**dict.fromkeys(_REG.unnoted), **(saved or {})}       # a missing note is one that can't be read
+    if again is None:
+        saved = {**dict.fromkeys(_REG.unnoted), **(saved or {})}   # a missing note is one that can't be read
+    late = set()
     for u, rec in saved.items():        # R045: each mesh is hashed once, before anything is changed here
         ob = None if u == OVERRIDES_KEY else idmap.find(u) or find_object(u)
         fp = rec.get("mesh") if isinstance(rec, dict) else None
         if isinstance(fp, str) and _mesh_history(ob, u) is not None:
             try:
                 changed[u] = mesh_changed(ob, fp)
+            except MemoryError:
+                late.add(u)
             except Exception as e:
                 changed[u] = True
                 log.error_once(("outside", u), f"could not compare {ob.name} with how it was saved: {e}", e)
@@ -3200,11 +3248,18 @@ def check_outside_changes(saved: dict) -> None:
         return copies[0]
     same: set = set()
     try:
-        back = _back_together(saved, changed, left, same)
+        if late and use_global() and any(h.cursor < len(h.entries) for h in _REG.histories.values()):
+            raise MemoryError           # whether all go to their end depends on every one of them
+        back = _back_together(saved, changed, left, same, again)
+    except MemoryError:
+        back, late = {}, set(saved)
+        _NAMED.clear()
     except Exception as e:
         back = {}
         same.clear()
         log.error_once(("outside_back", str(e)), f"could not compare the file with how it was saved: {e}", e)
+    for u in late:
+        _compare_later(u, saved.pop(u), again is not None and u in again)
     was, OP_GROUP[0] = OP_GROUP[0], [None]      # all that was changed is one global position
     paused = [h for h in back if not h.enabled]
     for h in paused:                            # as bridge_paused: what was changed is recorded, the pause stays
@@ -3218,8 +3273,14 @@ def check_outside_changes(saved: dict) -> None:
             h.enabled = False
     there = all(h.cursor == len(h.entries) for h in _REG.histories.values() if h.members and datarec._is_scene_uid(h.members[0]))
     for h in back:
-        if there and idmap.find(h.members[0]) is None:
-            h.cursor = len(h.entries)           # added and deleted ahead: not there at the end either
+        if h.late:
+            continue
+        if idmap.find(h.members[0]) is None:
+            if there:
+                h.cursor = len(h.entries)       # added and deleted ahead: not there at the end either
+            elif any(x.late for x in back):     # its scene waits
+                _compare_later(h.members[0], saved.get(h.members[0]), True)
+                continue
         outside.update(h.members)
     if outside:
         # D83: the file already holds these changes, so for crash recovery its state is the position
@@ -3232,6 +3293,52 @@ def check_outside_changes(saved: dict) -> None:
         _journal("META", {"saved": {u: prints[u] for u in sorted(outside) if u in prints}})
 
 
+def _compare_later(u, rec, end: bool) -> None:
+    """#654: there was no memory to compare u with rec, its note. Its history waits as it is: no jump, no step, no wall,
+    until look_again or the next opening (saved_prints) has compared it. end: it was going to its end (_back_together)."""
+    h = _REG.history_for(u)
+    if h is not None and h.entries:
+        h.late[u] = rec, end
+        note = "WARNING", NO_MEMORY_TEXT.format(n=h.cursor)
+        if note not in load_notes:
+            load_notes.append(note)
+
+
+LATE_SECONDS = 5.0
+_LOOKED = [0.0]
+
+
+def look_again(wait: float = 0.0) -> None:
+    """#654: compares what waits (_compare_later) again, unless that was tried less than wait seconds ago."""
+    hists = [h for h in _REG.histories.values() if h.late]
+    if not hists or time.monotonic() < _LOOKED[0] + wait or _SUSPEND[0] or stroke_running():
+        return
+    late = {u: x for h in hists for u, x in h.late.items()}
+    obs = {u: ob for u in late if isinstance(ob := idmap.find(u) or find_object(u), bpy.types.Object)}
+    if any(ob.mode == "EDIT" or u in _PAUSED or _blocking(ob) for u, ob in obs.items()):
+        return                                  # its mesh can't be read there: once it is left
+    was = {h: h.late for h in hists}
+    for h in hists:
+        h.late = {}
+    load_notes[:] = [n for n in load_notes if not n[1].startswith(NO_MEMORY_TEXT.split("{")[0])]
+    seen = len(load_notes)
+    try:
+        for u, ob in obs.items():
+            if u in _STATES:
+                ensure_state(ob, refresh=True)
+        check_outside_changes({u: rec for u, (rec, _end) in late.items()}, {u for u, (_rec, end) in late.items() if end})
+    except Exception as e:
+        log.error_once(("outside", str(e)), f"could not compare the file with how it was saved: {e}", e)
+        for h, x in was.items():
+            h.late = x
+        load_notes.append(("WARNING", NO_MEMORY_TEXT.format(n=hists[0].cursor)))
+    _LOOKED[0] = time.monotonic()
+    for sev, text in load_notes[seen:]:
+        if sev == "WARNING":
+            tell(text)
+    tag_redraw_all()
+
+
 def _check_each(saved, left, changed, copy, back, same, outside) -> None:
     # the scenes first: an object they bring back exists before its own step is played
     for u, rec in sorted(saved.items(), key=lambda x: not isinstance(idmap.find(x[0]), bpy.types.Scene)):
@@ -3239,13 +3346,22 @@ def _check_each(saved, left, changed, copy, back, same, outside) -> None:
         if ob is None:
             continue
         h = _REG.history_for(u)
-        n = len(h.entries) if h is not None else 0
+        n, c = (len(h.entries), h.cursor) if h is not None else (0, 0)
+        if h is not None and h.late:           # another member of it waits
+            _compare_later(u, rec, h in back)
+            continue
         try:
             if _check_outside(ob, u, rec, left, changed.get(u, False), copy, back, same):
                 outside.add(u)
         except Exception as e:             # this object only: the others are still compared
-            log.error_once(("outside", u), f"could not compare {ob.name} with how it was saved: {e}", e)
             h = _REG.history_for(u)
+            if isinstance(e, MemoryError) and h is not None and len(h.entries) == n:
+                if h.cursor != c:
+                    h.cursor = c
+                    _journal("CURSOR", {"hist": h.uid, "cursor": c})
+                _compare_later(u, rec, h in back)
+                continue
+            log.error_once(("outside", u), f"could not compare {ob.name} with how it was saved: {e}", e)
             if h is not None and h.entries:
                 outside.add(u)
                 try:
