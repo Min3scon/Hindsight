@@ -1172,6 +1172,9 @@ def replay(reg, records: list) -> int:
             if not uid:
                 if header.get("resync"):
                     resync()
+                    if "had" not in header:          # an older version: it left the branch out and went on without it
+                        offered.clear()
+                        waiting.clear()
                     left = None
                     applied += 1
                 elif isinstance(header.get("saved"), dict):      # objects as the file holds them now
@@ -1216,6 +1219,9 @@ def replay(reg, records: list) -> int:
             del reg.by_object[m]
         elif m not in h.members:
             h.members.append(m)
+    if owner is None:        # 1.x: opened again after a crash it wrote no mark, and went on from another shape
+        for u in list(filed):
+            off_branch(reg.histories[u])
     for u, (at, v) in offered.items():               # a branch nobody took yet
         if u not in filed and (u not in stopped or u in gaps):
             filed[u] = (at, view(reg.histories[u]))
