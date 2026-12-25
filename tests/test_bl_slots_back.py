@@ -163,9 +163,22 @@ def test_a_property_named_slot_is_the_persons():
                 assert size() == n + 1, (glob, a, b, n, size())
 
 
+def test_an_old_records_empty_slot_is_no_change_beside_another():
+    """None in a record from before #810 and "" read now are the same: not a change of the step beside it, and undo finds its step."""
+    from types import SimpleNamespace as NS
+    old, now = {"action": None, "slot": None}, {"action": None, "slot": ""}
+    other = ({"action": None, "slot": "OBA"}, {"action": None, "slot": "OBB"})
+    a, b = ("object", "anim"), ("object", "data.anim")
+    assert set(datarec._diff({a: old, b: other[0]}, {a: now, b: other[1]})) == {b}
+    step = NS(records=[NS(target="u", adapter="object", changes={"anim": (other[0], old)})])
+    assert datarec._records_match(step, "u", {a: (other[0], now)}, False)
+    assert not datarec._records_match(step, "u", {a: other}, False)
+
+
 if __name__ == "__main__":
     for test in (test_two_slots, test_three_slots_and_a_keyframe_deleted, test_a_slot_removed,
                  test_a_shape_key_and_its_object, test_an_nla_strip, test_a_record_from_4_2_stops_no_animation,
-                 test_a_property_named_slot_is_the_persons):
+                 test_a_property_named_slot_is_the_persons,
+                 test_an_old_records_empty_slot_is_no_change_beside_another):
         H.run(test)
     H.finish()
