@@ -2101,11 +2101,11 @@ def _of_other_mesh(h, uid: str, pos: int, ob, moves: list | None = None) -> bool
             or _breaks(h, uid, range(i, pos - 1, -1) if back else range(i, pos), snap))
 
 
-def _given_back(h, uid: str, i: int):
+def _given_back(h, uid: str, i: int, redo: bool = False):
     """The mesh that undoing step i, a change of mesh, gives uid's object; None when it isn't there or not known."""
     st, step = MeshState({}, {}), h.step(i)
     if step is not None:
-        History._records(step, False, {uid: st}, {})
+        History._records(step, redo, {uid: st}, {})
     return idmap.find(st.values.get(("rna", "data")) or "")
 
 
@@ -2473,19 +2473,29 @@ USERS_WENT_ON_TEXT = ("{name} uses this mesh too and was changed after this step
                       "Switch on Global history to go further back.")
 
 
+def _meshes_held(h, ob) -> list:
+    """#722: which mesh ob has from which of its steps on: [(first step number, the number it ends before, mesh id)]"""
+    uid, es = obj_uid(ob), h.entries
+    turns = [i for i, e in enumerate(es) if e.target == uid and (e.meta.get("extra") or {}).get("mesh")]
+    ends = [0, *(es[i].seq for i in turns), float("inf")]
+    now = sum(i < h.cursor for i in turns)
+    of = [ob.data if k == now else _given_back(h, uid, turns[k]) if k < now else _given_back(h, uid, turns[k - 1], True)
+          for k in range(len(turns) + 1)]
+    return [(a, b, idmap.uid_of(m)) for a, b, m in zip(ends, ends[1:], of) if m is not None]
+
+
 def _with_users(h, pos: int, ob) -> tuple:
     """#722: h's way to pos and, in the order they were made, the changes of its mesh made through others: [(history,
     cursor)], the place it gets to, and the object that stops it there: its other steps are never crossed."""
     es, back = h.entries, pos < h.cursor
-    meshes = {idmap.uid_of(ob.data), *(e.meta.get("on") for e in es[min(pos, h.cursor):max(pos, h.cursor)])} - {None}
-    stop = None
+    held, stop = _meshes_held(h, ob), None
     for to in range(pos, h.cursor, 1 if back else -1):
         last = float("inf") if to == len(es) else es[to - 1].seq if to else es[0].seq - 1
         ways, stops = [(e.seq, h, i + (not back)) for i, e in enumerate(es)
                        if (to <= i < h.cursor if back else h.cursor <= i < to)], None
         for o in _REG.histories.values():
-            hit = [i for i, e in enumerate(o.entries) if o is not h and e.meta.get("on") in meshes
-                   and e.meta.get("kind") != DATA and (last < e.seq if back else e.seq <= last)
+            hit = [i for i, e in enumerate(o.entries) if o is not h and e.meta.get("kind") != DATA
+                   and any(a <= e.seq < b and e.meta.get("on") == m for a, b, m in held) and (last < e.seq if back else e.seq <= last)
                    and (i < o.cursor if back else i >= o.cursor)]
             if not hit:
                 continue
