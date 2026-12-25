@@ -95,7 +95,7 @@ if mode == "make":
     stroke("A", 3); stroke("B", 4); move(); edit(); stroke("B", 5)
     runtime.global_goto(bpy.context, len(groups()) - 2); tick(); log.append("back2")
     if sc.endswith("on"): stroke("A", 6); stroke("B", 7)
-    done("READY" + json.dumps({"log": log, "seen": seen, "full": state(False), "cur": state(), "names": names(), "look": look(), "rec": P.journal_path(path), "mode": P._mode()})); time.sleep(600)
+    done("READY" + json.dumps({"log": log, "seen": seen, "full": state(False), "cur": state(), "names": names(), "look": look(), "rec": P.journal_path(path), "mode": getattr(P, "_mode", str)()})); time.sleep(600)
 who = sys.argv[3]
 from hindsight.bl import prefs
 from tests import test_bl_recovery as R

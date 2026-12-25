@@ -1102,6 +1102,23 @@ def test_embed_base64():
     _assert_reg_matches(reg2, originals, reg)
 
 
+def test_a_record_whose_header_is_no_object_does_not_stop_the_opening():
+    import hindsight.core.journal as journal_mod
+    """A header that is a number or a list, with a right checksum: the record still opens, and nothing is cut off."""
+    for text in (b"7", b"[]", b"null", b'"x"'):
+        path = os.path.join(tempfile.mkdtemp(), "a-b.hsj")
+        j = journal_mod.Journal(path); j.append("STEP", {"seq": 1}, b"abc"); j.close()
+        raw = journal_mod._HEAD.pack(journal_mod.MAGIC, journal_mod.RTYPES["STEP"], len(text), 0) + text
+        with open(path, "ab") as fh:
+            fh.write(raw + journal_mod._CRC.pack(journal_mod.crc32(raw) & 0xFFFFFFFF))
+        size = os.path.getsize(path)
+        for keep in (False, True):
+            j = journal_mod.Journal(path, keep=keep)
+            assert [r[1] for r in j.read()] == [{"seq": 1}], text
+            j.close()
+            assert os.path.getsize(path) == size, text
+
+
 def test_many_damaged_records_are_read_in_one_pass():
     """#646: every other record has a wrong byte: the sound ones come back, and the file isn't read again for each."""
     import io
@@ -1134,7 +1151,7 @@ def test_many_damaged_records_are_read_in_one_pass():
 
 
 TESTS = [
-    test_many_damaged_records_are_read_in_one_pass,
+    test_many_damaged_records_are_read_in_one_pass, test_a_record_whose_header_is_no_object_does_not_stop_the_opening,
     test_append_read_roundtrip,
     test_crash_tolerance, test_a_damaged_end_is_no_half_written_one, test_a_damaged_record_is_kept,
     test_atomic_write,
