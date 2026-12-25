@@ -23,6 +23,8 @@ from . import log, meshio, runtime
 
 MAP_ATTR = "_hs_src"
 CONFIRM_MESSAGE = "Join these objects and merge their histories?"
+DROPS_MESSAGE = "Join these objects and merge their histories? This drops {n} later step{s}."
+CHANGED_TEXT = "Not joined: the scene, the selection or the later steps changed after the question. Join again"
 
 
 # ----------------------------------------------------------------------------- helpers
@@ -78,6 +80,16 @@ def _any_history(objs) -> bool:
     return any(o is not None and o.type == "MESH" and runtime.history_of(o) is not None for o in objs)
 
 
+def _question(context) -> tuple:
+    """What the join's question is about: the scene, the active object, the selection, the later steps that would go."""
+    a, others = _members(context)
+    hs = {}
+    if others and all(o.type == "MESH" for o in (a, *others)):       # else nothing is merged and none go
+        hs = {h.uid: h for h in map(runtime.history_of, (a, *others)) if h is not None}
+    n = sum(h.future_count() for h in hs.values() if not (h.waits or h.held() or h.stuck is not None))   # these are never cut
+    return context.scene.session_uid, a.session_uid, {o.session_uid for o in others}, n
+
+
 def _info(o, uid) -> dict:
     return {"uid": uid, "name": o.name, "matrix": _matrix_list(o),
             "collections": [c.name for c in o.users_collection],
@@ -96,11 +108,6 @@ def join_with_history(context) -> bool:
         _plain_join(context)
         return False
     R = runtime.reg()
-    ahead = {h.uid: h.future_count() for h in map(runtime.history_of, [A, *others])
-             if h is not None and not (h.waits or h.held() or h.stuck is not None)}       # those three are never cut
-    if 0 < SETTINGS.truncation_threshold <= sum(ahead.values()):
-        runtime._ask_truncate(sum(ahead.values()), join=True)      # OK there joins
-        return False
 
     # (1) leave non-object modes and commit pending changes
     if A.mode == "EDIT":
@@ -394,17 +401,28 @@ class HINDSIGHT_OT_join(bpy.types.Operator):
     def invoke(self, context, event):
         if _any_history(list(context.selected_objects) + [context.view_layer.objects.active]):
             try:
-                return context.window_manager.invoke_confirm(self, event, message=CONFIRM_MESSAGE)
+                self.asked = _question(context)
+                n = self.asked[-1]
+                return context.window_manager.invoke_confirm(
+                    self, event, message=DROPS_MESSAGE.format(n=n, s="s" * (n > 1)) if n else CONFIRM_MESSAGE)
             except TypeError:
                 return context.window_manager.invoke_confirm(self, event)
         return bpy.ops.object.join()
 
     def execute(self, context):
+        asked = self.__dict__.pop("asked", None)        # None: a script, it is never asked
+        if asked and asked != _question(context):
+            self.report({'WARNING'}, CHANGED_TEXT)
+            return {'CANCELLED'}
         A, others = _members(context)
         if not others:
             return bpy.ops.object.join()
         if A is not None and A.type == "MESH" and _any_history([A] + others):
-            return {'FINISHED'} if join_with_history(context) else {'CANCELLED'}
+            thr, SETTINGS.truncation_threshold = SETTINGS.truncation_threshold, 0   # a waiting change goes at the slider
+            try:
+                return {'FINISHED'} if join_with_history(context) else {'CANCELLED'}
+            finally:
+                SETTINGS.truncation_threshold = thr
         return bpy.ops.object.join()
 
 

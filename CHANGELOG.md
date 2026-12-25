@@ -8,7 +8,7 @@ Record everything now covers almost everything in a file, add-ons' data included
 
 Still to come in this section as their tickets land: the history always inside the .blend (no history folder option; files saved with V1 move in at the next save), Record everything as the default, and every step kept exactly.
 
-A join (Ctrl+J) that Blender refuses no longer removes the later steps of the selected objects: they go only once the join went through. A join that would drop 10 or more later steps (all the objects together; the number of Keep later steps from in the preferences) asks first (#739).
+A join (Ctrl+J) that Blender refuses no longer removes the later steps of the selected objects: they go only once the join went through. When a join would drop later steps, its question says how many (all the objects together); a script is not asked (#739).
 
 Going back over 10 or more steps and then sculpting, painting or changing the mesh in Edit Mode no longer takes the change away: it is recorded after the later steps, and all of them stay.
 

@@ -1,4 +1,6 @@
 import os, sys; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+import contextlib
+from types import SimpleNamespace
 from unittest import mock
 import bpy
 import numpy as np
@@ -208,32 +210,120 @@ def test_a_join_blender_refuses_keeps_the_later_steps():
     assert after == before, f"{before} before, {after} after"
 
 
-def test_a_join_over_ten_later_steps_asks_first():
-    """7 later steps on one and 6 on the other: the question a stroke asks, with nothing done; a yes joins."""
+def _two_far_back(glob=False):
+    """A and B with 8 strokes each and 14 later steps (own histories) or 10 (Global); both selected, A active."""
     H.fresh()
+    C.scene.hindsight.use_global = glob
     a, b = H.make_mesh(60, "A"), H.make_mesh(60, "B")
-    for ob, n in ((a, 8), (b, 7)):
+    for k, ob in enumerate((a, b)):
         H.enter(ob, "SCULPT")
-        for i in range(n):
-            H.fake_stroke(ob, i)
+        for i in range(8):
+            H.fake_stroke(ob, 10 * k + i)
             H.commit(ob)
-        runtime.goto(bpy.context, 1)
         bpy.ops.object.mode_set(mode="OBJECT")
-    a.select_set(True), b.select_set(True)
-    bpy.context.view_layer.objects.active = a
-    H.enter(a, "SCULPT")
-    before = [(h.cursor, [e.seq for e in h.entries]) for h in map(runtime.history_of, (a, b))]
-    assert [(at, len(es)) for at, es in before] == [(1, 8), (1, 7)], before
-    asked = []
-    with mock.patch.object(runtime, "_ask_truncate", lambda n, join=False: asked.append((n, join))):
-        assert joinsep.join_with_history(bpy.context) is False
-    assert asked == [(13, True)] and "B" in bpy.data.objects and a.mode == "SCULPT", (asked, a.mode)
-    after = [(h.cursor, [e.seq for e in h.entries]) for h in map(runtime.history_of, (a, b))]
+    for ob in (a, b)[:1 if glob else 2]:
+        bpy.context.view_layer.objects.active = ob
+        runtime.goto(bpy.context, 6 if glob else 1)
+    if bpy.context.mode != "OBJECT":
+        bpy.ops.object.mode_set(mode="OBJECT")
+    _select(a, [b])
+    assert sum(h.future_count() for h in map(runtime.history_of, (a, b))) == (10 if glob else 14)
+    return a, b
+
+
+def _steps(*obs):
+    return [(h.cursor, [e.seq for e in h.entries]) for h in map(runtime.history_of, obs)]
+
+
+def _press():
+    """Ctrl+J: the operator's invoke with a window manager that notes the question. Returns the operator, the question."""
+    op, said = SimpleNamespace(report=lambda kind, text: said.append(text)), []
+    wm = SimpleNamespace(invoke_confirm=lambda op, event, message="": said.append(message) or {"RUNNING_MODAL"})
+    c = SimpleNamespace(window_manager=wm, scene=C.scene, view_layer=C.view_layer, selected_objects=C.selected_objects)
+    assert joinsep.HINDSIGHT_OT_join.invoke(op, c, None) == {"RUNNING_MODAL"}
+    return op, said
+
+
+def test_a_script_joins_over_many_later_steps():
+    """A script is never asked: the join is made and the later steps go, like at any new step."""
+    for glob, left in ((False, 3), (True, 7)):
+        a, b = _two_far_back(glob)
+        with mock.patch.object(runtime, "_ask_truncate", side_effect=AssertionError("asked")):
+            assert bpy.ops.hindsight.join() == {"FINISHED"}, f"global {glob}: not joined"
+        h = runtime.history_of(a)
+        assert "B" not in bpy.data.objects and h.entries[-1].kind == JOIN and len(h.entries) == left, (glob, h.entries)
+        assert h.cursor == left and runtime.SETTINGS.truncation_threshold == 10
+
+
+def test_a_waiting_change_joins_at_the_slider():
+    """B was changed and that is no step yet: the join is made of what is seen, the later steps go."""
+    a, b = _two_far_back(True)
+    for v in b.data.vertices:
+        v.co.z += .5
+    b.data.update()
+    want = sorted(round(v.co.z, 4) for ob in (a, b) for v in ob.data.vertices)
+    assert bpy.ops.hindsight.join() == {"FINISHED"}
+    assert sorted(round(v.co.z, 4) for v in a.data.vertices) == want, "joined with another shape"
+    assert runtime.history_of(a).future_count() == 0 and len(runtime.history_of(a).entries) == 8
+
+
+def test_the_joins_question_says_how_many_later_steps_go():
+    a, b = _two_far_back()
+    before = _steps(a, b)
+    op, said = _press()
+    assert len(said) == 1 and "14 later steps" in said[0], said
+    assert _steps(a, b) == before and "B" in bpy.data.objects, "changed before the OK"
+    assert joinsep.HINDSIGHT_OT_join.execute(op, C) == {"FINISHED"} and len(said) == 1, said
+    assert "B" not in bpy.data.objects and len(runtime.history_of(a).entries) == 3
+    a, b = _two_far_back()                      # with a light nothing is merged, so none go
+    light = bpy.data.objects.new("L", bpy.data.lights.new("L", "POINT"))
+    C.collection.objects.link(light)
+    light.select_set(True)
+    assert _press()[1] == [joinsep.CONFIRM_MESSAGE]
+
+
+def test_an_ok_after_another_selection_or_scene_joins_nothing():
+    for what in ("selection", "active", "scene", "steps"):
+        a, b = _two_far_back()
+        c = H.make_mesh(60, "C")
+        _select(a, [b])
+        op, said = _press()
+        ctx = C
+        if what == "selection":
+            c.select_set(True)
+        elif what == "active":
+            C.view_layer.objects.active = b
+        elif what == "steps":
+            runtime.goto(C, 3)
+        else:                                   # the same objects, active and selected, in a second scene
+            sc = bpy.data.scenes.new("Two")
+            ctx = SimpleNamespace(scene=sc, view_layer=C.view_layer, selected_objects=C.selected_objects)
+        before = _steps(a, b)
+        assert joinsep.HINDSIGHT_OT_join.execute(op, ctx) == {"CANCELLED"}, what
+        assert said[-1] == joinsep.CHANGED_TEXT and len(said) == 2, (what, said)
+        assert _steps(a, b) == before and "B" in bpy.data.objects, what
+
+
+def test_a_refused_join_with_a_light_keeps_the_later_steps():
+    a, b = _two_far_back()
+    light = bpy.data.objects.new("L", bpy.data.lights.new("L", "POINT"))
+    C.collection.objects.link(light)
+    _select(light, [a, b])
+    before = _steps(a, b)
+    with contextlib.suppress(RuntimeError):     # Blender's own words come as an error
+        assert bpy.ops.hindsight.join() == {"CANCELLED"}
+    assert _steps(a, b) == before and "B" in bpy.data.objects
+
+
+def test_an_error_half_way_keeps_the_later_steps():
+    a, b = _two_far_back()
+    uids = [runtime.obj_uid(o) for o in (a, b)]
+    before = _steps(a, b)
+    with mock.patch.object(joinsep, "_strip_map_attr", side_effect=ValueError("half way")):
+        with contextlib.suppress(RuntimeError):
+            assert bpy.ops.hindsight.join() != {"FINISHED"}
+    after = [(h.cursor, [e.seq for e in h.entries]) for h in map(runtime.reg().history_for, uids)]
     assert after == before, f"{before} before, {after} after"
-    bpy.ops.object.mode_set(mode="OBJECT")
-    assert bpy.ops.hindsight.confirm_truncate(count=13, join=True) == {"FINISHED"}
-    h = runtime.history_of(a)
-    assert "B" not in bpy.data.objects and [e.kind for e in h.entries][-1] == JOIN and len(h.entries) == 3, h.entries
     assert runtime.SETTINGS.truncation_threshold == 10
 
 
@@ -244,5 +334,10 @@ if __name__ == "__main__":
     H.run(test_join_materials_restored)
     H.run(test_operator_plain_join_and_keymap)
     H.run(test_a_join_blender_refuses_keeps_the_later_steps)
-    H.run(test_a_join_over_ten_later_steps_asks_first)
+    H.run(test_a_script_joins_over_many_later_steps)
+    H.run(test_a_waiting_change_joins_at_the_slider)
+    H.run(test_the_joins_question_says_how_many_later_steps_go)
+    H.run(test_an_ok_after_another_selection_or_scene_joins_nothing)
+    H.run(test_a_refused_join_with_a_light_keeps_the_later_steps)
+    H.run(test_an_error_half_way_keeps_the_later_steps)
     H.finish()

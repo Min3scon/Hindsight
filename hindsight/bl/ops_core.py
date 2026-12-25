@@ -76,22 +76,16 @@ class HINDSIGHT_OT_confirm_truncate(bpy.types.Operator):
     bl_label = "Start a new branch"
     bl_description = "Drop the steps after the current one so you can sculpt from here"
     count: bpy.props.IntProperty(default=0)
-    join: bpy.props.BoolProperty(default=False, options={'SKIP_SAVE'})
 
     def invoke(self, context, event):
         return context.window_manager.invoke_props_dialog(self, width=360)
 
     def draw(self, context):
         col = self.layout.column()
-        col.label(text=f"{'Joining these objects' if self.join else 'Sculpting here'} drops {self.count} later steps.", icon='ERROR')
-        if self.join:
-            return
+        col.label(text=f"Sculpting here drops {self.count} later steps.", icon='ERROR')
         col.label(text="Your stroke was not applied. Click OK, then repeat it.")
 
     def execute(self, context):
-        if self.join:
-            with runtime.no_question():
-                return bpy.ops.hindsight.join("EXEC_DEFAULT", True)
         n = runtime.confirm_truncate(_ctx_active(context))
         self.report({'INFO'}, f"Dropped {n} steps. Repeat your stroke to continue.")
         return {'FINISHED'}
