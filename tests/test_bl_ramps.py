@@ -1,5 +1,5 @@
 """#727: a colour ramp, a curve mapping, a bevel profile and the Normal node's direction are recorded."""
-import contextlib, os, sys, tempfile; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+import contextlib, os, shutil, sys, tempfile; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import bpy
 import tests.harness as H
 from tests import t1_gate_lib as L
@@ -169,6 +169,46 @@ def test_a_file_from_before_727():
         bpy.ops.wm.save_as_mainfile(filepath=path)
         bpy.ops.wm.open_mainfile(filepath=path)
         L.tick_like("opened")
+
+
+def test_a_ramp_changed_in_an_older_version():
+    """The file: a handle to 0.7 here, saved; to 0.4 in the version before #727 (d76f9636), saved there. That is a change from outside."""
+    name = f"ramp_{'42' if bpy.app.version < (5, 0) else '53'}.blend"
+    path = shutil.copy(os.path.join(os.path.dirname(__file__), "fixtures", "older_builds", "ramps", name), tempfile.mkdtemp())
+    bpy.ops.wm.open_mainfile(filepath=path)
+    L.tick_like("opened")
+    h = hist()
+    n = len(h.entries)
+    assert h.entries[-1].meta["label"] == runtime.OUTSIDE_LABEL and h.cursor == n, [e.meta["label"] for e in h.entries]
+    for i, want in ((n, 0.4), (n - 1, 0.7), (0, 1.0), (n - 1, 0.7), (n, 0.4)):
+        runtime._goto_history(hist(), i, True)
+        L.tick_like("nothing")
+        assert ramp()[0][1][0] == want, (i, ramp(), want)
+        assert len(hist().entries) == n, (i, "a step nobody made")
+    bpy.ops.wm.save_as_mainfile(filepath=path)
+    bpy.ops.wm.open_mainfile(filepath=path)
+    L.tick_like("opened")
+    assert len(hist().entries) == n and ramp()[0][1][0] == 0.4, "said once"
+
+
+def test_only_what_older_versions_lacked_is_filled_in():
+    """Anything else that is new in a record is a change."""
+    old = {"a": 1}
+    assert known(old, {"a": 1, "b": 2}) is old and known(old, {"a": 1, "out": 2}) == {"a": 1, "out": 2}
+
+
+def test_more_points_than_a_curve_can_have():
+    """A record like that is damaged: it isn't written, and the curve stays as it is."""
+    fresh()
+    m, was = node("Curve").mapping, curve()
+    record = core.curve_values(m)
+    record["points"][3] = record["points"][3][:1] * 40000
+    try:
+        core.set_curve_values(m, record)
+    except ValueError:
+        assert curve() == was
+    else:
+        raise AssertionError("written")
 
 
 def test_back_over_a_deleted_node():
@@ -380,6 +420,7 @@ if __name__ == "__main__":
                  test_a_deleted_node_in_a_file_from_before_727, test_a_lights_nodes,
                  test_video_strips_are_named, test_link_order, test_link_order_in_a_file_from_before_727,
                  test_a_curve_in_geometry_nodes, test_a_keyed_handle_and_normal, test_the_views_curve_in_a_new_scene,
-                 test_a_damaged_record):
+                 test_a_damaged_record, test_a_ramp_changed_in_an_older_version,
+                 test_only_what_older_versions_lacked_is_filled_in, test_more_points_than_a_curve_can_have):
         H.run(test)
     H.finish()

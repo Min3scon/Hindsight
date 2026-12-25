@@ -490,6 +490,8 @@ def set_curve_values(cv, want: dict) -> None:
         pts = _curve_lists(cv)[i]
         while len(pts) > len(rows):
             pts.remove(pts[len(pts) - 1])
+        if len(rows) > 32767:       # (as many as Blender counts)
+            raise ValueError("more points than a curve can have")
         while len(pts) < len(rows):
             pts.add(1.0, 1.0) if hasattr(pts, "add") else pts.new(*(1.0,) * (1 if hasattr(cv, "elements") else 2))
         for p, row in zip(pts, rows):
