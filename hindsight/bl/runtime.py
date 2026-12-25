@@ -87,7 +87,7 @@ def _flush_dyntopo(obj) -> bool:
 
 _PAUSED: set = set()      # D153: uids in a Dyntopo visit that pauses recording (the baseline before it is kept)
 _UNDONE: dict = {}        # uid in _PAUSED -> (mode, mesh) where Blender's undo left its visit: no step until that changes
-_DYN_NATIVE: set = set()  # uids with a paused visit since Hindsight last wrote their mesh (undo_is_blenders)
+_DYN_NATIVE: set = set()  # uids whose visit, no step yet, Blender's undo and redo go through (undo_is_blenders)
 DYNTOPO_VISIT_LABEL = "Dyntopo"
 
 
@@ -103,8 +103,6 @@ def _keep_paused_baseline(obj, uid, st) -> bool:
         return False
     _PAUSED.add(uid)
     _UNDONE.pop(uid, None)
-    if uid not in _WROTE:
-        _DYN_NATIVE.add(uid)
     return True
 
 
@@ -168,12 +166,21 @@ def wrote(obj) -> bool:
 
 
 def undo_is_blenders(obj, delta: int = -1) -> bool:
-    """In and after a paused Dyntopo visit Ctrl+Z and redo are Blender's own, one action at a time: the visit is one
-    step however many strokes it has. The history follows (_after_native_undo). Not once Hindsight wrote the mesh, nor
+    """While a paused Dyntopo visit that changed something runs Ctrl+Z and redo are Blender's own, one stroke at a time:
+    it becomes a step only when it is left, and from then on they are Hindsight's. Undone, it is in Blender's redo
+    alone: Blender's while there is any. With Undo Steps 0 Blender can't undo it. Not once Hindsight wrote the mesh, nor
     over a stroke recorded with Dyntopo on: Blender's undo gives its points back in another order, so it isn't
     recognised and would become a step."""
-    if obj is None or obj_uid(obj) not in _DYN_NATIVE:
+    uid = obj_uid(obj) if obj is not None else None
+    if uid is None or uid in _WROTE:
         return False
+    if bpy.ops.ed.redo.poll():
+        if uid not in _DYN_NATIVE:
+            return False
+    elif (uid not in _PAUSED or delta < 0 and not bpy.context.preferences.edit.undo_steps
+          or commit(obj, full=True, _pause_end=True, _ask=True) is None):
+        return False
+    _DYN_NATIVE.add(uid)
     h = history_of(obj)
     k = -1 if h is None else h.cursor - 1 if delta < 0 else h.cursor
     m = h.entries[k].meta if 0 <= k < (len(h.entries) if h else 0) else {}
@@ -981,9 +988,9 @@ def _leave_shared(obj, uid) -> None:
 
 
 def commit(obj, label: str | None = None, mode: str | None = None, full: bool = False, _edit: bool = False,
-           _mr_step=None, _deep: bool = True, _pause_end: bool = False, _undo: bool = False):
+           _mr_step=None, _deep: bool = True, _pause_end: bool = False, _undo: bool = False, _ask: bool = False):
     """Record what changed on obj since the last commit as ONE step. Returns the Step or None. _undo: the change may
-    be Blender's undo stopping inside a paused visit, which is no step."""
+    be Blender's undo stopping inside a paused visit, which is no step. _ask: only say what the running visit changed."""
     if obj is None or obj.type != "MESH":
         return None
     uid = obj_uid(obj, create=True)
@@ -1084,6 +1091,9 @@ def commit(obj, label: str | None = None, mode: str | None = None, full: bool = 
     if visit and step.kind == DELTA and all(d.key == MASK_KEY and not d.idx.size for d in step.deltas):
         _apply_to_state(st, step)            # Dyntopo only switched on and off adds an empty mask layer: no step
         return None
+    if _ask:
+        _PAUSED.add(uid)
+        return step
     was = bool(_DYN_LAST.get(uid))
     if dyn or was:                           # D145: going back and forward puts Dyntopo on or off with it
         step.extra = dict(step.extra or {})
@@ -1138,6 +1148,7 @@ def commit(obj, label: str | None = None, mode: str | None = None, full: bool = 
                           "morph_target": None})
     if visit:
         datarec.take_uvmaps(obj, st, step)
+        _DYN_NATIVE.discard(uid)
     _number(step)
     at = h.cursor
     removed = h.push(step)
