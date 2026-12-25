@@ -279,6 +279,8 @@ def _recreate(info, snap):
     if mu and old is None:
         me[idmap.UID_PROP] = mu
         idmap.note(me, mu)
+    elif mu:                    # another object uses that mesh still
+        me[idmap.STANDS_PROP] = f"{uid}:{mu}"
     runtime._UID_CACHE[uid] = ob.name
     return ob
 

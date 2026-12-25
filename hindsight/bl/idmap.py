@@ -14,6 +14,7 @@ import bpy
 from ..core.registry import new_uid
 
 UID_PROP = "_hindsight_uid"
+STANDS_PROP = "_hindsight_stands"     # on a mesh: "object:mesh", for that object it stands for that other mesh (#500)
 
 # bpy.data collections searched by find(), in a fixed order (objects first: most lookups)
 COLLECTIONS = ("objects", "meshes", "materials", "node_groups", "worlds", "scenes", "collections",

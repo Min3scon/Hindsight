@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import contextlib
+import itertools
 import os
 import struct
 import sys
@@ -1776,14 +1777,49 @@ def _owner_merge(ob, target: str, st: MeshState, keys, was, ordered: bool = Fals
             ost._ensure(k)[i] = now[k][i]       # its own copy where a step holds the array (#497)
             ost.sums.pop(k, None)
         return ost
-    h = _REG.history_for(owner)
-    mine = ost.arrays
-    if (ost.counts != was.counts or set(mine) != set(old) or any(not np.array_equal(mine[k], old[k]) for k in old)
-            or h is not None and h is not _REG.history_for(target)      # one history for both: its own jump
-            and any(e.meta.get("kind") != DATA for e in (h.entries[:h.cursor] if ordered else h.entries))):
+    if _owner_went_on(owner, ost, target, was, ordered):
         return False
     ost.set_snapshot(st.to_snapshot())
     return ost
+
+
+def _owner_went_on(owner: str, ost: MeshState, target: str, was: MeshState, ordered: bool) -> bool:
+    """Did the object that records target's mesh change it since (was: target's state)? Then steps of target that change
+    the topology aren't written into it."""
+    h, mine, old = _REG.history_for(owner), ost.arrays, was.arrays
+    return (ost.counts != was.counts or set(mine) != set(old) or any(not np.array_equal(mine[k], old[k]) for k in old)
+            or h is not None and h is not _REG.history_for(target)      # one history for both: its own jump
+            and any(e.meta.get("kind") != DATA for e in (h.entries[:h.cursor] if ordered else h.entries)))
+
+
+def _not_written(h, uid: str, pos: int, ob, moves: list | None) -> bool:
+    """Will _owner_merge refuse what h's way to pos would write into the mesh ob uses now? moves: of a global jump, in
+    their order."""
+    owner, was = datarec._MESH_OWNER.get(ob.data.as_pointer()), _STATES.get(uid)
+    ost = _STATES.get(owner) if owner not in (None, uid) else None
+    if ost is None or was is None:
+        return False
+    back, end, topology = pos < h.cursor, h.cursor, False
+    for i in range(h.cursor - 1, pos - 1, -1) if back else range(h.cursor, pos):
+        x = h.entries[i].meta
+        if h.entries[i].target != uid:
+            continue
+        if (x.get("extra") or {}).get("mesh"):
+            break                           # from here on it uses another one
+        if x.get("kind", DELTA) != DATA:
+            topology |= x.get("kind", DELTA) != DELTA
+            end = i if back else i + 1
+    if not topology:
+        return False
+    oh = _REG.history_for(owner)
+    if moves is not None:
+        if _elsewhere(owner, ob, h, pos, {id(x): c for x, c in moves}):
+            return False
+        first = itertools.takewhile(lambda m: m[0] is not h or (m[1] > end if back else m[1] < end), moves)
+        to = [c for x, c in first if x is oh and x is not h]
+        if to:                              # the owner has moved by then: only the steps it keeps count
+            return any(e.meta.get("kind") != DATA for e in oh.entries[:min(oh.cursor, *to)])
+    return _owner_went_on(owner, ost, uid, was, moves is not None)
 
 
 def _hand_over(uid: str, ob, states: dict) -> None:
@@ -1892,22 +1928,25 @@ def changed_since(context, everywhere: bool) -> bool:
 OTHER_MESH_TEXT = '"{name}" uses another mesh now ("{mesh}"), so the steps made on its old mesh can\'t be shown. Nothing was changed.'
 
 
-def _of_other_mesh(h, uid: str, pos: int, ob) -> bool:
+def _of_other_mesh(h, uid: str, pos: int, ob, moves: list | None = None) -> bool:
     """Would h's way to pos write what was read from another mesh into the one ob uses now? A sculpted step knows its mesh
-    (extra["on"], not in older files); over a recorded change of mesh the jump changes it itself."""
+    (extra["on"], not in older files); over a recorded change of mesh the jump changes it itself. Steps that won't be
+    written (_not_written) can't damage it."""
     if ob is None or ob.type != "MESH":
         return False
     here = idmap.uid_of(ob.data) or ""      # none: it is no mesh a step was made on
     need = here if uid in h.loose or uid in h.half or not h.enabled else None     # the mesh the state below must be of
     pos = min(pos, len(h.entries))          # a slider dragged past the end
     back = pos <= h.cursor
+    kept = _not_written(h, uid, pos, ob, moves)
+    stands = ob.data.get(idmap.STANDS_PROP)
     for i in range(h.cursor - 1, -1, -1) if back else range(h.cursor, pos):
         x = h.entries[i].meta
         if h.entries[i].target != uid:
             continue
         ex, crossed = x.get("extra") or {}, not back or i >= pos
         kind, on = ex.get("mesh"), ex.get("on") if x.get("kind") != DATA else None
-        if on:
+        if on and f"{uid}:{on}" != stands and not (kept and crossed and here is not None):
             if need not in (None, on) or crossed and here not in (None, on):
                 break
             if not crossed:
@@ -1928,16 +1967,21 @@ def _of_other_mesh(h, uid: str, pos: int, ob) -> bool:
     return not h.fits(uid, h.cursor, MeshState(snap.counts, snap.arrays))
 
 
-def _bases_right(moves, final: bool) -> bool:
+def _on_another_mesh(h, pos: int, moves: list | None = None):
+    """The first object that h's way to pos can't show, as it uses another mesh now (_of_other_mesh), or None"""
+    span = h.entries[min(h.cursor, pos):max(h.cursor, pos)]
+    obs = (find_object(u) for u in {e.target for e in span if e.meta.get("kind") != DATA} | h.loose | h.half)
+    return next((o for o in obs if o is not None and _of_other_mesh(h, idmap.uid_of(o), pos, o, moves)), None)
+
+
+def _bases_right(moves, final: bool, everywhere: bool = False) -> bool:
     """Does every object of a jump hold the data its steps were made from (or get it back)? Asked for all of them
     before the first is moved: a jump happens whole or not at all."""
     for h, pos in moves:
         span = h.entries[min(h.cursor, pos):max(h.cursor, pos)]
-        for u in {e.target for e in span if e.meta.get("kind") != DATA} | h.loose | h.half:
-            ob = find_object(u)
-            if _of_other_mesh(h, u, pos, ob):
-                tell(OTHER_MESH_TEXT.format(name=ob.name, mesh=ob.data.name))
-                return False
+        if (ob := _on_another_mesh(h, pos, moves if everywhere else None)) is not None:
+            tell(OTHER_MESH_TEXT.format(name=ob.name, mesh=ob.data.name))
+            return False
         for u in {e.target for e in span if e.meta.get("kind", DELTA) == DELTA} | h.loose | h.half:
             ob = find_object(u)
             st = ensure_state(ob) if ob is not None else _STATES.get(u)     # the jump can bring it back
@@ -2514,10 +2558,14 @@ def global_goto(context, g: int, final: bool = True, compared: bool = False, fai
     going = {hid for hid, _cur in moves}
     moves = [*moves, *((h.uid, h.cursor) for h in globaltl._visible_histories(_REG, vis)
                        if (h.away() or h.half) and h.uid not in going)]
-    if not _bases_right([(_REG.histories[hid], cur) for hid, cur in moves if hid in _REG.histories], final):
+    moves = [(_REG.histories[hid], cur) for hid, cur in moves if hid in _REG.histories]
+    # an excluded object that can't be shown stands still and never stops the others
+    still = {id(h) for h, cur in moves if not h.enabled and _on_another_mesh(h, cur, moves) is not None}
+    moves = [(h, cur) for h, cur in moves if id(h) not in still]
+    if not _bases_right(moves, final, everywhere=True):
         _reenter_edit(context, held)
         return
-    acc["goals"] = {id(_REG.histories[hid]): cur for hid, cur in moves if hid in _REG.histories}
+    acc["goals"] = {id(h): cur for h, cur in moves}
     datarec.CAME.clear()
 
     def go(h, move) -> None:
@@ -2531,9 +2579,8 @@ def global_goto(context, g: int, final: bool = True, compared: bool = False, fai
             failed.add(h)
             _not_shown(h, e)
     try:
-        for hid, cur in moves:
-            h = _REG.histories.get(hid)
-            if h is not None and (h.cursor != cur or h.away()):
+        for h, cur in moves:
+            if h.cursor != cur or h.away():
                 go(h, lambda: _goto_history(h, cur, final, acc))
         for u, h in list(acc["unwritten"].items()):
             if find_object(u) is not None:      # a later history of this jump brought it back
