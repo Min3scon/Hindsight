@@ -9,7 +9,7 @@ import bpy
 import numpy as np
 
 from ..core.types import (
-    CHANNEL_TYPES, POSITION_KEY, EDGE_VERTS_KEY, CORNER_VERT_KEY, CORNER_EDGE_KEY, FACE_OFFSETS_KEY,
+    BITS_DTYPE, CHANNEL_TYPES, POSITION_KEY, EDGE_VERTS_KEY, CORNER_VERT_KEY, CORNER_EDGE_KEY, FACE_OFFSETS_KEY,
     Snapshot, key_width, make_key, split_key,
 )
 
@@ -526,6 +526,39 @@ def topology_equal(me, snap_counts: dict, snap_arrays: dict, deep=False, hashes=
     if deep == "corners":
         return True
     return same(EDGE_VERTS_KEY, _edge_verts(me, snap_counts["EDGE"]))
+
+
+def same_but_order(a: Snapshot, b: Snapshot, undone: bool) -> bool:
+    """b is a with its points, edges and faces in another order, as Dyntopo leaves them: each element's values and its
+    corners' points as one 64-bit number, sorted. One that only b has counts as zeros in a. One that only a has: deleted by
+    the user, but with undone dropped by Blender 4.2's undo into a visit (the UV maps)."""
+    if a.counts != b.counts or not a.counts["CORNER"]:
+        return False
+    if not undone and any(k not in b.arrays and not k.startswith(IMG_PREFIX) for k in a.arrays):
+        return False
+    keys = [k for k in b.arrays if k not in TOPO_KEYS and not k.startswith(IMG_PREFIX)]
+    odd = np.random.default_rng(0).integers(1, 1 << 63, 64, np.uint64) * np.uint64(2) + np.uint64(1)
+
+    def mix(x):
+        return (x ^ (x >> np.uint64(31))) * odd[0]
+
+    def elements(s):
+        own = {d: np.zeros(n, np.uint64) for d, n in s.counts.items()}
+        for key in keys:
+            _name, domain, dtn = split_key(key)
+            dtype, width, _prop = CHANNEL_TYPES[dtn]
+            arr = s.arrays.get(key)
+            arr = np.zeros(s.counts[domain] * width, dtype) if arr is None else np.ascontiguousarray(arr)
+            row = arr.view(BITS_DTYPE[arr.itemsize]).reshape(-1, width).astype(np.uint64)
+            own[domain] = mix(own[domain] + (row * odd[1:width + 1]).sum(axis=1, dtype=np.uint64))
+        at, off = own["POINT"], s.arrays[FACE_OFFSETS_KEY]
+        following = np.arange(1, s.counts["CORNER"] + 1)
+        following[off[1:] - 1] = off[:-1]
+        corner = at[s.arrays[CORNER_VERT_KEY]]
+        corner = mix(corner + mix(corner[following]) + own["CORNER"])
+        edge = at[s.arrays[EDGE_VERTS_KEY].reshape(-1, 2)].sum(axis=1, dtype=np.uint64)
+        return at, mix(edge) + own["EDGE"], mix(np.add.reduceat(corner, off[:-1])) + own["FACE"]
+    return all(np.array_equal(np.sort(x), np.sort(y)) for x, y in zip(elements(a), elements(b)))
 
 
 def write_snapshot(me, snap: Snapshot, ob=None) -> None:
