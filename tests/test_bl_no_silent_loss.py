@@ -240,6 +240,89 @@ def test_steps_that_wait_still_wait_after_a_save():
         del h.goto
 
 
+def test_a_stroke_far_back_is_one_place_in_global_history():
+    """Four objects, back at place 2, a stroke on A: one new place, with the others as they were on screen; one Ctrl+Z takes
+    all of it back, and every place shows what it showed before, also after save and open."""
+    H.fresh()
+    C.scene.hindsight.use_global = True
+    names = "ABCD"
+    for n in names:
+        H.make_mesh(300, name=n)
+    shown = [{n: H.snapshot(bpy.data.objects[n]) for n in names}]
+
+    def stroke(n, seed):
+        ob = bpy.data.objects[n]
+        if ob.mode != "SCULPT" or C.view_layer.objects.active != ob:
+            H.enter(ob, "SCULPT")
+        H.fake_stroke(ob, seed, n=40)
+        assert runtime.commit(ob, label="Sculpt") is not None
+        shown.append({n: H.snapshot(bpy.data.objects[n]) for n in names})
+    for i in range(13):
+        stroke("A", i)
+        for n in "BCD" if i in (4, 6) else "":
+            stroke(n, 50 + i)
+    assert runtime.scrub_info(C)["len"] == 19
+    own = {n: len(runtime.history_of(bpy.data.objects[n]).entries) for n in names}
+    runtime.goto(C, 2)
+    stroke("A", 900)
+    assert all(H.snapshot(bpy.data.objects[n])[k].tobytes() == v.tobytes() for n in "BCD" for k, v in shown[2][n].items())
+
+    def check(where):
+        info = runtime.scrub_info(C)
+        assert info["len"] == 20, (where, info)
+        for i in [*range(20, -1, -1), *range(21)]:
+            runtime.goto(C, i)
+            for n in names:
+                H.assert_same(H.snapshot(bpy.data.objects[n]), shown[i][n], f"{where}, place {i}, {n}")
+        assert runtime.step_list(C)[0][:2] == (20, "Sculpt"), runtime.step_list(C)[0]
+    assert (info := runtime.scrub_info(C))["pos"] == info["len"] == 20, info
+    last = {n: runtime.history_of(bpy.data.objects[n]).entries[-1].meta["label"] for n in names}
+    assert last == {"A": "Sculpt", **dict.fromkeys("BCD", "Back in Global history")}, last
+    assert all(len(runtime.history_of(bpy.data.objects[n]).entries) == own[n] + 1 for n in names)
+    for back, place in ((-1, 19), (1, 20)):         # one Ctrl+Z, one redo
+        assert runtime.step(C, back) and runtime.scrub_info(C)["pos"] == place
+        for n in names:
+            H.assert_same(H.snapshot(bpy.data.objects[n]), shown[place][n], f"after {back}, {n}")
+    check("now")
+    path = os.path.join(tempfile.mkdtemp(prefix="hs_loss_"), "global.blend")
+    bpy.ops.wm.save_as_mainfile(filepath=path)
+    bpy.ops.wm.open_mainfile(filepath=path)
+    check("after save and open")
+
+
+def cleared_while_steps_wait(short):
+    """Steps ahead wait (memory was short for a stroke, or a crash was just before), then Clear: strokes are recorded."""
+    H.fresh()
+    ob, h, _last = many_then_back()
+    if short:
+        def no(*a, **k):
+            raise MemoryError("planted")
+        h.goto = no
+        try:
+            runtime.commit(ob)
+            raise AssertionError("the planted fault was not reached")
+        except MemoryError:
+            pass
+        finally:
+            del h.goto
+    else:
+        h.waits = h.stuck = h.entries[h.cursor]     # what opening after a crash leaves (_leave_as_saved)
+    assert h.waits, "nothing waits: proves nothing"
+    runtime.reset_history(C, ob)
+    assert not h.waits and h.stuck is None, (h.waits, h.stuck)
+    for i in range(4):
+        H.fake_stroke(ob, i, n=60)
+        assert runtime.commit(ob) is not None and len(h.entries) == h.cursor == i + 1, (i, h)
+
+
+def test_clear_while_memory_is_short():
+    cleared_while_steps_wait(True)
+
+
+def test_clear_while_steps_wait_after_a_crash():
+    cleared_while_steps_wait(False)
+
+
 def test_save_while_paused():
     ob, h, states = paused_in_the_middle(4, 1)
     bpy.ops.wm.save_as_mainfile(filepath=os.path.join(tempfile.mkdtemp(prefix="hs_loss_"), "paused.blend"))
@@ -297,6 +380,8 @@ if __name__ == "__main__":
               test_sculpt_after_going_back_over_exactly_ten_steps, test_sculpt_after_going_back_to_the_start_and_a_save,
               test_sculpt_after_going_back_over_many_steps_with_global_history,
               test_sculpt_after_going_back_when_memory_is_short, test_the_status_bar_says_the_later_steps_are_kept,
-              test_a_history_that_is_off_stays_where_it_is, test_steps_that_wait_still_wait_after_a_save):
+              test_a_history_that_is_off_stays_where_it_is, test_steps_that_wait_still_wait_after_a_save,
+              test_a_stroke_far_back_is_one_place_in_global_history, test_clear_while_memory_is_short,
+              test_clear_while_steps_wait_after_a_crash):
         H.run(t)
     H.finish()

@@ -337,9 +337,10 @@ def record_members(h, found, states, label) -> int:
                      for i in s.extra.get("members") or ()}
             infos = [known[m] for m in uids if m in known]
             snaps = {m: states[m].to_snapshot() for m in uids}
-        step = Step(seq=runtime.reg().new_seq(), label=label, mode="OBJECT", target=target, time=time.time(), kind=JOIN,
-                    before=before, after=now, extra={"members": infos, "unjoin": unjoin, SNAPSHOTS_KEY: snaps,
-                    "target_materials": _mat_names(a.data), "target_materials_after": _mat_names(a.data)})
+        step = runtime._number(Step(
+            seq=0, label=label, mode="OBJECT", target=target, time=time.time(), kind=JOIN, before=before, after=now,
+            extra={"members": infos, "unjoin": unjoin, SNAPSHOTS_KEY: snaps, "target_materials": _mat_names(a.data),
+                   "target_materials_after": _mat_names(a.data)}))
         at = h.cursor
         h.push(step)
         runtime._journal("STEP", {"hist": h.uid, "at": at}, runtime.step_payload(h.entries[-1]))

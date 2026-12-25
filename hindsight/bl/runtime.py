@@ -1232,6 +1232,7 @@ def _revert(obj, st: MeshState, step: Step) -> None:
         _write_state(obj, st, {"__TOPO__"})
 
 
+# No caller since #647 (nothing asks any more); kept with confirm_truncate and _PENDING_TRUNCATE: PR #500 still names it
 def _ask_truncate(n: int) -> None:
     if bpy.app.background:
         return
@@ -2284,10 +2285,10 @@ def step_list(context, around: int = 12) -> list:
             cur = _position(vis, groups)
             n = len(groups)
 
-            def label(k):                            # one position per operation
-                _seq, hid, i = groups[k][0]
-                h = _REG.histories.get(hid)
-                return h.entries[i].meta.get("label", "Step") if h else "Step"
+            def label(k):                            # one position per operation, named after what the person did
+                names = [h.entries[i].meta.get("label", "Step") if (h := _REG.histories.get(hid)) else "Step"
+                         for _seq, hid, i in groups[k]]
+                return next((x for x in names if x != BACK_LABEL), names[0])
         else:
             h = history_of(_ctx_active(context))
             if h is None:
@@ -3414,14 +3415,26 @@ def turn_off(context, obj) -> None:
     tag_redraw_all()
 
 
+BACK_LABEL = "Back in Global history"
+
+
 def after_recovered(h, label: str | None = None, force: bool = False) -> int:
     """#496: a script in the background changed h's objects while the steps that came back after a crash are ahead: the
     change goes after them. With global history all of them go to their end, like a change made without Hindsight."""
+    def changed(x):
+        return any(_changed_while_paused(o, m) for m in x.members if (o := idmap.find(m)))
     n, hists = 0, [x for x in _REG.all() if x.waits and (x is h or x.stuck is None)] if use_global(bpy.context) else [h]
-    if not force and not any(_changed_while_paused(o, m) for x in hists for m in x.members if (o := idmap.find(m))):
+    if not force and not any(changed(x) for x in hists):
         return 0                # Blender said "changed" (a mode, the file just opened) and nothing is (#572)
-    for x in hists:
-        n += commit_paused(x, label or "Change", True)
+    # scenes first, as datarec._commit has them; h last: while another one can't be played yet, h goes on waiting too
+    hists.sort(key=lambda x: (x is h, not datarec.is_scene_state(x.members[0])))
+    was = OP_GROUP[0]
+    OP_GROUP[0] = was or [None]     # one global position: the change, and the others as they were on screen with it
+    try:
+        for x in hists:
+            n += commit_paused(x, (label or "Change") if x is h or changed(x) else BACK_LABEL, True)
+    finally:
+        OP_GROUP[0] = was
     return n
 
 
@@ -3503,6 +3516,9 @@ def _commit_paused(h, label, always, waits) -> int:
             n += commit(o, label=label, full=True, _edit=o.mode == "EDIT", _pause_end=True) is not None
         if datarec.is_tracked(o):
             n += len(datarec.catch_up(o, label) or ())
+    for s in scenes.values():
+        if s is not None and always:
+            n += len(datarec.catch_up(s, label))
     return n
 
 
