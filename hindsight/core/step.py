@@ -260,10 +260,12 @@ def step_from_bytes(b) -> Step:
 
 
 def ids_in(e) -> set:
-    """Every id in the records of an entry's step, their values not read: a save may ask it of all steps."""
+    """The ids of data in the records of an entry's step, a packed one's not read: a save may ask it of all steps."""
     s = e.step                  # first: the packer sets the blob, then takes the step
-    rec = records_to_bytes(s.records) if s is not None else _N.step_decode(_plain(e.blob))[13]
-    return {u.decode() for u in re.findall(rb'"([0-9a-f]{16})"', rec or b"")}
+    if s is not None:
+        return {v for r in s.records or () for ab in r.changes.values() for x in ab
+                if isinstance(v := x.get("data") if isinstance(x, dict) else x, str)}
+    return {u.decode() for u in re.findall(rb'"([0-9a-f]{16})"', _N.step_decode(_plain(e.blob))[13] or b"")}
 
 
 def version_of(b) -> int:

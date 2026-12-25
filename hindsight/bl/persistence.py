@@ -741,13 +741,14 @@ _IDS = weakref.WeakKeyDictionary()     # a recorded step: the ids in it (it neve
 
 def _hold_unused(text) -> None:
     """Blender leaves data without a user out of a save, also what an object the slider can bring back uses: the Text
-    uses it while the file is written. Not meshes: the record holds them whole."""
+    uses it while the file is written. Not meshes and volumes: the record holds them whole (and Blender would write a
+    volume's empty file path as another one, #816)."""
     if _PROTECT["embed"]:
         return
     from .adapters import loose
     try:
         text.pop(KEPT_PROP, None)
-        colls = {*loose._DATA_COLLS, "grease_pencils", "grease_pencils_v3"} - {"meshes"}
+        colls = {*loose._DATA_COLLS, "grease_pencils", "grease_pencils_v3"} - {"meshes", "volumes"}
         left = {u: d for c in colls for d in getattr(bpy.data, c, ())
                 if not d.users and d.library is None and (u := idmap.uid_of(d))}
         need = {}
