@@ -549,8 +549,7 @@ def _on_journal(rtype, header, payload_fn=None) -> None:
     if rtype == "STEP":
         try:
             ties = {"tied": _tied(header["hist"], payload_fn.op), "was": _was_tied(payload_fn.step, payload_fn.op)}
-            if ties := {k: v for k, v in ties.items() if v}:
-                header.update(ties, op=payload_fn.op)
+            header.update({k: v for k, v in ties.items() if v}, op=payload_fn.op)
         except Exception as e:          # the step is written all the same
             log.error_once(("ties", str(e)), f"crash-recovery ties error: {e}", e)
     q = _JW["q"]

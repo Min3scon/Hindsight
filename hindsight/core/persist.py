@@ -960,12 +960,13 @@ def replay(reg, records: list) -> int:
         halfway = uid in resets or bool(absorbed)
         if not knows[0] or (said is None and uid not in ties):
             everything[0] = True
-        names, more = set(), {uid, *ties.get(uid, ()), *([f"op {last[0]}"] if said is None else _names(said))}
-        said = said or {}
-        op = said.get("op", last[0])
+        h = reg.histories.get(uid)                  # one that has its step of the last operation is past it
+        op = (said or {}).get("op", None if h and h.entries and _group(h.entries[-1]) == last[0] else last[0])
+        tied = {u: [n for n in t if n[:3] != "op " or n == f"op {op}"] for u, t in ties.items()}    # not by one that is over
+        names, more = set(), {uid, *tied.get(uid, ()), *([f"op {op}"] if said is None else _names(said))}
         while more - names:                         # also through others
             names |= more
-            more = {n for u, t in ties.items() if not names.isdisjoint((u, *t)) for n in (u, *t, *was.get((u, op), ()))}
+            more = {n for u, t in tied.items() if not names.isdisjoint((u, *t)) for n in (u, *t, *was.get((u, op), ()))}
         cut.update(names)
         for u in {uid, *(names & uids), *(took.get(uid, ()) if halfway else ()), *(a[0] for a in absorbed)}:
             if u in damaged:

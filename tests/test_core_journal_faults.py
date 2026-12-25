@@ -584,7 +584,7 @@ def test_tied_objects_stop_together_the_others_go_on():
             data = step_to_bytes(_step(seq, uid, {}, {}, op))
             if seq == bad:
                 data = data[:len(data) // 2] + bytes([data[len(data) // 2] ^ 0xFF]) + data[len(data) // 2 + 1:]
-            recs.append(("STEP", {"hist": uid, "s": "S", **({"tied": tied, "op": op or seq} if tied else {})}, data))
+            recs.append(("STEP", {"hist": uid, "s": "S", "op": op or seq, **({"tied": tied} if tied else {})}, data))
         reg = Registry()
         persist.replay(reg, recs)
         return {u: [e.seq for e in h.entries] for u, h in reg.histories.items() if h.entries}
@@ -600,6 +600,12 @@ def test_tied_objects_stop_together_the_others_go_on():
     for bad in (2, 3):
         assert left(apart, bad) == {"A": [1], "C": [4]}, (bad, left(apart, bad))
     assert left(apart, 5) == {"A": [1, 3], "Scene": [2], "C": [4]}, left(apart, 5)
+    join = [(1, "A", None, ["P"]), (2, "Scene", None, ["op 2"]), (3, "A", 2, ["P", "op 2"]), (4, "A", None, ["P"]), (5, "Scene", None, [])]
+    for whose in "AP":       # damage behind a finished join, on its target or on what that hangs on: the join stays
+        join[3] = (4, whose, None, ["P"] if whose == "A" else [])
+        assert left(join, 4) == {"A": [1, 3], "Scene": [2, 5]}, (whose, left(join, 4))
+    join = [(1, "A", None, []), (2, "Scene", None, ["op 2"]), (3, "A", 2, ["op 2"]), (4, "A", None, []), (5, "Scene", None, [])]
+    assert left(join, 4) == {"A": [1, 3], "Scene": [2, 5]}, left(join, 4)
     later = [(1, "A", None, []), (2, "A", None, []), (3, "A", None, ["P"]), (4, "P", None, []), (5, "C", None, [])]
     assert left(later, 2) == {"A": [1], "C": [5]}, left(later, 2)       # a tie that a stopped object got after the damage
 

@@ -326,7 +326,7 @@ def test_a_step_says_what_its_object_is_tied_to_now():
     seeds = iter(range(20, 40))
 
     def tied(ob):
-        """What the record of a new stroke says; with a tie it has the number of its operation too."""
+        """What the record of a new stroke says; it has the number of its operation too."""
         H.enter(ob, "SCULPT")
         R.stroke(ob, next(seeds), {})
         H.enter(ob, "OBJECT")
@@ -334,7 +334,7 @@ def test_a_step_says_what_its_object_is_tied_to_now():
         h = runtime.history_of(ob)
         said = [x for t, x, *_p in headers(persistence.current_journal().path) if t == "STEP"][-1]
         assert said["hist"] == h.uid, said
-        assert said.get("op") == (persist._group(h.entries[-1]) if "tied" in said else None), said
+        assert said.get("op") == persist._group(h.entries[-1]), said
         return said.get("tied", [])
     assert tied(a) == [] and tied(b) == []
     b.parent = a
@@ -386,7 +386,7 @@ def test_a_family_under_an_empty_or_an_armature_stops_together():
 
 
 def tie_ends(kind, old, bad, hit="step"):
-    """B hangs on A, A on G, saved; the tie ends, then A and G move; step number bad is damaged, the file opened again.
+    """B hangs on A, A on G (kind "alone": nobody hangs on anybody, B is joined into A), saved; the tie ends, then A and G move; step number bad is damaged, the file opened again.
     -> the objects at a place they never had, None without such a step. old: A has steps from before.
     hit: "step", "whose" (the header's object can't be told), both of them, or "" (all must be back)."""
     H.fresh()
@@ -435,7 +435,7 @@ def tie_ends(kind, old, bad, hit="step"):
     if kind == "mesh":
         ob["B"].data = ob["G"].data
     done()
-    for child, parent in ("AG", "BA") if kind != "mesh" else ():
+    for child, parent in ("AG", "BA") if kind not in ("mesh", "alone") else ():
         pick(child, parent)
         bpy.ops.object.parent_set(type="OBJECT", keep_transform=True)
         done()
@@ -443,10 +443,10 @@ def tie_ends(kind, old, bad, hit="step"):
         move("A")
     path = os.path.join(F.TMP, f"end_{kind}{old:d}{bad}{len(hit)}.blend")
     bpy.ops.wm.save_as_mainfile(filepath=path)
-    pick(*{"other": "BC", "gone": "A", "join": "BA"}.get(kind, "B"))
+    pick(*{"other": "BC", "gone": "A", "join": "BA", "alone": "BA"}.get(kind, "B"))
     {"keep": lambda: bpy.ops.object.parent_clear(type="CLEAR_KEEP_TRANSFORM"), "clear": lambda: bpy.ops.object.parent_clear(type="CLEAR"),
      "other": lambda: bpy.ops.object.parent_set(type="OBJECT", keep_transform=True), "gone": bpy.ops.object.delete,
-     "join": bpy.ops.object.join, "mesh": other_mesh, "both": both}[kind]()
+     "join": bpy.ops.object.join, "alone": bpy.ops.object.join, "mesh": other_mesh, "both": both}[kind]()
     done()
     for name in "AG" if "A" in ob and kind != "mesh" else "G":
         move(name)
@@ -468,12 +468,14 @@ def tie_ends(kind, old, bad, hit="step"):
     R.interrupt(path)
     runtime.global_goto(bpy.context, len(globaltl.global_groups(runtime.reg(), runtime._visible_uids())))
     bpy.context.view_layer.update()
-    return [n for n, at in places().items() if at not in [p.get(n) for p in (seen if hit else seen[-1:])]]
+    now = places()
+    half = kind in ("join", "alone") and ("B" in now) == (len(now["A"]) > len(seen[0]["A"]))       # B is there twice, or not at all
+    return ["half a join"] * half + [n for n, at in now.items() if at not in [p.get(n) for p in (seen if hit else seen[-1:])]]
 
 
 def test_a_tie_that_a_damaged_step_ended_stops_both_sides():
     wrong = []
-    for kind in ("keep", "clear", "other", "gone", "join", *["mesh"] * 3):  # its two steps come in either order
+    for kind in ("keep", "clear", "other", "gone", "join", "alone", *["mesh"] * 3):  # its two steps come in either order
         for old in (False, True):
             for bad in range(9):
                 if (names := tie_ends(kind, old, bad)) is None:
