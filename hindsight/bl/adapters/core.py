@@ -159,12 +159,12 @@ def to_rna(v):
 
 
 NEAREST = [0]        # how many values can only be near what was recorded (put_value): no message, its state all the same
-REFUSED = [0]        # how many values Blender didn't take: datarec.write looks what the object really has when it grew
+REFUSED = []         # the paths of values Blender didn't take (None: not known which): datarec.write looks what the object really has
 
 
-def refused(key=None, text: str = "", exc=None) -> None:
+def refused(key=None, text: str = "", exc=None, path=None) -> None:
     """#653: a recorded value Blender doesn't take. Every catch in a write calls this, or the next look makes a step of it."""
-    REFUSED[0] += 1
+    REFUSED.append(path)
     if key is not None:
         log.error_once(key, text, exc)
 
@@ -184,11 +184,18 @@ def _nearest(owner, attr: str, now, v) -> bool:
     return math.isclose(now, v, rel_tol=1e-6, abs_tol=1e-6) or attr in _COMPUTED or v < p.hard_min
 
 
+_FREE = {"location", "rotation_euler", "scale"}      # of an object: no limits, and Blender only stores them
+_F32 = struct.Struct("<3f")
+
+
 def put_value(owner, attr: str, v, was=None) -> None:
     """Set a recorded value. A number that Blender sets to another one, though it is in its limits, is refused too: as
     it was, and an error (see put_each). was: what it is now, from a caller that just read it."""
     if not isinstance(v[0] if isinstance(v, list) and v else v, (int, float, list)):
         setattr(owner, attr, v)
+        return
+    if attr in _FREE and type(owner) is bpy.types.Object and all(map(math.isfinite, v)) and _F32.unpack(_F32.pack(*v)) == tuple(v):
+        setattr(owner, attr, v)      # it takes exactly these: no need to read before and after (1,000 objects: 5 %)
         return
     if was is None:
         was = normalise(getattr(owner, attr))
@@ -410,7 +417,7 @@ class RNAAdapter(Adapter):
             if path == "name":
                 note_name(idb, v)
         put_each([r for r in self.rows(idb) if r[0] in values and values[r[0]] is not MISSING and values[r[0]] != ANIMATED],
-                 put, lambda row, e: refused(("rna_write", row[0], str(e)), f"could not restore {row[0]}: {e}", e))
+                 put, lambda row, e: refused(("rna_write", row[0], str(e)), f"could not restore {row[0]}: {e}", e, row[0]))
 
 
 def _split(idb, path: str):

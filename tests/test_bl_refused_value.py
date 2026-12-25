@@ -15,6 +15,9 @@ VALUES = {      # name: (path, the value in the step, what the person reads)
     "short": ("location", [1.0], TOLD),
     "nan": ("location", [NAN] * 3, []),
     "inf": ("location", [float("inf"), 0.0, 0.0], TOLD),
+    "more than a float": ("location", [1e300, 0.0, 0.0], TOLD),
+    "the biggest": ("location", [3.4028234663852886e38, 0.0, -0.0], []),
+    "rounded": ("location", [2.0 + 1e-9, 0.0, 0.0], []),
     "list": ("scale", [[1], {"a": 2}, None], PART),
     "numbers": ("rotation_euler", 7, PART),
     "parent": ("parent", "../../x\0y", []),
@@ -23,9 +26,9 @@ VALUES = {      # name: (path, the value in the step, what the person reads)
 }
 
 
-def made(aid, path, bad, before=lambda ob: None, each=lambda ob, x: None, at=(2,)):
+def made(aid, path, bad, before=lambda ob: None, each=lambda ob, x: None, at=(2,), more={}):
     """An object with three moves; the second one's step (or those of `at`) holds `bad`: a value, or a function of the
-    real one. before(ob) can give another object, each(ob, x) does more in every move."""
+    real one, and `more`: path -> value. before(ob) can give another object, each(ob, x) does more in every move."""
     H.fresh()
     prefs.FORCE["record_scope"] = "EVERYTHING"
     datarec.set_file_tracked(True)
@@ -40,7 +43,7 @@ def made(aid, path, bad, before=lambda ob: None, each=lambda ob, x: None, at=(2,
         out = real(self, idb, *r, **k)
         if idb == a:
             assert path in out, (path, sorted(out))
-            out = {**out, path: bad(out[path]) if callable(bad) else bad}
+            out = {**out, path: bad(out[path]) if callable(bad) else bad, **more}
         return out
     for x in 1, 2, 3:
         a.location.x = x
@@ -85,6 +88,28 @@ def every(cases):
 
 def test_a_refused_value_is_told_and_nobodys_step():
     every({n: ("rna", p, v, w, lambda ob: None) for n, (p, v, w) in VALUES.items()})
+
+
+def grow(ob, x):
+    ob.scale.x = x
+
+
+def test_a_refused_and_a_nearest_value_in_one_step():
+    near = {"scale": [2.0 + 1e-9, 1.0, 1.0]}
+    slide(made("rna", "location", "abc", each=grow, more=near), PART, "the scale is shown")
+    slide(made("rna", "data", "no-such-mesh", each=grow, more=near), [], "a lost mesh isn't a refused value")
+
+
+def test_one_object_is_recorded_when_the_set_of_all_says_so():
+    a = made("rna", "location", [2.0, 0.0, 0.0])
+    u, r = idmap.uid_of(a), runtime.reg()
+    r.disabled.add(u)
+    assert not datarec.uid_tracked(u) and u not in datarec.tracked_uids()       # turned off
+    r.disabled.discard(u)
+    assert datarec.uid_tracked(u) and u in datarec.tracked_uids()
+    assert not datarec.uid_tracked("no such")
+    prefs.FORCE["record_scope"] = "MESH"
+    assert not datarec.uid_tracked(u) and not datarec.tracked_uids()
 
 
 def parts(ob):

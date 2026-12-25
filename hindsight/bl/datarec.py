@@ -1432,22 +1432,24 @@ def write(idb, st: MeshState, data_keys: dict, shape: bool = False) -> None:
     items = list(data_keys.items())
     if "data" in data_keys.get("rna", ()):
         items.sort(key=lambda kv: kv[0] != "rna")   # #163: the data first: the slots, shape keys, ... are of it
-    failed = {}         # adapter -> True: failed as a whole, False: Blender refused single values, None: set the nearest (#653)
+    failed = {}         # adapter -> the paths Blender refused (None: not known which), empty: it set the nearest (#653)
+    whole = False       # did one fail as a whole?
+    adapters.REFUSED.clear()
     with rt.suspended():
         for aid, paths in items:
             a = adapters.ADAPTERS.get(aid)
             if a is None or not adapter_ok(aid):
                 continue
-            before = adapters.REFUSED[0], adapters.NEAREST[0]
+            before = len(adapters.REFUSED), adapters.NEAREST[0]
             try:
                 a.write(idb, {p: st.values.get((aid, p), MISSING) for p in paths},
                         lambda path, aid=aid: _recorded(st, aid, path))
             except Exception as e:
                 _adapter_failed(aid, e, "apply")
-                failed[aid] = True
+                failed[aid], whole = {None}, True
             else:
-                if (adapters.REFUSED[0], adapters.NEAREST[0]) != before:
-                    failed[aid] = False if adapters.REFUSED[0] != before[0] else None
+                if (len(adapters.REFUSED), adapters.NEAREST[0]) != before:
+                    failed[aid] = set(adapters.REFUSED[before[0]:])
     with contextlib.suppress(Exception):
         idb.update_tag()
     sync_taken_names()
@@ -1456,8 +1458,8 @@ def write(idb, st: MeshState, data_keys: dict, shape: bool = False) -> None:
         # what it really has is its baseline now: the next look at it doesn't record the difference as a step
         wrote = {(aid, p) for aid in failed for q in data_keys[aid] for p in (q, *adapters.DEPENDENTS.get(q, ()))}
         left = {k: b for k, (_a, b) in _diff(st.values, capture(idb)).items() if k in wrote}
-        bad = [k for k in left if failed[k[0]] is not None]
-        if bad or any(failed.values()):
+        bad = [k for k in left if failed[k[0]] & {None, k[1]}]
+        if bad or whole:
             part = shape or any(isinstance(st.values.get(k), dict) for k in bad) or 0 < len(bad) < sum(map(len, data_keys.values()))
             rt.tell((NOT_ALL_SHOWN_TEXT if part else NOT_SHOWN_TEXT).format(idb.name))
         for k, b in left.items():
