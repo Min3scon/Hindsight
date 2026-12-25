@@ -13,6 +13,7 @@ import time
 import bpy
 import tests.harness as H
 from hindsight.bl import persistence, runtime, selfcheck
+from hindsight.core import journal
 from tests import test_bl_recovery as R
 
 TMP = R.TMP
@@ -78,9 +79,13 @@ def forget(path):
             time.sleep(0.1)
 
 
-def kill(process):
+def kill(process, path=None):
     process.kill()
     process.wait(60)
+    end = time.monotonic() + 30
+    while path and journal.held(persistence.journal_path(path, False)):      # Windows frees a dead process's lock a moment later
+        assert time.monotonic() < end, "the record is still held"
+        time.sleep(0.01)
 
 
 def record(path):

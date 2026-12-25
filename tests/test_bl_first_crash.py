@@ -155,7 +155,7 @@ def session(path, n, role="plain"):
 
 
 def crash(path, n, role="plain"):
-    kill(session(path, n, role))
+    kill(session(path, n, role), path)
 
 
 # ------------------------------------------------------------------ this one, afterwards

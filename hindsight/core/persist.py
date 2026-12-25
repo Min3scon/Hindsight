@@ -913,6 +913,13 @@ def replay(reg, records: list) -> int:
             left_ops.update(_group(e) for e in new)
             show(h, v)
 
+    def first_version():
+        """1.x, whose SAVE names no session, wrote no mark when it opened a file again after a crash, and went on from
+        another shape: nobody can say what its branch stands on. Told, not brought back."""
+        if start and owner is None:
+            for u in list(filed):
+                off_branch(reg.histories[u])
+
     def leave():
         """The session ended without saving: a branch it went on with is gone for good (#637)."""
         its = waiting if left.get("script") else {}
@@ -995,6 +1002,7 @@ def replay(reg, records: list) -> int:
         header = header or {}
         uid = header.get("hist")
         if rtype == "META" and not uid and header.get("resync"):
+            first_version()
             missing += max(0, header.get("had", 0) - number)      # there when the file was opened, gone since (#657)
             owner, number, known = header.get("s", owner), 0, False       # a recovered session took the journal over
             last = 0
@@ -1219,9 +1227,7 @@ def replay(reg, records: list) -> int:
             del reg.by_object[m]
         elif m not in h.members:
             h.members.append(m)
-    if owner is None:        # 1.x: opened again after a crash it wrote no mark, and went on from another shape
-        for u in list(filed):
-            off_branch(reg.histories[u])
+    first_version()
     for u, (at, v) in offered.items():               # a branch nobody took yet
         if u not in filed and (u not in stopped or u in gaps):
             filed[u] = (at, view(reg.histories[u]))

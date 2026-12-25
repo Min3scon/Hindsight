@@ -987,6 +987,23 @@ def test_replay_stops_where_the_saved_state_is_left_behind():
         assert _seqs(h) == [] and h.cursor == 0 and reg.replay_report == {"stopped": {"H1": 2}}, _seqs(h)
 
 
+def test_a_branch_an_older_version_left_out_stays_out():
+    """#637: an older version opened the file without the branch and went on from the saved state. Its "resync" has no
+    "had"; 1.x wrote none, and no session in its SAVE."""
+    from hindsight.core.persist import replay
+    _t, head, step = _step_rec(6, 2)
+    old, new = ("SAVE", {"blend": "x"}, b""), ("SAVE", {"blend": "x", "s": "s1"}, b"")
+    first, six = ("STEP", head, step), ("STEP", dict(head, s="s1"), step)
+    had, none = ("META", {"resync": True, "s": "s2", "had": 0}, b""), ("META", {"resync": True, "s": "s2"}, b"")
+    for what, recs, there, told in (("this version", [new, six], True, {}), ("opened again", [new, six, had], True, {}),
+                                    ("older", [new, six, none], False, {}), ("1.x", [old, first], False, {"H1": 1}),
+                                    ("1.x, opened again by this version", [old, first, had], False, {})):
+        reg, h = _saved_history(5, 5)
+        replay(reg, recs)
+        assert _seqs(h) == [1, 2, 3, 4, 5] and h.cursor == 5 and (h.branch is not None) == there, (what, h, h.branch)
+        assert reg.replay_report == {"stopped": told}, (what, reg.replay_report)
+
+
 def test_replay_join_rewrite_and_resync():
     """D80, D81: a join writes RESET and then every step of the merged history again; the cursor goes
     after the steps that are part of the file. A "resync" record starts the bookkeeping again."""
@@ -1085,7 +1102,7 @@ def slow_records(kind, n=100_000, steps=300):
     reg, h = _saved_history(steps, steps)
     _t, head, step = _step_rec(steps + 1, steps // 2)
     if kind == "branches":          # a branch, steps dropped, opened again, over and over
-        new = ("STEP", head, step), ("DROP", {"hist": "H1", "n": 0}, b""), ("META", {"resync": True}, b"")
+        new = ("STEP", head, step), ("DROP", {"hist": "H1", "n": 0}, b""), ("META", {"resync": True, "had": 0}, b"")
         return reg, h, [new[i % 3] for i in range(n)]
     if kind == "stands on nothing":
         return reg, h, [("TRUNC", {"hist": "H1", "keep": steps, "after": 10**6 + i}, b"") for i in range(n)]
@@ -1093,8 +1110,8 @@ def slow_records(kind, n=100_000, steps=300):
         own = [("META", {"hist": f"X{i}", "members": [f"o{i}"]}, b"") for i in range(n // 4)]
         return reg, h, own + [("DROP", {"hist": "H1", "n": 0, "no": 2 * i + 2}, b"") for i in range(n - len(own))]
     if kind == "left":              # by a script that went on with a crash's branch
-        crash = [("STEP", head, step), ("META", {"resync": True}, b"")]
-        new = ("META", {"hist": "H1", "branch": True}, b""), ("META", {"left": True, "script": True}, b""), ("META", {"resync": True}, b"")
+        crash = [("STEP", head, step), ("META", {"resync": True, "had": 0}, b"")]
+        new = ("META", {"hist": "H1", "branch": True}, b""), ("META", {"left": True, "script": True}, b""), ("META", {"resync": True, "had": 0}, b"")
         return reg, h, crash + [new[i % 3] for i in range(n - 2)]
 
 
@@ -1124,6 +1141,7 @@ TESTS = [
     test_a_session_takes_over_a_record_only_at_the_same_save,
     test_replay_keeps_the_saved_state_through_drops,
     test_replay_stops_where_the_saved_state_is_left_behind,
+    test_a_branch_an_older_version_left_out_stays_out,
     test_replay_join_rewrite_and_resync,
     test_replay_file_changed_without_hindsight,
     test_embed_base64,

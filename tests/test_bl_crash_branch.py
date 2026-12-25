@@ -100,7 +100,7 @@ def crashes(tag, *sessions):
         forget(path + ".ready")
         p = F.python(os.path.abspath(__file__), "child", path, ops)
         wait_for(path + ".ready", p)
-        kill(p)
+        kill(p, path)
     return path
 
 

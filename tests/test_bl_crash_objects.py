@@ -272,7 +272,7 @@ def crash(role, path=None):
     forget(path + ".ready")
     p = python(os.path.abspath(__file__), "child", role, path)
     wait_for(path + ".ready", p)
-    kill(p)
+    kill(p, path)
     named = {}              # whichever of two with one id finds the steps first, the record may not name both
     for rec in journal.headers(persistence.journal_path(path)):
         for u, name in (rec[1].get("ids") or {}).items():
