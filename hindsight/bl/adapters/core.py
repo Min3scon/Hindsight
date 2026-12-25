@@ -485,10 +485,7 @@ def curve_values(cv, anim=None) -> dict:
 
 
 def set_curve_values(cv, want: dict) -> None:
-    if same(curve_values(cv), want):
-        return
-    for _ in range(2):          # twice: a clip minimum can't go over the maximum there is now
-        set_struct_values(cv, want["set"])
+    set_struct_values(cv, want["set"])
     for i, rows in enumerate(want["points"]):
         pts = _curve_lists(cv)[i]
         while len(pts) > len(rows):

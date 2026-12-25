@@ -339,7 +339,9 @@ def capture_tree(nt) -> dict:
                 ins.append([sock.identifier, v])
         if ins:
             rec["in"] = ins
-        if n.bl_idname in ("ShaderNodeValue", "ShaderNodeRGB", "ShaderNodeNormal", "CompositorNodeNormal") and n.outputs:
+        # shortcut: a keyed Value or RGB node is still read (older files hold it: leaving it out would be a step on opening)
+        if n.outputs and (n.bl_idname in ("ShaderNodeValue", "ShaderNodeRGB") or n.bl_idname in ("ShaderNodeNormal", "CompositorNodeNormal")
+                          and not (anim and f"{pre}outputs[0].default_value" in anim)):
             ov = _socket_value(n.outputs[0])
             if ov is not None:
                 rec["out"] = ov

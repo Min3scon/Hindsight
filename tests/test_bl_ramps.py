@@ -1,10 +1,10 @@
 """#727: a colour ramp, a curve mapping, a bevel profile and the Normal node's direction are recorded."""
-import os, sys, tempfile; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+import contextlib, os, sys, tempfile; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import bpy
 import tests.harness as H
 from tests import t1_gate_lib as L
 from hindsight.bl import idmap, runtime
-from hindsight.bl.adapters import core, materials
+from hindsight.bl.adapters import core, materials, settings
 
 D = bpy.data
 
@@ -48,6 +48,19 @@ def direction():
     return tuple(round(x, 4) for x in node("Normal").outputs[0].default_value)
 
 
+@contextlib.contextmanager
+def before_727():
+    """What is recorded in here is as an older version recorded it: without ramps and curves."""
+    types, core._CURVE_TYPES = core._CURVE_TYPES, frozenset()
+    core._PROPS.clear()
+    try:
+        yield
+    finally:
+        core._CURVE_TYPES = types
+        core._PROPS.clear()
+        materials.forget_materials()
+
+
 def hist():
     return runtime.reg().history_for(idmap.uid_of(D.objects["B"]))
 
@@ -77,8 +90,8 @@ def see(read, first, want):
     for i in [*range(n - 1, -1, -1), *range(n), *range(n - 1, -1, -1), n - 1]:
         runtime._goto_history(hist(), first + i, True)
         assert read() == want[i], (i, read(), want[i])
-    L.tick_like("nothing")
-    assert len(hist().entries) == first + n - 1, "a step nobody made"
+        L.tick_like("nothing")
+        assert len(hist().entries) == first + n - 1, (i, "a step nobody made")
 
 
 def ramp_changes():
@@ -133,19 +146,13 @@ def test_saved_and_opened():
 
 def test_a_file_from_before_727():
     """Opening it makes no step, and going back over the first change of a ramp gives the ramp there was."""
-    types, core._CURVE_TYPES = core._CURVE_TYPES, frozenset()
-    core._PROPS.clear()
-    try:
+    with before_727():
         fresh()
         do(lambda: setattr(node("Ramp").color_ramp.elements[1], "position", 0.7))
         do(lambda: setattr(D.objects["B"], "location", (1, 2, 3)))
         n, was = len(hist().entries), ramp()
         path = os.path.join(tempfile.mkdtemp(), "old.blend")
         bpy.ops.wm.save_as_mainfile(filepath=path)
-    finally:
-        core._CURVE_TYPES = types
-        core._PROPS.clear()
-        materials.forget_materials()
     bpy.ops.wm.open_mainfile(filepath=path)
     L.tick_like("opened")
     assert len(hist().entries) == n, (len(hist().entries) - n, "steps nobody made")
@@ -178,16 +185,10 @@ def test_back_over_a_deleted_node():
 
 def test_a_deleted_node_in_a_file_from_before_727():
     """The old record doesn't hold the ramp of the node that comes back: what it comes back with is known at once."""
-    types, core._CURVE_TYPES = core._CURVE_TYPES, frozenset()
-    core._PROPS.clear()
-    try:
+    with before_727():
         fresh()
         first = len(hist().entries) if hist() else 0
         do(lambda: D.materials["M"].node_tree.nodes.remove(node("Ramp")))
-    finally:
-        core._CURVE_TYPES = types
-        core._PROPS.clear()
-        materials.forget_materials()
     runtime._goto_history(hist(), first, True)
     was = ramp()
     do(lambda: setattr(node("Ramp").color_ramp.elements[1], "position", 0.4))
@@ -196,6 +197,102 @@ def test_a_deleted_node_in_a_file_from_before_727():
     for i, want in ((at - 1, was), (at, now)) * 2:
         runtime._goto_history(hist(), i, True)
         assert ramp() == want, (i, ramp(), want)
+
+
+def gn(name):
+    return D.node_groups["G"].nodes[name]
+
+
+def join(*names):
+    """The links into the Join Geometry node made anew, in this order."""
+    ln = D.node_groups["G"].links
+    for l in [l for l in ln if l.to_node.name == "Join"]:
+        ln.remove(l)
+    for x in names:
+        ln.new(gn(x).outputs[0], gn("Join").inputs[0])
+
+
+def joined():
+    """The order of the links into the Join Geometry node, and the corners of the mesh it gives."""
+    bpy.context.view_layer.update()
+    me = D.objects["B"].evaluated_get(bpy.context.evaluated_depsgraph_get()).data
+    return [l.from_node.name for l in D.node_groups["G"].links if l.to_node.name == "Join"], [round(x, 3) for v in me.vertices for x in v.co]
+
+
+def fresh_join():
+    """B's mesh is a cube (its size from a curve), a grid and a line, joined in that order."""
+    fresh()
+    D.objects["B"].modifiers.remove(D.objects["B"].modifiers["Bevel"])
+    g = D.node_groups.new("G", "GeometryNodeTree")
+    g.interface.new_socket("Geometry", in_out="OUTPUT", socket_type="NodeSocketGeometry")
+    for kind, name in (("NodeGroupOutput", "Out"), ("GeometryNodeJoinGeometry", "Join"), ("GeometryNodeMeshCube", "Cube"),
+                       ("GeometryNodeMeshGrid", "Grid"), ("GeometryNodeMeshLine", "Line"), ("ShaderNodeFloatCurve", "Size")):
+        g.nodes.new(kind).name = name
+    gn("Size").inputs["Value"].default_value = 0.5
+    g.links.new(gn("Size").outputs[0], gn("Cube").inputs["Size"])
+    join("Cube", "Grid", "Line")
+    g.links.new(gn("Join").outputs[0], gn("Out").inputs[0])
+    D.objects["B"].modifiers.new("GN", "NODES").node_group = g
+    bpy.context.view_layer.update()
+    L.track_all()
+    L.tick_like("set up")
+
+
+def join_changes():
+    return [lambda: join("Grid", "Cube", "Line"), lambda: (join("Cube", "Grid", "Line"), setattr(gn("Grid").inputs[0], "default_value", 3.0)),
+            lambda: join("Grid", "Line", "Cube"), lambda: D.node_groups["G"].nodes.remove(gn("Line"))]
+
+
+def test_link_order():
+    """Two links into one socket swapped, swapped back together with a value, one put back at the end, and a node
+    deleted (it comes back as the last of its list): a step each, and each place has its order."""
+    fresh_join()
+    walk(joined, join_changes())
+
+
+def test_link_order_in_a_file_from_before_727():
+    with before_727():
+        fresh_join()
+        first, want = walk(joined, join_changes())
+        path = os.path.join(tempfile.mkdtemp(), "old.blend")
+        bpy.ops.wm.save_as_mainfile(filepath=path)
+    bpy.ops.wm.open_mainfile(filepath=path)
+    L.tick_like("opened")
+    see(joined, first, want)
+
+
+def test_a_curve_in_geometry_nodes():
+    """The mesh follows the curve at once: its table is made again and Blender is told."""
+    fresh_join()
+    m = lambda: gn("Size").mapping
+    walk(joined, [lambda: (m().curves[0].points.new(0.5, 0.9), m().update(), D.node_groups["G"].update_tag()),
+                  lambda: (setattr(m().curves[0].points[1], "location", (0.5, 0.2)), m().update(), D.node_groups["G"].update_tag())])
+
+
+def test_a_keyed_handle_and_normal():
+    """What an animation sets follows the frame: another frame is no step."""
+    fresh()
+    nt = D.materials["M"].node_tree
+    for f, x in ((1, 0.2), (10, 0.8)):
+        node("Ramp").color_ramp.elements[1].position = x
+        nt.keyframe_insert('nodes["Ramp"].color_ramp.elements[1].position', frame=f)
+        node("Normal").outputs[0].default_value = (x, 0, (1 - x * x) ** 0.5)
+        nt.keyframe_insert('nodes["Normal"].outputs[0].default_value', frame=f)
+    do(lambda: bpy.context.scene.frame_set(1))
+    n = len(hist().entries) if hist() else 0
+    for f in (10, 1, 10):
+        do(lambda: bpy.context.scene.frame_set(f))
+        assert (len(hist().entries) if hist() else 0) == n, "a step for another frame"
+
+
+def test_the_views_curve_in_a_new_scene():
+    """A new scene has no view curve until its switch is on: the switch is written first."""
+    one, two = (D.scenes.new(n).view_settings for n in ("one", "two"))
+    one.use_curve_mapping = True
+    one.curve_mapping.curves[3].points.new(0.4, 0.8)
+    want = core.struct_values(one)
+    core.set_struct_values(two, want)
+    assert core.struct_values(two) == want
 
 
 def light():
@@ -232,6 +329,12 @@ def test_a_lights_nodes():
         L.tick_like("nothing")
         assert light() == want[i], (i, light(), want[i])
     assert len(h().entries) == 4, "a step nobody made"
+    # made again with its nodes switched off: the nodes are there all the same
+    D.lights["L"].use_nodes = False
+    was, want = settings.settings_of(D.lights["L"], core._UI_PROPS), light()
+    D.lights.remove(D.lights["L"])
+    settings.write_settings(D.lights.new("L", "POINT"), was)
+    assert light() == want and settings.settings_of(D.lights["L"], core._UI_PROPS) == was, light()
 
 
 def test_video_strips_are_named():
@@ -256,6 +359,7 @@ if __name__ == "__main__":
     for test in (test_ramp, test_curve, test_profile, test_normal_node, test_saved_and_opened,
                  test_a_file_from_before_727, test_back_over_a_deleted_node,
                  test_a_deleted_node_in_a_file_from_before_727, test_a_lights_nodes,
-                 test_video_strips_are_named):
+                 test_video_strips_are_named, test_link_order, test_link_order_in_a_file_from_before_727,
+                 test_a_curve_in_geometry_nodes, test_a_keyed_handle_and_normal, test_the_views_curve_in_a_new_scene):
         H.run(test)
     H.finish()

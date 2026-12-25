@@ -173,8 +173,11 @@ def write_settings(idb, v, nested=(), owner=None) -> None:
     _VAL_CACHE.pop(idb.session_uid, None)
     try:
         set_struct_values(idb, {k: x for k, x in v.items() if k not in nested and k != "node_tree"}, owner, "", SETTINGS_KEY)
-        if v.get("node_tree") and getattr(idb, "node_tree", None) is not None:
+        if v.get("node_tree") and hasattr(idb, "node_tree"):
             from .materials import write_tree
+            if idb.node_tree is None:       # a light made again with its nodes off (4.2): it has none until they were on
+                idb.use_nodes = True
+                idb.use_nodes = v["use_nodes"]
             write_tree(idb.node_tree, v["node_tree"])
         for n in nested:
             st = getattr(idb, n, None)
