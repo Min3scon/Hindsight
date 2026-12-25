@@ -787,6 +787,11 @@ def _group(e) -> int:
         return e.seq
 
 
+# As "members" of a crash record's META: from there on an older Hindsight would show wrong shapes (a branch was taken, a
+# record is missing). It wants a list, fails, keeps the record whole and asks for an update (its on_load_post).
+NEWER = 2
+
+
 def replay(reg, records: list, follow: bool = True) -> int:
     """Apply journal records after the last SAVE onto reg. Returns records applied.
 
@@ -1125,6 +1130,8 @@ def replay(reg, records: list, follow: bool = True) -> int:
                         reg.saved.update(header["saved"])
                     applied += 1
                 continue
+            if header.get("members") == NEWER and "branch" not in header:
+                continue                         # only for older builds
             h = get_hist(uid)
             if header.get("branch") and uid in offered:
                 at, v = offered.pop(uid)
@@ -1135,7 +1142,7 @@ def replay(reg, records: list, follow: bool = True) -> int:
                 settle(h)
                 h.cursor = int(header["file_at"]) + skew.get(uid, 0)
                 live[uid] = h.cursor
-            if header.get("members") is not None:
+            if header.get("members") not in (None, NEWER):
                 h.members = list(header["members"])
                 known_members[uid] = list(h.members)
                 for m in h.members:

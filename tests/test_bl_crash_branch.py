@@ -8,7 +8,7 @@ import pickle
 import bpy
 import tests.harness as H
 from hindsight.bl import persistence, runtime
-from hindsight.core import journal
+from hindsight.core import journal, persist
 from tests import test_bl_first_crash as F
 from tests import test_bl_recovery as R
 from tests.test_bl_two_blenders import forget, kill, say, wait_for
@@ -376,6 +376,32 @@ def test_a_step_nobody_could_write_is_told_at_that_moment_and_once():
             stroke(6, True)
     finally:
         runtime.flash_status, persistence.BIG_RECORD[0], journal.Journal.append = was, big, append
+
+
+def test_a_record_an_older_hindsight_would_misread_says_so_to_it():
+    """Older builds take "members" as a list: a number stops their reading, they keep the record and ask for an update (#637)."""
+    wrote, was, write = [], dict(persistence._J), persistence._write
+
+    class Record:
+        closed, path = False, "none"
+
+        def append(self, rtype, header, payload=b""):
+            wrote.append((rtype, header))
+
+        def flush(self, fsync=True):
+            pass
+    try:
+        persistence._J.update(journal=Record(), lost={"h": 3}, told=True)
+        persistence._write(Record(), "STEP", {"hist": "h", "at": 4, "s": "me"}, None)
+        assert [(t, h.get("members")) for t, h in wrote] == [("META", persist.NEWER), ("STEP", None)], wrote
+        persistence._write = lambda j, rtype, header, fn: wrote.append((rtype, header))
+        persistence._on_journal("META", {"hist": "h", "branch": True})
+        assert wrote[-1][1]["members"] == persist.NEWER, wrote[-1]
+    finally:
+        persistence._write = write
+        persistence._J.clear()
+        persistence._J.update(was)
+    assert not isinstance(persist.NEWER, (list, tuple, str, dict))
 
 
 if __name__ == "__main__":
