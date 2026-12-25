@@ -703,7 +703,7 @@ jobs:
           for c in sculpt object; do
             for g in 0 1; do
               f=.tmp/crash_started_$c$g
-              for p in make check; do
+              for p in make dies check; do
                 if [ $p = make ]; then how=--fresh; else how="--no-install --arg blend=$f/$c.blend"; fi
                 xvfb-run -a -s "-screen 0 1600x900x24 +extension GLX" \
                   python tests_ui/hs_ui.py run crash_more --blender "${{ matrix.version }}" --out-tag "${{ matrix.version }}_$c$g$p" \
@@ -830,6 +830,12 @@ jobs:
         run: |
           xvfb-run -a -s "-screen 0 1600x900x24 +extension GLX" \
             python tests_ui/hs_ui.py run audit_register,lifecycle,movie_panel,regress_file_load,regress_native_undo,regress_stroke_split,adapters,tier1,fail_inject,round_b_features --blender "${{ matrix.version }}" \
+            --fresh --geometry 0,0,1600,900 --timeout 900
+      - name: Tier 1 in full, and the strokes for the compression benchmark
+        if: success() || failure()
+        run: |
+          xvfb-run -a -s "-screen 0 1600x900x24 +extension GLX" \
+            python tests_ui/hs_ui.py run t1_gate,corpus --blender "${{ matrix.version }}" \
             --fresh --geometry 0,0,1600,900 --timeout 900
       - name: Real strokes, every jump exact, 10k and 100k vertices
         if: success() || failure()

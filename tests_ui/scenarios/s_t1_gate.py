@@ -372,6 +372,11 @@ def run(d):
     yield from step("Ctrl+R loop cut", ROWS["edit"], ["E"])
     # knife: K, a click on the leftmost and on the rightmost face of the flat grid, Enter. The knife
     # only takes points on the mesh, so the clicks go on face centers (projected to the screen)
+    # seen from above: on 4.2 no click cut anything in the slanted view, from above each one does
+    rv = space.region_3d
+    view = rv.view_rotation.copy(), rv.view_perspective
+    rv.view_rotation, rv.view_perspective = (1, 0, 0, 0), "ORTHO"
+    yield 0.5
     e.update_from_editmode()
     mw = e.matrix_world
     flat = [mw @ f.center for f in me.polygons if f.normal.z > 0.99]
@@ -405,7 +410,7 @@ def run(d):
             d.ev("LEFTMOUSE", "RELEASE", x=kx, y=ky)
             yield 0.25
         d.key("RET")
-        yield 0.3
+        yield 1.0
 
     def edge_count():
         with d.override():
@@ -420,6 +425,8 @@ def run(d):
         d.note("knife_retry", True)
         yield from knife_gesture()
     n_cut = edge_count()
+    rv.view_rotation, rv.view_perspective = view
+    yield 0.3
     d.check("K knife: Blender made a cut", n_cut != n_edges, (n_edges, n_cut))
     if n_cut != n_edges:
         yield from step("K knife", ROWS["edit"], ["E"])
