@@ -8,6 +8,8 @@ Record everything now covers almost everything in a file, add-ons' data included
 
 Still to come in this section as their tickets land: the history always inside the .blend (no history folder option; files saved with V1 move in at the next save), Record everything as the default, and every step kept exactly.
 
+A colour ramp, a curve (in nodes, modifiers and the view's colour management), a bevel's custom profile, the Normal node's direction and a light's nodes are recorded (#727). A file from an older version opens without a step for them. Still not recorded: a new keyframe in a light's nodes, and Video Editor strips (the notes in the panel say so when the scene has one, #732).
+
 A change made soon after another one of the same setting is no longer joined to it when something else was recorded in between, on any object or the scene: Global history showed a mix of the two that was never on screen (#731). When several things change at the same moment, a step of the scene that adds something (an object, a collection) comes first, then the object being dragged, then the others; a scene setting changed during a drag comes after the drag. An object added in the middle of a drag ends that drag's step. An error while one object's change is recorded no longer loses the changes of the others or switches this recording off: that object is read again a moment later.
 
 A join (Ctrl+J) that Blender refuses no longer removes the later steps of the selected objects: they go only once the join went through. When a join would drop later steps, its question says how many (all the objects together); a script is not asked (#739).

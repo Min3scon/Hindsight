@@ -15,7 +15,7 @@ import time
 
 import bpy
 
-from ..core.history import DATA_MARK, MeshState
+from ..core.history import DATA_MARK, MeshState, known
 from ..core.native import ENGINE as _ENGINE
 from ..core.step import SNAPSHOTS_KEY
 from ..core.types import DATA, MISSING, DataChange, Entry, Step
@@ -1009,6 +1009,8 @@ def _diff(old: dict, new: dict) -> dict:
                     continue    # identical (see _same_values): the adapter would find no change
             except Exception:
                 pass
+        if (whole := known(a, b, k[1])) is not a:
+            a = old[k] = whole      # what a record from an older version doesn't hold: known from now on, no change
         try:
             changed = a is MISSING or b is MISSING or adapters.ADAPTERS[aid].changed(k[1], a, b)
         except Exception as e:
@@ -1589,10 +1591,12 @@ def write(idb, st: MeshState, data_keys: dict, shape: bool = False) -> None:
         idb.update_tag()
     sync_taken_names()
     sync_missing_refs(idb, st, data_keys)
+    if failed or any(type(st.values.get((aid, p))) is dict for aid, ps in data_keys.items() for p in ps):
+        differs = _diff(st.values, capture(idb))        # (it also takes in what an older version's record doesn't hold)
     if failed:
         # what it really has is its baseline now: the next look at it doesn't record the difference as a step
         wrote = {(aid, p) for aid in failed for q in data_keys[aid] for p in (q, *adapters.DEPENDENTS.get(q, ()))}
-        left = {k: b for k, (_a, b) in _diff(st.values, capture(idb)).items() if k in wrote}
+        left = {k: b for k, (_a, b) in differs.items() if k in wrote}
         bad = [k for k in left if failed[k[0]] & {None, k[1]}]
         if bad or whole:
             part = shape or any(isinstance(st.values.get(k), dict) for k in bad) or 0 < len(bad) < sum(map(len, data_keys.values()))
