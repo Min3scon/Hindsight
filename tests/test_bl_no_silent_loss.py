@@ -1020,36 +1020,78 @@ def test_a_shared_material_changed_while_off_is_taken_in():
             assert round(bpy.data.materials["M"].roughness, 4) == want, (a, at)
 
 
-def test_a_shared_change_two_recorded_is_taken_in_once():
-    """Two objects share a mesh and its material, and both have a history. What changed on either while both were off
-    is one step in all once the whole file is switched on, whichever of the two went on first."""
-    for a, b in (("A", "B"), ("cube", "Sphere"), ("Sphere", "cube")):
-        for kind in ("mesh", "material"):
-            H.fresh()
-            prefs.FORCE["record_scope"] = "EVERYTHING"
-            m, me = bpy.data.materials.new("M"), bpy.data.meshes.new("X")
-            me.from_pydata([(0, 0, 0), (1, 0, 0), (0, 1, 0)], [], [(0, 1, 2)])
-            me.materials.append(m)
+def _two_recorded_one_after_the_other(a, b, kind):
+    """Two objects share a mesh and its material; each is recorded alone for one change (0.1, then 0.3) and off again.
+    Gives put(value), get(), and what each place of each history showed."""
+    H.fresh()
+    prefs.FORCE["record_scope"] = "EVERYTHING"
+    m, me = bpy.data.materials.new("M"), bpy.data.meshes.new("X")
+    me.from_pydata([(0, 0, 0), (1, 0, 0), (0, 1, 0)], [], [(0, 1, 2)])
+    me.materials.append(m)
+    for n in (a, b):
+        bpy.context.scene.collection.objects.link(bpy.data.objects.new(n, me))
 
-            def put(v):
-                if kind == "mesh":
-                    me.vertices[0].co.x = v
-                    me.update()
-                else:
-                    m.roughness = v
-                bpy.context.view_layer.update()
-            for n, v in ((a, 0.1), (b, 0.3)):       # one after the other, each alone
-                ob = bpy.data.objects.new(n, me)
-                bpy.context.scene.collection.objects.link(ob)
-                bpy.context.view_layer.objects.active = ob
-                datarec.set_tracked(ob, True)
-                put(v)
-                assert len(datarec.finish_operation("Change")) == 1, (n, kind)
-                datarec.set_tracked(ob, False)
+    def put(v):
+        if kind == "mesh":
+            bpy.data.meshes["X"].vertices[0].co.x = v
+            bpy.data.meshes["X"].update()
+        else:
+            bpy.data.materials["M"].roughness = v
+        bpy.context.view_layer.update()
+
+    def get():
+        return round(bpy.data.meshes["X"].vertices[0].co.x if kind == "mesh" else bpy.data.materials["M"].roughness, 3)
+    was = {}
+    for n, v in ((a, 0.1), (b, 0.3)):
+        ob = bpy.data.objects[n]
+        bpy.context.view_layer.objects.active = ob
+        datarec.set_tracked(ob, True)
+        put(v)
+        assert len(datarec.finish_operation("Change")) == 1, (n, kind)
+        was[n] = _shown(ob, get)
+        datarec.set_tracked(ob, False)
+    return put, get, was
+
+
+def _shown(ob, get):
+    """What get() gives at every place of ob's history; back at the place it was."""
+    bpy.context.view_layer.objects.active = ob
+    h = runtime.history_of(ob)
+    at, out = h.cursor, []
+    for i in range(len(h.entries) + 1):
+        runtime.goto(bpy.context, i)
+        out.append(get())
+    runtime.goto(bpy.context, at)
+    return out
+
+
+def test_a_shared_change_two_recorded_is_taken_in_once():
+    """Two objects share a material, and both have a history. What changed on it while both were off is one step in
+    all once the whole file is switched on, whichever of the two went on first."""
+    for a, b in (("A", "B"), ("cube", "Sphere"), ("Sphere", "cube")):
+        put, get, was = _two_recorded_one_after_the_other(a, b, "material")
+        put(0.77)
+        datarec.set_file_tracked(True)
+        took = [h.step(i).label for h in runtime.reg().all() for i in range(len(h.entries))]
+        assert took.count(datarec.CHANGES_WHILE_OFF) == 1, (a, b, took)
+
+
+def test_a_shared_mesh_two_recorded_keeps_its_places():
+    """Two objects share a mesh, and both have a history. After the mesh changed while both were off, each place of
+    both histories shows what it showed, and the last one the change; the file on at once, or one by one."""
+    for a, b in (("A", "B"), ("B", "A"), ("cube", "Sphere"), ("Sphere", "cube")):
+        for how in ("file", (a, b), (b, a)):
+            put, get, was = _two_recorded_one_after_the_other(a, b, "mesh")
+            assert was == {a: [0.0, 0.1], b: [0.1, 0.3]}, was
             put(0.77)
-            datarec.set_file_tracked(True)
-            took = [h.step(i).label for h in runtime.reg().all() for i in range(len(h.entries))]
-            assert took.count(datarec.CHANGES_WHILE_OFF) == 1, (a, b, kind, took)
+            if how == "file":
+                datarec.set_file_tracked(True)
+            else:
+                for n in how:
+                    datarec.set_tracked(bpy.data.objects[n], True)
+            for n in (a, b):
+                now = _shown(bpy.data.objects[n], get)
+                assert now == was[n] + [0.77], (a, b, how, n, was[n], now)
 
 
 def test_next_change_of_a_shared_action_is_one_step():
@@ -1113,6 +1155,7 @@ if __name__ == "__main__":
               test_first_change_of_a_shared_material_is_a_step,
               test_a_shared_material_changed_while_off_is_taken_in,
               test_a_shared_change_two_recorded_is_taken_in_once,
+              test_a_shared_mesh_two_recorded_keeps_its_places,
               test_next_change_of_a_shared_action_is_one_step):
         H.run(t)
     H.finish()

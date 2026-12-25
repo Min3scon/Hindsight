@@ -8,7 +8,7 @@ Record everything now covers almost everything in a file, add-ons' data included
 
 Still to come in this section as their tickets land: the history always inside the .blend (no history folder option; files saved with V1 move in at the next save), Record everything as the default, and every step kept exactly.
 
-The first change of a material, an action or particle settings that several objects use is recorded: before, in a file just opened or just switched on, only the second change became a step, and the first was lost. What changed on shared data while recording was off is taken in once when the whole file is switched on again, by an object that has it in its history.
+The first change of a material, an action or particle settings that several objects use is recorded: before, in a file just opened or just switched on, only the second change became a step, and the first was lost. What changed on a shared material while recording was off is one step once the whole file is switched on again, in the history of an object that recorded it before.
 
 Going back over 10 or more steps and then sculpting, painting or changing the mesh in Edit Mode no longer takes the change away: it is recorded after the later steps, and all of them stay. With Global history on, Ctrl+Z after it stays in the same mode with the same object, and redo brings the change back.
 

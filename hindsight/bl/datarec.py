@@ -197,8 +197,7 @@ def set_tracked(idb, on: bool, _refresh: bool = True) -> None:
             # position of its history is a state that existed
             if _refresh:        # (set_file_tracked did, once for all)
                 refresh_mesh_users()
-            if isinstance(idb, bpy.types.Object) and idb.type == "MESH" and idb.mode == "OBJECT" \
-                    and not mesh_owned_elsewhere(idb):      # (its mesh is taken in by the object that records it)
+            if isinstance(idb, bpy.types.Object) and idb.type == "MESH" and idb.mode == "OBJECT":
                 _MESH_DIRTY.add(uid)
             commit(label=CHANGES_WHILE_OFF, uids={uid}, mesh=True)
         baseline(idb, uid, refresh=True)
