@@ -537,6 +537,57 @@ def test_an_object_switched_off_gets_no_step():
         assert len(h.entries) == count, [e.meta["label"] for e in h.entries]
 
 
+def test_an_edit_right_after_the_object_got_another_mesh_is_a_step():
+    """Another mesh is chosen, then Tab at once: nothing had looked at the new mesh before the edit."""
+    H.fresh()
+    with mock.patch.dict(prefs.FORCE, record_scope="EVERYTHING"):
+        a = H.make_mesh(300, name="A")
+        bpy.context.view_layer.objects.active = a
+        bpy.ops.hindsight.record_everything(on=True)
+        moved(a)
+        h = runtime.history_of(a)
+        count, was = len(h.entries), look(a)
+        a.data = H.make_mesh(400, name="O").data
+        bpy.context.view_layer.objects.active = a
+        bpy.ops.object.mode_set(mode="EDIT")
+        bpy.ops.mesh.select_all(action="SELECT")
+        bpy.ops.transform.translate(value=(0, 0, 0.5))
+        looked()
+        bpy.ops.object.mode_set(mode="OBJECT")
+        looked()
+        now = look(a)
+        assert len(h.entries) > count, "the edit is no step"
+        runtime._goto_history(h, count, True)
+        same(a, was, "back")
+        runtime._goto_history(h, len(h.entries), True)
+        same(a, now, "forward")
+
+
+def test_a_step_found_damaged_on_the_way_to_the_end():
+    """What is in the file goes after the steps ahead (always), and one of them turns out to be damaged: all of them stay.
+    With a change it goes behind them and that is said; with none there is no wall and nothing is said."""
+    for change in (True, False):
+        BAD.clear()
+        H.fresh()
+        h = A.waiting("A", 2)
+        a = bpy.data.objects["A"]
+        h.waits = None
+        BAD.add(h.entries[3].seq)
+        h.entries[3].step = None
+        before = [e.seq for e in h.entries]
+        if change:
+            a.data.vertices[0].co.z += 5
+            a.data.update()
+        now, said = H.snapshot(a), []
+        with mock.patch.object(runtime, "tell", said.append):
+            runtime.commit_paused(h, runtime.OUTSIDE_LABEL, True)
+        BAD.clear()
+        assert [e.seq for e in h.entries][:5] == before, (change, "steps are gone")
+        assert (h.cursor, len(h.entries)) == ((7, 7) if change else (2, 5)), (change, h.cursor, len(h.entries))
+        assert len(said) == change, (change, said)
+        H.assert_same(H.snapshot(a), now)
+
+
 def test_the_first_mesh_change_of_an_object_the_slider_brought_back_is_a_step():
     """An operator given the object by name (an add-on's button), or a quick click on it first: nothing had looked yet
     who records the mesh that came back."""
