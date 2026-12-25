@@ -228,6 +228,24 @@ def test_an_object_without_its_details_makes_no_step():
         scene._recreate_object = real
 
 
+def test_two_at_once_and_a_second_scene():
+    for second in (False, True):
+        low, _top, _was = begin("armature")
+        go(low)
+        if second:
+            C.window.scene = D.scenes.new("Two"); tick(); L.tick_like("Scene"); tick()
+        low = length()
+        for kind in ("armature", "curve", "mesh"):
+            KINDS[kind][0](); tick(); L.tick_like(kind); tick()
+        top, was = length(), look()
+        go(low)
+        meshes = [m.name for m in D.meshes if m.users]
+        save_open("two")
+        assert [m.name for m in D.meshes] == meshes, "a mesh the history holds whole is in the file too"
+        go(top)
+        assert len(was) == 3 and look() == was, (second, sorted(was), sorted(look()))
+
+
 def test_what_no_step_needs_leaves_the_file():
     for how in ("cut", "cleared"):
         low, top, was = begin("armature")
@@ -258,7 +276,7 @@ def test_data_that_is_gone_is_said_in_the_sidebar():
 
 if __name__ == "__main__":
     for t in (test_saved_before_the_step, test_saved_at_the_start_twice, test_saved_in_the_middle,
-              test_saved_after_deleting, test_a_copy_leaves_the_session_as_it_was,
+              test_saved_after_deleting, test_a_copy_leaves_the_session_as_it_was, test_two_at_once_and_a_second_scene,
               test_a_copy_with_the_same_id_is_not_kept_instead, test_an_object_without_its_details_makes_no_step, test_what_no_step_needs_leaves_the_file,
               test_data_that_is_gone_is_said_in_the_sidebar):
         H.run(t)
