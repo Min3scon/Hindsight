@@ -925,7 +925,10 @@ def replay(reg, records: list) -> int:
     absorbed = []    # (history, replayed in full?, file's steps) of those a join cleared just before
     left_ops = set()  # operations (global positions) that lost a step
     damaged = {}      # uid -> steps left out since a damaged record of this history (#646)
-    everything = [False]             # a damaged record nobody can place: nothing after it is played
+    # until #722 is in: a stroke on a mesh with more users is two steps, so where a step was on one, any damage stops all
+    as_ever = any(t.startswith("data ") for rt, h, _p in records[start:]
+                  for t in _names((_said(h["raw"]) if rt == "DAMAGED" else h) or {}))
+    everything = [as_ever and damage_seen(records[:start]) != 0]    # a damaged record nobody can place: nothing after it is played
     before = {}       # uid -> (entries, cursor, morph target, members) before the join that is being replayed
     took = {}         # uid -> the histories a join put into it
     seen = damage_seen(records[:start])
@@ -950,6 +953,10 @@ def replay(reg, records: list) -> int:
     def hurt(uid, said=None):
         """A record of uid is damaged: nothing after it is played, nor of the histories tied to it, and a join it is
         part of never happened. said: the record's header."""
+        if as_ever:
+            everything[0] = True
+            damaged.setdefault(uid, 0)
+            return
         halfway = uid in resets or bool(absorbed)
         if not knows[0] or (said is None and uid not in ties):
             everything[0] = True
@@ -1024,6 +1031,7 @@ def replay(reg, records: list) -> int:
             raise UnknownEncoding("a step of a newer version")
         if rtype == "DAMAGED":
             seen = crc32(header["raw"], seen)
+            everything[0] = everything[0] or as_ever
             head = header["head"] or b""
             key = _starts(head, _KEYS)
             uid = None if key else _names_one({"head": head[:26]}, uids)        # behind {"hist":", not an object it is tied to

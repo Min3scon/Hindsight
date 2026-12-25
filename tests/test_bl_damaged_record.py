@@ -116,6 +116,22 @@ def test_some_may_be_missing_when_nobody_can_say_whose():
     assert said == [persistence.CRASH_SOME_TEXT.format(folder=persistence.journal_dir())], said
 
 
+def test_with_a_shared_mesh_everything_after_the_damage_stays_away():
+    """Until #722 is in: as before #646, also the steps of an object that has a mesh of its own."""
+    def twin():
+        ob = bpy.data.objects[R.NAME].copy()
+        ob.name = "Twin"
+        bpy.context.scene.collection.objects.link(ob)
+    path, shapes = two_objects("shared", twin)
+
+    def how(data):
+        second = [r for r in records(data) if r[0] == "STEP" and b'"data ' in data[r[1]:r[2]]][-1]
+        data[(second[2] + second[3]) // 2] ^= 0xFF
+    change(path, how)
+    said = opened(path, shapes, {R.NAME: 2, OTHER: 1})
+    assert persistence.CRASH_SOME_TEXT.format(folder=persistence.journal_dir()) in said, said
+
+
 def test_nothing_is_said_when_nothing_is_missing():
     path, shapes = two_objects("nothing")
 
