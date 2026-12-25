@@ -68,7 +68,18 @@ def sculpt(o, sc):
     step(lambda: setattr(o, "location", (1, 0, 0)))
 
 
-ALL = {f.__name__: f for f in (moves, materials, modifiers, light, scene, sculpt)}
+def armature(o, sc):
+    def new():
+        arm = bpy.data.objects.new("Arm", bpy.data.armatures.new("Arm"))
+        sc.collection.objects.link(arm)
+        H.enter(arm, "EDIT")
+        arm.data.edit_bones.new("Bone").tail = (0, 0, 1)
+        H.enter(arm, "OBJECT")
+    step(new)
+    step(lambda: setattr(bpy.data.objects["Arm"], "location", (1, 0, 0)))
+
+
+ALL = {f.__name__: f for f in (moves, materials, modifiers, light, scene, sculpt, armature)}
 if __name__ == "__main__":
     for name in sys.argv[2:] or ALL:
         for tl in ("own", "global"):

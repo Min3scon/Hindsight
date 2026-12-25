@@ -33,7 +33,8 @@ def values():
             [m and m.name for m in o.data.materials], sc.render.resolution_x, sc.view_settings.exposure, sc.render.engine,
             sc.view_layers[0].use_pass_z, "Lamp" in sc.objects and (la.energy, tuple(la.color)),
             red and red.node_tree.nodes["Principled BSDF"].inputs["Roughness"].default_value,
-            [round(v.co.z, 5) for v in o.data.vertices])
+            [round(v.co.z, 5) for v in o.data.vertices],
+            "Arm" in sc.objects and (tuple(sc.objects["Arm"].location), len(sc.objects["Arm"].pose.bones)))
 
 
 def goto(tl, end):
@@ -112,9 +113,13 @@ def test_sculpt():
     run("sculpt")
 
 
+def test_armature():
+    run("armature")
+
+
 if __name__ == "__main__":
     try:
-        for t in (test_moves, test_materials, test_modifiers, test_light, test_scene, test_sculpt):
+        for t in (test_moves, test_materials, test_modifiers, test_light, test_scene, test_sculpt, test_armature):
             H.run(t)
     finally:
         shutil.rmtree(TMP, ignore_errors=True)
