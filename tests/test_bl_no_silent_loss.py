@@ -195,7 +195,7 @@ def test_the_status_bar_says_the_later_steps_are_kept():
     finally:
         runtime.flash_status = was
     assert any("11 later steps are kept" in t for t in said), said
-    assert h.entries[-1].label == "Clay Strips", h.entries[-1].label
+    assert h.entries[-1].meta.get("label") == "Clay Strips", h.entries[-1].meta
 
 
 def test_a_history_that_is_off_stays_where_it_is():
