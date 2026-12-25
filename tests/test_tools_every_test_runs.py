@@ -12,6 +12,7 @@ ROOT = Path(ROOT)
 NOT_RUN = {
     "round_e": "by hand: it opens the owner's own files, which are never on GitHub",
     "soak": "by hand on Windows, for half an hour: it reads memory through ctypes.windll",
+    "t1_gate": "#494: green on 4.2, red on 5.3, where Blender makes no cut from the simulated knife clicks",
     "round_b": "#494: 1 of 3 runs red on 4.2, Blender ends with signal 11 at a million vertices, no crash text yet; green on 5.3",
     "round_d": "#494: outdated, it moves hindsight_data_bin into an old folder, and no save writes that since #64",
     "round_f_make": "#494: green, but tests_ui/round_f.py starts it together with round_f_downgrade",

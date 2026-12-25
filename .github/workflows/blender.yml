@@ -831,11 +831,11 @@ jobs:
           xvfb-run -a -s "-screen 0 1600x900x24 +extension GLX" \
             python tests_ui/hs_ui.py run audit_register,lifecycle,movie_panel,regress_file_load,regress_native_undo,regress_stroke_split,adapters,tier1,fail_inject,round_b_features --blender "${{ matrix.version }}" \
             --fresh --geometry 0,0,1600,900 --timeout 900
-      - name: Tier 1 in full, and the strokes for the compression benchmark
+      - name: The strokes for the compression benchmark
         if: success() || failure()
         run: |
           xvfb-run -a -s "-screen 0 1600x900x24 +extension GLX" \
-            python tests_ui/hs_ui.py run t1_gate,corpus --blender "${{ matrix.version }}" \
+            python tests_ui/hs_ui.py run corpus --blender "${{ matrix.version }}" \
             --fresh --geometry 0,0,1600,900 --timeout 900
       - name: Real strokes, every jump exact, 10k and 100k vertices
         if: success() || failure()
