@@ -147,8 +147,8 @@ def short_of_memory(h, how="raise"):
 
 def timer(n):
     for _ in range(n):
-        for u in list(runtime._DIRTY):
-            runtime._DIRTY[u] = 0.0
+        for dirty in (runtime._DIRTY, datarec._DIRTY):
+            dirty.update(dict.fromkeys(dirty, 0.0))
         runtime._tick_once()
         datarec.tick()
 
@@ -232,20 +232,57 @@ def test_far_stroke_is_put_back_for_every_caller():
         far_and_short("raise", False, way)
 
 
-def test_far_edit_of_two_meshes_is_put_back_on_both():
-    a, b, _ = far_back_with_b(lambda b, k: H.fake_stroke(b, 60 + k, n=40))
-    runtime.goto(C, 1)
-    was = [H.snapshot(o) for o in (a, b)]
-    ns = [len(runtime.history_of(o).entries) for o in (a, b)]
-    for o in (a, b):
-        H.fake_stroke(o, 901, n=40)
-    again = short_of_memory(runtime.history_of(a))
-    assert runtime.commit(a) is None
-    again()
-    for o, w in zip((a, b), was):
-        H.assert_same(H.snapshot(o), w, o.name)
-    assert ns == [len(runtime.history_of(o).entries) for o in (a, b)]
-    assert runtime.commit(b) is None, "nothing is left to record"
+def test_only_the_far_stroke_is_put_back():
+    """Another object's change that waits, a stroke or a script's, is recorded all the same, and nothing older goes."""
+    for what in ("stroke", "move", "shape", "both"):
+        a, b, _ = far_back_with_b(lambda b, k: H.fake_stroke(b, 60 + k, n=40))
+        ha, hb = (runtime.history_of(o) for o in (a, b))
+        if what != "stroke":
+            H.enter(b, "OBJECT")
+            H.enter(a, "OBJECT")
+            for o in (a, b):
+                datarec.set_tracked(o, True)
+            timer(2)
+        runtime.goto(C, 1)
+        timer(2)
+        was, na = H.snapshot(a), [e.seq for e in ha.entries]
+        first, nb = (H.snapshot(b), b.location.x), [e.seq for e in hb.entries]
+        if what == "stroke":
+            H.fake_stroke(b, 902, n=40)
+        if what in ("move", "both"):
+            b.location.x += 5
+        if what in ("shape", "both"):
+            b.data.vertices[5].co.z += 2
+            b.data.update()
+        C.view_layer.update()
+        if what == "stroke":
+            runtime._DIRTY[runtime.obj_uid(b)] = 0.0
+        made = H.snapshot(b), b.location.x
+        H.enter(a, "SCULPT")
+        H.fake_stroke(a, 901, n=40)
+        again, told, tell = short_of_memory(ha), [], runtime.tell
+        runtime.tell = lambda why, *x, **k: told.append(why)
+        try:
+            assert runtime.commit(a) is None, what
+        finally:
+            runtime.tell = tell
+            again()
+        assert told == [runtime.PUT_BACK_TEXT], (what, told)
+        if what == "stroke":                 # B is in Object Mode by now: the timer leaves its mesh alone
+            assert runtime.obj_uid(b) in runtime._DIRTY, "it still waits"
+            assert runtime.commit(b) is not None
+        timer(3)
+        H.assert_same(H.snapshot(a), was, what)
+        assert [e.seq for e in ha.entries] == na, what
+        new = [e.seq for e in hb.entries if e.seq not in nb]
+        assert len(new) == 1, (what, len(new))
+        H.assert_same(H.snapshot(b), made[0], what)
+        assert b.location.x == made[1], what
+        i = [e.seq for e in hb.entries].index(new[0])
+        for at, (shape, x) in ((i, first), (i + 1, made)):
+            runtime.goto(C, runtime.scrub_info(C)["len"] if at > i else 1)
+            H.assert_same(H.snapshot(b), shape, (what, at))
+            assert b.location.x == x, (what, at, b.location.x)
 
 
 def test_sculpt_after_going_back_when_memory_is_short():
@@ -859,7 +896,7 @@ if __name__ == "__main__":
               test_a_stroke_after_an_applied_modifier_is_one_step,
               test_back_goes_when_a_join_replaces_the_stroke,
               test_a_history_without_members_does_not_stop_a_far_stroke, test_far_stroke_is_put_back_by_the_timer,
-              test_far_stroke_is_put_back_for_every_caller, test_far_edit_of_two_meshes_is_put_back_on_both,
+              test_far_stroke_is_put_back_for_every_caller, test_only_the_far_stroke_is_put_back,
               test_a_crash_after_a_far_stroke_was_put_back,
               test_a_crash_after_back_went_with_its_stroke,
               test_a_crash_after_a_stroke_behind_an_applied_modifier,

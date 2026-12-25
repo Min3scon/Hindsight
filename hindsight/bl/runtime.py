@@ -1163,7 +1163,7 @@ def commit(obj, label: str | None = None, mode: str | None = None, full: bool = 
             if not replace and thr > 0 and fut >= thr:
                 # Never throw the stroke away and never cut that many steps: it goes after the last one.
                 _DYN_LAST[uid] = was
-                hists = []
+                hists, dirty = [], [(d, d.copy()) for d in (_DIRTY, datarec._DIRTY, datarec._MESH_DIRTY)]
                 try:
                     for x in _REG.all() if use_global(bpy.context) else [h]:
                         if x is h or x.enabled and x.future_count():
@@ -1176,7 +1176,7 @@ def commit(obj, label: str | None = None, mode: str | None = None, full: bool = 
                         return None
                 except Exception as e:
                     log.error_once(("far", h.uid, str(e)), f"could not play the later steps of {_name_of(h)}: {e}", e)
-                    _put_back_far(obj, step, hists)
+                    _put_back_far(obj, step, hists, dirty)
                     return None
                 log.info(KEPT_LATER_TEXT.format(n=fut))
                 with contextlib.suppress(Exception):
@@ -1213,7 +1213,7 @@ PUT_BACK_TEXT = ("The later steps can't be played right now, so your last change
                  "Close something and make it again")
 
 
-def _put_back_far(obj, step: Step, hists) -> None:
+def _put_back_far(obj, step: Step, hists, dirty) -> None:
     """The steps ahead can't be played now: what was changed before them is put back, the next change is an ordinary one."""
     for x, at, n, waits, kept in hists:
         if played := x.cursor != at:         # to its end, before the error
@@ -1227,11 +1227,11 @@ def _put_back_far(obj, step: Step, hists) -> None:
             if snap is not None:
                 st.set_snapshot(snap)
                 if o == obj:
-                    _revert(o, st, step)
-                elif not waits:              # else changed before this one: it goes on waiting
-                    _write_state(o, st, {"__TOPO__"})
+                    _revert(o, st, step)     # another object's change stays: it is recorded at the next tick
             elif played and o is not None:   # nobody changed it: on screen it is as it was here
                 ensure_state(o, True, True)
+    for d, was in dirty:
+        d.update(was)
     tell(PUT_BACK_TEXT)
 
 
