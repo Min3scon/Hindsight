@@ -1,0 +1,134 @@
+"""After Ctrl+Z an object can hold a mesh that no step has any more (its steps were cut). The strokes that follow are
+recorded all the same, recording stays on, and no step goes (#500)"""
+import os, sys; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+from unittest import mock
+
+import bpy
+
+import tests.harness as H
+from hindsight.bl import datarec, guard, runtime
+from hindsight.core.history import History, WrongBase
+from tests.test_bl_position_cases import Desk, _id
+
+C = bpy.context
+NAME = "Ball"
+
+
+def did(d, what):
+    bpy.ops.ed.undo_push(message=what)
+    C.view_layer.update()
+    datarec.finish_operation(what)
+    runtime._tick_once()
+    d.learn()
+
+
+def another(d, n):
+    t = H.make_mesh(n, "T")
+    me = t.data
+    bpy.data.objects.remove(t)
+    ob = C.view_layer.objects.active = bpy.data.objects[NAME]
+    ob.data = me
+    did(d, "Change Mesh")
+
+
+def edited(d):
+    H.enter(bpy.data.objects[NAME], "EDIT")
+    did(d, "Edit Mode")
+    bpy.ops.mesh.select_all(action="SELECT")
+    bpy.ops.mesh.subdivide()
+    H.enter(bpy.data.objects[NAME], "OBJECT")
+    did(d, "Object Mode")
+
+
+def driver(d):
+    bpy.data.objects[NAME].driver_add("location", 0).driver.expression = "0.5+1"
+    did(d, "Driver")
+
+
+def modifier(d):
+    bpy.data.objects[NAME].modifiers.new("D", "DISPLACE")
+    did(d, "Modifier")
+
+
+def stroke(d, seed):
+    """One more step at the end, none gone, and what is on screen is its"""
+    ob, h = bpy.data.objects[NAME], d.hist(NAME)
+    C.view_layer.objects.active = ob
+    was = [e.seq for e in h.entries][:h.cursor]             # (a step undone just before gives way, as ever)
+    H.enter(ob, "SCULPT")
+    did(d, "Mode")
+    H.fake_stroke(ob, seed)
+    look = d.look(NAME)
+    did(d, "Stroke")
+    H.enter(ob, "OBJECT")
+    did(d, "Mode")
+    now = [e.seq for e in h.entries]
+    assert not guard.failed(), f"recording is off: {guard.failed()}"
+    assert [s for s in was if s not in now] == [], f"steps gone: {was}, now {now}"
+    assert now[-1] > max(was, default=0) and h.cursor == len(now), f"stroke {seed} not recorded: {was}, now {h.cursor} of {now}"
+    assert d.look(NAME) == look, "the stroke isn't on screen any more"
+
+
+def chain(everywhere, third=lambda d: another(d, 100), after=driver, keys="zz", steps=256):
+    d = Desk((NAME, "Cube"), everywhere=everywhere)
+    prefs = C.preferences.edit
+    old, prefs.undo_steps = prefs.undo_steps, steps
+    try:
+        another(d, 70)
+        stroke(d, 1)
+        third(d)
+        (runtime.global_goto if everywhere else runtime.goto)(C, 1, True)
+        runtime._tick_once()
+        after(d)
+        for k in keys:
+            op = bpy.ops.ed.undo if k == "z" else bpy.ops.ed.redo
+            if op.poll():
+                op()
+            C.view_layer.update()
+            runtime._tick_once()
+            datarec.tick()
+        stroke(d, 2)
+        stroke(d, 3)
+        h = d.hist(NAME)
+        n, end = len(h.entries), d.look(NAME)
+        for p in (*range(n - 1, -1, -1), *range(1, n + 1)):
+            runtime.goto(C, p, True)
+            seen = d.truth.get((NAME, _id(h, h.cursor)))
+            assert seen is None or d.look(NAME) == seen, f"slider at {h.cursor} of {n}: not what it looked like"
+        assert h.cursor == n and d.look(NAME) == end, f"the end isn't reached: {h.cursor} of {n}"
+    finally:
+        prefs.undo_steps = old
+        d.close()
+
+
+def test_later_steps_that_cannot_be_crossed():
+    """Recording goes on: the stroke is a step on what the object has, and it is said that the steps before are shut off"""
+    d = Desk((NAME,), everywhere=False)
+    try:
+        another(d, 70)
+        stroke(d, 1)
+        h = d.hist(NAME)
+        runtime.goto(C, 1, True)
+        h.off[runtime.obj_uid(bpy.data.objects[NAME])] = {}         # as after an undo to what no step has
+        with mock.patch.object(History, "goto", side_effect=WrongBase("made up")), mock.patch.object(runtime, "tell") as tell:
+            stroke(d, 2)
+        assert tell.called and "can't go back" in tell.call_args_list[0].args[0], tell.call_args_list
+    finally:
+        d.close()
+
+
+for _w, _e in (("own", False), ("global", True)):
+    for _n, _kw in {"two": {}, "one": {"keys": "z"}, "three": {"keys": "zzz"}, "redo_between": {"keys": "zyzz"},
+                    "edit_mode": {"third": edited}, "modifier": {"after": modifier},
+                    "steps_32": {"steps": 32}, "steps_4": {"steps": 4}}.items():
+        globals()[f"test_{_n}_{_w}"] = lambda e=_e, kw=_kw: chain(e, **kw)
+
+
+if __name__ == "__main__":
+    for _k, _f in [x for x in globals().items() if x[0].startswith("test_")]:
+        try:
+            guard.reset()
+            _f()
+            print("RESULT ok", _k, flush=True)
+        except Exception as _x:
+            print("RESULT RED", _k, type(_x).__name__, str(_x)[:150], flush=True)

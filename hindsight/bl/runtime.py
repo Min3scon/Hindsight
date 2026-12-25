@@ -1220,6 +1220,7 @@ def commit(obj, label: str | None = None, mode: str | None = None, full: bool = 
     if h is not None and (h.away() or native and h.future_count()):
         if not keep_later(h):
             return None
+        st = _STATES[uid]
         step = _observe(obj, st, True, label, mode, deep=_deep) if _mr_step is None and not _edit else step
         if step is None:
             return None
@@ -1297,8 +1298,18 @@ def keep_later(h) -> bool:
         return False
     if n:
         states = {m: _STATES[m] for m in h.members if m in _STATES}
-        loose |= {u for u, keys in h.goto(len(h.entries), states, final=False).items() if datarec.split_keys(keys)[0]}
-        _journal("CURSOR", {"hist": h.uid, "cursor": h.cursor})
+        was = {m: st.copy() for m, st in states.items()}
+        try:
+            loose |= {u for u, keys in h.goto(len(h.entries), states, final=False).items() if datarec.split_keys(keys)[0]}
+            _journal("CURSOR", {"hist": h.uid, "cursor": h.cursor})
+        except Exception as e:              # out of here it would switch recording off for the session (#500)
+            log.error_once(("keep_later", h.uid, str(e)), f"could not go past the later steps of {_name_of(h)}: {e}", e)
+            _STATES.update(was)
+            uid = next(iter(was))
+            tell(LATER_WALL_TEXT.format(name=_name_of(h)))
+            _wall_off(h, uid)
+            for u, st in was.items():
+                h.note(u, st)
     h.loose = loose                         # compared whole when it is recorded
     h.off.clear()
     for u in h.members:
