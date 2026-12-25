@@ -979,11 +979,24 @@ def _fast_diff_ok() -> bool:
     return True
 
 
-def _diff(old: dict, new: dict) -> dict:
+_GIVEN_BACK: set = set()     # (datablock, key) of values a driver gave back by breaking (_driver_broke)
+
+
+def _driver_broke(uid: str, st, hidden: dict) -> None:
+    """A driver that breaks by itself (what it reads became 0) gives its value back and nobody changed the driver: what
+    Blender shows is the known value now, in no step, and the next change of it is the person's. The same when it runs
+    again. Not for a number no driver gave back: a step from before #715 lacks it, the jump takes it from here."""
+    for k, (a, b) in hidden.items():
+        if (uid, k) in _GIVEN_BACK or adapters.ANIMATED in repr(a):
+            _GIVEN_BACK.add((uid, k))
+            st.values[k] = b
+
+
+def _diff(old: dict, new: dict, hidden: dict | None = None) -> dict:
     """(adapter, path) -> (old, new) for every value that differs (MISSING on a side it lacks). An
     adapter that is switched off (after an error) is left out: its values aren't read any more,
-    which isn't a removal."""
-    out, hidden = {}, {}
+    which isn't a removal. hidden: gets the differences that are only a driver's or an animation's."""
+    out, hidden = {}, {} if hidden is None else hidden
     failed = set()
     exact = _fast_diff_ok()
     dumps = marshal.dumps
@@ -1018,6 +1031,7 @@ def _diff(old: dict, new: dict) -> dict:
     if any(_plays(k[1]) for k in out.keys() - _moves_only(out)):       # (another object records the action now: no change)
         # #681, #682: a value that a driver or a keyframe takes over or gives back goes with the step that does it
         out.update((k, ch) for k, ch in hidden.items() if not adapters.same(*ch))
+        hidden.clear()
     if failed:
         out = {k: v for k, v in out.items() if k[0] not in failed}
     return out
@@ -1025,7 +1039,7 @@ def _diff(old: dict, new: dict) -> dict:
 
 def _plays(path: str) -> bool:
     """A recorded value that says what is animated: the drivers and the action played, or an action's keys."""
-    return path.startswith(adapters.ACT_PREFIX) or adapters.assignment_path(path)
+    return path.startswith((adapters.ACT_PREFIX, adapters.WORLDP_PREFIX)) or adapters.assignment_path(path)
 
 
 def _data_diff(old: dict, new: dict) -> dict:
@@ -1184,7 +1198,9 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
             new = {}
         else:
             new = capture(idb)
-            changes = {} if fast and _same_values(st.values, new) else _diff(st.values, new)
+            hidden = {}
+            changes = {} if fast and _same_values(st.values, new) else _diff(st.values, new, hidden)
+            _driver_broke(uid, st, hidden)
         if changes and not (made or gone):
             _owner_moves(st, changes)         # (made or deleted: everything comes or goes with it)
         if changes:

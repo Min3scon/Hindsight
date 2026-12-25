@@ -504,6 +504,58 @@ def test_only_the_adapters_asked_for_are_read():
     assert some == {k: v for k, v in whole.items() if k[0] == "rna"} and 0 < len(some) < len(whole)
 
 
+def test_a_driver_that_breaks_by_itself_leaves_the_value_to_the_person():
+    """1/far with far = 0: breaking is no step, what the person types then is, and the slider keeps it. Before the driver
+    the value is what it was. Set again with far = 1 it runs again, in no step."""
+    bad = []
+    for use_global in (False, True):
+        for name, (get, slot, _path) in LISTS.items():
+            if name == "scene, another value" or not use_global and name in ("scene", "world"):
+                continue
+            list_scene(use_global)
+            path = slot[0] + (f"[{slot[1]}]" if slot[1] >= 0 else "")
+            now = lambda: round(eval(f"x.{path}", {"x": get()}), 3)
+            do("Move E", lambda: D.objects["E"].location.__setitem__(0, 1))
+            was, start = now(), total()
+
+            def driver():
+                f = get().driver_add(*slot)
+                v = f.driver.variables.new()
+                v.name, v.type = "far", "TRANSFORMS"
+                v.targets[0].id = D.objects["E"]
+                f.driver.expression = "1/far"
+            do("Add driver", driver)
+            made = [total() - start]
+            for fn in (lambda: D.objects["E"].location.__setitem__(0, 0), lambda: exec(f"x.{path} = 0.7", {"x": get()}),
+                       lambda: exec(f"x.{path} = 0.4", {"x": get()})):
+                t = total()
+                do("Change", fn)
+                made.append(total() - t)
+            seen, t = [], total()
+            if use_global:
+                vis = runtime._visible_uids()
+                end = runtime._gpos(vis, runtime._groups(vis))
+                back = lambda k: (runtime.goto(C, k), timer())
+            else:
+                o = "Rig" if name.startswith("bone") else "Lamp" if name == "light" else "A"
+                end, back = len(steps(o)), lambda k: go(o, k)
+            for k in (end - 1, end, end - (4 if use_global else 3), end):
+                back(k)
+                seen.append(now())
+            if made != [1, 1, 1, 1] or seen != [0.7, 0.4, was, 0.4] or total() != t:
+                bad.append((name, "Global" if use_global else "own", made, seen, was, total() - t))
+                continue
+            t = total()
+            D.objects["E"].location[0] = 1
+            f = get().animation_data.drivers[0]
+            f.driver.expression = f.driver.expression
+            do("Runs again", lambda: None)
+            if total() - t != 1 or now() != 1:
+                bad.append((name, "runs again", total() - t, now()))
+    print("RESULT broken by itself, bad:", len(bad), bad[:4])
+    assert not bad, bad
+
+
 if __name__ == "__main__":
     H.run(test_what_a_driver_reads_moves_and_the_driven_object_gets_no_step)
     H.run(test_what_the_person_changes_beside_a_driver_is_a_step)
@@ -515,4 +567,5 @@ if __name__ == "__main__":
     H.run(test_a_jump_that_puts_drivers_back_updates_the_scene_once)
     H.run(test_a_jump_goes_onto_blenders_undo_after_its_drivers_have_run)
     H.run(test_only_the_adapters_asked_for_are_read)
+    H.run(test_a_driver_that_breaks_by_itself_leaves_the_value_to_the_person)
     H.finish()

@@ -293,7 +293,7 @@ def material_record(m, owner=None) -> dict:
     if owner is not None:
         _MAT_OWNER_OF[k] = owner
     nt = getattr(m, "node_tree", None)
-    rec = core.kept(_MAT_CACHE, k, nt)
+    rec = core.kept(_MAT_CACHE, k, m, nt)
     if rec is not None:
         return rec
     vals = struct_values(m, _MAT_SKIP)

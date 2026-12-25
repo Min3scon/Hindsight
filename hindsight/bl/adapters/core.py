@@ -91,10 +91,10 @@ def driven_slots(idb) -> dict:
 _DRIVEN_OF: dict = {}        # a cache and its key -> what drivers set on the datablock when its record was read
 
 
-def kept(cache: dict, k, idb):
-    """The kept record, unless drivers set other values of `idb` now than when it was read: 4.2 tells nobody that one is
+def kept(cache: dict, k, *idbs):
+    """The kept record, unless drivers set other values of `idbs` now than when it was read: 4.2 tells nobody that one is
     removed."""
-    now = driven_slots(idb)
+    now = [driven_slots(x) for x in idbs]
     if _DRIVEN_OF.get((id(cache), k), now) != now:
         cache.pop(k, None)
     _DRIVEN_OF[id(cache), k] = now
