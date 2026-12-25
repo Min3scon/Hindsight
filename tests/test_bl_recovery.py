@@ -787,6 +787,131 @@ def test_the_file_counts_as_changed_once_the_steps_are_played():
     assert (edit.undo_steps, bpy.context.preferences.is_dirty) == (steps, prefs)
 
 
+def test_a_change_before_the_steps_are_shown_goes_after_them():
+    """In a window the steps are played by a timer. Another add-on changes the mesh before that, with and without a
+    save (#572): the file and the session keep every step, and the change is the last one."""
+    for saves in (True, False):
+        setup()
+        live, after, path = crashed(f"before_{saves}")
+        with mock.patch.object(persistence, "_left", lambda: None):
+            ob = interrupt(path)
+        h, timers = runtime.history_of(ob), []
+        h.waits = False             # as in a window: only the background sets it on opening
+        with mock.patch.object(bpy.app.timers, "register", lambda fn, **_k: timers.append(fn)):
+            runtime.show_recovered(set(live[3:]))
+            H.fake_stroke(ob, 90, n=80)
+            mine = H.snapshot(ob)
+            if saves:
+                bpy.ops.wm.save_mainfile()
+                assert (seqs(ob)[:7], len(h.entries)) == (live, 8), ("the save cut them", seqs(ob), live)
+            assert timers[0]() is None
+        assert (seqs(ob)[:7], len(h.entries), h.cursor, h.waits) == (live, 8, 8, False), (saves, seqs(ob), h.cursor)
+        H.assert_same(H.snapshot(ob), mine, "the change is on screen")
+        shapes_from(ob, after, live)
+
+
+def test_any_change_before_the_steps_are_shown_goes_after_them():
+    """Not only meshes (#572): a lamp's, its light's, a material's or the scene's steps came back after a crash, and before
+    the timer runs another add-on changes the same thing, something else, or nothing (Blender only names it)."""
+    lamp_of, mesh_of = (lambda: bpy.data.objects["Lamp"]), (lambda: bpy.data.objects[NAME])
+    things = {"lamp": (lamp_of, "location", lamp_of), "light": (lambda: bpy.data.lights["Lamp"], "color", lamp_of),
+              "material": (lambda: bpy.data.materials["Mat"], "diffuse_color", mesh_of),
+              "scene": (lambda: C.scene, "gravity", lambda: C.scene)}        # last: whose history has the steps
+
+    def put(what, x):
+        find, attr, _of = things[what]
+        getattr(find(), attr)[0] = x
+        C.view_layer.update()
+    for everyone in (False, True):
+        for what, then in ((w, t) for w in things for t in ("same", "other", "nothing")):
+            case, apart = f"{what}, {then}, global {everyone}", "Lamp" if what == "material" else NAME    # its own object: #596
+            setup()
+            ob, lamp = H.make_mesh(300, name=NAME), bpy.data.objects.new("Lamp", bpy.data.lights.new("Lamp", "POINT"))
+            C.collection.objects.link(lamp)
+            ob.data.materials.append(bpy.data.materials.new("Mat"))
+            for o in (ob, lamp, things[what][2]()):
+                datarec.set_tracked(o, True)
+            C.scene.hindsight.use_global = everyone
+            uid, reg = runtime.any_uid(things[what][2]()), runtime.reg
+            path = os.path.join(TMP, f"any_{what}_{then}_{everyone}.blend")
+            for x in (.2, .4, .6, .8):
+                put(what, x)
+                datarec.commit(f"Change {x}", [uid])        # one label for all would be one step
+                if x == .4:
+                    bpy.ops.wm.save_as_mainfile(filepath=path)
+            live = [e.seq for e in reg().history_for(uid).entries]
+            with mock.patch.object(persistence, "_left", lambda: None):
+                interrupt(path)
+            h, timers = reg().history_for(uid), []
+            assert ([e.seq for e in h.entries], h.cursor) == (live, len(live) - 2), (case, live, h.cursor)
+            h.waits = False             # as in a window: only the background sets it on opening
+            with mock.patch.object(bpy.app.timers, "register", lambda fn, **_k: timers.append(fn)):
+                runtime.show_recovered(set(live[-2:]))
+                if then == "same":
+                    put(what, 1.)
+                elif then == "other":
+                    bpy.data.objects[apart].location.x = 7
+                    C.view_layer.update()
+                else:
+                    datarec._state(uid).values = {}         # not looked at yet
+                    datarec._DIRTY[uid] = 0.0
+                assert timers[0]() is None
+            now = [e.seq for e in h.entries]
+            assert (now[:len(live)], h.cursor) == (live, len(now)), (case, live, now, h.cursor)
+            assert then != "other" or bpy.data.objects[apart].location.x == 7, f"{case}: the other change is gone"
+            assert len(now) == len(live) + (then == "same") or then == "other", (case, live, now)
+            find, attr, _of = things[what]
+            on_screen = getattr(find(), attr)[0]
+            assert abs(on_screen - (1. if then == "same" else .8)) < 1e-6, f"{case}: {on_screen} is on screen"
+            for pos, x in enumerate((.2, .4, .6, .8) + ((1.,) if then == "same" else ()), 1):   # one step back from 1.0: #596
+                runtime._goto_history(h, pos, True)
+                assert abs(getattr(find(), attr)[0] - x) < 1e-6, (case, pos, x, getattr(find(), attr)[0])
+
+
+def test_no_jump_while_a_change_waits_for_memory():
+    """The jump would write over a change that isn't a step yet (#107)."""
+    setup()
+    ob = H.make_mesh(300, name=NAME)
+    H.enter(ob, "SCULPT")
+    after = {}
+    for seed in (1, 2):
+        stroke(ob, seed, after)
+    h, shape = runtime.history_of(ob), H.snapshot(ob)
+    with mock.patch.object(datarec, "flush_pending", lambda: True):
+        runtime.goto(C, 1)
+    assert h.cursor == 2, h.cursor
+    H.assert_same(H.snapshot(ob), shape, "the change that waits")
+    runtime.goto(C, 1)
+    assert h.cursor == 1, h.cursor
+
+
+def test_showing_the_steps_makes_none():
+    """In a window Blender calls the object changed when the file is opened and when its mode changes, though nothing is:
+    with global history a step nobody made then stood after the recovered ones (window scenarios crash_more, two_blenders)."""
+    for everyone in (False, True):
+        for before in (True, False):        # Blender says it before the playback, or during it
+            setup()
+            C.scene.hindsight.use_global = everyone
+            live, after, path = crashed(f"shown_{everyone}_{before}")
+            with mock.patch.object(persistence, "_left", lambda: None):
+                ob = interrupt(path)
+            h, timers, begin = runtime.history_of(ob), [], runtime._begin_in_object_mode
+            uid = runtime.obj_uid(ob)
+            h.waits = False             # as in a window: only the background sets it on opening
+
+            def dirty(*args):
+                datarec._DIRTY[uid] = 0.0
+                return begin(*args) if args else None
+            with mock.patch.object(bpy.app.timers, "register", lambda fn, **_k: timers.append(fn)), \
+                    mock.patch.object(runtime, "_begin_in_object_mode", begin if before else dirty):
+                runtime.show_recovered(set(live[3:]))
+                if before:
+                    dirty()
+                assert timers[0]() is None
+            assert (seqs(ob), h.cursor, h.waits) == (live, 7, False), (everyone, before, live, seqs(ob), h.cursor)
+            H.assert_same(H.snapshot(ob), after[live[-1]], f"{everyone} {before}: the newest step is on screen")
+
+
 def test_the_file_is_marked_once_more_after_blenders_own_start():
     """Started with the file, Blender calls it saved after the first timers (window scenario crash_more, blend=)."""
     setup()

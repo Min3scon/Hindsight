@@ -142,11 +142,12 @@ def record_file_default() -> None:
     """#10: "Everything in this file" is on in a file where nobody switched anything on or off (its
     history has nothing switched on and keeps no choice, #61): called when a file is loaded. It is no
     choice of the user's, so it isn't journaled and alone it saves nothing (D29); loading the file
-    applies it again. After a crash that ended the default (#104), it comes back on the objects the
+    applies it again, also after a crash that left it on (#621). After a crash that ended the default (#104), it comes back on the objects the
     journal didn't switch off."""
     r = _rt().reg()
     unnamed = getattr(r, "unnamed_on", None)
-    if not scope_everything() or unnamed is False or (unnamed is None and (r.everything or r.everything_chosen)):
+    if not scope_everything() or unnamed is False or (
+            unnamed is None and not r.file_default and (r.everything or r.everything_chosen)):
         return
     r.file_default = unnamed is None
     off = r.named_off if unnamed else ()
@@ -194,6 +195,12 @@ def set_tracked(idb, on: bool, _refresh: bool = True) -> None:
         refresh_mesh_users()
 
 
+def _journal_new(uid: str) -> None:
+    """Nobody chose this: where the default is on, the record says so, and a crash doesn't end it (#621)."""
+    rt = _rt()
+    rt._journal("META_EVERYTHING", {"uid": uid, "on": True, **({"default": True} if rt.reg().file_default else {})})
+
+
 def _track_new(uid: str) -> None:
     """D36: an object added or duplicated while the scene is recorded is recorded fully from the
     start. Otherwise its later changes were lost when the global history took it away and brought
@@ -208,7 +215,7 @@ def _track_new(uid: str) -> None:
         return
     rt.reg().everything.add(uid)
     baseline(ob, uid, refresh=True)
-    rt._journal("META_EVERYTHING", {"uid": uid, "on": True})
+    _journal_new(uid)
     refresh_mesh_users()
 
 
@@ -698,11 +705,13 @@ def _mesh_rest(me, snap, through, st=None) -> list:
                          for i in (cols.active_color_index, cols.render_color_index)]}]
 
 
-def _operation_running() -> bool:
+def _operation_running(own: bool = False) -> bool:
+    """own: only Blender's own operators count; an add-on's can run for the whole session."""
     try:  # runs every timer tick: a try costs nothing, suppress costs a context manager
         for win in bpy.context.window_manager.windows:
             for op in getattr(win, "modal_operators", ()):
-                if not op.bl_idname.startswith(_PASSIVE_PREFIXES):
+                if not op.bl_idname.startswith(_PASSIVE_PREFIXES) and not (
+                        own and hasattr(bpy.types, op.bl_idname)):      # bpy.types has only those made in Python
                     return True
     except Exception:
         pass
@@ -1294,7 +1303,7 @@ def _scenes_made(targets: list) -> None:
     for u in sorted(now - known) if known is not None else ():
         if u not in reg.everything and u not in reg.disabled:
             reg.everything.add(u)
-            _rt()._journal("META_EVERYTHING", {"uid": u, "on": True})
+            _journal_new(u)
             _MADE.add(u)
             targets.append(u)
 
@@ -1405,6 +1414,9 @@ def split_keys(keys) -> tuple:
     return mesh, data
 
 
+NOT_SHOWN_TEXT = "Could not show this step on '{}': it stays as it was. No step is lost."
+
+
 def write(idb, st: MeshState, data_keys: dict) -> None:
     """Write the recorded values of the given paths back to the datablock."""
     rt = _rt()
@@ -1421,11 +1433,26 @@ def write(idb, st: MeshState, data_keys: dict) -> None:
                         lambda path, aid=aid: _recorded(st, aid, path))
             except Exception as e:
                 _adapter_failed(aid, e, "apply")
+                rt.tell(NOT_SHOWN_TEXT.format(idb.name))
+                # what it really has is its baseline now: the next look at it doesn't record the difference as a step
+                for k, (_a, b) in _diff(st.values, capture(idb)).items():
+                    if k[0] == aid and k[1] in paths:
+                        st.values.pop(k, None)
+                        if b is not MISSING:
+                            st.values[k] = b
     with contextlib.suppress(Exception):
         idb.update_tag()
     sync_taken_names()
     sync_missing_refs(idb, st, data_keys)
     _DIRTY.pop(idmap.uid_of(idb), None)
+    objects = st.values.get(("scene", "objects")) if "objects" in data_keys.get("scene", ()) else None
+    if isinstance(objects, (list, tuple, set, frozenset)):
+        # #623: an object that wasn't in the file when it was opened (prime): what it is made with is its baseline, or
+        # its own steps would leave the rest of its values unknown, and the next look at it would record them all
+        for u in tracked_uids().intersection(objects):
+            ob = idmap.find(u) if not _state(u).values else None
+            if ob is not None:
+                baseline(ob, u)
 
 
 def find_deleted(uid):
