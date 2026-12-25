@@ -335,7 +335,22 @@ def capture(idb) -> dict:
             if k is None:
                 k = keys[path] = (a.id, path)
             out[k] = v
+    if out.get(UVMAPS) == [] and _rt().dyntopo_active(idb) and _rt()._blocking(idb):
+        # Blender's undo into a Dyntopo visit empties the list (written back, the mesh has no UV maps until redo leaves
+        # the visit): no change of the user's. Lost for good, it goes with the visit's step (take_uvmaps)
+        out[UVMAPS] = _state(idmap.uid_of(idb)).values.get(UVMAPS, [])
     return out
+
+
+UVMAPS = ("object", "uvmaps")
+
+
+def take_uvmaps(obj, st, step) -> None:
+    """The UV maps a paused Dyntopo visit changed go with its step, or their list would be a step of its own."""
+    old, new = st.values.get(UVMAPS), adapters.group_lists(obj)["uvmaps"]
+    if old is not None and old != new and is_tracked(obj):
+        step.records.append(DataChange(UVMAPS[0], step.target, {UVMAPS[1]: (old, new)}))
+        st.values[UVMAPS] = new
 
 
 # adapter -> path -> the (adapter, path) key: every object's recorded values share the same key
