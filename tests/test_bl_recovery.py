@@ -780,7 +780,8 @@ def test_a_change_by_a_script_with_global_history_and_two_objects():
 def test_the_file_counts_as_changed_once_the_steps_are_played():
     setup()
     live, after, path = crashed("changed")
-    ob = interrupt(path)
+    with mock.patch.object(persistence, "_left", lambda: None):       # a crash: no mark that it was closed
+        ob = interrupt(path)
     H.enter(ob, "SCULPT")
     opened, edit, timers = bpy.data.is_dirty, bpy.context.preferences.edit, []      # the bpy module of 4.2: True already
     steps, prefs = edit.undo_steps, bpy.context.preferences.is_dirty
@@ -989,7 +990,8 @@ def test_steps_that_cannot_be_shown_are_said_so_and_stay():
     """No memory while the steps after a crash are played: the message says so, and the next stroke doesn't cut them."""
     setup()
     live, after, path = crashed("stuck")
-    ob = interrupt(path)
+    with mock.patch.object(persistence, "_left", lambda: None):       # a crash: no mark that it was closed
+        ob = interrupt(path)
     H.enter(ob, "SCULPT")
     runtime.history_of(ob).waits = False        # as in a window: there the steps are played, nothing waits
     timers, full = [], mock.Mock(side_effect=MemoryError)
