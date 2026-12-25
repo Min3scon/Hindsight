@@ -5,7 +5,8 @@ import itertools, os, sys; sys.path.insert(0, os.path.join(os.path.dirname(__fil
 import bpy
 import bmesh
 import tests.harness as H
-from hindsight.bl import datarec, meshio, morph, runtime
+from tests import t1_gate_lib as L
+from hindsight.bl import camrig, datarec, joinsep, meshio, morph, runtime
 
 C = bpy.context
 
@@ -228,6 +229,50 @@ def test_edits_in_another_scene_stop_the_jump_with_a_message():
     assert (runtime.scrub_info(C)["pos"], b.mode, a.mode) == (pos, "EDIT", "OBJECT")
 
 
+def test_framing_never_puts_a_second_one_in():
+    """The time lapse's framing walks every step: the linked duplicate goes and comes back, and goes back to Sculpt Mode
+    while the first one still is in it."""
+    H.fresh()
+    bpy.ops.mesh.primitive_cube_add()
+    a = C.active_object
+    a.name = "A"
+    datarec.record_file_default()
+    bpy.ops.object.duplicate_move_linked()                  # Alt+D
+    b = C.active_object
+    b.name = "B"
+    L.tick_like("Duplicate Linked")
+    runtime.set_global(C, True)
+    raw(a, "SCULPT")
+    raw(b, "SCULPT")
+    assert sculpting(a.data) == ["A", "B"]
+    gone = []
+    assert camrig._at_every_step(lambda: gone.append(bpy.data.objects.get("B") is None))
+    assert True in gone and not gone[-1], ("the scene of this test doesn't take B away", gone)
+    assert C.view_layer.objects.active.name == "B"
+    assert sculpting(bpy.data.objects["A"].data) == ["B"], sculpting(bpy.data.objects["A"].data)
+
+
+def test_a_join_taken_back_never_writes_with_two():
+    """Blender's undo already brought the joined object back: its mesh is written, with two duplicates of it in Sculpt Mode."""
+    a, b, z = scene()
+    c = bpy.data.objects.new("C", a.data)
+    C.scene.collection.objects.link(c)
+    raw(b, "SCULPT")
+    raw(c, "SCULPT")
+    assert sculpting(a.data) == ["B", "C"]
+    seen, real, snap = [], meshio.write_snapshot, meshio.read_snapshot(a.data)
+
+    def spy(m, *k, **kw):
+        seen.append(sculpting(m))
+        return real(m, *k, **kw)
+    meshio.write_snapshot = spy
+    try:
+        assert joinsep._recreate({"uid": runtime.obj_uid(a)}, snap) == a
+    finally:
+        meshio.write_snapshot = real
+    assert seen == [["C"]], seen
+
+
 if __name__ == "__main__":
     H.run(test_the_switch_never_makes_a_second_one)
     H.run(test_a_jump_never_writes_with_two)
@@ -237,4 +282,6 @@ if __name__ == "__main__":
     H.run(test_edits_of_an_object_not_active_are_a_step_before_the_jump)
     H.run(test_an_open_edit_that_only_joins_the_jump_is_a_step_too)
     H.run(test_edits_in_another_scene_stop_the_jump_with_a_message)
+    H.run(test_framing_never_puts_a_second_one_in)
+    H.run(test_a_join_taken_back_never_writes_with_two)
     H.finish()
