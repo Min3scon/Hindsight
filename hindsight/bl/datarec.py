@@ -1805,28 +1805,38 @@ def _settle_other_blender() -> None:
     _WROTE.clear()
 
 
-def unrecorded() -> dict:
-    """#793: uid -> what differs from its record now: (adapter, path) -> (recorded, in Blender)."""
+def unrecorded(uids) -> dict:
+    """#793: uid -> {(adapter, path): (recorded, now)} that differs: all of what a jump moves (uids), what waits for a look and
+    the scenes; if it moves a scene, also where every object is and is hidden (reading all of them is 4 times the jump)."""
     out = {}
     with idmap.frame():
-        for u in tracked_uids():
+        wide = not all(isinstance(idmap.find(u), bpy.types.Object) for u in uids)
+        full = {*uids, *_DIRTY, *map(idmap.uid_of, bpy.data.scenes)}
+        for u in tracked_uids() if wide else tracked_uids() & full:
             idb, st = idmap.find(u), _rt()._STATES.get(u)
-            if idb is not None and st is not None and st.values and not is_linked(idb):
+            if idb is None or st is None or not st.values or is_linked(idb):
+                continue
+            if u in full:
                 out[u] = _diff(st.values, capture(idb))
+            else:
+                now = {("object", p): v for p, v in adapters.objects.place(idb).items()}
+                out[u] = {k: (st.values.get(k, MISSING), v) for k, v in now.items() if st.values.get(k, MISSING) != v}
     return out
 
 
-def settle_jump(before: dict) -> None:
-    """#793: end of a jump: what differs now and didn't before it is the jump's own rest, nobody's change: the next look
-    compares with it. Else it becomes a step that cuts every step ahead. What differed before is the person's: it stays."""
+def settle_jump(uids, before: dict) -> None:
+    """#793: end of a jump: what differs only now is the jump's own rest: the next look compares with it, or it would become a
+    step that cuts every step ahead. What differed before the jump is the person's and stays."""
     adapters.forget_loose_groups()
     adapters.forget_loose_data()
-    for u, diff in unrecorded().items():
-        rest = {k: v[1] for k, v in diff.items() if k not in before.get(u, ())}
+    for u, diff in unrecorded(uids).items():
+        rest = {k: v for k, (_was, v) in diff.items() if k not in before.get(u, ())}
         for k, v in rest.items():
-            _rt()._STATES[u].values.pop(k, None) if v is MISSING else _rt()._STATES[u].values.__setitem__(k, v)
+            _state(u).values.pop(k, None)
+            if v is not MISSING:
+                _state(u).values[k] = v
         if rest:
-            log.info(f"{getattr(idmap.find(u), 'name', u)}: left by the jump, not recorded: {', '.join(sorted(k[1] for k in rest))[:200]}")
+            log.info(f"{idmap.find(u).name}: left by a jump, no step: {', '.join(sorted(p for _a, p in rest))[:200]}")
 
 
 def _recorded(st: MeshState, aid: str, path: str):
