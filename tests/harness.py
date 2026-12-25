@@ -57,6 +57,8 @@ def fresh(register=True):
 def make_mesh(n_verts_approx=2000, name="Obj", location=(0, 0, 0)):
     seg = max(8, int((n_verts_approx / 2) ** 0.5 * 1.41))
     rings = max(4, n_verts_approx // seg)
+    if bpy.context.mode == "SCULPT":      # Blender 5.2+ adds to the sculpted mesh there, and ends itself when nothing is on its undo
+        bpy.ops.object.mode_set(mode="OBJECT")
     for o in bpy.context.selected_objects:
         o.select_set(False)
     bpy.ops.mesh.primitive_uv_sphere_add(segments=seg, ring_count=rings, location=location)
