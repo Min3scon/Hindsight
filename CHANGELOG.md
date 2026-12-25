@@ -91,6 +91,7 @@ Fixed:
 - Clear history and Delete earlier steps ask first, with the number of steps and the object's name.
 - A jump that breaks off half way (a damaged step, not enough memory) takes the object back to where it was, so the step list and the mesh agree, as long as there is memory for that.
 - Record everything: when there isn't enough memory to record a change beside a step that gave the object another mesh, the change waits and is tried again, and you are told once. Before, Record everything was off for the rest of the session.
+- A short lack of memory while a file is opened that was changed without Hindsight no longer puts its steps out of reach. The object waits: you are told, its steps stay as they are, and it is compared again by itself as soon as there is memory, or the next time the file is opened. What you change on it meanwhile is recorded then (#654).
 - Blender could close by itself when the number of steps changed while the step slider was in use: in the header's open popover, under the mouse, in a drag or while typing a number.
 - Record everything: an object hidden, shown again and then deleted came back hidden when you went back over the delete. It comes back as it was.
 - Record everything: dragging a value in a panel (an add-on's slider too) is one step, even when the viewport redraws slowly or right after another operation.

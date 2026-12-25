@@ -1873,8 +1873,14 @@ def goto(context, pos: int, final: bool = True, compared: bool = False, failed: 
     h = history_of(_ctx_active(context))
     if h is not None and not compared and not use_global(context):
         bridge_paused([h])                   # so is what was changed while paused: the jump writes over it
+    shown = None
+    if use_global(context) and any(h.late for h in _REG.histories.values()):
+        shown = _groups(_visible_uids())[max(pos, 0):][:1]
     if commit_waiting():                     # #107: so is a change still waiting to settle (a filter)
         return
+    if shown is not None:                    # #654: steps that waited are on the list now, also before that position
+        now = _groups(_visible_uids())
+        pos = next((i for i, g in enumerate(now) if shown and shown[0][0] in g), len(now))
     if use_global(context):
         global_goto(context, pos, final, compared, failed)
     else:
@@ -1957,7 +1963,7 @@ _GROUPS = {}   # the global timeline's operations and the position on it, kept u
 
 
 def _hist_sig(h):
-    return (tuple(h.members), len(h.entries), h.entries[0].seq if h.entries else 0,
+    return ((tuple(h.members), bool(h.late)), len(h.entries), h.entries[0].seq if h.entries else 0,
             h.entries[-1].seq if h.entries else 0)
 
 
@@ -2151,7 +2157,7 @@ def _scrub_key(context):
     # property sends no depsgraph update)
     return (id(_REG), _REG.next_seq, _REG.use_global, _GEN[0], len(bpy.data.objects), sc.as_pointer(),
             filt, tracked, tuple(getattr(rigmark, "GEN", ())),
-            tuple((h.uid, h.cursor, len(h.entries), tuple(h.members)) for h in _REG.histories.values()))
+            tuple((h.uid, h.cursor, len(h.entries), tuple(h.members), bool(h.late)) for h in _REG.histories.values()))
 
 
 def scrub_info(context, cached: bool = False):
@@ -2783,7 +2789,7 @@ def saved_prints() -> dict:
         out[u] = rec
     for h in _REG.histories.values():           # #654: not compared yet: the next opening does it with the same note
         for u, (rec, _end) in h.late.items():
-            out[u] = rec
+            out[u] = {**(rec or {}), "late": True}
     ov = override_ids()
     if ov:
         out[OVERRIDES_KEY] = ov               # D109: their ids, which Blender drops on load
@@ -3359,9 +3365,12 @@ def _check_each(saved, left, changed, copy, back, same, outside) -> None:
     # the scenes first: an object they bring back exists before its own step is played
     for u, rec in sorted(saved.items(), key=lambda x: not isinstance(idmap.find(x[0]), bpy.types.Scene)):
         ob = None if u == OVERRIDES_KEY else idmap.find(u) or find_object(u)
-        if ob is None:
-            continue
         h = _REG.history_for(u)
+        if ob is None:
+            if (h is not None and isinstance(rec, dict) and rec.get("late")
+                    and not any(idmap.find(m) or find_object(m) for m in h.members)):
+                h.late[u] = rec, False         # deleted while it waited: compared once it is back
+            continue
         n, c = (len(h.entries), h.cursor) if h is not None else (0, 0)
         if h is not None and h.late:           # another member of it waits
             _compare_later(u, rec, h in back)

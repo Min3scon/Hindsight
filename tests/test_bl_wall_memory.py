@@ -277,25 +277,95 @@ def noted_values(path):
 
 
 def test_deleted_while_it_waits():
-    """The step that deleted it brings it back, and then it is compared: none of its steps is played onto another mesh."""
-    path, states = saved("gone", topo=True)
-    noted_values(path)
+    """The step that deleted it brings it back, and then it is compared: none of its steps is played onto another mesh.
+    Also when the file was saved and opened in between."""
+    for opened in (0, 1, 2):
+        path, states = saved("gone", topo=True)
+        noted_values(path)
+        without_hindsight(path, lambda o: H.fake_stroke(o, 92, n=60))
+        with short(10 ** 9):
+            ob, _h = reopen(path)
+            now = H.snapshot(ob)
+            bpy.data.objects.remove(ob)
+            C.view_layer.update()
+            datarec.flush_pending()
+        runtime.commit_waiting()
+        assert NAME not in bpy.data.objects
+        for _ in range(opened):
+            bpy.ops.wm.save_mainfile()
+            setup()
+            bpy.ops.wm.open_mainfile(filepath=path)
+            assert not any(SHORT in t for _s, t in runtime.load_notes), runtime.load_notes      # there is memory now
+        runtime.set_global(C, True)             # with nothing active only this one has the deletion
+        assert runtime.step(C, -1), notes()
+        runtime.set_global(C, False)
+        ob = C.view_layer.objects.active = bpy.data.objects[NAME]
+        H.assert_same(H.snapshot(ob), now, "brought back")
+        runtime.commit_waiting()
+        everything_in_reach(ob, runtime.history_of(ob), states, f"brought back, opened {opened} times", now)
+
+
+def test_one_of_two_linked_objects_deleted_while_it_waits():
+    """The one that is left is compared at the next opening, and doesn't wait for the other to come back."""
+    path, _states = saved("linked", topo=True)
+    ob, _h = reopen(path)
+    twin = ob.copy()
+    twin.name = "Twin"
+    C.collection.objects.link(twin)
+    C.view_layer.update()
+    H.enter(ob, "SCULPT")
+    H.fake_stroke(ob, 7, n=80)
+    assert runtime.commit(ob) is not None
+    H.enter(ob, "OBJECT")
+    assert len(runtime.history_of(ob).members) == 2
+    bpy.ops.wm.save_mainfile()
     without_hindsight(path, lambda o: H.fake_stroke(o, 92, n=60))
     with short(10 ** 9):
         ob, h = reopen(path)
-        now = H.snapshot(ob)
-        bpy.data.objects.remove(ob)
+        assert h.late
+        kept = runtime.find_object(h.entries[-1].target).name       # the steps are recorded on this one
+        bpy.data.objects.remove(bpy.data.objects[NAME if kept == "Twin" else "Twin"])
         C.view_layer.update()
         datarec.flush_pending()
-    runtime.commit_waiting()
-    assert NAME not in bpy.data.objects
-    runtime.set_global(C, True)             # with nothing active only this one has the deletion
-    assert runtime.step(C, -1), notes()
+        bpy.ops.wm.save_mainfile()
+    setup()
+    bpy.ops.wm.open_mainfile(filepath=path)
+    h = runtime.history_of(bpy.data.objects[kept])
+    assert not h.late and h.reach() == (0, len(h.entries)), (h.late, h.reach(), notes())
+
+
+def test_a_global_position_is_the_one_on_screen():
+    """The steps of an object that waited are put on the Global list by the jump's own look, before the row that was clicked."""
+    for back in range(4):
+        path, _states, mine = two("rows", 0)
+        with short(10 ** 9, runtime, "mesh_changed", lambda ob, _fp: ob.name == NAME):
+            setup()
+            bpy.ops.wm.open_mainfile(filepath=path)
+        hs = {n: runtime.history_of(bpy.data.objects[n]) for n in (NAME, "Other")}
+        n, shown = len(hs[NAME].entries), runtime.scrub_info(C)
+        assert hs[NAME].late and shown["pos"] == shown["len"] == 1 + len(hs["Other"].entries), shown
+        runtime.goto(C, shown["len"] - back)
+        got = {k: h.cursor for k, h in hs.items()}
+        assert got == {NAME: n + (not back), "Other": len(hs["Other"].entries) - back}, (back, got)
+        if back in (1, 2):
+            H.assert_same(H.snapshot(bpy.data.objects["Other"]), mine[3 - back], f"{back} back")
+        rows = [(hid, i) for g in runtime._groups(runtime._visible_uids()) for _s, hid, i in g]
+        for h in hs.values():
+            assert [i for u, i in rows if u == h.uid] == list(range(len(h.entries))), (back, rows)
+
+
+def test_the_slider_is_right_after_a_look_that_finds_nothing():
+    path, states = saved("same", topo=True)
+    with short(10 ** 9, runtime, "mesh_changed"):
+        _ob, h = reopen(path)
+        assert h.late
+    runtime.set_global(C, True)
+    before = runtime.scrub_info(C, cached=True)
+    runtime.look_again()
+    assert not h.late and len(h.entries) == len(states) - 1
+    now = runtime.scrub_info(C, cached=True)
+    assert now and now["pos"] == now["len"] == len(states) - 1, (before, now)
     runtime.set_global(C, False)
-    ob = C.view_layer.objects.active = bpy.data.objects[NAME]
-    H.assert_same(H.snapshot(ob), now, "brought back")
-    runtime.commit_waiting()
-    everything_in_reach(ob, runtime.history_of(ob), states, "brought back", now)
 
 
 def ends():
