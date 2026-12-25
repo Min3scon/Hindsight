@@ -12,7 +12,7 @@ Two different changes made quickly after each other (Location X then Y, two sett
 
 A driver stays when you go back over it and forward again, and the value it took over is what it was at the places before it; files with such steps no longer lose any (#681, #682).
 
-When the object that a driver reads moves, the driven object no longer gets a step of its own for it, which could throw away its later steps: a Bevel's width, a Value or RGB node, node values that a script drives by name, and Geometry Nodes inputs (#715). In a vector or a colour with one item driven or keyed, what you change in the other items is now a step. A driver on a material's own value, such as Roughness, is still in no step (#716).
+When the object that a driver reads moves, the driven object no longer gets a step of its own for it, which could throw away its later steps: a Bevel's width, a Value or RGB node, node values that a script drives by name, and Geometry Nodes inputs (#715). In a vector or a colour with one item driven or keyed, what you change in the other items is now a step. A driver whose object was deleted reads it again when the slider brings the object back, and no step is lost (#697). A driver on a material's own value, such as Roughness, is still in no step (#716).
 
 History is never dropped (decision 3, #283): the Steps per object preference and its 10,000 step cap are gone, and past the memory limit the oldest steps are no longer dropped; a warning shows instead ("Memory limit passed"). Steps go only when you ask (Delete earlier steps, or recording after going back).
 
