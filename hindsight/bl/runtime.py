@@ -4126,8 +4126,8 @@ def _commit_paused(h, label, always, waits) -> int:
 
     def touched():
         return bool(news) or any(o is None or _changed_while_paused(o, m) for m, o in {**found, **scenes}.items())
-    n = 0
-    if h.future_count() and not h.held() and (always or touched()):
+    n, played = 0, h.future_count() and not h.held() and (always or touched())
+    if played:
         from . import joinsep
         states = {**{m: ensure_state(o) for m, o in there.items()}, **{m: _STATES[m] for m in scenes}}
         was, kept = h.cursor, {m: (st, st.to_snapshot(), dict(st.values)) for m, st in states.items()}
@@ -4181,7 +4181,7 @@ def _commit_paused(h, label, always, waits) -> int:
         _NATIVE_PENDING.discard(m)     # a Ctrl+Z made while paused is part of what changed, never a move in the history
         if m in news:
             came, st = _CAME.pop(m, (0,)), _STATES[m]
-            was = st.values[("rna", "data")]
+            old = st.values[("rna", "data")]
             _own_mesh(o, st)
             whole = multires.active(o)      # its shape is more than the mesh: whole on both sides, or no step of its own
             before = multires.newest(h, m) if whole else st.to_snapshot()
@@ -4190,11 +4190,11 @@ def _commit_paused(h, label, always, waits) -> int:
             if before is not None and not h.fits(m, h.cursor, MeshState(snap.counts, snap.arrays)):
                 step = Step(seq=0, label=label, mode="OBJECT", target=m, time=time.time(), kind=TOPO, before=before, after=snap,
                             extra={"multires": 1} if whole else {})
-                now = st.values[("rna", "data")]
-                if now and not whole and idmap.find(was) is not None:      # #500: the step a recorded change of mesh gets
+                # #500: the step a recorded change of mesh gets; not when the old mesh missed steps played in memory: it is read going back
+                if not whole and not played and (now := st.values[("rna", "data")]) and idmap.find(old) is not None:
                     step = Step(seq=0, label=label, mode="OBJECT", target=m, time=time.time(), kind=DATA, extra={"mesh": datarec.READ},
-                                records=[DataChange("rna", m, {"data": (was, now)})])
-                    datarec._keep_meshes(o, m, was, now, step.extra, came=snap)
+                                records=[DataChange("rna", m, {"data": (old, now)})])
+                    datarec._keep_meshes(o, m, old, now, step.extra, came=snap)
                     if m not in h.sums:
                         h.note(m, st)
                     st.set_snapshot(snap)
