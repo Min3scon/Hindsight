@@ -3,8 +3,10 @@ its mode, redo brings the change back, as after a change made at the end."""
 import os, sys; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import bpy
 import bmesh
+from types import SimpleNamespace
 import tests.harness as H
 from hindsight.bl import datarec, runtime
+from hindsight.core import globaltl
 
 C = bpy.context
 
@@ -87,7 +89,20 @@ def test_a_far_edit_mode_change():
     back_and_forth("EDIT", True)
 
 
+def test_which_step_of_a_place_decides():
+    """The first one that is no "Back" step; in a place of only "Back" steps its first."""
+    back = "Back in Global history"             # as saved files have it
+    assert runtime.BACK_LABEL == globaltl.BACK_LABEL == back
+    for labels, want in (((back, "Move", "Sculpt"), 1), (("Move", "Sculpt", back), 0), ((back, None), 1), ((back, back), 0)):
+        reg = SimpleNamespace(histories={i: SimpleNamespace(entries=[SimpleNamespace(meta={"label": x} if x else {})])
+                                         for i, x in enumerate(labels)})
+        for old, new in ((1, 0), (0, 1)):
+            got = globaltl.pivot_entry(reg, old, new, groups=[[(i, i, 0) for i in range(len(labels))]])
+            assert got == (want, 0), (labels, old, new, got)
+
+
 if __name__ == "__main__":
-    for t in (test_a_change_at_the_end, test_a_far_stroke, test_a_far_paint_stroke, test_a_far_edit_mode_change):
+    for t in (test_a_change_at_the_end, test_a_far_stroke, test_a_far_paint_stroke, test_a_far_edit_mode_change,
+              test_which_step_of_a_place_decides):
         H.run(t)
     H.finish()
