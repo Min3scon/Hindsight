@@ -676,6 +676,8 @@ def test_a_stroke_in_a_visit_is_known_without_reading_the_mesh():
         assert runtime.undo_is_blenders(ob) and not asks, "the stroke the timer hasn't seen yet"
         runtime.commit(ob)
         assert runtime.undo_is_blenders(ob) and not asks, "the stroke the timer has seen"
+        runtime.commit(ob)
+        assert runtime.undo_is_blenders(ob) and not asks, "a look without a stroke keeps the mark"
         runtime._STROKE_SEEN.add(uid)                # undone before the timer saw its end
         runtime._after_native_undo()
         assert runtime.undo_is_blenders(ob) and len(asks) == 1, "after Blender's undo the mesh says it"
@@ -889,12 +891,65 @@ def test_an_order_is_no_change_but_a_deletion_is():
         bm.verts.ensure_lookup_table()                # a new layer makes the points anew
         bm.verts[5][mask] = 0.5
 
+    def put(seq, layers, name):
+        layer = layers.get(name) or layers.new(name)
+        seq.ensure_lookup_table()
+        seq[5][layer] = 3
+
+    def shift(bm):
+        bm.faces.ensure_lookup_table()
+        bm.faces[5].loops[0][bm.loops.layers.uv[0]].uv.x += 0.25
+
     got = {k: [meshio.same_but_order(was, changed(fn), undone) for undone in (False, True)] for k, fn in (
         ("order", lambda bm: None), ("moved", nudge), ("turned", lambda bm: bm.faces[3].normal_flip()), ("mask", paint),
+        ("face set", lambda bm: put(bm.faces, bm.faces.layers.int, ".sculpt_face_set")),
+        ("crease", lambda bm: put(bm.edges, bm.edges.layers.float, "crease_edge")), ("uv moved", shift),
         ("uv", lambda bm: bm.loops.layers.uv.remove(bm.loops.layers.uv[0])),
         ("colour", lambda bm: bm.verts.layers.float_color.remove(bm.verts.layers.float_color["Col"])))}
     assert got == {"order": [True, True], "moved": [False, False], "turned": [False, False], "mask": [False, False],
+                   "face set": [False, False], "crease": [False, False], "uv moved": [False, False],
                    "uv": [False, True], "colour": [False, True]}, got
+
+
+def test_only_blenders_undo_into_a_visit_may_lose_its_uv_maps():
+    """#579: after an undo in a visit a mesh without its UV maps is no change (4.2 drops them), also once Ctrl+Z asked
+    what the visit changed. In the next visit the user deleted them: a step."""
+    def mirror(me):
+        co = np.empty(len(me.vertices) * 3, np.float32)
+        me.vertices.foreach_get("co", co)
+        co[0::3] *= -1
+        me.vertices.foreach_set("co", co)
+        me.update()
+
+    def lose(me):
+        bm = bmesh.new()
+        bm.from_mesh(me)
+        for v, i in zip(bm.verts, np.random.default_rng(1).permutation(len(bm.verts))):
+            v.index = int(i)
+        bm.verts.sort()
+        bm.loops.layers.uv.remove(bm.loops.layers.uv[0])
+        bm.to_mesh(me)
+        bm.free()
+
+    def visit(*changes, undo=False):
+        dyntopo(ob)
+        runtime.commit(ob)
+        for fn in changes:
+            if undo:
+                runtime.on_undo()
+            in_object_mode(ob, fn)
+            if fn is mirror:
+                assert runtime.undo_is_blenders(ob)
+            undo = False
+        dyntopo(ob, False)
+        runtime._tick_once()
+        runtime._tick_once()
+        return len(runtime.history_of(ob).entries), len(ob.data.uv_layers)
+
+    ob = setup()
+    prefs.FORCE["record_dyntopo"] = False
+    got = [visit(move), visit(mirror, lambda me: (mirror(me), lose(me)), undo=True), visit(lose)]
+    assert got == [(1, 1), (1, 1), (2, 0)], got
 
 
 def test_global_undo_off_in_a_running_visit_one_key_is_one_step():
@@ -1070,6 +1125,7 @@ if __name__ == "__main__":
               test_the_keys_ask_blender_in_a_visit, test_a_mask_painted_in_a_visit_is_a_step,
               test_a_redo_out_of_a_visit_is_recognised_when_its_uv_maps_read_empty,
               test_an_undone_visit_in_another_order_is_no_step, test_an_order_is_no_change_but_a_deletion_is,
+              test_only_blenders_undo_into_a_visit_may_lose_its_uv_maps,
               test_global_undo_off_in_a_running_visit_one_key_is_one_step,
               test_the_keys_at_the_edges_of_a_visit,
               test_a_visit_that_changes_nothing_leaves_nothing, test_a_stroke_in_a_visit_is_known_without_reading_the_mesh,
