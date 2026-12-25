@@ -1185,6 +1185,8 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
         else:
             new = capture(idb)
             changes = {} if fast and _same_values(st.values, new) else _diff(st.values, new)
+            # #723: what a curve gives now is no step, but it is what the next step starts from
+            st.values.update((k, v) for k, v in new.items() if isinstance(v, adapters.Keyed) and k in st.values and k not in changes)
         if changes and not (made or gone):
             _owner_moves(st, changes)         # (made or deleted: everything comes or goes with it)
         if changes:
@@ -1497,8 +1499,9 @@ def write(idb, st: MeshState, data_keys: dict, shape: bool = False) -> None:
             if adapters.core.DRIVERS_WRITTEN[0] != drivers:     # (only then: else 4.2 plays the keyframes over it)
                 with contextlib.suppress(Exception):
                     bpy.context.view_layer.update()
-            back = {}
-            for (aid, p), (a, b) in _diff(st.values, capture(idb)).items():
+            # (#723: what the curve took over just now goes back too: 4.2 plays an action again when its keys are back)
+            back, now = {}, {k: {**v} if isinstance(v, adapters.Keyed) else v for k, v in capture(idb).items()}
+            for (aid, p), (a, b) in _diff(st.values, now).items():
                 if aid in ("rna", "object") and MISSING not in (a, b):
                     back.setdefault(aid, {})[p] = a
             for aid, vals in back.items():
