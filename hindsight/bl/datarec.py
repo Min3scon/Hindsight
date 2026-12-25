@@ -1418,7 +1418,7 @@ NOT_SHOWN_TEXT = "Could not show this step on '{}': it stays as it was. No step 
 NOT_ALL_SHOWN_TEXT = "Could not show all of this step on '{}': what is missing stays as it was. No step is lost."
 
 
-def write(idb, st: MeshState, data_keys: dict) -> None:
+def write(idb, st: MeshState, data_keys: dict, shape: bool = False) -> None:
     """Write the recorded values of the given paths back to the datablock."""
     rt = _rt()
     items = list(data_keys.items())
@@ -1446,9 +1446,10 @@ def write(idb, st: MeshState, data_keys: dict) -> None:
     sync_missing_refs(idb, st, data_keys)
     if failed:
         # what it really has is its baseline now: the next look at it doesn't record the difference as a step
-        left = {k: b for k, (_a, b) in _diff(st.values, capture(idb)).items() if k[0] in failed and k[1] in data_keys[k[0]]}
+        wrote = {(aid, p) for aid in failed for q in data_keys[aid] for p in (q, *adapters.DEPENDENTS.get(q, ()))}
+        left = {k: b for k, (_a, b) in _diff(st.values, capture(idb)).items() if k in wrote}
         if left or any(failed.values()):
-            part = any(isinstance(st.values.get(k), dict) for k in left) or 0 < len(left) < sum(map(len, data_keys.values()))
+            part = shape or any(isinstance(st.values.get(k), dict) for k in left) or 0 < len(left) < sum(map(len, data_keys.values()))
             rt.tell((NOT_ALL_SHOWN_TEXT if part else NOT_SHOWN_TEXT).format(idb.name))
         for k, b in left.items():
             st.values.pop(k, None)
