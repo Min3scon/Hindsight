@@ -1084,6 +1084,8 @@ def replay(reg, records: list) -> int:
             return None
         h, k = reg.histories.get(uid) or History(uid, []), skew.get(uid, 0)
         at = cuts.get(uid, len(h.entries))
+        if not 0 <= at <= len(h.entries):
+            return None                 # a cut among steps that aren't here
         want = {"hist": uid, "at": at - k, **({"s": owner} if owner else {})}
         new = {**want, **({"from": origin} if origin else {}), "no": number + 1, "under": h.gone + k,
                "after": h.entries[at - 1].seq if at else h.below}
