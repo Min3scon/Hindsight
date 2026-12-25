@@ -1,14 +1,19 @@
 """#646: a crash record with damaged bytes: what comes back, and that the message says what is known."""
 import os, sys; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+import contextlib
 import glob
+import io
 import shutil
 import struct
+import subprocess
+import tempfile
 import types
 import zlib
+from unittest import mock
 import bpy
 import tests.harness as H
 from hindsight.bl import prefs, datarec, persistence, runtime
-from hindsight.core import globaltl, persist
+from hindsight.core import globaltl, journal, persist
 from hindsight.core.journal import headers
 from hindsight.core.step import with_encoding
 from tests import t1_gate_lib as L
@@ -84,6 +89,110 @@ def opened(path, shapes, want):
 
 def aside(record):
     return glob.glob(glob.escape(record[:-4]) + "-damaged-*.hsj")
+
+
+@contextlib.contextmanager
+def unread(how, *paths, times=10 ** 6):
+    """These files can't be read, the first `times` times: "held" by another program, an error in the "middle", "gone"
+    for a moment, or really held by a second "program"."""
+    if how == "program":
+        ps = [subprocess.Popen(["powershell", "-NoProfile", "-Command", f"Set-Variable f ([IO.File]::Open('{p}', 'Open', "
+              "'Read', 'None')); 'held'; [void][Console]::In.ReadLine()"], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+              for p in paths]
+        try:
+            assert all(b"held" in p.stdout.readline() for p in ps)
+            yield
+        finally:
+            for p in ps:
+                p.communicate(b"\n")
+        return
+    left = [times]
+
+    class Breaks(io.BytesIO):
+        def read(self, n=-1):
+            if self.tell() > 60:
+                raise OSError(5, "planted")
+            return super().read(n)
+
+    def opened_(p, mode="r", *a, **k):
+        if mode == "rb" and left[0] > 0 and os.path.abspath(p) in paths:
+            left[0] -= 1
+            if how == "middle":
+                with open(p, "rb") as fh:
+                    return Breaks(fh.read())
+            raise (PermissionError(13, "planted") if how == "held" else FileNotFoundError(2, "planted"))
+        return open(p, mode, *a, **k)
+    with mock.patch.object(journal, "open", opened_, create=True):
+        yield
+
+
+HOWS = ("held", "middle", "gone") + (("program",) if os.name == "nt" else ())
+
+
+def test_a_record_that_cannot_be_read_now_brings_its_steps_back_next_time():
+    for how in HOWS:
+        path, shapes = two_objects(f"unread_{how}")
+        R.setup()
+        record = persistence.journal_path(path)
+        with open(record, "rb") as fh:
+            data = fh.read()
+        with unread(how, record):
+            R.interrupt(path)
+            assert persistence.NOT_NOW_TEXT in R.notes(), (how, R.notes())
+            persistence._open_journal(path)                      # as the next step does
+            assert persistence.current_journal().path != record, how
+        with open(record, "rb") as fh:
+            assert fh.read() == data, how
+        assert not opened(path, shapes, {R.NAME: 3, OTHER: 3}), how
+
+
+def _beside(names=("own", "beside", "window", "kept")):
+    """Records with one unsaved step each, of another session: (path, registry of their save, {name: record})"""
+    persistence._close_journal()
+    path = os.path.join(tempfile.mkdtemp(dir=F.TMP), "a.blend")
+    own, beside = persistence.journal_path(path, False), persistence.journal_path(path, True)
+    at = {"own": own, "beside": beside, "window": beside[:-4] + "-1.hsj", "kept": own[:-4] + "-kept1.hsj"}
+    for i, n in enumerate(names):
+        with journal.Journal(at[n]) as j:
+            j.append("SAVE", {"save_id": "c" * 16, "s": "S9"})
+            j.append("STEP", {"hist": "a" * 16, "at": 0, "s": "S9"}, bytes([i]) * 50)
+    reg = persistence.Registry()
+    reg.save_id = "c" * 16
+    return path, reg, {n: at[n] for n in names}
+
+
+def _all_there(at, why):
+    d = os.path.dirname(at["own"])
+    there = [open(p, "rb").read() for p in glob.glob(os.path.join(d, "*.hsj"))]
+    for i in range(len(at)):
+        assert any(bytes([i]) * 50 in b for b in there), (why, list(at)[i], "is gone")
+
+
+def test_a_record_beside_or_set_aside_that_cannot_be_read_is_kept_and_said():
+    R.setup()
+    for how in HOWS:
+        for times in (10 ** 6,) if how == "program" else (1, 10 ** 6):
+            for what in ("beside", "own", "window", "kept", "save"):
+                path, reg, at = _beside()
+                runtime.load_notes.clear()
+                hit = [at["own"], at["beside"]] if what == "save" else [at[what]]
+                with unread(how, *hit, times=times):
+                    if what == "save":
+                        persistence._J["beside"] = path          # its steps did not come back, and the file is saved
+                        persistence._end_beside(path)
+                        assert persistence.KEPT_FROM_5_TEXT in R.notes(), (how, times, what)
+                    elif what == "kept":
+                        persistence._names(path, reg)
+                        assert persistence.NOT_NOW_TEXT in R.notes(), (how, times, what)
+                    else:
+                        try:
+                            persistence._pick_record(path, reg, False, False)
+                        except OSError:
+                            pass                                 # on_load_post says it
+                        else:
+                            assert what == "window" and persistence.NOT_NOW_TEXT in R.notes(), (how, times, what)
+                persistence._J["beside"] = None
+                _all_there(at, (how, times, what))
 
 
 def test_the_object_that_lost_steps_is_named():

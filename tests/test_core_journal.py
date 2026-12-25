@@ -353,7 +353,7 @@ def test_open_keeping_records():
         k.truncate(0)
         assert k.read() == []
         k.close()
-        # a header that isn't JSON: read() has always stopped there, and so do the kept records
+        # a header that isn't JSON: damaged, and what comes after it is read (#646)
         bad = os.path.join(d, "bad.hsj")
         b = Journal(bad)
         b.append("STEP", {"hist": "H", "at": 0}, b"p0")
@@ -367,7 +367,7 @@ def test_open_keeping_records():
         b.append("STEP", {"hist": "H", "at": 2}, b"p2")
         b.close()
         plain = Journal(bad).read()
-        assert plain == [("STEP", {"hist": "H", "at": 0}, b"p0")], plain
+        assert [(r[0], r[2]) for r in plain] == [("STEP", b"p0"), ("DAMAGED", None), ("STEP", b"p2")], plain
         kb = Journal(bad, keep=True)
         assert kb.read() == plain and kb.size() == os.path.getsize(bad)
         kb.close()
@@ -1114,7 +1114,7 @@ def test_a_record_whose_header_is_no_object_does_not_stop_the_opening():
         size = os.path.getsize(path)
         for keep in (False, True):
             j = journal_mod.Journal(path, keep=keep)
-            assert [r[1] for r in j.read()] == [{"seq": 1}], text
+            assert [r[0] for r in j.read()] == ["STEP", "DAMAGED"], text       # said, not passed over
             j.close()
             assert os.path.getsize(path) == size, text
 

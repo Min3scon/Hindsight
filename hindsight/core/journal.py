@@ -173,21 +173,19 @@ def _scan(fh, limit: int, want_payload: bool):
 
 
 def _records(scan, out: list):
-    """Pass _scan's records through, putting (type, header, payload) into out up to the first header
-    that isn't JSON (none after it: what read() has always returned)."""
-    ok = True
+    """Pass _scan's records through, putting (type, header, payload) into out. A whole one whose
+    header is no JSON object is damaged too: kept and said, and the ones after it are read."""
     for rec in scan:
-        if ok:
-            _s, _e, code, hbytes, payload = rec
-            if code is None:
-                out.extend(damaged(payload))
-                yield rec
-                continue
+        start, end, code, hbytes, payload = rec
+        if code is None:
+            out.extend(damaged(payload))
+        else:
             try:
                 header = json.loads(hbytes.decode("utf-8")) if hbytes else {}
                 header.pop("len", None)     # append()'s own
             except (ValueError, UnicodeDecodeError, AttributeError, TypeError, RecursionError):
-                ok = False
+                out.append(("DAMAGED", {"head": None, "raw": hbytes}, None))
+                rec = start, end, None, b"", hbytes
             else:
                 out.append((RTYPE_NAMES[code], header, payload))
         yield rec
@@ -251,9 +249,10 @@ def held(path: str) -> bool:
 
 
 def headers(path: str, payloads: bool = False) -> list:
-    """The records of a journal, without their payloads unless asked. Only reads: it may be another Blender's."""
+    """The records of a journal, without their payloads unless asked. Only reads: it may be another Blender's.
+    Raises OSError if it can't be read whole: that is neither empty nor damaged."""
     out = []
-    with contextlib.suppress(OSError), open(path, "rb", buffering=_READ_BUF) as fh:
+    with open(path, "rb", buffering=_READ_BUF) as fh:
         for _rec in _records(_scan(fh, os.path.getsize(path), payloads), out):
             pass
     return out
@@ -364,10 +363,9 @@ class Journal:
             self._fh.flush()
         limit = self._size if upto is None else max(0, min(int(upto), self._size))
         out = []
-        with contextlib.suppress(OSError):
-            with open(self.path, "rb", buffering=_READ_BUF) as fh:
-                for _rec in _records(_scan(fh, limit, True), out):
-                    pass
+        with open(self.path, "rb", buffering=_READ_BUF) as fh:
+            for _rec in _records(_scan(fh, limit, True), out):
+                pass
         return out
 
     # -- maintenance -----------------------------------------------------

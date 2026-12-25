@@ -167,7 +167,7 @@ def _names(blend_path: str, reg=None) -> list:
         return names
 
     def rank(p):
-        recs = journal.headers(p)
+        recs = _look(p)
         if not _since_save(recs, getattr(reg, "save_id", None)):
             return 0, 0.0
         if not persist.journal_belongs(reg, recs):
@@ -210,19 +210,33 @@ def _start_new(blend_path: str, j: Journal) -> Journal:
 def _not_back(blend_path: str, reg, e: Exception) -> None:
     """Bringing steps back failed with e: say so if a record on this computer holds some."""
     if any(_others_steps(p) and not journal.held(p) for p in _names(blend_path, reg)):
-        _note("ERROR", NOT_NOW_TEXT if isinstance(e, (MemoryError, OSError)) else NOT_READ_TEXT)
+        _warn_once(NOT_NOW_TEXT if isinstance(e, (MemoryError, OSError)) else NOT_READ_TEXT, "ERROR")
 
 
 def _unsaved_elsewhere(blend_path: str, reg) -> int:
     """How many steps on top of this save other living Blenders have that are not saved."""
     own = _J["journal"].path
-    return sum(persist.unsaved_steps(reg, journal.headers(p, payloads=True)) for p in _names(blend_path, reg)
+    return sum(persist.unsaved_steps(reg, _look(p, True)) for p in _names(blend_path, reg)
                if p != own and os.path.isfile(p) and journal.held(p))
 
 
+def _look(p: str, payloads: bool = False) -> list:
+    """The records of p, only to look at. One that can't be read is said, and nothing may be done to it."""
+    try:
+        return journal.headers(p, payloads)
+    except OSError:
+        if os.path.isfile(p):
+            _warn_once(NOT_NOW_TEXT, "ERROR")
+        return []
+
+
 def _others_steps(p: str) -> bool:
-    """Whether the record holds steps on top of its save that another session wrote: they may be nowhere else."""
-    recs = journal.headers(p)
+    """Whether the record holds steps on top of its save that another session wrote: they may be nowhere else. One
+    that can't be read may."""
+    try:
+        recs = journal.headers(p)
+    except OSError:
+        return os.path.isfile(p)
     return bool(_since_save(recs)) and recs[-1][1].get("s") != _J["sid"]
 
 
@@ -1076,14 +1090,15 @@ def _pick_record(path, reg, older_here, older_there) -> None:
         for p in glob.glob(glob.escape(beside[:-4]) + "-*.hsj"):
             if "-damaged-" in os.path.basename(p):
                 continue                # kept as it is (Journal.truncate)
-            recs = [] if journal.held(p) else journal.headers(p)
+            recs = [] if journal.held(p) else _look(p)
             if _made_since_save(recs, rid):
                 if not persist.journal_belongs(reg, recs):
                     _warn_once(OTHER_SAVE_45_TEXT)
                 _set_aside(path, p)
     if not older_here and not os.path.isfile(beside):
         return
-    alive = [r for r in (own, beside) if journal.held(r)]       # another Blender's (#496): not read, moved or emptied
+    # another Blender's (#496), or not there now: not read, moved or emptied
+    alive = [r for r in (own, beside) if journal.held(r) or not os.path.isfile(r)]
 
     def look(record) -> tuple:
         recs = [] if record in alive else _read_record(record)
@@ -1123,12 +1138,15 @@ def _end_beside(path) -> None:
         return              # a Save As: the first file and its journal are as they were
     kept, theirs = False, journal_path(path)
     try:
-        if not journal.held(theirs) and _made_since_save(_read_record(theirs)):
-            kept = True
+        kept = not journal.held(theirs)
+        with contextlib.suppress(OSError):      # one that can't be read is kept too
+            kept = kept and bool(_made_since_save(_read_record(theirs)))
+        if kept:
             _set_aside(path, theirs)
         _carry_journal(path)
-        with contextlib.suppress(FileNotFoundError):
-            os.remove(own)
+        if not _others_steps(own):              # steps that didn't come back when the file was opened
+            with contextlib.suppress(FileNotFoundError):
+                os.remove(own)
     except Exception as e:
         guard.fail("saving", e, "journal error on save")
     if kept:
@@ -1169,9 +1187,9 @@ def _note(sev, text):
     (runtime.log.warn if sev != "INFO" else runtime.log.info)(text)
 
 
-def _warn_once(text) -> None:
-    if ("WARNING", text) not in runtime.load_notes:
-        _note("WARNING", text)
+def _warn_once(text, sev="WARNING") -> None:
+    if (sev, text) not in runtime.load_notes:
+        _note(sev, text)
 
 
 def _load_registry(path: str, text):
@@ -1466,6 +1484,7 @@ def on_load_post(*args) -> None:
             _pick_record(path, reg, older_copy, older_there)
         except Exception as e:
             _J["beside"] = path if older_copy else None         # not read, so not emptied either
+            _warn_once(NOT_NOW_TEXT, "ERROR")
             guard.fail("loading", e, "could not read the journal")
     j = failed = None
     # D29: a file without history gets no journal until something is recorded (opened on the first
