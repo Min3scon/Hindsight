@@ -53,7 +53,7 @@ def left_by_undo(d, ob, what="location"):
     assert d.hist("Ball").away()
 
 
-def test_a_change_there_asks_before_it_cuts_steps_it_cannot_cross():
+def test_a_change_there_goes_after_a_new_mesh_step_and_asks_nothing():
     with desk() as (d, ob):
         d.change("location")
         new_mesh_step(d, ob)
@@ -65,8 +65,8 @@ def test_a_change_there_asks_before_it_cuts_steps_it_cannot_cross():
         ob.scale.y += 1
         C.view_layer.update()
         datarec.finish_operation("Scale")
-        assert ids(h) == old and len(old) == 3, f"cut without a question: {len(old)} steps, now {len(h.entries)}"
-        assert runtime._PENDING_TRUNCATE.get(uid) == 3, "the question isn't kept, so no answer reaches the change"
+        assert ids(h)[:-1] == old and len(old) == 3, f"{len(old)} steps, {len(set(old) - set(ids(h)))} gone, now {len(h.entries)}"
+        assert uid not in runtime._PENDING_TRUNCATE, "asked"
 
 
 def test_what_undo_left_is_no_step_by_itself():
@@ -95,7 +95,7 @@ def test_back_to_before_the_first_mesh_step_in_undo_history():
             d.every_position()
 
 
-def test_a_join_there_keeps_the_steps_or_does_not_happen():
+def test_a_join_there_keeps_the_steps():
     for crossable in (True, False):
         with desk() as (d, ob):
             H.make_mesh(60, "Third")
@@ -115,7 +115,7 @@ def test_a_join_there_keeps_the_steps_or_does_not_happen():
             C.view_layer.objects.active = ob
             joined = joinsep.join_with_history(C)
             now = ids(d.hist("Ball"))
-            assert joined is crossable and ("Third" in bpy.data.objects) is not crossable, f"{crossable}: joined {joined}"
+            assert joined and "Third" not in bpy.data.objects, f"{crossable}: joined {joined}"
             assert set(old) <= set(now), f"{crossable}: {len(old)} steps, {len(set(old) - set(now))} of them gone"
 
 
@@ -129,9 +129,9 @@ def topology(me, what):
     me.update()
 
 
-def test_a_mesh_change_there_keeps_the_steps_or_asks():
-    """The change is made on the mesh itself. Steps it can cross stay, and the change goes after them, in the file kept
-    against a crash too; else the user is asked, and nothing is cut or recorded before the answer."""
+def test_a_mesh_change_there_keeps_the_steps():
+    """The change is made on the mesh itself. The later steps stay, a new mesh among them too, and the change goes after them,
+    in the file kept against a crash too. Nothing is asked."""
     for crossable in (True, False):
         with desk() as (d, ob):
             d.change("mesh")
@@ -159,13 +159,10 @@ def test_a_mesh_change_there_keeps_the_steps_or_asks():
                 runtime._ask_truncate, runtime._journal = orig
             now = ids(h)
             assert now[:len(old)] == old and len(old) >= 3, f"{crossable}: {len(old)} steps, {len(set(old) - set(now))} gone"
-            if crossable:
-                assert len(now) == h.cursor == len(old) + 1 and not asked, f"{len(now)} steps, at {h.cursor}, asked {asked}"
-                assert cursors[:1] == [len(old)], f"after a crash the change would follow another step: {cursors}"
-                d.learn()
-                d.every_position()
-            else:
-                assert now == old and asked == [len(old)], f"{len(now)} steps, asked {asked}"
+            assert len(now) == h.cursor == len(old) + 1 and not asked, f"{len(now)} steps, at {h.cursor}, asked {asked}"
+            assert cursors[:1] == [len(old)], f"after a crash the change would follow another step: {cursors}"
+            d.learn()
+            d.every_position()
 
 
 def _with_f():

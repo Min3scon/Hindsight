@@ -4269,10 +4269,14 @@ def _commit_paused(h, label, always, waits) -> int:
             before = multires.newest(h, m) if whole else st.to_snapshot()
             snap = came[1] if came[0] == o.data.as_pointer() and (not whole or multires.MR_KEY in came[1].arrays) else (
                 multires.whole if whole else read_mesh_snapshot)(o)
-            # #500: the step a recorded change of mesh gets, of equal content too when a step follows. Not when others use
-            # an old mesh that is behind (played): it is written going back
-            named = (not whole and isinstance(old, str) and (now := st.values[("rna", "data")])
-                     and ((me := idmap.find(old)) is None or not (played and me.users)))
+            # #500: the step a recorded change of mesh gets, of equal content too when a step follows
+            me = idmap.find(old) if isinstance(old, str) else None
+            if played and me is not None and me != o.data and not whole and (
+                    me.users or not h.fits(m, was, MeshState((x := meshio.read_snapshot(me)).counts, x.arrays))):
+                idmap.unnote(me)        # others use it, or it was changed by hand: it stays as it is, under an id of its own
+                del me[idmap.UID_PROP]
+                me = idmap.uid_of(me, create=True) and None
+            named = not whole and isinstance(old, str) and (now := st.values[("rna", "data")])
             if before is not None and (named and always or not h.fits(m, h.cursor, MeshState(snap.counts, snap.arrays))):
                 step = Step(seq=0, label=label, mode="OBJECT", target=m, time=time.time(), kind=TOPO, before=before, after=snap,
                             extra={"multires": 1} if whole else {})
