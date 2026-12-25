@@ -242,14 +242,12 @@ def _write_group(g, want: dict, owner=None) -> None:
 
 
 def write_id_props(idb, values: dict) -> None:
-    if IDPROPS_KEY in values and values[IDPROPS_KEY] is not MISSING:
+    # MISSING: a file of beta 2 doesn't hold them, so what is set now stays (none at all is recorded as {})
+    if values.get(IDPROPS_KEY, MISSING) is not MISSING:
         _write_group(idb, values[IDPROPS_KEY])
-    elif IDPROPS_KEY in values:          # recorded as none: remove what is set now
-        _write_group(idb, {})
-    if SYSPROPS_KEY in values:
-        want = values[SYSPROPS_KEY]
-        g = _sys_group(idb, create=want is not MISSING and bool(want))
-        _write_group(g, {} if want is MISSING else want, idb)
+    want = values.get(SYSPROPS_KEY, MISSING)
+    if want is not MISSING:
+        _write_group(_sys_group(idb, create=bool(want)), want, idb)
 
 
 def _gn_inputs(m):
