@@ -1263,10 +1263,10 @@ def _take_branches(reg, steps: dict) -> set:
         if h.branch is None:
             continue
         go = len(h.entries) == steps.get(h.uid)
-        if go and bpy.app.background:
-            h.waits = True
-            continue
         at, entries, _mt, _unknown = branch = h.branch
+        if go and bpy.app.background:
+            h.waits = next(iter(entries[at:]), True)        # its first step; True: the branch only cut steps off
+            continue
         h.branch = None
         try:
             if go:

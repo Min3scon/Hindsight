@@ -128,6 +128,21 @@ def many(role, path):
     leave(path, {n: H.snapshot(bpy.data.objects[n]) for n in "DE"})
 
 
+def kept(role, path):
+    """#628: three objects with 2 saved and 2 unsaved steps each, C on A as its parent."""
+    obs = [H.make_mesh(300, name=n, location=(3 * i, 0, 0)) for i, n in enumerate("ABC")]
+    obs[2].parent = obs[0]
+    runtime.set_global(bpy.context, "global" in role)
+    for ob in obs:
+        strokes(ob)
+    bpy.ops.wm.save_as_mainfile(filepath=path)
+    with open(path + ".saved", "wb") as fh:
+        pickle.dump({ob.name: H.snapshot(ob) for ob in obs}, fh)
+    for ob in obs:
+        strokes(ob)
+    leave(path, {ob.name: H.snapshot(ob) for ob in obs})
+
+
 NEW = ("D", "E", "Light", "Camera", "Empty")
 
 
@@ -139,6 +154,8 @@ def child(role, path):
         return bare(role[5:], path)
     if role.startswith("many"):
         return many(role, path)
+    if role.startswith("kept"):
+        return kept(role, path)
     if role == "again":                 # opened after a crash; the steps are shown, and C is sculpted
         opened(path)
         a, b, c = (bpy.data.objects[n] for n in "ABC")
@@ -263,13 +280,14 @@ def crash(role, path=None):
     return path
 
 
-def opened(path):
-    """Opened as in a window: the steps that came back are shown."""
+def opened(path, first=lambda: None):
+    """Opened as in a window: the steps that came back are shown (first: called just before)."""
     late, register, show = [], bpy.app.timers.register, runtime.show_recovered
     with mock.patch.object(bpy.app.timers, "register", lambda f, **k: late.append(f)
                            if f.__qualname__.startswith("show_recovered") else register(f, **k)), \
             mock.patch.object(runtime, "keep_recovered", show):
         bpy.ops.wm.open_mainfile(filepath=path)
+        first()
         for f in list(late):
             f()
 
@@ -699,6 +717,210 @@ def test_an_object_whose_adding_was_undone_at_the_save():
     assert "D" in bpy.data.objects and steps("D") == (2, 2), "the strokes on D aren't on screen"
     shapes(path)
     told(2)
+
+
+def failing(names):
+    """A step ahead of the saved ones is written, then fails, on these objects."""
+    real = runtime._write_state
+
+    def write(ob, *a, **k):
+        real(ob, *a, **k)
+        if ob.name in names and runtime.history_of(ob).cursor > 2:
+            raise RuntimeError("planted")
+    return mock.patch.object(runtime, "_write_state", write)
+
+
+def test_an_object_that_cannot_be_shown_costs_only_itself():
+    """#628: the error at the first, a later one, or all; the others are whole, and every step of theirs is in reach."""
+    for role in ("kept", "kept global"):
+        for bad in ("A", "B", "C", "ABC"):
+            path, why = crash(role), (role, bad)
+            with failing(bad):
+                opened(path)
+            assert runtime.use_global() == ("global" in role), why
+            with open(path + ".saved", "rb") as fh:
+                saved = pickle.load(fh)
+            shapes(path, bad)
+            for n in "ABC":
+                h = runtime.history_of(bpy.data.objects[n])
+                assert (h.cursor, len(h.entries), h.reach()) == ((2, 4, (0, 2)) if n in bad else (4, 4, (0, 4))), (why, n, h, h.reach())
+                if n in bad:
+                    H.assert_same(H.snapshot(bpy.data.objects[n]), saved[n], f"{why} {n}: as the file has it")
+            text = " | ".join(R.notes())
+            good = 2 * (3 - len(bad))
+            assert (f"{good} unsaved steps were brought back" in text) == bool(good), (why, text)
+            assert f"{2 * len(bad)} unsaved steps of '{bad[0]}'" in text, (why, text)
+            with failing(bad):          # the slider goes through all of them
+                if "global" in role:
+                    top = len(runtime._groups(runtime._visible_uids()))
+                    assert top == 6 + good, (why, top)
+                    runtime.goto(bpy.context, 0)
+                    assert [runtime.history_of(bpy.data.objects[n]).cursor for n in "ABC"] == [0, 0, 0], why
+                    runtime.goto(bpy.context, top)
+                else:
+                    for n in "ABC":
+                        bpy.context.view_layer.objects.active = bpy.data.objects[n]
+                        runtime.goto(bpy.context, 0)
+                        runtime.goto(bpy.context, 4)
+            shapes(path, bad)
+            for n in bad:
+                H.assert_same(H.snapshot(bpy.data.objects[n]), saved[n], f"{why} {n}: after the slider")
+
+
+def test_a_change_on_an_object_that_cannot_be_shown_cuts_nothing():
+    """#628: from an older saved step too, after a second crash and after a save."""
+    for back in (False, True):
+        for saved in (False, True):
+            path, why = crash("kept"), (back, saved)
+            with failing("A"):
+                opened(path)
+            a = bpy.data.objects["A"]
+            live = [e.seq for e in runtime.history_of(a).entries]
+            bpy.context.view_layer.objects.active = a
+            if back:
+                runtime.goto(bpy.context, 1)
+            if saved:
+                bpy.ops.wm.save_mainfile()
+                bpy.ops.wm.open_mainfile(filepath=path)
+                a = bpy.data.objects["A"]
+            strokes(a, 1)
+            shape, now = H.snapshot(a), [e.seq for e in runtime.history_of(a).entries]
+            assert now[:4] == live and len(now) > 4, (why, live, now)
+            persistence.current_journal().flush()
+            with mock.patch.object(persistence, "_left", lambda: None):
+                opened(path)
+            a = bpy.data.objects["A"]
+            assert [e.seq for e in runtime.history_of(a).entries][:len(now)] == now, (why, "after a second crash")
+            H.assert_same(H.snapshot(a), shape, f"{why}: after a second crash")
+
+
+def numbers(uid):
+    h = runtime.reg().history_for(uid)
+    return [e.seq for e in h.entries] if h is not None else []
+
+
+def test_work_on_the_others_cuts_nothing_of_the_one_that_cannot_be_shown():
+    """#628, global history: a new object, a step on B, the slider back over it, another one (which replaces it), and A
+    deleted. A's 4 steps stay in memory, in the file and after a second crash, and once the error is gone they are shown."""
+    for saved in (False, True):
+        for deleted in (False, True):
+            path, why = crash("kept global"), (saved, deleted)
+            with failing("A"):
+                opened(path)
+                a, b = (bpy.data.objects[n] for n in "AB")
+                ua, ub = idmap.uid_of(a), idmap.uid_of(b)
+                live = numbers(ua)
+                assert len(live) == 4, why
+                d = H.make_mesh(300, name="D")
+                record("Add")
+                strokes(d)
+                assert numbers(ua) == live, (why, "a new object")
+                strokes(b, 1)
+                was = numbers(ub)
+                runtime.goto(bpy.context, len(runtime._groups(runtime._visible_uids())) - 1)
+                assert len(was) == 5 and steps("B") == (4, 5), (why, steps("B"))
+                strokes(b, 1)
+                assert len(numbers(ub)) == 5 and numbers(ub)[:4] == was[:4] and numbers(ub) != was, (why, was, numbers(ub))
+                assert numbers(ua) == live, (why, "a step on B")
+                if deleted:
+                    bpy.data.objects.remove(a)
+                    record("Delete")
+                    assert numbers(ua) == live, (why, "deleted")
+                if saved:
+                    bpy.ops.wm.save_mainfile()
+                    bpy.ops.wm.open_mainfile(filepath=path)
+                    assert numbers(ua) == live, (why, "in the saved file")
+                persistence.current_journal().flush()
+            with mock.patch.object(persistence, "_left", lambda: None):
+                opened(path)
+            assert numbers(ua) == live, (why, "after a second crash")
+            top = len(runtime._groups(runtime._visible_uids()))
+            if deleted:
+                assert "A" not in bpy.data.objects, why
+                runtime.goto(bpy.context, top - 1)
+                top = len(runtime._groups(runtime._visible_uids())) - 1
+            runtime.goto(bpy.context, top)
+            assert steps("A") == (4, 4), (why, steps("A"))
+            shapes(path, "B")
+
+
+def test_once_the_error_is_gone_every_step_is_in_reach_again():
+    """#628: the object was changed while its steps couldn't be shown; the slider failing on them cuts nothing."""
+    for reopened in (False, True):
+        path = crash("kept")
+        with failing("A"):
+            opened(path)
+            if reopened:
+                bpy.ops.wm.save_mainfile()
+                bpy.ops.wm.open_mainfile(filepath=path)
+                bpy.context.view_layer.objects.active = bpy.data.objects["A"]
+                assert steps("A") == (2, 4), steps("A")
+                try:
+                    runtime.goto(bpy.context, 4)
+                except RuntimeError:
+                    pass
+                assert steps("A") == (2, 4), steps("A")
+            a = bpy.data.objects["A"]
+            live = numbers(idmap.uid_of(a))
+            strokes(a, 1)
+            shape = H.snapshot(a)
+            assert numbers(idmap.uid_of(a))[:4] == live, (reopened, numbers(idmap.uid_of(a)), live)
+            bpy.ops.wm.save_mainfile()
+        bpy.ops.wm.open_mainfile(filepath=path)
+        a = bpy.data.objects["A"]
+        bpy.context.view_layer.objects.active = a
+        h = runtime.history_of(a)
+        assert h.reach() == (0, len(h.entries)) and h.cursor == len(h.entries) > 4, (reopened, h, h.reach())
+        H.assert_same(H.snapshot(a), shape, f"{reopened}: as it was left")
+        runtime.goto(bpy.context, 4)
+        shapes(path, "BC")
+        with open(path + ".saved", "rb") as fh:
+            saved = pickle.load(fh)
+        runtime.goto(bpy.context, 2)
+        H.assert_same(H.snapshot(a), saved["A"], f"{reopened}: as saved before the crash")
+        runtime.goto(bpy.context, len(h.entries))
+        H.assert_same(H.snapshot(a), shape, f"{reopened}: at the end again")
+
+
+def test_what_else_can_fail():
+    """#628: the way back too; the steps can't be played in memory either (a wall)."""
+    for case in ("way back", "memory"):
+        path = crash("kept global")
+        real, tripped = runtime._write_state, []
+
+        def write(ob, *a, **k):
+            if case == "way back" and ob.name == "A" and (tripped or runtime.history_of(ob).cursor > 2):
+                tripped.append(1)
+                raise RuntimeError("planted")
+            return real(ob, *a, **k)
+        with mock.patch.object(runtime, "_write_state", write), failing("" if case == "way back" else "A"):
+            opened(path)
+        assert bool(tripped) == (case == "way back"), case
+        with open(path + ".saved", "rb") as fh:
+            saved = pickle.load(fh)
+        a = bpy.data.objects["A"]
+        ua = idmap.uid_of(a)
+        live = numbers(ua)
+        assert len(live) >= 4 and "2 unsaved steps of 'A'" in " | ".join(R.notes()), (case, live, R.notes())
+        shapes(path, "A")
+        H.assert_same(H.snapshot(a), saved["A"], case + ": what is on screen stays")
+        cross = type(runtime.history_of(a)).cross
+
+        def crossing(h, order, *args):
+            if case == "memory" and h.members[0] == ua and any(i >= 2 for i in order):
+                raise ValueError("planted")
+            return cross(h, order, *args)
+        with mock.patch.object(type(runtime.history_of(a)), "cross", crossing):
+            strokes(a, 1)
+        assert numbers(ua)[:4] == live and len(numbers(ua)) > 4, (case, live, numbers(ua))
+        assert (runtime.history_of(a).reach()[0] > 0) == (case == "memory"), (case, "a wall only when nothing else works")
+        shape, now = H.snapshot(a), numbers(ua)
+        persistence.current_journal().flush()
+        with mock.patch.object(persistence, "_left", lambda: None):
+            opened(path)
+        assert numbers(ua)[:len(now)] == now, (case, "after a second crash")
+        H.assert_same(H.snapshot(bpy.data.objects["A"]), shape, case + ": after a second crash")
+        shapes(path, "A")
 
 
 if __name__ == "__main__":
