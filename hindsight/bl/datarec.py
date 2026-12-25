@@ -1008,7 +1008,7 @@ def _diff(old: dict, new: dict) -> dict:
                     continue    # identical (see _same_values): the adapter would find no change
             except Exception:
                 pass
-        if (whole := known(a, b)) is not a:
+        if (whole := known(a, b, k[1])) is not a:
             a = old[k] = whole      # what a record from an older version doesn't hold: known from now on, no change
         try:
             changed = a is MISSING or b is MISSING or adapters.ADAPTERS[aid].changed(k[1], a, b)

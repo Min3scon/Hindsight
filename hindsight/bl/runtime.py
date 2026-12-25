@@ -3058,7 +3058,7 @@ def _saved_or_dropped(rec, u, left) -> dict:
         e = h.entries[i]
         if e.target == u and e.meta.get("label") == OUTSIDE_LABEL and _take(left, [e]):
             for r in getattr(h.step(i), "records", ()):
-                old.update({k: known(old[k], a) for p, (a, _b) in r.changes.items() if (k := (r.adapter, p)) in old})
+                old.update({k: known(old[k], a, p) for p, (a, _b) in r.changes.items() if (k := (r.adapter, p)) in old})
     return old
 
 

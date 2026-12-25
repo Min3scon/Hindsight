@@ -226,7 +226,119 @@ def test_a_ramp_changed_in_an_older_version_with_the_position_back():
 def test_only_what_older_versions_lacked_is_filled_in():
     """Anything else that is new in a record is a change."""
     old = {"a": 1}
-    assert known(old, {"a": 1, "b": 2}) is old and known(old, {"a": 1, "out": 2}) == {"a": 1, "out": 2}
+    assert known(old, {"a": 1, "b": 2}) is old
+    trees = [{"nodes": [["custom", "T"]], "links": [], "node": {"custom": rec}} for rec in (old, {"a": 1, "out": 2, "node_tree": 3})]
+    assert known(*trees) == {**trees[0], "node": {"custom": {"a": 1, "out": 2}}}
+    assert known(old, {"a": 1, "out": 2, "node_tree": 3}, "data.values") == {"a": 1, "node_tree": 3}
+
+
+class Settings(bpy.types.PropertyGroup):
+    """An add-on's own, with names that are ours elsewhere."""
+    out: bpy.props.IntProperty()
+    node_tree: bpy.props.IntProperty()
+    prop: bpy.props.IntProperty()
+
+
+def test_a_persons_own_names():
+    """A property or a node a person or an add-on named like a part of a record: made, changed, renamed and deleted are a step each,
+    and every place has what there was, by the object's slider and by Global's."""
+    curve_like = {"set": 1, "points": 2}
+
+    def plain(v):
+        return v.to_dict() if hasattr(v, "to_dict") else v
+
+    def props(of, inside=None):
+        """The properties of a datablock, or of a group in it."""
+        at = lambda: of()[inside] if inside else of()
+
+        def put(k, v):
+            at()[k] = v
+        return lambda: {k: plain(v) for k, v in at().items() if not k.startswith(("_hindsight", "hindsight"))}, put, lambda k: at().__delitem__(k)
+
+    def addon():
+        ob = lambda: D.objects["B"].ours
+        return (lambda: {k: getattr(ob(), k) for k in ("out", "node_tree", "prop") if ob().is_property_set(k)},
+                lambda k, v: setattr(ob(), k, v), lambda k: ob().property_unset(k))
+
+    def nodes():
+        nt = lambda: D.materials["M"].node_tree.nodes
+
+        def put(k, v):
+            (nt().get(k) or nt().new("ShaderNodeValue")).name = k
+            nt()[k].outputs[0].default_value = v if type(v) is int else 9
+        return (lambda: {n.name: n.outputs[0].default_value for n in nt() if n.type == "VALUE"}, put, lambda k: nt().remove(nt()[k]))
+
+    def layers():
+        vls = lambda: bpy.context.scene.view_layers
+
+        def put(k, v):
+            (vls().get(k) or vls().new(k)).pass_alpha_threshold = v / 10
+        return lambda: {v.name: round(v.pass_alpha_threshold * 10) for v in vls()}, put, lambda k: vls().remove(vls()[k])
+
+    def hair():
+        d = lambda: D.objects["Other"].data
+
+        def put(k, v):
+            (d().attributes.get(k) or d().attributes.new(k, "FLOAT", "POINT")).data[0].value = v
+            d().update_tag()
+        return (lambda: {a.name: a.data[0].value for a in d().attributes if a.name in ("out", "node_tree", "prop")}, put,
+                lambda k: (d().attributes.remove(d().attributes[k]), d().update_tag()))
+
+    bpy.utils.register_class(Settings)
+    bpy.types.Object.ours = bpy.props.PointerProperty(type=Settings)
+    try:
+        for where in ("object", "group", "mesh", "material", "light", "bone", "add-on", "nodes", "view layer", "hair"):
+            fresh()
+            name = "B"
+            if where in ("light", "bone", "hair"):
+                name = "Other"
+                data = {"light": lambda: D.lights.new("L", "POINT"), "bone": lambda: D.armatures.new("L"), "hair": lambda: D.hair_curves.new("L")}[where]()
+                if where == "hair":
+                    data.add_curves([3])
+                bpy.context.scene.collection.objects.link(D.objects.new(name, data))
+            if where == "bone":
+                bpy.context.view_layer.objects.active = D.objects[name]
+                bpy.ops.object.mode_set(mode="EDIT")
+                data.edit_bones.new("node").tail = (0, 0, 1)
+                bpy.ops.object.mode_set(mode="OBJECT")
+            D.objects["B"]["cfg"] = {"in": 1}
+            bpy.context.view_layer.update()
+            L.track_all()
+            L.tick_like("set up")
+            read, put, drop = {
+                "object": lambda: props(lambda: D.objects["B"]), "group": lambda: props(lambda: D.objects["B"], "cfg"),
+                "mesh": lambda: props(lambda: D.objects["B"].data), "material": lambda: props(lambda: D.materials["M"]),
+                "light": lambda: props(lambda: D.lights["L"]), "view layer": layers, "hair": hair,
+                "bone": lambda: props(lambda: D.objects["Other"].pose.bones["node"]), "add-on": addon, "nodes": nodes}[where]()
+            owner = lambda: bpy.context.scene if where == "view layer" else D.objects[name]
+            h = lambda: runtime.reg().history_for(idmap.uid_of(owner()))
+            count = lambda: len(h().entries) if h() else 0
+            changes = []
+            for k in ("out", "node_tree"):
+                changes += [lambda k=k: put(k, 5), lambda k=k: put(k, 6), lambda k=k: (drop(k), put("prop", 6)),
+                            lambda k=k: (drop("prop"), put(k, 6)), lambda k=k: drop(k)]
+            if where not in ("add-on", "nodes", "view layer", "hair"):
+                changes += [lambda: put("like", curve_like), lambda: drop("like")]
+            want, places, first = [read()], [L.max_seq()], count()
+            for i, c in enumerate(changes):
+                do(lambda: (c(), owner().update_tag()))
+                assert count() == first + i + 1, (where, i, count() - first, "steps")
+                want.append(read())
+                places.append(L.max_seq())
+            n = len(changes)
+            for i in [*range(n, -1, -1), *range(n + 1)]:
+                runtime._goto_history(h(), first + i, True)
+                assert read() == want[i], (where, i, read(), want[i])
+                L.tick_like("nothing")
+                assert count() == first + n, (where, i, "a step nobody made")
+            for i in [*range(n, -1, -1), *range(n + 1)]:
+                L.goto_after(places[i])
+                assert read() == want[i], ("Global", where, i, read(), want[i])
+                L.tick_like("nothing")
+                assert count() == first + n, ("Global", where, i, "a step nobody made")
+    finally:
+        del bpy.types.Object.ours
+        bpy.utils.unregister_class(Settings)
 
 
 def test_more_points_than_a_curve_can_have():
@@ -492,6 +604,6 @@ if __name__ == "__main__":
                  test_a_ramp_changed_in_an_older_version_with_the_position_back,
                  test_only_what_older_versions_lacked_is_filled_in, test_more_points_than_a_curve_can_have,
                  test_a_node_of_another_type_in_a_file_from_before_727,
-                 test_a_file_from_before_727_saved_with_the_position_back):
+                 test_a_file_from_before_727_saved_with_the_position_back, test_a_persons_own_names):
         H.run(test)
     H.finish()
