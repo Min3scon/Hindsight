@@ -1391,6 +1391,8 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
         if mesh_step is not None:
             step = mesh_step
             step.seq = rt.reg().new_seq()
+            if extra.get("mesh") != LEFT:
+                step.extra = dict(step.extra or {}, on=idmap.uid_of(idb.data, create=True))   # #500: the mesh it is of
             step.records = records
             if extra:
                 step.extra = dict(step.extra or {}, **extra)
@@ -1556,6 +1558,9 @@ def split_keys(keys) -> tuple:
     return mesh, data
 
 
+NOT_SHOWN_TEXT = "Could not show this step on '{}': it stays as it was. No step is lost."
+
+
 def write(idb, st: MeshState, data_keys: dict) -> None:
     """Write the recorded values of the given paths back to the datablock."""
     rt = _rt()
@@ -1574,6 +1579,13 @@ def write(idb, st: MeshState, data_keys: dict) -> None:
                         lambda path, aid=aid: _recorded(st, aid, path))
             except Exception as e:
                 _adapter_failed(aid, e, "apply")
+                rt.tell(NOT_SHOWN_TEXT.format(idb.name))
+                # what it really has is its baseline now: the next look at it doesn't record the difference as a step
+                for k, (_a, b) in _diff(st.values, capture(idb)).items():
+                    if k[0] == aid and k[1] in paths:
+                        st.values.pop(k, None)
+                        if b is not MISSING:
+                            st.values[k] = b
     with contextlib.suppress(Exception):
         idb.update_tag()
     sync_taken_names()
@@ -2055,7 +2067,8 @@ def _on_undo(direction: str):
             moved.add(h.uid)
         for uid, (st, vals, mesh_step, read, me) in found.items():
             # the state is always the cursor's: it takes over what is on screen only with a position that fits
-            if p is None and _off(st, vals):
+            off = _off(st, vals) if p is None else None
+            if off and not (direction == "redo" and set(off) == {("rna", "data")}):   # redone: the person's other mesh stays (#500)
                 h.off[uid] = vals
             else:
                 h.off.pop(uid, None)
