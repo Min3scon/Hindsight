@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include: [{"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 0, "args": "p1"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 1, "args": "p2"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 2, "args": "p3"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 3, "args": "p4"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 4, "args": "p5"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 5, "args": "shared,altp"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 6, "args": "late,lateE,undodel"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 7, "args": "undodelE,twice,inst"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 8, "args": "table,char"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 9, "args": "ties,chain"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 10, "args": "empty,several,soft"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 0, "args": "p1"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 1, "args": "p2"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 2, "args": "p3"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 3, "args": "p4"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 4, "args": "p5"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 5, "args": "shared,altp"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 6, "args": "late,lateE,undodel"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 7, "args": "undodelE,twice,inst"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 8, "args": "table,char"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 9, "args": "ties,chain"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 10, "args": "empty,several,soft"}]
+        include: [{"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 0, "args": ""}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 0, "args": ""}]
     env:
       PIP_DISABLE_PIP_VERSION_CHECK: "1"
       PYTHONHASHSEED: "0"
@@ -28,7 +28,7 @@ jobs:
       - uses: actions/checkout@v4
         with: {ref: "1bc9e469e56ef0b1b7e68db68cad5883d7b3b082", path: product, persist-credentials: false}
       - uses: actions/checkout@v4
-        with: {ref: "ebe03b2e860405c0ef73b0b9a2f563cfceec4730", path: base, persist-credentials: false}
+        with: {ref: "1bc9e469e56ef0b1b7e68db68cad5883d7b3b082", path: base, persist-credentials: false}
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.py }}
@@ -43,7 +43,7 @@ jobs:
           unzip -q base/hindsight/wheels/*manylinux*x86_64.whl -d base-eng
       - name: The part
         env:
-          SCRIPT: "strict.py"
+          SCRIPT: "faults.py"
           ARGS: ${{ matrix.args }}
           PYTHONPATH: ${{ github.workspace }}/product:${{ github.workspace }}/eng
         run: |
