@@ -13,10 +13,15 @@ from hindsight.bl import datarec, runtime
 
 C, D, T, V = bpy.context, bpy.data, bpy.types, bpy.app.version
 ROUNDS = 12                   # a block with more settings than this gets copies
-# computed, a tool, the view, or not Hindsight's to record
-SKIP = set("""rna_type original animation_data tool_settings sequence_editor depsgraph is_runtime_data tag use_extra_user frame_current
-    show_expanded""".split())
-CRASH = {"FluidModifier.domain_settings.use_noise"}      # crash-noise1: Blender ends itself
+# not a person's setting, or not Hindsight's to record: why, then the names (of any struct, or of one)
+SKIP = {n: why for why, names in {
+    "tool": "tool_settings", "view": "show_expanded show_expanded_graph", "time": "frame_current Scene.frame_float Scene.frame_subframe",
+    "status": "is_runtime_data tag use_extra_user is_valid set_inverse_pending", "typing": "TextCurve.edit_format",
+    "active": "Material.paint_active_slot PointCache.index", "separate": "animation_data sequence_editor",
+    "computed": "rna_type depsgraph Object.dimensions Object.matrix_local Object.matrix_world",
+    "twice": "original interop_id Action.frame_range Node.location_absolute PoseBone.bone ParticleSystemModifier.particle_system Key.reference_key",
+    "crash": "FluidDomainSettings.use_noise FluidDomainSettings.cache_type",      # Blender's own, only in the bpy module
+}.items() for n in names.split()}
 found = {}                    # name -> None: Blender keeps no other value here, "ok", "lost": no step, "half": the step doesn't hold it
 
 
@@ -43,7 +48,7 @@ def mesh():
 def field():
     e = C.view_layer.objects.active = link("E")
     bpy.ops.object.forcefield_toggle()
-    return [(e, ""), (e, ".field")]
+    return [(e, "")]
 
 
 def camera():
@@ -81,6 +86,8 @@ def modifier(t):
                 continue
             if t == "FLUID":
                 m.fluid_type = "DOMAIN"
+            if t == "PARTICLE_SYSTEM":       # only hair with dynamics has cloth settings
+                o.particle_systems[0].settings.type, o.particle_systems[0].use_hair_dynamics = "HAIR", True
             more = [(o, ".particle_systems[0]"), (o.particle_systems[0].settings, "")] if t == "PARTICLE_SYSTEM" else []
             return [(o, ".modifiers[0]"), *more]
         return []
@@ -137,7 +144,7 @@ def scene():
     vl.freestyle_settings.linesets.new("Ls"), bpy.ops.rigidbody.world_add()
     sc.render.use_freestyle = sc.render.use_multiview = True
     return [(sc, ""), (sc, v), (sc.world, ""), (co, ""), (sc, ".timeline_markers[0]"), (sc, v + ".aovs[0]"), (sc, v + ".lightgroups[0]"),
-            (sc, v + ".freestyle_settings.linesets[0]"), (sc, ".render.views[0]"), (sc, ".rigidbody_world")]
+            (sc, v + ".freestyle_settings.linesets[0]"), (sc, ".render.views[0]")]
 
 
 def compositor():
@@ -161,7 +168,8 @@ def kinds(struct):
 GROUPS = {                    # scenes of blocks; a scene and its compositor are there once, so they change one setting at a time
     "data": [mesh, field, camera, curve, text, *[plain("lights", t) for t in ("POINT", "SUN", "SPOT", "AREA")], plain("metaballs"),
              plain("lattices"), plain("speakers"), plain("lightprobes", "SPHERE"), plain("volumes")],
-    "modifiers": [modifier(t) for t in kinds("Modifier")],
+    "modifiers": [modifier(t) for t in kinds("Modifier") if t != "FLUID"],
+    "fluid": [modifier("FLUID")],
     "constraints": [armature, *[constraint(t) for t in kinds("Constraint")]],
     "animation": [fcurve(), *[fcurve(t) for t in ("NOISE", "GENERATOR", "ENVELOPE", "CYCLES", "LIMITS", "STEPPED")]],
     "nodes": [node(k) for k in """ShaderNodeBsdfPrincipled ShaderNodeTexImage ShaderNodeTexNoise ShaderNodeValToRGB ShaderNodeMix ShaderNodeMath
@@ -184,15 +192,17 @@ def walk(get, path="", name="", depth=2):
     st = get(path)
     for p in st.bl_rna.properties:
         i, r = p.identifier, st.bl_rna
-        if i in SKIP or p.is_hidden or i.startswith(("bl_", "hindsight", "active", "select", "is_active")) or p.type == "COLLECTION":
+        if p.is_hidden or i.startswith(("bl_", "hindsight", "active", "select", "is_active")) or p.type == "COLLECTION":
             continue
         while r.base and r.base.identifier != "ID" and i in r.base.properties:
             r = r.base
+        if i in SKIP or f"{r.identifier}.{i}" in SKIP:
+            continue
         n = f"{name or r.identifier}.{i}"
         if p.type == "POINTER" and p.is_readonly:
             if depth and getattr(st, i) is not None and not isinstance(getattr(st, i), T.ID):
                 yield from walk(get, f"{path}.{i}", f"Node.{i}" if isinstance(st, T.Node) else n, depth - 1)
-        elif not p.is_readonly and n not in CRASH and found.get(n) is None:
+        elif not p.is_readonly and found.get(n) is None:
             yield n, path, i
 
 
@@ -264,7 +274,11 @@ def turn(todo):
             except (AttributeError, StopIteration, IndexError):
                 out.append("gone")
         return out
-    a, olds = read(), [v if not isinstance(v := getattr(get(path), i), T.ID) else way(v) for _name, get, path, i, _k in todo]
+    a = read()
+    if os.environ.get("RT_LOUD"):
+        print("turn", *[t[0] for t in todo], flush=True)
+    assert "gone" not in a, f"not there any more: {[t[0] for t, x in zip(todo, a) if x == 'gone']}"
+    olds = [v if not isinstance(v := getattr(get(path), i), T.ID) else way(v) for _name, get, path, i, _k in todo]
     for _name, get, path, i, k in todo:
         put(get(path), i, others(get(path), i)[k])
     settle()
