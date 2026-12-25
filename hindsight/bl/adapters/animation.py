@@ -109,6 +109,10 @@ def _write_drivers(ob, ad, want: list) -> None:
                     continue
             if isinstance(fc, list):
                 fc = fc[0]
+            if (w.get("keys") or {}).get("co"):     # #806: typed into a field: 4.2's driver_add makes another curve than that
+                fc.extrapolation = "LINEAR"
+                for m in list(fc.modifiers):
+                    fc.modifiers.remove(m)
     by = {(f.data_path, f.array_index): f for f in ad.drivers}
     for w in want:
         fc = by.get((w["path"], w["index"]))

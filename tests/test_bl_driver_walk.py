@@ -789,6 +789,83 @@ def test_a_keyframe_under_a_broken_driver_shows_again():
                     assert abs(a.location[1] - 2.0) < 1e-4, (use_global, back, turn.idname(), a.location[1])
 
 
+def typed(idb, path, item=-1):
+    """The driver that "#frame/9" typed into a field makes: two keyframes and no modifier, in 4.2 too (its driver_add
+    makes a modifier and no keyframes)."""
+    f = idb.driver_add(path, item)
+    f.driver.type, f.driver.expression = "SCRIPTED", "frame/9"
+    if not len(f.keyframe_points):
+        f.modifiers.remove(f.modifiers[0])
+        f.extrapolation = "LINEAR"
+        for x in (0, 1):
+            f.keyframe_points.insert(x, x, options={"FAST"}).interpolation = "LINEAR"
+        f.update()
+    idb.update_tag()
+
+
+def test_a_driver_typed_into_a_field_comes_back_as_it_was():
+    """#806: typed at frame 1, the object moved at frame 74, then the slider: 4.2 put another curve back, which made a
+    step "Change" at the end and cut the move from the place before it."""
+    bad, n = [], 0
+    for use_global in (False, True):
+        for name in ("location", "Bevel", "input", "shape key", "custom property", "light"):
+            scene(use_global)
+            ob = D.objects["A"]
+            if name == "light":
+                ob = D.objects.new("Lamp", D.lights.new("Lamp", "POINT"))
+                C.scene.collection.objects.link(ob)
+            elif name == "shape key":
+                ob.shape_key_add(name="Basis")
+                ob.shape_key_add(name="Key 1")
+            ob["mine"] = 0.5
+            C.scene.frame_set(1)
+            do("Ready", lambda: None)
+            idb, path, *item = {"location": (ob, "location", 2), "custom property": (ob, '["mine"]'),
+                                "light": (ob.data, "energy"),
+                                "shape key": (getattr(ob.data, "shape_keys", None), 'key_blocks["Key 1"].value'),
+                                "Bevel": (ob, TARGETS["Bevel"][1]), "input": (NODES(), TARGETS["input"][1])}[name]
+            groups = lambda: len(globaltl.global_groups(runtime.reg()))
+            was = len(steps(ob.name)), groups()
+            do("Drive", lambda: typed(idb, path, *item))
+            C.scene.frame_set(74)
+            timer()
+            do("Move", lambda: ob.location.__setitem__(1, 2))
+            want, every = steps(ob.name), total()
+            assert want[was[0]:] == ["Drive", "Move"] and groups() == was[1] + 2, (name, use_global, want, was, groups())
+            seen = []
+            for k in (0, 2, 0, 1, 2, 1, 0, 2):
+                if use_global:
+                    runtime.global_goto(C, was[1] + k, True)
+                    timer()
+                else:
+                    go(ob.name, was[0] + k)
+                ad = idb.animation_data
+                seen.append((steps(ob.name) == want and total() == every, bool(ad and len(ad.drivers)) == (k > 0),
+                             abs(ob.location[1] - 2 * (k == 2)) < 1e-6))
+            n += 1
+            if not all(map(all, seen)):
+                bad.append((name, "Global" if use_global else "own", steps(ob.name)[was[0]:], seen.index(next(x for x in seen if not all(x)))))
+    print(f"RESULT typed {n - len(bad)} of {n}")
+    assert [b[:2] for b in bad] == [("shape key", "own")], bad       # known: #811
+
+
+def test_two_objects_with_a_broken_driver_show_their_own_value_after_one_jump():
+    """Blender runs a broken driver once and writes 0: every object a jump put one back on gets its value again."""
+    scene(True)
+    was = len(globaltl.global_groups(runtime.reg()))
+    for o in "AE":
+        ob = D.objects[o]
+        do("Break", lambda: setattr(ob.driver_add("location", 2).driver, "expression", "nope"))
+        do("By hand", lambda: ob.location.__setitem__(2, 0.5))
+    end, n = len(globaltl.global_groups(runtime.reg())), total()
+    for k in (was, end, was, end):
+        runtime.global_goto(C, k, True)
+        timer()
+    got = [round(D.objects[o].location[2], 4) for o in "AE"]
+    print("RESULT two broken", got, total() - n)
+    assert got == [0.5, 0.5] and total() == n, (got, total() - n)
+
+
 if __name__ == "__main__":
     H.run(test_what_a_driver_reads_moves_and_the_driven_object_gets_no_step)
     H.run(test_what_the_person_changes_beside_a_driver_is_a_step)
@@ -810,4 +887,6 @@ if __name__ == "__main__":
     H.run(test_a_change_made_without_hindsight_beside_a_driver)
     H.run(test_a_datablock_that_comes_back_keeps_its_identity)
     H.run(test_a_keyframe_under_a_broken_driver_shows_again)
+    H.run(test_a_driver_typed_into_a_field_comes_back_as_it_was)
+    H.run(test_two_objects_with_a_broken_driver_show_their_own_value_after_one_jump)
     H.finish()
