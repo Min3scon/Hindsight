@@ -3,6 +3,7 @@ import os, sys; sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..")
 import bpy
 import tests.harness as H
 from hindsight.bl import datarec, runtime
+from tests import t1_ops as T
 from tests.test_bl_position_true import Desk
 
 C = bpy.context
@@ -109,9 +110,58 @@ def test_a_stroke_on_another_object_right_after_an_undo_is_a_step():
     assert (len(h.entries), h.cursor) == (2, 2), (len(h.entries), h.cursor, h.away())
 
 
+def test_what_was_moved_while_its_history_was_off_comes_back_as_it_was_deleted():
+    """The history of an object is off, the person moves it and deletes it: the slider brings it back where they put it (#467)"""
+    d = Desk(everywhere=True)
+    try:
+        d.change("location"), d.change("location")
+        ob, d.hist("Ball").enabled = bpy.data.objects["Ball"], False
+        ob.location.z = 9.0
+        C.view_layer.update()
+        datarec.finish_operation("Move")
+        T.select("Ball")
+        bpy.ops.object.delete()
+        datarec.finish_operation("Delete")
+        runtime._tick_once(), datarec.tick()
+        assert "Ball" not in C.scene.objects
+        for pos in range(len(runtime._groups(runtime._visible_uids())) - 1, -1, -1):
+            runtime.global_goto(C, pos, True)
+            if "Ball" in C.scene.objects:
+                break
+        assert round(C.scene.objects["Ball"].location.z, 3) == 9.0, tuple(C.scene.objects["Ball"].location)
+    finally:
+        d.close()
+
+
+def test_ctrl_z_of_a_jump_made_with_record_everything_off_has_the_values_too():
+    """Record everything is off, the slider goes back over a move, Ctrl+Z: on again, nothing has changed since the last step (#500)"""
+    d = Desk()
+    try:
+        d.change("location"), d.change("stroke"), d.change("location")
+        h, want = d.hist("Ball"), d.look("Ball")
+        n = len(h.entries)
+        datarec.set_file_tracked(False)
+        bpy.ops.ed.undo_push(message="Record Everything")
+        runtime._tick_once(), datarec.tick()
+        runtime.goto(C, 0, True)
+        assert h.cursor == 0 and d.look("Ball") != want
+        bpy.ops.ed.undo()
+        runtime._tick_once(), datarec.tick()
+        assert (h.cursor, d.look("Ball")) == (n, want), (h.cursor, n, d.look("Ball"))
+        datarec.set_file_tracked(True)
+        C.view_layer.update()
+        datarec.finish_operation("Select")
+        runtime._tick_once(), datarec.tick()
+        assert (h.cursor, len(h.entries), bool(h.away()), d.look("Ball")) == (n, n, False, want), (h.cursor, len(h.entries), h.away(), n)
+    finally:
+        d.close()
+
+
 if __name__ == "__main__":
     H.run(test_an_undo_that_leaves_the_mesh_does_not_undo_a_jump_made_in_sculpt_mode)
     H.run(test_ctrl_z_of_a_jump_made_while_a_linked_copy_was_open)
     H.run(test_redo_of_a_change_of_mesh_ends_after_both_its_steps)
     H.run(test_a_stroke_on_another_object_right_after_an_undo_is_a_step)
+    H.run(test_what_was_moved_while_its_history_was_off_comes_back_as_it_was_deleted)
+    H.run(test_ctrl_z_of_a_jump_made_with_record_everything_off_has_the_values_too)
     H.finish()
