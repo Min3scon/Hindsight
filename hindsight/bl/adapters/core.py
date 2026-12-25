@@ -121,7 +121,7 @@ def normalise(v):
     if t in _PLAIN:
         return v
     if t in _MATH_SEQ:
-        return list(v)                                        # their items are always floats
+        return list(v[:])            # their items are always floats (the slice asks Blender once, not for each)
     if v is None or isinstance(v, (bool, int, float, str)):
         return v
     if isinstance(v, bpy.types.ID):
@@ -187,11 +187,13 @@ def _nearest(owner, attr: str, now, v) -> bool:
 def put_value(owner, attr: str, v, was=None) -> None:
     """Set a recorded value. A number that Blender sets to another one, though it is in its limits, is refused too: as
     it was, and an error (see put_each). was: what it is now, from a caller that just read it."""
-    number = isinstance(v[0] if isinstance(v, list) and v else v, (int, float, list))
-    if number and was is None:
+    if not isinstance(v[0] if isinstance(v, list) and v else v, (int, float, list)):
+        setattr(owner, attr, v)
+        return
+    if was is None:
         was = normalise(getattr(owner, attr))
     setattr(owner, attr, to_rna(v))
-    if number and not same(now := normalise(getattr(owner, attr)), v):
+    if not same(now := normalise(getattr(owner, attr)), v):
         if _nearest(owner, attr, now, v):
             NEAREST[0] += 1
             return
