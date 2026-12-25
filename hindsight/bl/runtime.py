@@ -1967,6 +1967,17 @@ def _crossings(h, pos: int, states: dict, movers, at: dict, final: bool = True):
     es, fwd = h.entries, pos > h.cursor
 
     def cross(to):
+        for m in movers:                # #500: its next mesh step was made on the mesh it uses now, so it is crossed from
+            ob = find_object(m)         # that mesh: over a change onto one that another object records, its state stayed the old one's
+            if ob is None or ob.type != "MESH" or ob.mode == "EDIT" or idmap.find(states[m].values.get(("rna", "data")) or "") != ob.data:
+                continue
+            ptr = ob.data.as_pointer()
+            x = next((e.meta for e in (es[h.cursor:to] if fwd else es[to:h.cursor][::-1]) if e.target == m
+                      and (e.meta.get("kind") != DATA or (e.meta.get("extra") or {}).get("mesh"))), None)
+            if x and not (x.get("extra") or {}).get("mesh") and datarec._MESH_OF.get(m, ptr) != ptr:
+                states[m] = ensure_state(ob, refresh=True, force=True)
+                h.note(m, states[m])
+                datarec._MESH_OF[m] = ptr
         at.update(cursor=h.cursor, states=states, loose=set(h.loose), half=set(h.half),
                   held={m: states[m].to_snapshot() for m in set(movers) | h.loose & states.keys()})
         return at["cursor"], h.goto(to, states, join_hook=_join_hook, final=final)

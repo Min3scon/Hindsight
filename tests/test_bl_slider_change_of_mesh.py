@@ -3,6 +3,7 @@ the position looked like."""
 import os, sys; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import contextlib
 import tempfile
+import time
 from unittest import mock
 
 import bpy
@@ -415,6 +416,47 @@ def test_one_go_is_refused_where_single_steps_are():
     did("Own")
     stroke(7)
     _no_shape_of_another(ob, False, len(runtime.history_of(ob).entries), looks, other)
+
+
+def test_forward_over_a_change_onto_a_mesh_another_object_records():
+    """#500: the Ball gets the mesh of an object with more points and is sculpted. Back to the start, every place ahead
+    ended in "index 65 out of range (42)": its state was still of the mesh it left"""
+    H.fresh()
+    ball, other = H.make_mesh(50, "Ball"), H.make_mesh(74, "Other")
+    assert len(ball.data.vertices) < len(other.data.vertices)
+    C.view_layer.objects.active = ball
+    for ob in (ball, other):
+        datarec.set_tracked(ob, True)
+    C.scene.hindsight.use_global = True
+
+    def did(what):
+        bpy.ops.ed.undo_push(message=what)
+        C.view_layer.update()
+        for _ in range(2):
+            time.sleep(.32)
+            runtime._tick_once()
+            datarec.tick()
+
+    def look():
+        return [(ob.data.name, [tuple(v.co) for v in ob.data.vertices]) for ob in (ball, other)]
+    did("Add")
+    looks = [look()]
+    ball.data = other.data
+    did("Mesh")
+    looks.append(look())
+    H.enter(ball, "SCULPT")
+    H.fake_stroke(ball, 7, n=20)
+    H.enter(ball, "OBJECT")
+    did("Stroke")
+    steps, end = seqs(), runtime.scrub_info(C)["len"]
+    looks += [look()] * (end - 1)           # the stroke is a step of each of the two that use the mesh
+    for p in (*range(end - 1, -1, -1), *range(1, end + 1), 0, end, 1, end):
+        runtime.goto(C, p, True)
+        did("Slider")
+        assert runtime.scrub_info(C)["pos"] == p, f"the slider stands at {runtime.scrub_info(C)['pos']}, not at {p}"
+        assert seqs() == steps, f"slider to {p}: steps made or cut"
+        # (between the two steps of the one stroke nobody saw it: a shape it had, no other)
+        assert look() == looks[p] or 1 < p < end and look() in looks, f"slider to {p}: not what it looked like"
 
 
 if __name__ == "__main__":
