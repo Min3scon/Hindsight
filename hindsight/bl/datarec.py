@@ -968,7 +968,7 @@ def _diff(old: dict, new: dict) -> dict:
     """(adapter, path) -> (old, new) for every value that differs (MISSING on a side it lacks). An
     adapter that is switched off (after an error) is left out: its values aren't read any more,
     which isn't a removal."""
-    out = {}
+    out, hidden = {}, {}
     failed = set()
     exact = _fast_diff_ok()
     dumps = marshal.dumps
@@ -999,11 +999,18 @@ def _diff(old: dict, new: dict) -> dict:
             _adapter_failed(aid, e, "diff")
             failed.add(aid)
             continue
-        if changed:
-            out[k] = (a, b)
+        (out if changed else hidden)[k] = (a, b)
+    if any(_plays(k[1]) for k in out):
+        # #681, #682: a value that a driver or a keyframe takes over or gives back goes with the step that does it
+        out.update((k, ch) for k, ch in hidden.items() if not adapters.same(*ch))
     if failed:
         out = {k: v for k, v in out.items() if k[0] not in failed}
     return out
+
+
+def _plays(path: str) -> bool:
+    """A recorded value that says what is animated: the drivers and the action played, or an action's keys."""
+    return path.startswith(adapters.ACT_PREFIX) or adapters.assignment_path(path)
 
 
 def _data_diff(old: dict, new: dict) -> dict:
@@ -1451,6 +1458,7 @@ def write(idb, st: MeshState, data_keys: dict, shape: bool = False) -> None:
         items.sort(key=lambda kv: kv[0] != "rna")   # #163: the data first: the slots, shape keys, ... are of it
     failed = {}         # adapter -> the paths Blender refused (None: not known which), empty: it set the nearest (#653)
     whole = False       # did one fail as a whole?
+    driven = adapters.animated_slots(idb) if any(_plays(p) for ps in data_keys.values() for p in ps) else {}
     adapters.REFUSED.clear()
     with rt.suspended():
         for aid, paths in items:
@@ -1467,6 +1475,15 @@ def write(idb, st: MeshState, data_keys: dict, shape: bool = False) -> None:
             else:
                 if (len(adapters.REFUSED), adapters.NEAREST[0]) != before:
                     failed[aid] = set(adapters.REFUSED[before[0]:])
+        if driven and adapter_ok("rna"):
+            # A step made before #681 doesn't hold the value its driver took over: what the driver left is no change
+            # the person made, so the value goes back to the last one recorded
+            now = adapters.animated_slots(idb)
+            back = {p: st.values[("rna", p)] for p, i in driven.items() if i != now.get(p) and ("rna", p) in st.values}
+            try:
+                adapters.ADAPTERS["rna"].write(idb, back)
+            except Exception as e:
+                _adapter_failed("rna", e, "apply")
     with contextlib.suppress(Exception):
         idb.update_tag()
     sync_taken_names()

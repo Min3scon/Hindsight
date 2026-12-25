@@ -307,6 +307,7 @@ def write_anim(ob, want) -> None:
         set_struct_values(ad, {k: v for k, v in want.items() if k not in ("action", "slot", "drivers", "nla")})
         if want.get("drivers") or len(ad.drivers):
             _write_drivers(ob, ad, want.get("drivers") or [])
+            ob.update_tag(refresh={"TIME"})     # #682: a channel that is keyed too follows its keys again
         if want.get("nla") or len(ad.nla_tracks):
             _write_nla(ad, want.get("nla") or [])
     except Exception as e:
