@@ -160,6 +160,25 @@ def test_a_join_keeps_the_steps_ahead():
     assert before <= left, ("the join cut", len(before - left))
 
 
+def test_a_join_keeps_steps_that_cannot_be_shown_after_a_crash():
+    """A's steps came back after a crash and can't be played; the next thing the person does is a join."""
+    H.fresh()
+    h = A.waiting("A", 2)
+    a, b = bpy.data.objects["A"], H.make_mesh(300, name="B")
+    h.stuck, h._span = h.waits, None
+    before = [e.seq for e in h.entries]
+    for o in bpy.data.objects:
+        o.select_set(o in (a, b))
+    bpy.context.view_layer.objects.active = a
+    runtime._TOLD[:] = "", 0.0, False
+    with A.broken("A", 3, []):
+        bpy.ops.hindsight.join()
+    h = runtime.history_of(a)
+    assert [e.seq for e in h.entries][:len(before)] == before, "the join cut steps"
+    assert h.cursor == len(h.entries) and not h.waits and h.stuck is None, h
+    assert runtime._TOLD[0] == runtime.WAITING_WALL_TEXT.format(name="'A'"), runtime._TOLD
+
+
 def test_short_of_memory_with_a_damaged_step_further_ahead_makes_no_wall():
     """Steps wait, a later one is damaged (known before, or found on the way), and memory runs short for a moment."""
     for known in (True, False):
@@ -396,6 +415,74 @@ def test_what_was_changed_in_edit_mode_before_recording_is_switched_on_is_a_step
         assert not np.array_equal(look(a)[0][POSITION_KEY], now[0][POSITION_KEY]), (way, "the older place has the change")
         runtime._goto_history(h, 3, True)
         same(a, now, way + ": forward")
+
+
+def looked():
+    runtime.check_mode_transition()
+    datarec.tick()
+    datarec.tick(flush=True)
+
+
+def edited_then_switched_on(way, strokes):
+    op, path = bpy.ops.hindsight, os.path.join(T.TMP, "edits.blend")
+    H.fresh()
+    with mock.patch.dict(prefs.FORCE, record_scope="EVERYTHING"):
+        names = ["A", "B"] if way in ("two", "second") else ["A"]
+        for n in names:
+            a = H.make_mesh(300, name=n)
+            bpy.context.view_layer.objects.active = a
+            if way == "another mesh":
+                datarec.finish_operation("Add")
+                a.data.vertices[0].co.x += 1
+                a.data.update()
+                datarec.finish_operation("Move")
+                a.data = H.make_mesh(400, name="O").data
+                datarec.finish_operation("Mesh")
+            op.record_file(on=False)
+            if strokes:
+                T.strokes(a, strokes)
+                H.enter(a, "OBJECT")
+        if way == "second":
+            bpy.context.view_layer.objects.active = bpy.data.objects["A"]
+            op.record_everything(on=True)
+        if way == "preference":
+            prefs.FORCE["record_scope"] = "SCULPTING"
+        bpy.ops.wm.save_as_mainfile(filepath=path)
+        bpy.ops.wm.open_mainfile(filepath=path)
+        obs = [bpy.data.objects[n] for n in names]
+        bpy.ops.object.select_all(action="DESELECT")
+        for a in obs:
+            a.select_set(True)
+            bpy.context.view_layer.objects.active = a
+        looked()
+        was = [look(a) for a in obs]
+        had = [len(h.entries) if (h := runtime.history_of(a)) else 0 for a in obs]
+        bpy.ops.object.mode_set(mode="EDIT")
+        looked()
+        bpy.ops.mesh.select_all(action="SELECT")
+        bpy.ops.transform.translate(value=(0, 0, 0.5))
+        looked()
+        prefs.FORCE["record_scope"] = "EVERYTHING"
+        op.record_everything(on=True) if way in ("object", "second") else op.record_file(on=True)
+        looked()
+        bpy.ops.object.mode_set(mode="OBJECT")
+        looked()
+        now = [look(a) for a in obs]
+        for a, n, back, end in zip(obs, had, was, now):
+            h, why = runtime.history_of(a), (way, strokes, a.name)
+            assert h is not None and len(h.entries) == n + 1, (why, n, [e.meta["label"] for e in h.entries])
+            runtime._goto_history(h, n, True)
+            same(a, back, (why, "back"))
+            runtime._goto_history(h, n + 1, True)
+            same(a, end, (why, "forward"))
+
+
+def test_edits_made_before_everything_is_switched_on_are_a_step():
+    """An object or a file not recorded fully is opened; in Edit Mode, after an edit, "Record everything" is switched on.
+    The mesh was read before the edit: reading it again there would take the edit in."""
+    for way in ("object", "preference", "two", "second", "another mesh"):
+        for strokes in (0, 2):
+            edited_then_switched_on(way, strokes)
 
 
 def test_the_first_mesh_change_of_an_object_the_slider_brought_back_is_a_step():

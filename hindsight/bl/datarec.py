@@ -462,8 +462,10 @@ def _refresh_mesh_users(read=None, kept=()) -> None:
         keep = _MESH_OWNER.get(ptr)
         uid = us[0][1] if len(us) == 1 else owner(ptr, us, keep)
         ob = next(o for _n, u, o in us if u == uid)
-        if uid in kept:
-            _MESH_OF[uid] = ptr
+        base = rt._STATES.get(uid)
+        if uid in kept or (ob.mode == "EDIT" and uid not in _MESH_OF and keep in (None, uid) and base is not None
+                           and base.counts):
+            _MESH_OF[uid] = ptr     # #643: in Edit Mode a baseline isn't read over: what changed since has no step yet
         elif _MESH_OF.get(uid) != ptr and (ob.mode != "EDIT" or uid not in _MESH_OF):
             # #643: in Edit Mode too: the operator that leaves it may change the mesh before it is looked at again
             live = read is None and ob.mode != "EDIT"

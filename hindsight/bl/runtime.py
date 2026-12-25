@@ -608,8 +608,6 @@ def ensure_state(obj, refresh: bool = False, force: bool = False) -> MeshState:
         st = MeshState(snap.counts, snap.arrays, st.values if st is not None else None)
         _STATES[uid] = st
         _DYN_LAST[uid] = dyntopo_active(obj)
-        if obj.mode == "EDIT" and not _mesh_owned_elsewhere(obj):
-            datarec._MESH_OF.setdefault(uid, obj.data.as_pointer())     # #643: not read again once it left Edit Mode
     return st
 
 
@@ -2334,7 +2332,8 @@ def keep_ahead(h) -> None:
     """#643: called before a change is recorded into h. A step ahead that can't be read is never cut: all of them stay,
     the change goes after them behind a wall, and that is said."""
     if h.held() or h.stuck is not None and h.future_count():       # stuck: a join, where nothing was changed
-        tell(HELD_TEXT.format(why=_refused(h, len(h.entries)).rstrip(".")))
+        tell(HELD_TEXT.format(why=_refused(h, len(h.entries)).rstrip(".")) if h.held()
+             else WAITING_WALL_TEXT.format(name=_name_of(h)))
         _wall_off(h, h.members[0])
         h.waits, h.stuck = False, None
 
