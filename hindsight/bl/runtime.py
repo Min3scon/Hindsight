@@ -994,10 +994,11 @@ def _first_look(obj, uid, stroke: str | None = None) -> bool:
         came = read_mesh_snapshot(obj)
     else:
         came = next((s.to_snapshot() for u, s in _STATES.items() if u != uid and s.counts and s.mesh == mesh), None)
+    both = "Change" if came or obj.mode not in RECORD_MODES else f"Change, {stroke}"
     if uid in datarec.tracked_uids():
         if OP_GROUP[0] is not None or idmap.find(st.values.get(key)) == obj.data:
             return False
-        datarec.record_new_mesh(obj, uid, came or read_mesh_snapshot(obj), "Change" if came else f"Change, {stroke}")
+        datarec.record_new_mesh(obj, uid, came or read_mesh_snapshot(obj), both)
         if came is not None:
             _STATES[uid] = MeshState(came.counts, came.arrays, _STATES[uid].values, mesh)
         return came is not None
@@ -1010,6 +1011,8 @@ def _first_look(obj, uid, stroke: str | None = None) -> bool:
         datarec._MESH_OF[uid] = obj.data.as_pointer()     # one step, not a second one for its mesh state (#157)
         if came is not None:
             _CAME[uid] = obj.data.as_pointer(), came
+        elif obj.mode in RECORD_MODES:
+            datarec.record_new_mesh(obj, uid, read_mesh_snapshot(obj), both)
     return False
 
 

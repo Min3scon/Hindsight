@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include: [{"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 0, "args": "0 seeds 0 1"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 1, "args": "1 seeds 0 1"}]
+        include: [{"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 0, "args": "0 folder 0 5"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 1, "args": "0 folder 1 5"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 2, "args": "0 folder 2 5"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 3, "args": "0 folder 3 5"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 4, "args": "0 folder 4 5"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 0, "args": "0 folder 0 5"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 1, "args": "0 folder 1 5"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 2, "args": "0 folder 2 5"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 3, "args": "0 folder 3 5"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 4, "args": "0 folder 4 5"}]
     env:
       PIP_DISABLE_PIP_VERSION_CHECK: "1"
       PYTHONHASHSEED: "0"
@@ -26,7 +26,7 @@ jobs:
       - uses: actions/checkout@v4
         with: {sparse-checkout: lab, persist-credentials: false}
       - uses: actions/checkout@v4
-        with: {ref: "69a051c30f44b2fd185f606dd6b6dd094015de21", path: product, persist-credentials: false}
+        with: {ref: "56a8181ad902d8b805f916a76557c873ffd016fb", path: product, persist-credentials: false}
       - uses: actions/checkout@v4
         with: {ref: "c3ad4b0ef80e828d8cd60100c1e676a6dcf7f833", path: base, persist-credentials: false}
       - uses: actions/setup-python@v5

@@ -71,6 +71,56 @@ def test_a_stroke_before_the_first_look_is_its_own_step():
     assert not wrong, f"{wrong} of {len(every)} ways are wrong"
 
 
+def in_sculpt_mode(everywhere, tracked, z_steps):
+    """The mesh changes in Sculpt Mode and the stroke is in it before any look. As it came it is only known if another
+    object has a state of it; if nobody has one, one step holds both and is named after both."""
+    H.fresh()
+    own.prefs.FORCE["record_scope"] = "EVERYTHING"
+    H.make_mesh(200, name="Z", location=(0, 5, 0))
+    H.make_mesh(200, name="A")
+    runtime.set_global(C, everywhere)
+    datarec.set_file_tracked(tracked)
+    own.tick("Start")
+    if z_steps:
+        own.stroke("Z", 3)
+    own.stroke("A", 5)
+    a, z, known = own.ob("A"), own.ob("Z"), tracked or z_steps
+    old, left, came, n = a.data, own.crc(a.data), own.crc(z.data), own.steps()
+    H.enter(a, "SCULPT")
+    own.tick("Mode")
+    a.data = z.data
+    H.fake_stroke(a, 9, n=30)
+    done = own.crc(a.data)
+    own.tick("Stroke")
+    H.enter(a, "OBJECT")
+    own.choose("A")
+    bad, m = [], own.steps()
+    if m - n != 1 + known:
+        bad.append(f"{m - n} steps, not {1 + known}")
+    last = runtime.reg().history_for(runtime.obj_uid(a)).entries[-1].meta.get("label")
+    if not known and last != "Change, Sculpt":
+        bad.append(f"named {last}")
+    if not own.slide(m - 1) and known and own.crc(z.data) != came:
+        bad.append("one back is not the mesh as it came")
+    if own.crc(old) != left:
+        bad.append("the mesh it left has another shape")
+    if not own.slide(m) and own.crc(z.data) != done:
+        bad.append("forward does not bring the stroke")
+    return bad
+
+
+def test_a_change_of_mesh_in_sculpt_mode_with_the_stroke_already_in():
+    wrong = 0
+    for c in itertools.product((False, True), repeat=3):
+        bad = in_sculpt_mode(*c)
+        if bad:
+            wrong += 1
+            print("RESULT WRONG in Sculpt Mode", *(t for t, on in zip(("global", "tracked", "z_steps"), c) if on), bad)
+    print(f"RESULT in Sculpt Mode {8 - wrong} of 8 right")
+    assert not wrong, f"{wrong} of 8 ways are wrong"
+
+
 if __name__ == "__main__":
     H.run(test_a_stroke_before_the_first_look_is_its_own_step)
+    H.run(test_a_change_of_mesh_in_sculpt_mode_with_the_stroke_already_in)
     H.finish()
