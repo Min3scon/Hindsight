@@ -369,9 +369,10 @@ def test_a_family_under_an_empty_or_an_armature_stops_together():
             opened(path, shapes, dict(zip((R.NAME, OTHER), left)))
 
 
-def tie_ends(kind, old, bad):
+def tie_ends(kind, old, bad, hit="step"):
     """B hangs on A, A on G, saved; the tie ends, then A and G move; step number bad is damaged, the file opened again.
-    -> the objects at a place they never had, None without such a step. old: A has steps from before."""
+    -> the objects at a place they never had, None without such a step. old: A has steps from before.
+    hit: "step", "whose" (the header's object can't be told), both of them, or "" (all must be back)."""
     H.fresh()
     R.setup()
     for i, name in enumerate((*"ABCG", R.NAME)):
@@ -410,6 +411,11 @@ def tie_ends(kind, old, bad):
     def other_mesh():
         ob["B"].data = ob["A"].data
         bpy.ops.object.shade_smooth()
+
+    def both():
+        bpy.ops.object.parent_clear(type="CLEAR_KEEP_TRANSFORM")
+        pick("A")
+        bpy.ops.transform.translate(value=(.2, .5, 0))
     if kind == "mesh":
         ob["B"].data = ob["G"].data
     done()
@@ -419,12 +425,12 @@ def tie_ends(kind, old, bad):
         done()
     if old:
         move("A")
-    path = os.path.join(F.TMP, f"end_{kind}{old:d}{bad}.blend")
+    path = os.path.join(F.TMP, f"end_{kind}{old:d}{bad}{len(hit)}.blend")
     bpy.ops.wm.save_as_mainfile(filepath=path)
     pick(*{"other": "BC", "gone": "A", "join": "BA"}.get(kind, "B"))
     {"keep": lambda: bpy.ops.object.parent_clear(type="CLEAR_KEEP_TRANSFORM"), "clear": lambda: bpy.ops.object.parent_clear(type="CLEAR"),
      "other": lambda: bpy.ops.object.parent_set(type="OBJECT", keep_transform=True), "gone": bpy.ops.object.delete,
-     "join": bpy.ops.object.join, "mesh": other_mesh}[kind]()
+     "join": bpy.ops.object.join, "mesh": other_mesh, "both": both}[kind]()
     done()
     for name in "AG" if "A" in ob and kind != "mesh" else "G":
         move(name)
@@ -433,7 +439,12 @@ def tie_ends(kind, old, bad):
 
     def how(data):
         step = [r for r in records(data) if r[0] == "STEP"][bad]
-        data[(step[2] + step[3]) // 2] ^= 0xFF
+        mid = (step[2] + step[3]) // 2
+        at = data.rindex(b'{"hist":"', 0, mid) + 9
+        for i in (at + 4, at + 12) if "whose" in hit else ():      # half of its id is as good as the whole
+            data[i] ^= 3
+        if "step" in hit:
+            data[mid] ^= 0xFF
     try:
         change(path, how)
     except IndexError:
@@ -441,7 +452,7 @@ def tie_ends(kind, old, bad):
     R.interrupt(path)
     runtime.global_goto(bpy.context, len(globaltl.global_groups(runtime.reg(), runtime._visible_uids())))
     bpy.context.view_layer.update()
-    return [n for n, at in places().items() if at not in [p.get(n) for p in seen]]
+    return [n for n, at in places().items() if at not in [p.get(n) for p in (seen if hit else seen[-1:])]]
 
 
 def test_a_tie_that_a_damaged_step_ended_stops_both_sides():
@@ -454,6 +465,22 @@ def test_a_tie_that_a_damaged_step_ended_stops_both_sides():
                 wrong += [(kind, old, bad, names)] if names else []
             assert bad > 1, kind
     assert not wrong, wrong
+
+
+def test_a_damaged_step_whose_object_cannot_be_told_stops_its_ties():
+    """One operation takes B off A and moves A. The step itself still says whose it is, else what it was tied to does."""
+    wrong = [(kind, bad, hit, names) for kind in ("both", "both", "mesh") for hit in ("whose", "whose, step") for bad in range(3)
+             if (names := tie_ends(kind, False, bad, hit))]
+    assert not wrong, wrong
+
+
+def test_a_record_that_does_not_say_what_was_tied_before_reads_as_ever():
+    real, persistence._was_tied = persistence._was_tied, lambda *_a: []           # as builds before this one wrote it
+    try:
+        assert [tie_ends(kind, True, 0, "") for kind in ("keep", "other", "mesh")] == [[], [], []]
+        assert not R.notes(), R.notes()
+    finally:
+        persistence._was_tied = real
 
 
 def test_a_step_is_written_when_its_ties_cannot_be_told():

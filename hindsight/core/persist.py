@@ -1026,7 +1026,10 @@ def replay(reg, records: list) -> int:
             seen = crc32(header["raw"], seen)
             head = header["head"] or b""
             key = _starts(head, _KEYS)
-            uid = None if key else _names_one(header, uids)
+            uid = None if key else _names_one({"head": head[:26]}, uids)        # behind {"hist":", not an object it is tied to
+            if not (key or uid) and _sound(payload):
+                uid = _journal_entry(payload, strings, step_from_bytes).target      # the step itself says whose it is
+                uid = reg.by_object.get(uid, uid if uid in uids else None)
             if key == _KEYS[0]:
                 owner = _names_one(header, {h.get("s") for _t, h, _p in records if h})
                 everything[0] = everything[0] or owner is None
@@ -1043,7 +1046,9 @@ def replay(reg, records: list) -> int:
             elif not key:
                 for u in [u for u in resets if took.get(u)] + [a[0] for a in absorbed[:1]]:
                     hurt(u)                         # a join half way through
-                for u in {n for u, t in ties.items() if t for n in (u, *t)} & uids:
+                if said := _said(header["raw"]):
+                    hurt("", said)                  # nobody can say whose, but what it was tied to
+                for u in {n for u, t in ties.items() if t for n in (u, *t)} & uids if not said else ():
                     half(u, last[0])
                 everything[0] = True
             if rtype == "DAMAGED":
