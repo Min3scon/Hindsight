@@ -40,6 +40,8 @@ def change(f):
 def check(two, want, what):
     assert steps() == want, (what, "steps", {u: len(v) for u, v in want.items()}, {u: len(v) for u, v in steps().items()})
     assert [s.name for s in bpy.data.scenes] == (["Scene", "Two"] if two else ["Scene"]), (what, list(bpy.data.scenes))
+    made = [e.seq for h in runtime.reg().histories.values() for e in h.entries if "scene" in (e.meta.get("extra") or {})]
+    assert not made, (what, "a step says it made or deleted a scene", made)
     sc = bpy.data.scenes["Scene"]
     assert sc.render.resolution_x == 777 and "O" in sc.objects, (what, sc.render.resolution_x, list(sc.objects))
     assert bpy.data.objects["O"]["note"] == 5, (what, dict(bpy.data.objects["O"]))
