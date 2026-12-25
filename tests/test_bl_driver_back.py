@@ -250,7 +250,7 @@ def rows(only=None):
 # Not right yet, and no better before #681: the rows that start so -> their issue. They run too, and one that is right fails
 # the test until it is off this list
 KNOWN = {"source_goes, ": 697}
-KNOWN.update({"keyed, ": 694, "life, light": 695} if bpy.app.version[:2] == (4, 2) else {"keyed, light": 696})
+KNOWN.update({**{f"keyed, {n},": 694 for n in TARGETS if n not in ("modifier", "node")}, "life, light": 695} if bpy.app.version[:2] == (4, 2) else {"keyed, light": 696})
 
 
 def right(what):
@@ -305,7 +305,8 @@ def test_a_step_from_before_681_leaves_a_hidden_object_as_driven():
 
 
 def test_a_modifier_with_a_keyframe_keeps_what_its_driver_left():
-    """4.2 too, walked, saved and opened: the value is recorded, and following the keyframe again would put the keyframe's there."""
+    """4.2 too, walked, saved and opened: the value is recorded, and following the keyframe again would put the keyframe's there
+    (there the action goes with its last keyframe, and Blender plays it when a jump gives it back)."""
     bad = []
     for name in ("modifier", "node"):
         s = Session(name, False)
@@ -313,7 +314,7 @@ def test_a_modifier_with_a_keyframe_keeps_what_its_driver_left():
         s.walk()
         s.reopen(4)
         s.walk("opened, ")
-        bad += [f"{name}: {w}" for w in s.wrong if w.startswith("opened, 3:")]     # 4.2: other places are wrong, #694
+        bad += [f"{name}: {w}" for w in s.wrong]
     assert not bad, bad
 
 

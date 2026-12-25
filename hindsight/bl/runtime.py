@@ -2058,7 +2058,7 @@ def _of_other_mesh(h, uid: str, pos: int, ob, moves: list | None = None) -> bool
         if x["target"] != uid or same and x.get("on") == same and (not back or i >= pos) and not x.get("extra"):
             continue                        # (as the step before it)
         ex, crossed = x.get("extra") or {}, not back or i >= pos
-        kind, on = ex.get("mesh"), x.get("on") or ex.get("on") or lent if x.get("kind") != DATA else None
+        kind, on = ex.get("mesh"), x.get("on") or ex.get("on") or lent and "?" if x.get("kind") != DATA else None
         if on and f"{uid}:{on}" != stands and not (kept and crossed and here is not None):
             if need not in (None, on) or crossed and here not in (None, on):
                 me = idmap.find(here if need in (None, on) else need) if over else ob.data

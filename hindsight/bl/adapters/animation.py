@@ -287,6 +287,9 @@ def write_action(key: str, rec) -> None:
         refused(("action", str(e)), f"could not restore the animation {rec.get('name')}: {e}", e)
 
 
+GIVEN: list = []     # the actions write_anim gave back: Blender plays them at its next update (datarec.jump_ended empties it)
+
+
 def write_anim(ob, want) -> None:
     old = getattr(ob.animation_data, "action", None)
     try:
@@ -299,6 +302,7 @@ def write_anim(ob, want) -> None:
         act = idmap.find(ref) if ref else None
         if ad.action != act:
             ad.action = act
+            GIVEN.append(ref)
         ident = want.get("slot")
         if act is not None and ident and hasattr(ad, "action_slot"):
             slot = _slot_of(act, ident)

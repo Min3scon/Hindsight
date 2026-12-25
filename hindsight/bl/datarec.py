@@ -2309,12 +2309,18 @@ def jump_ended(meshes: dict) -> None:
         with rt.suspended():
             bpy.context.view_layer.update()     # names what else changed (see touched)
     uids, TOUCHED[0] = tracked_uids() & (TOUCHED[0] | set(_DIRTY)) | hidden_otherwise(), None
+    played = any(adapters.GIVEN)
+    adapters.GIVEN.clear()
     for uid in uids:
         _JUMP_LEFT.pop(uid, None)
         idb, h, st = idmap.find(uid), rt.reg().history_for(uid), rt._STATES.get(uid)
         if idb is None or st is None or not st.values or is_linked(idb) or rt.is_excluded(idb) \
                 or h is not None and (not h.enabled or h.off.get(uid) is st.values):    # (see _at_their_steps)
             continue
+        # an action given back was played over them just now: as in write_anim, a modifier's or node's recorded value stays
+        if played and (keys := [p for a, p in st.values if a == "object" and (
+                p.startswith("mod:") and st.values.get((a, "anim")) or p.startswith("@mat:") and st.values.get((a, f"@mata:{p[5:]}|anim")))]):
+            write(idb, st, {"object": keys})
         left = {k: now for k, (_was, now) in _off(st, capture(idb)).items()}
         if left:
             _JUMP_LEFT[uid] = left

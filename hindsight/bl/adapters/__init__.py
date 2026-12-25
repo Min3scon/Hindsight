@@ -16,7 +16,7 @@ the submodule that defines it.
 from __future__ import annotations
 
 from .animation import (  # noqa: F401
-    _AD_SKIP, _KEY_1, _KEY_2, _KEY_INT, _OWN_PATHS, _SLOT_TYPES, _STRIP_SKIP, _TARGET_SKIP, _driver_values,
+    _AD_SKIP, GIVEN, _KEY_1, _KEY_2, _KEY_INT, _OWN_PATHS, _SLOT_TYPES, _STRIP_SKIP, _TARGET_SKIP, _driver_values,
     _fcurve_coll, _keys_of, _nla_values, _set_keys, _slot_of, _write_drivers, _write_nla, action_owner_map,
     action_record, anim_values, owned_action, write_action, write_anim)
 from .bones import (  # noqa: F401
