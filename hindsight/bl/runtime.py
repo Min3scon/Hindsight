@@ -1189,6 +1189,7 @@ def commit(obj, label: str | None = None, mode: str | None = None, full: bool = 
         _SHAPES_STALE.add(uid)   # D106: a stroke can change a shape key; read again when leaving
     if removed:
         _journal("TRUNC", {"hist": h.uid, "keep": at})
+        drop_back(removed)
     entry = h.entries[-1]
     _journal("STEP", {"hist": h.uid, "at": at}, step_payload(entry))
     _enforce(h)
@@ -3418,12 +3419,24 @@ def turn_off(context, obj) -> None:
 BACK_LABEL = "Back in Global history"
 
 
+def drop_back(removed) -> None:
+    """removed: steps a new one just replaced. The "Back" steps of their operation go with them: nobody made those."""
+    ops = {globaltl._group_key(e) for e in removed if e.meta.get("label") != BACK_LABEL}
+    for x in _REG.all():
+        # shortcut: a Back with a later step after it stays, that step is made on it
+        if x.future_count() and (e := x.entries[-1]).meta.get("label") == BACK_LABEL and globaltl._group_key(e) in ops:
+            del x.entries[-1]
+            if x.morph_target == len(x.entries) + 1:
+                x.morph_target = None
+            _journal("TRUNC", {"hist": x.uid, "keep": len(x.entries)})
+
+
 def after_recovered(h, label: str | None = None, force: bool = False) -> int:
     """#496: a script in the background changed h's objects while the steps that came back after a crash are ahead: the
     change goes after them. With global history all of them go to their end, like a change made without Hindsight."""
     def changed(x):
         return any(_changed_while_paused(o, m) for m in x.members if (o := idmap.find(m)))
-    n, hists = 0, [x for x in _REG.all() if x.waits and (x is h or x.stuck is None)] if use_global(bpy.context) else [h]
+    n, hists = 0, [x for x in _REG.all() if x.members and x.waits and (x is h or x.stuck is None)] if use_global(bpy.context) else [h]
     if not force and not any(changed(x) for x in hists):
         return 0                # Blender said "changed" (a mode, the file just opened) and nothing is (#572)
     # scenes first, as datarec._commit has them; h last: while another one can't be played yet, h goes on waiting too
@@ -3453,14 +3466,16 @@ def commit_paused(h, label="Changes While Off", always=False) -> int:
 
 def _commit_paused(h, label, always, waits) -> int:
     found = {m: o for m in h.members if (o := find_object(m)) is not None}
-    scenes = {m: idmap.find(m) for m in h.members if datarec.is_scene_state(m)}       # None: deleted
+    # what has no mesh (a scene, a light, an empty ...). None: not in the file now, its state is played all the same
+    others = {m: idmap.find(m) for m in h.members if m not in found and m in _STATES}
 
     def touched():
-        return any(o is None or _changed_while_paused(o, m) for m, o in {**found, **scenes}.items())
+        return any(datarec.is_scene_state(m) if o is None else _changed_while_paused(o, m)
+                   for m, o in {**found, **others}.items())
     n = 0
     if h.future_count() and not h.held() and (always or touched()):
         from . import joinsep
-        states = {**{m: ensure_state(o) for m, o in found.items()}, **{m: _STATES[m] for m in scenes}}
+        states = {**{m: ensure_state(o) for m, o in found.items()}, **{m: _STATES[m] for m in others}}
         was, kept = h.cursor, {m: (st, st.to_snapshot(), dict(st.values)) for m, st in states.items()}
 
         def back():
@@ -3516,9 +3531,9 @@ def _commit_paused(h, label, always, waits) -> int:
             n += commit(o, label=label, full=True, _edit=o.mode == "EDIT", _pause_end=True) is not None
         if datarec.is_tracked(o):
             n += len(datarec.catch_up(o, label) or ())
-    for s in scenes.values():
-        if s is not None and always:
-            n += len(datarec.catch_up(s, label))
+    for o in others.values():
+        if o is not None and always:
+            n += len(datarec.catch_up(o, label))
     return n
 
 

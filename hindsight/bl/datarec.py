@@ -1135,8 +1135,9 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
         else:
             step.extra = dict(step.extra or {}, op=op_first)
         at = h.cursor
-        if h.push(step):
+        if dropped := h.push(step):
             rt._journal("TRUNC", {"hist": h.uid, "keep": at})
+            rt.drop_back(dropped)
         rt._journal("STEP", {"hist": h.uid, "at": at}, rt.step_payload(h.entries[-1]))
         rt._enforce(h)
         steps.append(step)
