@@ -381,8 +381,8 @@ def _without_animated(a, b) -> bool:
     """True if a and b differ outside what an animation sets (ANIMATED, at any depth)."""
     if a == ANIMATED or b == ANIMATED or same(a, b):
         return False
-    if isinstance(a, dict) and isinstance(b, dict) and a.keys() == b.keys():
-        return any(_without_animated(a[k], b[k]) for k in a)
+    if isinstance(a, dict) and isinstance(b, dict) and a.keys() ^ b.keys() <= {"in"}:       # (no "in": no rows)
+        return any(_without_animated(a.get(k, []), b.get(k, [])) for k in a.keys() | b.keys())
     if isinstance(a, list) and isinstance(b, list):
         if len(a) != len(b):        # a step from before #715 has no row for a node's input with one driven item
             a, b = ([x for x in rows if not _partly_driven(x)] for rows in (a, b))

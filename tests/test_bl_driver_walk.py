@@ -16,6 +16,7 @@ TARGETS = {          # what is driven -> datablock, path, item
     "input by name": (NODES, 'nodes["Math"].inputs["Value"].default_value'),
     "one item of RGB by name": (NODES, 'nodes["RGB"].outputs["Color"].default_value', 1),
     "one item of an input": (NODES, 'nodes["Vec"].inputs[0].default_value', 1),
+    "one item of the only input": (NODES, 'nodes["Sep"].inputs[0].default_value', 1),
     "Bevel": (lambda: D.objects["A"], 'modifiers["Bevel"].width'),
     "Bevel in percent": (lambda: D.objects["A"], 'modifiers["Bevel"].width_pct'),
     "Solidify": (lambda: D.objects["A"], 'modifiers["Solidify"].thickness'),
@@ -94,7 +95,7 @@ def scene(use_global=False):
     m = D.materials.new("Paint")
     m.use_nodes = True
     for t, n in (("ShaderNodeValue", "Value"), ("ShaderNodeMath", "Math"), ("ShaderNodeRGB", "RGB"),
-                 ("ShaderNodeVectorMath", "Vec")):
+                 ("ShaderNodeVectorMath", "Vec"), ("ShaderNodeSeparateXYZ", "Sep")):
         m.node_tree.nodes.new(t).name = n
     a.data.materials.append(m)
     datarec.set_file_tracked(True)
@@ -184,7 +185,7 @@ def test_a_file_from_before_715_loses_no_step():
     from hindsight.bl.adapters import materials, modifiers
     now = materials.driven_sockets, modifiers.driven_slots
     bad = []
-    for name in ("Value node", "input", "one item of an input", "Bevel", "Geometry Nodes input"):
+    for name in ("Value node", "input", "one item of an input", "one item of the only input", "Bevel", "Geometry Nodes input"):
         scene()
         materials.driven_sockets, modifiers.driven_slots = lambda nt, anim: {}, lambda ob: {}
         materials._MAT_CACHE.clear()
@@ -200,6 +201,51 @@ def test_a_file_from_before_715_loses_no_step():
             go("A", k)
         if steps("A") != want or abs(value(name) - 1) > 1e-6:
             bad.append((name, want, steps("A"), value(name)))
+    assert not bad, bad
+
+
+def test_a_modifiers_own_property_with_a_driver_comes_back_with_its_modifier():
+    """4.2: the modifier removed and one step back: it has its property again, and the driver sets it."""
+    if bpy.app.version >= (5, 0):
+        return                       # Blender takes no property of one's own on a modifier there
+    scene()
+    mods = D.objects["A"].modifiers
+    mods["GN"]["mine"] = 0.5
+    TARGETS["mine"] = (lambda: D.objects["A"], 'modifiers["GN"]["mine"]')
+    do("Property", lambda: None)
+    do("Move E", lambda: D.objects["E"].location.__setitem__(0, 4))
+    do("Add driver", lambda: drive("mine"))
+    do("Remove", lambda: mods.remove(mods["GN"]))
+    want = steps("A")
+    for k in (len(want) - 1, len(want), len(want) - 1):
+        go("A", k)
+        assert "GN" not in mods if k == len(want) else mods["GN"].get("mine") == 1.0, (k, steps("A"))
+    assert steps("A") == want, (want, steps("A"))
+
+
+def test_a_value_typed_after_opening_a_file_with_a_broken_driver_is_a_step():
+    """The driver broke before the file was saved: what the person types first is theirs, not the break."""
+    bad = []
+    for use_global in (False, True):
+        for name in ("one item of an input", "Bevel", "Geometry Nodes input"):
+            scene(use_global)
+            do("Move E", lambda: D.objects["E"].location.__setitem__(0, 1))
+            do("Add driver", lambda: drive(name, "1/far"))
+            do("Broke", lambda: D.objects["E"].location.__setitem__(0, 0))
+            f = os.path.join(tempfile.mkdtemp(), "x.blend")
+            bpy.ops.wm.save_as_mainfile(filepath=f)
+            H.fresh()
+            prefs.FORCE["record_scope"] = "EVERYTHING"
+            bpy.ops.wm.open_mainfile(filepath=f)
+            timer()
+            get, path, *item = TARGETS[name]
+            made = []
+            for v in (0.7, 0.4):
+                t = total()
+                do("Typed", lambda: exec(f"x.{path}{item or ''} = {v}" if path[0] != "[" else "", {"x": get()}))
+                made.append((total() - t, round(value(name), 3)))
+            if made != [(1, 0.7), (1, 0.4)]:
+                bad.append((name, use_global, made))
     assert not bad, bad
 
 
@@ -560,6 +606,8 @@ if __name__ == "__main__":
     H.run(test_what_a_driver_reads_moves_and_the_driven_object_gets_no_step)
     H.run(test_what_the_person_changes_beside_a_driver_is_a_step)
     H.run(test_a_file_from_before_715_loses_no_step)
+    H.run(test_a_modifiers_own_property_with_a_driver_comes_back_with_its_modifier)
+    H.run(test_a_value_typed_after_opening_a_file_with_a_broken_driver_is_a_step)
     H.run(test_what_the_person_changes_in_a_list_with_a_driven_item_is_a_step)
     H.run(test_what_the_person_changes_in_a_list_with_a_keyed_item_is_a_step)
     H.run(test_a_broken_or_muted_driver_leaves_the_value_to_the_person)

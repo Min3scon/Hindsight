@@ -318,7 +318,8 @@ def _set_id_props(owner, props: dict) -> None:
             if v is None:
                 continue                              # deleted now: left unset, like other references
         try:
-            owner[k] = core.with_current(v, owner.get(k))
+            # shortcut: a driven one that is gone comes back as 0.0; record its type if a whole number or a list needs it
+            owner[k] = core.with_current(v, owner.get(k, [0.0] * len(v) if isinstance(v, list) else 0.0))
         except Exception:
             refused()
 
