@@ -598,9 +598,10 @@ def test_a_visit_left_after_an_undo_in_it_is_a_step():
     assert h is not None and [e.load().label for e in h.entries] == ["Dyntopo"]
 
 
-def test_ctrl_z_is_blenders_own_from_a_visit_until_hindsight_writes():
-    """#579: a visit is one step however many strokes it has, so in and after it Ctrl+Z is Blender's undo. Not once
-    Hindsight wrote the mesh, which Blender's undo doesn't know, nor over strokes that are steps of their own."""
+def test_ctrl_z_is_blenders_own_only_while_a_changed_visit_runs():
+    """#579: a visit is one step however many strokes it has, so while it runs Ctrl+Z is Blender's undo. Not before it
+    changed something, not once it is left and a step, not once Hindsight wrote the mesh, which Blender's undo doesn't
+    know, nor over strokes that are steps of their own."""
     for record in (False, True):
         ob = setup()
         prefs.FORCE["record_dyntopo"] = record
@@ -608,23 +609,23 @@ def test_ctrl_z_is_blenders_own_from_a_visit_until_hindsight_writes():
         runtime.commit(ob)
         assert not runtime.undo_is_blenders(ob)
         dyntopo(ob)
+        in_object_mode(ob, subdivide)
         runtime.commit(ob)
         assert runtime.undo_is_blenders(ob) != record
-        in_object_mode(ob, subdivide)
+        n = len(runtime.history_of(ob).entries)
+        assert runtime.undo_is_blenders(ob) != record and len(runtime.history_of(ob).entries) == n, "asking made a step"
         dyntopo(ob, False)
         runtime._tick_once()
         runtime.commit(ob, full=True)
-        assert runtime.undo_is_blenders(ob) != record
+        assert not runtime.undo_is_blenders(ob), "the visit is left"
         runtime.step(C, -1)
-        assert not runtime.undo_is_blenders(ob)
-        dyntopo(ob)                              # still in Sculpt Mode: Blender's undo would go back past that jump
-        runtime.commit(ob)
         assert not runtime.undo_is_blenders(ob)
         H.enter(ob, "OBJECT")
         H.enter(ob, "SCULPT")
         dyntopo(ob)
         runtime._tick_once()
         runtime.commit(ob)
+        in_object_mode(ob, move)
         assert runtime.undo_is_blenders(ob) != record
 
 
@@ -632,13 +633,13 @@ def test_the_keys_ask_blender_in_a_visit():
     """#579: the operators behind Ctrl+Z and Ctrl+Shift+Z leave a visit to Blender's undo; a button never does. Back looks
     at the step behind, redo at the one ahead: one recorded with Dyntopo on is Hindsight's."""
     ob = setup()
-    H.fake_stroke(ob, 1)
-    runtime.commit(ob)
     dyntopo(ob)
+    in_object_mode(ob, move)
     assert runtime.commit(ob) is not None
-    runtime.goto(C, 1)
-    runtime._DYN_NATIVE.add(runtime.obj_uid(ob))        # a paused visit after the plain stroke, before the recorded one
-    assert [runtime.undo_is_blenders(ob, d) for d in (-1, 1)] == [True, False]
+    prefs.FORCE["record_dyntopo"] = False               # the visit goes on, paused, after a stroke recorded with Dyntopo on
+    in_object_mode(ob, move)
+    runtime.commit(ob)
+    assert [runtime.undo_is_blenders(ob, d) for d in (-1, 1)] == [False, True]
 
     ob = setup()
     prefs.FORCE["record_dyntopo"] = False
@@ -646,6 +647,7 @@ def test_the_keys_ask_blender_in_a_visit():
     runtime.commit(ob)
     dyntopo(ob)
     runtime.commit(ob)
+    in_object_mode(ob, move)
     asked, real = [], runtime.step
     runtime.step = lambda context, delta: asked.append(delta) or True
     try:
@@ -687,43 +689,99 @@ def test_a_mask_painted_in_a_visit_is_a_step():
         assert masked() == bool(pos), pos
 
 
+def click(c):
+    """One action or key, then what the timer sees: the cursor and the labels. u, r: Blender's undo and redo; z, y: the
+    add-on's keys in Sculpt Mode, Blender's elsewhere, as in its keymap."""
+    ob = C.active_object
+    if c in "urzy":
+        back = c in "uz"
+        key = getattr(bpy.ops.ed, "undo" if back else "redo")
+        if c in "zy" and ob.mode == "SCULPT":
+            key = getattr(bpy.ops.hindsight, "step_back" if back else "step_forward")
+        if key.poll():
+            key()
+    elif c == "D":
+        bpy.ops.sculpt.dynamic_topology_toggle("EXEC_DEFAULT", True)
+    elif c == "1":
+        in_object_mode(ob, move)
+    elif c == "x":                               # a stroke without Dyntopo
+        H.fake_stroke(ob, 1)
+        runtime.commit(ob, label="Stroke", full=True)
+        bpy.ops.ed.undo_push(message="Stroke")
+    elif c == "m":
+        datarec._RECENT.clear()                  # moves right after each other would be one step
+        bpy.ops.transform.translate("EXEC_DEFAULT", True, value=(1, 0, 0))
+    else:
+        bpy.ops.object.mode_set("EXEC_DEFAULT", True, mode={"S": "SCULPT", "O": "OBJECT"}[c])
+    ob = C.active_object
+    if runtime.dyntopo_active(ob):
+        bpy.ops.ed.flush_edits()
+    for _ in range(3):
+        for uid in runtime._DIRTY:
+            runtime._DIRTY[uid] = 0.0
+        runtime._tick_once()
+    datarec.commit(label="Change", settled=True)
+    h = runtime.history_of(ob)
+    return (h.cursor, [e.load().label for e in h.entries]) if h is not None else (0, [])
+
+
+def one_undo_list():
+    ob = setup()
+    bpy.ops.object.mode_set(mode="OBJECT")
+    prefs.FORCE["record_dyntopo"], prefs.FORCE["record_scope"] = False, "EVERYTHING"
+    datarec.set_file_tracked(True)
+    assert ob.data.uv_layers
+    for _ in range(8):
+        bpy.ops.ed.undo_push(message="Add")
+
+
+def test_after_a_visit_one_key_is_one_step_without_a_limit():
+    """#579: Ctrl+Z is Blender's only while the visit runs. Once it is left it goes through the list, one key one step,
+    to the first mesh and place and back again, however few steps Blender's own undo keeps (Undo Steps, Global Undo).
+    A key never makes a step or loses one."""
+    out, edit = [], C.preferences.edit
+    was = edit.undo_steps, edit.use_global_undo
+
+    def look():
+        ob = C.active_object
+        co = np.array([v.co for v in ob.data.vertices], np.float32).round(4)
+        return len(co), hashlib.sha1(co[np.lexsort(co.T)].tobytes()).hexdigest()[:8], round(ob.location.x)
+
+    for steps, whole, clicks, n in ((32, True, "SD11O" + "m" * 35 + "S", 36), (3, True, "SD11OmmmmmS", 6),
+                                    (3, True, "SD11Dxxxxx", 6), (0, True, "SD11OmmmmmS", 6), (32, False, "SD11OmmmS", 4)):
+        row = f"{steps} {whole} {clicks[:7]}"
+        try:
+            edit.undo_steps, edit.use_global_undo = 32, True
+            one_undo_list()
+            edit.undo_steps, edit.use_global_undo = steps, whole
+            first = look()
+            for c in clicks:
+                at = click(c)
+            last = look()
+            if at[0] != n or len(at[1]) != n:
+                out.append(f"{row}: {at[0]} of {len(at[1])}, not {n}")
+                continue
+            for c, d, end in (("z", -1, first), ("y", 1, last)):
+                for k in range(n):
+                    now = click(c)
+                    if now != (n - 1 - k if d < 0 else k + 1, at[1]):
+                        out.append(f"{row}: {c} {k + 1} went to {now[0]} of {len(now[1])}")
+                        break
+                if look() != end:
+                    out.append(f"{row}: after {c} {look()}, not {end}")
+        finally:
+            edit.undo_steps, edit.use_global_undo = was
+    assert not out, out
+
+
 def test_a_redo_out_of_a_visit_is_recognised_when_its_uv_maps_read_empty():
     """#579: Blender's undo into a visit leaves the mesh without UV maps once it is written back (autosave does it), its
     redo out of the visit has them again. The redone steps are the recorded ones: the next stroke dropped them. UV maps
     really lost, by one more stroke in that visit, go with its step and aren't a "Change" nobody made."""
     out = []
 
-    def click(c):
-        ob = C.active_object
-        if c == "u":
-            bpy.ops.ed.undo()
-        elif c == "r":
-            bpy.ops.ed.redo()
-        elif c == "D":
-            bpy.ops.sculpt.dynamic_topology_toggle("EXEC_DEFAULT", True)
-        elif c == "1":
-            in_object_mode(ob, move)
-        else:
-            bpy.ops.object.mode_set("EXEC_DEFAULT", True, mode={"S": "SCULPT", "O": "OBJECT"}[c])
-        ob = C.active_object
-        if runtime.dyntopo_active(ob):
-            bpy.ops.ed.flush_edits()
-        for _ in range(3):
-            for uid in runtime._DIRTY:
-                runtime._DIRTY[uid] = 0.0
-            runtime._tick_once()
-        datarec.commit(label="Change", settled=True)
-        h = runtime.history_of(ob)
-        return (h.cursor, [e.load().label for e in h.entries]) if h is not None else (0, [])
-
     for clicks, back in (("SDO", "u"), ("SDOSDO", "u"), ("SDOuu1O", "")):
-        ob = setup()
-        bpy.ops.object.mode_set(mode="OBJECT")
-        prefs.FORCE["record_dyntopo"], prefs.FORCE["record_scope"] = False, "EVERYTHING"
-        datarec.set_file_tracked(True)
-        assert ob.data.uv_layers
-        for _ in range(8):
-            bpy.ops.ed.undo_push(message="Add")
+        one_undo_list()
         for c in clicks:
             at = click(c)
         if at != (len(at[1]), ["Dyntopo"] * len(at[1])) or not at[1]:
@@ -738,6 +796,10 @@ def test_a_redo_out_of_a_visit_is_recognised_when_its_uv_maps_read_empty():
         if not back:
             ob = C.active_object
             maps = len(ob.data.uv_layers)
+            kept = [tuple(map(len, r.changes["uvmaps"])) for e in runtime.history_of(ob).entries
+                    for r in e.load().records or () if "uvmaps" in r.changes]
+            if kept != ([(1, maps)] if maps != 1 else []):   # 4.2 loses none here
+                out.append(f"{clicks}: UV maps before and after the visit in its step {kept}, {maps} in the mesh")
             for pos, n in ((0, 1), (len(at[1]), maps)):
                 runtime.goto(C, pos)
                 datarec.commit(label="Change", settled=True)
@@ -868,7 +930,8 @@ if __name__ == "__main__":
               test_the_slider_only_shows_shapes_the_mesh_had, test_a_file_opened_during_a_visit,
               test_blenders_undo_stops_inside_a_visit, test_one_back_in_a_running_visit_is_one_back,
               test_a_visit_left_after_an_undo_in_it_is_a_step,
-              test_ctrl_z_is_blenders_own_from_a_visit_until_hindsight_writes,
+              test_ctrl_z_is_blenders_own_only_while_a_changed_visit_runs,
+              test_after_a_visit_one_key_is_one_step_without_a_limit,
               test_the_keys_ask_blender_in_a_visit, test_a_mask_painted_in_a_visit_is_a_step,
               test_a_redo_out_of_a_visit_is_recognised_when_its_uv_maps_read_empty,
               test_a_visit_that_changes_nothing_leaves_nothing,
