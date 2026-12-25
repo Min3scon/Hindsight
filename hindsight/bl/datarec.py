@@ -1402,8 +1402,9 @@ def _settings(old, new, at: tuple, out: set) -> None:
     """#719: adds to `out` the settings that differ, looked for inside a value that holds several (a constraint stack,
     a material). Three numbers are three axes. A colour, a curve's point and a custom property are one setting: a drag
     on a colour wheel moves now one channel, now another. shortcut: other pairs and fours of numbers are one setting
-    too; tell them apart by RNA subtype if two of them typed at once must be two steps."""
-    if _same_value(old, new):
+    too; tell them apart by RNA subtype if two of them typed at once must be two steps. What a driver sets (#715) is
+    none of them."""
+    if _same_value(old, new) or old == adapters.ANIMATED or new == adapters.ANIMATED:
         return
     custom = "idprops" in at or "sysprops" in at
     if custom:       # an add-on's group is stored by the first move of one of its sliders
@@ -1412,7 +1413,7 @@ def _settings(old, new, at: tuple, out: set) -> None:
         for k in old.keys() | new.keys():
             _settings(old.get(k, MISSING), new.get(k, MISSING), (*at, k), out)
     elif isinstance(old, (list, tuple)) and isinstance(new, (list, tuple)) and len(old) == len(new) and not (
-            all(type(x) is float for x in new)
+            all(type(x) is float or x == adapters.ANIMATED for x in new)
             and (len(new) != 3 and "rotation" not in str(at[-1]) or "color" in str(at[-1]) or custom)):
         for i, (o, n) in enumerate(zip(old, new)):
             if type(o) is not int or o != n:     # (a million whole numbers, one of them changed)

@@ -355,6 +355,70 @@ def test_an_operation_and_its_redo_panel():
     assert got[-3:] == [(1, 1, 1), (2, 1, 1), (2, 3, 1)]
 
 
+def drive(idb, path, index=-1):
+    """A driver that follows the object E."""
+    f = idb.driver_add(path, index)
+    v = f.driver.variables.new()
+    v.name, v.type, v.targets[0].id = "far", "TRANSFORMS", bpy.data.objects["E"]
+    f.driver.expression = "far"
+
+
+def with_e():
+    ob = fresh()
+    bpy.context.scene.collection.objects.link(bpy.data.objects.new("E", None))
+    return ob
+
+
+def test_two_values_beside_driven_ones():
+    """#715: a third of a modifier's values follow a driver, and what it follows moves with each change."""
+    ob = with_e()
+    m = ob.modifiers.new("Array", "ARRAY")
+    drive(ob, 'modifiers["Array"].constant_offset_displace', 0)
+    drive(ob, 'modifiers["Array"].merge_threshold')
+    made(ob)
+    e = bpy.data.objects["E"]
+    read = lambda: (ob.modifiers[0].count, plain(ob.modifiers[0].constant_offset_displace[1]))
+    first, want = len(hist(ob).entries), [read()]
+
+    def write(attr, index, x):
+        def w(v):
+            setter(lambda: m, attr, index)(v)
+            e.location.x = x
+        return w
+    drag(write("count", None, 0.3), [5])
+    want.append(read())
+    wait(0.8)
+    drag(write("constant_offset_displace", 1, 0.6), [3.0])
+    want.append(read())
+    wait(2)
+    h = hist(ob)
+    told = [set() for _ in h.entries[first:]]
+    for i, out in enumerate(told):
+        for r in h.step(first + i).records:
+            for path, (old, new) in r.changes.items():
+                datarec._settings(old, new, (r.adapter, path), out)
+    names = [sorted({str(x) for at in t for x in at if x in ("count", "constant_offset_displace", "merge_threshold")}) for t in told]
+    got = places(ob, first, read)
+    print(f"RESULT {bpy.app.version_string[:3]} beside driven values: {len(got) - 1} steps", got, names, flush=True)
+    assert got == want, f"{got} instead of {want}"
+    assert names == [["count"], ["constant_offset_displace"]], names
+    assert [at for at in told[1] if at[-1] == 0] == [], told      # (the driven item of that vector)
+
+
+def test_a_colour_with_a_driven_channel_is_one_step():
+    ob = with_e()
+    mat = bpy.data.materials.new("M")
+    ob.data.materials.append(mat)
+    drive(mat, "diffuse_color", 1)
+    made(ob)
+    c = setter(lambda: mat, "diffuse_color", 0), setter(lambda: mat, "diffuse_color", 2)
+    c[0](0.1), c[1](0.1)
+    bpy.context.view_layer.update()
+    wait(3)
+    check_one("a colour with a driven channel", lambda v: c[v[0]](v[1]), [(0, 0.5), (1, 0.5), (0, 0.9), (1, 0.7)],
+              lambda: plain([mat.diffuse_color[0], mat.diffuse_color[2]]), ob)
+
+
 if __name__ == "__main__":
     for t in [f for n, f in list(globals().items()) if n.startswith("test_")]:
         H.run(t)
