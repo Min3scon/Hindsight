@@ -1415,7 +1415,8 @@ def _settings(old, new, at: tuple, out: set) -> None:
             all(type(x) is float for x in new)
             and (len(new) != 3 and "rotation" not in str(at[-1]) or "color" in str(at[-1]) or custom)):
         for i, (o, n) in enumerate(zip(old, new)):
-            _settings(o, n, (*at, i), out)
+            if type(o) is not int or o != n:     # (a million whole numbers, one of them changed)
+                _settings(o, n, (*at, i), out)
     else:
         out.add(at)
 
@@ -1446,7 +1447,7 @@ def _continue(h, uid, records, began=None):
     for a, d in by.items():
         for path, (old, new) in d.items():
             _settings(old, new, (a, path), was)
-    if not (now <= was or now >= was):      # (more than before: a drag that pushes another setting along)
+    if not now & was:        # (one in common is enough: a sun's ball moves x and z, then y and z)
         return None          # #719: another setting of the same list or vector
     for r in records:
         d = by.setdefault(r.adapter, {})

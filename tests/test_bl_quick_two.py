@@ -271,6 +271,15 @@ class QuickTwoGroup(bpy.types.PropertyGroup):
     b: bpy.props.FloatProperty()
 
 
+class QuickTwoBalance(bpy.types.PropertyGroup):
+    def moved(self, _context):
+        self.b, self.c = max(0.0, 0.5 - self.a), min(0.5, 1 - self.a)
+
+    a: bpy.props.FloatProperty(update=moved)
+    b: bpy.props.FloatProperty()
+    c: bpy.props.FloatProperty()
+
+
 def test_an_addons_group():
     """Its values are stored by the first move of a slider: that drag is one step, the next slider another."""
     bpy.utils.register_class(QuickTwoGroup)
@@ -295,6 +304,40 @@ def test_an_addons_group():
     finally:
         del bpy.types.Object.quick_two
         bpy.utils.unregister_class(QuickTwoGroup)
+
+
+def test_a_direction_ball_is_one_step():
+    """The sky's sun: across moves x and z, then up moves y and z."""
+    ob = fresh()
+    mat = bpy.data.materials.new("M")
+    mat.use_nodes = True
+    ob.data.materials.append(mat)
+    mat.node_tree.nodes.new("ShaderNodeTexSky").name = "Sky"
+    sky = lambda: bpy.data.materials["M"].node_tree.nodes["Sky"]
+    sky().sun_direction = (0, 0, 1)
+    made(ob)
+    check_one("a direction ball", setter(sky, "sun_direction"), [(0.6, 0, 0.8), (0.6, 0.48, 0.64), (0.6, 0.64, 0.48)],
+              lambda: plain(sky().sun_direction), ob)
+
+
+def test_a_slider_that_moves_others_is_one_step():
+    """An add-on's balance of three: what `a` gains, `b` loses first and `c` when `b` is empty."""
+    bpy.utils.register_class(QuickTwoBalance)
+    bpy.types.Object.quick_two = bpy.props.PointerProperty(type=QuickTwoBalance)
+    try:
+        ob = fresh()
+        ob.quick_two.b = ob.quick_two.c = 0.5
+        ob.update_tag()
+        made(ob)
+
+        def write(v):
+            ob.quick_two.a = v
+            ob.update_tag()
+        check_one("a balance", write, [0.25, 0.5, 0.75, 1.0],
+                  lambda: plain((ob.quick_two.a, ob.quick_two.b, ob.quick_two.c)), ob)
+    finally:
+        del bpy.types.Object.quick_two
+        bpy.utils.unregister_class(QuickTwoBalance)
 
 
 def test_an_operation_and_its_redo_panel():
