@@ -163,6 +163,41 @@ def test_a_file_from_before_727():
         L.tick_like("opened")
 
 
+def test_back_over_a_deleted_node():
+    """The node comes back as the last of the tree's list: no step, and the steps ahead stay (also when the file is saved)."""
+    fresh()
+    first, was = len(hist().entries) if hist() else 0, ramp()
+    do(lambda: D.materials["M"].node_tree.nodes.remove(node("Ramp")))
+    do(lambda: setattr(D.objects["B"], "location", (1, 2, 3)))
+    runtime._goto_history(hist(), first, True)
+    assert ramp() == was
+    L.tick_like("nothing")
+    bpy.ops.wm.save_as_mainfile(filepath=os.path.join(tempfile.mkdtemp(), "back.blend"))
+    assert (len(hist().entries), hist().cursor) == (first + 2, first), "a step nobody made"
+
+
+def test_a_deleted_node_in_a_file_from_before_727():
+    """The old record doesn't hold the ramp of the node that comes back: what it comes back with is known at once."""
+    types, core._CURVE_TYPES = core._CURVE_TYPES, frozenset()
+    core._PROPS.clear()
+    try:
+        fresh()
+        first = len(hist().entries) if hist() else 0
+        do(lambda: D.materials["M"].node_tree.nodes.remove(node("Ramp")))
+    finally:
+        core._CURVE_TYPES = types
+        core._PROPS.clear()
+        materials.forget_materials()
+    runtime._goto_history(hist(), first, True)
+    was = ramp()
+    do(lambda: setattr(node("Ramp").color_ramp.elements[1], "position", 0.4))
+    at, now = hist().cursor, ramp()
+    assert at == first + 1, (at, first)
+    for i, want in ((at - 1, was), (at, now)) * 2:
+        runtime._goto_history(hist(), i, True)
+        assert ramp() == want, (i, ramp(), want)
+
+
 def light():
     nt = D.lights["L"].node_tree
     return (round(nt.nodes["Emission"].inputs["Strength"].default_value, 4), sorted(n.name for n in nt.nodes),
@@ -201,6 +236,7 @@ def test_a_lights_nodes():
 
 if __name__ == "__main__":
     for test in (test_ramp, test_curve, test_profile, test_normal_node, test_saved_and_opened,
-                 test_a_file_from_before_727, test_a_lights_nodes):
+                 test_a_file_from_before_727, test_back_over_a_deleted_node,
+                 test_a_deleted_node_in_a_file_from_before_727, test_a_lights_nodes):
         H.run(test)
     H.finish()

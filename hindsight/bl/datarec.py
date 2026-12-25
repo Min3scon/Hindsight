@@ -1505,10 +1505,13 @@ def write(idb, st: MeshState, data_keys: dict, shape: bool = False) -> None:
         idb.update_tag()
     sync_taken_names()
     sync_missing_refs(idb, st, data_keys)
+    wrote = [st.values.get((aid, p)) for aid, ps in data_keys.items() for p in ps]
+    if failed or any(type(x) is dict for v in wrote for x in (v if type(v) is list else (v,))):
+        differs = _diff(st.values, capture(idb))        # (it also takes in what an older version's record doesn't hold)
     if failed:
         # what it really has is its baseline now: the next look at it doesn't record the difference as a step
         wrote = {(aid, p) for aid in failed for q in data_keys[aid] for p in (q, *adapters.DEPENDENTS.get(q, ()))}
-        left = {k: b for k, (_a, b) in _diff(st.values, capture(idb)).items() if k in wrote}
+        left = {k: b for k, (_a, b) in differs.items() if k in wrote}
         bad = [k for k in left if failed[k[0]] & {None, k[1]}]
         if bad or whole:
             part = shape or any(isinstance(st.values.get(k), dict) for k in bad) or 0 < len(bad) < sum(map(len, data_keys.values()))

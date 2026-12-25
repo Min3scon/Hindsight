@@ -45,6 +45,8 @@ def known(old, now):
         types = {n: t for n, t in old["nodes"]}
         now = {**now, "node": {n: now["node"][n] for n, t in now["nodes"] if types.get(n) == t}}
     new = {k: known(old[k], b) if k in old else b for k, b in now.items() if k in old or _later(k, b)}
+    if "node" in old and "node" in now:         # a node or link made again is the last of its list: its place there is no change
+        new.update({k: now[k] for k in ("nodes", "links") if sorted(old[k]) == sorted(now[k])})
     return {**old, **new} if any(old.get(k, MISSING) is not v for k, v in new.items()) else old
 
 
