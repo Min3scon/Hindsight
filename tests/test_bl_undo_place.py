@@ -298,6 +298,55 @@ def slider_with_a_copy_no_step_has(everywhere):
         d.close()
 
 
+def picked_before_later_steps(everywhere, opened=False):
+    """The slider back, a mesh picked with Record everything off, Record on: the picked mesh never gets the old one's shape"""
+    d = Desk((NAME, "Cube"), everywhere=everywhere)
+    try:
+        first = d.look(NAME)
+        another(d, 70)
+        datarec.set_file_tracked(False)
+        stroke(d, 1)
+        stroke(d, 2)
+        runtime.goto(C, 1, True)
+        another(d, 100)
+        me = bpy.data.objects[NAME].data
+        name, size = me.name, len(me.vertices)
+        me.use_fake_user = opened           # or Blender doesn't save it while the slider is before it
+        datarec.set_file_tracked(True)
+        did(d, "Switch")
+        d.truth[(NAME, 0)] = first
+        if opened:
+            f = os.path.join(tempfile.mkdtemp(), "m.blend")
+            bpy.ops.wm.save_as_mainfile(filepath=f)
+            bpy.ops.wm.open_mainfile(filepath=f)
+            C.view_layer.update()
+            for _ in range(3):
+                runtime._tick_once()
+                datarec.tick()
+        n = len(d.hist(NAME).entries)
+        assert n == 4, f"{n} steps"
+        for p in (*range(n - 1, -1, -1), n, 0, n):
+            runtime.goto(C, p, True)
+            C.view_layer.update()
+            now = len(bpy.data.meshes[name].vertices)
+            assert now == size, f"slider at {p} of {n}: the picked mesh has {now} points, not {size}"
+        slide_everywhere(d)
+    finally:
+        d.close()
+
+
+def test_mesh_picked_before_later_steps_own():
+    picked_before_later_steps(False)
+
+
+def test_mesh_picked_before_later_steps_global():
+    picked_before_later_steps(True)
+
+
+def test_mesh_picked_before_later_steps_saved_and_opened():
+    picked_before_later_steps(False, True)
+
+
 def test_mesh_left_in_another_shape_by_ctrl_z():
     """Record everything off, two strokes, another mesh, a stroke, the slider to the start, Ctrl+Z (the mesh of place 1
     comes back in its first shape), a stroke: every place still shows what it showed when it was made (#500)"""
