@@ -20,6 +20,8 @@ This build was tested headless on Blender 4.2 and 5.0 to 5.3, and in real Blende
 
 Damage in a crash record costs as little as possible (#646): before, one damaged byte lost every unsaved step behind it, and what couldn't be read was cut off. Now only the object whose step is damaged loses its steps from there on (with the objects a join ties to it), the others come back complete, a message says so, and the damaged record is kept (the newest three of each .blend).
 
+Deleting many objects at once (about ten or more) whose meshes have the objects' names is recorded whole (#646): before, recording could stop halfway, so that deletion was only partly in the history and moves of the objects left behind made no step.
+
 New:
 
 - Movie Mode keeps a camera on the whole model. While Movie Mode is on, Hindsight adds its own camera and places it so every step of the timelapse is in frame. Your own camera isn't moved, and it is the scene camera again when Movie Mode goes off.
