@@ -88,6 +88,7 @@ def _flush_dyntopo(obj) -> bool:
 _PAUSED: set = set()      # D153: uids in a Dyntopo visit that pauses recording (the baseline before it is kept)
 _UNDONE: dict = {}        # uid in _PAUSED -> (mode, mesh) where Blender's undo left its visit: no step until that changes
 _DYN_NATIVE: set = set()  # uids whose visit, no step yet, Blender's undo and redo go through (undo_is_blenders)
+_DYN_STROKED: set = set()  # uids in _PAUSED with a stroke since Blender's last undo: changed, known without reading the mesh
 DYNTOPO_VISIT_LABEL = "Dyntopo"
 
 
@@ -101,6 +102,8 @@ def _keep_paused_baseline(obj, uid, st) -> bool:
     h = _REG.history_for(uid)
     if h is not None and not h.enabled:
         return False
+    if uid not in _PAUSED:
+        _DYN_STROKED.discard(uid)            # another visit's
     _PAUSED.add(uid)
     _UNDONE.pop(uid, None)
     return True
@@ -179,7 +182,7 @@ def undo_is_blenders(obj, delta: int = -1) -> bool:
         if uid not in _DYN_NATIVE:
             return False
     elif (uid not in _PAUSED or delta < 0 and not bpy.context.preferences.edit.undo_steps
-          or commit(obj, full=True, _pause_end=True, _ask=True) is None):
+          or uid not in _DYN_STROKED | _STROKE_SEEN and commit(obj, full=True, _pause_end=True, _ask=True) is None):
         return False
     _DYN_NATIVE.add(uid)
     h = history_of(obj)
@@ -215,6 +218,7 @@ def set_registry(r: Registry) -> None:
     _NATIVE_PENDING.clear()
     _BACK_IN.clear()
     _DYN_NATIVE.clear()
+    _DYN_STROKED.clear()
     _PAUSED.clear()                 # a visit ends with its file: the opened one's mesh is read anew (#579)
     _UNDONE.clear()
     WEIGHTS_CLAMPED.clear()
@@ -1037,11 +1041,14 @@ def commit(obj, label: str | None = None, mode: str | None = None, full: bool = 
             _tell_no_step(obj)
         return None
     if _blocking(obj) and not _pause_end:
-        if uid in _NATIVE_PENDING:           # an undo that stays in the visit: what the user does next is no undo
+        undone = uid in _NATIVE_PENDING
+        if undone:                           # an undo that stays in the visit: what the user does next is no undo
             _NATIVE_PENDING.discard(uid)
             _BACK_IN.add(uid)
         if not _keep_paused_baseline(obj, uid, st):
             ensure_state(obj, refresh=True)
+        elif stroked and not undone:
+            _DYN_STROKED.add(uid)
         return None
     visit, back_in = uid in _PAUSED, uid in _BACK_IN
     if visit:                                # D153: the paused visit ends here: everything it changed, one step
@@ -1552,6 +1559,7 @@ def _after_native_undo() -> None:
         log.error_once(("restore_ids", str(e)), f"could not restore ids after undo: {e}", e)
     _UID_CACHE.clear()
     _UNDONE.clear()                          # each undo is looked at anew
+    _DYN_STROKED.clear()
     _NATIVE_PENDING.update(_STATES.keys())   # objects in other modes are checked on their next commit
     # D53: Hindsight's jumps on Blender's undo are matched first; an object whose history that moved
     # is where it belongs and isn't compared again (in Edit Mode that compare would undo the undo)

@@ -659,6 +659,37 @@ def test_the_keys_ask_blender_in_a_visit():
         runtime.step = real
 
 
+def test_a_stroke_in_a_visit_is_known_without_reading_the_mesh():
+    """#579: a stroke's end marks the visit as changed, so Ctrl+Z after it doesn't read the mesh. Blender's undo and the
+    visit's end take the mark away: then the mesh is asked."""
+    ob = setup()
+    prefs.FORCE["record_dyntopo"] = False
+    H.fake_stroke(ob, 1)
+    runtime.commit(ob)
+    dyntopo(ob)
+    runtime.commit(ob)
+    uid, asks, real = runtime.obj_uid(ob), [], runtime.commit
+    runtime.commit = lambda *a, **k: (asks.append(1) if k.get("_ask") else None, real(*a, **k))[1]
+    try:
+        in_object_mode(ob, move)
+        runtime._STROKE_SEEN.add(uid)
+        assert runtime.undo_is_blenders(ob) and not asks, "the stroke the timer hasn't seen yet"
+        runtime.commit(ob)
+        assert runtime.undo_is_blenders(ob) and not asks, "the stroke the timer has seen"
+        runtime._after_native_undo()
+        assert runtime.undo_is_blenders(ob) and len(asks) == 1, "after Blender's undo the mesh says it"
+        runtime._STROKE_SEEN.add(uid)
+        runtime.commit(ob)
+        dyntopo(ob, False)
+        runtime._tick_once()
+        runtime.commit(ob, full=True)
+        dyntopo(ob)
+        runtime.commit(ob)
+        assert not runtime.undo_is_blenders(ob) and len(asks) == 2, "the next visit has no stroke"
+    finally:
+        runtime.commit = real
+
+
 def test_a_mask_painted_in_a_visit_is_a_step():
     """#579: only the empty mask layer Dyntopo adds is no step. A painted mask is one, by the visit's name and in Sculpt
     Mode, also when the object is looked at again (_enter) before the visit's end is seen."""
@@ -1007,7 +1038,7 @@ if __name__ == "__main__":
               test_a_redo_out_of_a_visit_is_recognised_when_its_uv_maps_read_empty,
               test_an_undone_visit_in_another_order_is_no_step, test_an_order_is_no_change_but_a_deletion_is,
               test_global_undo_off_in_a_running_visit_one_key_is_one_step,
-              test_a_visit_that_changes_nothing_leaves_nothing,
+              test_a_visit_that_changes_nothing_leaves_nothing, test_a_stroke_in_a_visit_is_known_without_reading_the_mesh,
               test_changed_with_dyntopo_while_recording_is_off):
         H.run(t)
     prefs.FORCE["record_dyntopo"] = None

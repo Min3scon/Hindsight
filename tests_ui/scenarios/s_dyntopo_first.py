@@ -180,6 +180,8 @@ def _first(d):
         yield from C.real_stroke(d, k)
         yield 0.4
     d.check("no step while the visit goes on", _labels(ob) == [], _labels(ob))
+    d.check("a stroke marks the visit as changed: Ctrl+Z needn't read the mesh", len(C.mod("runtime")._DYN_STROKED) == 1,
+            list(C.mod("runtime")._DYN_STROKED))
     _mode(d, "OBJECT")
     yield 1.0
     after = C.dyntopo_state(d)
