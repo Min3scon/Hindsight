@@ -315,7 +315,7 @@ namespace Hindsight.Editor
         /// <summary>What differs from <paramref name="other"/>, property by property (at most <paramref name="max"/>
         /// lines); an absent value and an empty one are the same. The scene settings are never rebuilt, so not compared.
         /// Sibling order is compared as each parent's list of children, not as recorded indices.</summary>
-        public List<string> Differences(SceneState other, int max)
+        public List<string> Differences(SceneState other, int max, bool before661 = false)
         {
             var found = new List<string>();
             void Add(string line) { if (found.Count < max) found.Add(line); }
@@ -334,7 +334,7 @@ namespace Hindsight.Editor
                 if (ReferenceEquals(theirs, pair.Value)) continue;
                 if (!SameState(pair.Value.State, theirs.State))
                     Add(pair.Key + ": state " + JsonUtility.ToJson(pair.Value.State ?? new SceneObjectState()) + " != " + JsonUtility.ToJson(theirs.State ?? new SceneObjectState()));
-                CompareValues(pair.Key, pair.Value.Values, theirs.Values, Add);
+                CompareValues(pair.Key, pair.Value.Values, theirs.Values, Add, before661: before661);
                 CompareValues(pair.Key, theirs.Values, pair.Value.Values, Add, true);
             }
             foreach (string key in other.Objects.Keys)
@@ -450,7 +450,7 @@ namespace Hindsight.Editor
         }
 
         private static void CompareValues(string id, Dictionary<string, Dictionary<string, string>> mine, Dictionary<string, Dictionary<string, string>> theirs,
-            Action<string> add, bool onlyAbsent = false)
+            Action<string> add, bool onlyAbsent = false, bool before661 = false)
         {
             foreach (KeyValuePair<string, Dictionary<string, string>> component in mine)
             {
@@ -461,6 +461,8 @@ namespace Hindsight.Editor
                     bool present = other != null && other.TryGetValue(value.Key, out string otherValue);
                     if (onlyAbsent) { if (!present && value.Value.Length > 0) add(id + "/" + component.Key + "/" + value.Key + ": (absent) != " + value.Value); continue; }
                     string compared = present ? other[value.Key] : string.Empty;
+                    // The versions before #661 recorded a text like "ref:0" as the reference it looks like ("null").
+                    if (before661 && compared.StartsWith("ref:", StringComparison.Ordinal) && value.Value == HindsightPropertyValues.ForHistory(compared, HindsightSceneCapture.GetObjectIdForHistory)) continue;
                     if (!string.Equals(compared, value.Value, StringComparison.Ordinal)) add(id + "/" + component.Key + "/" + value.Key + ": " + value.Value + " != " + compared);
                 }
             }
@@ -1205,6 +1207,9 @@ namespace Hindsight.Editor
             // Closed without saving, then opened again: the scene is at the step its file was saved at again, and the
             // steps after it stay ahead of it (#225).
             if (IsSavedState(sceneId, h, state)) { MoveCursor(sceneId, h.SavedBranch, h.SavedStep); return; }
+            // #661: at an opening, a text recorded in its old form is no change; the history takes the text itself, without a step.
+            bool opening = catchUp == HindsightSceneCapture.ChangesOutside || catchUp == HindsightSceneCapture.ChangesWhileOff;
+            if (opening && IsSavedState(sceneId, h, state, true)) MoveCursor(sceneId, h.SavedBranch, h.SavedStep);
             // Changed while nothing recorded (#269): one step from the recorded state to this one, so going back over it
             // gives the recorded values. Only the journal is written; the scene stays as it is.
             if (catchUp != null && h.Checkpoints.Count > 0)
@@ -1218,7 +1223,7 @@ namespace Hindsight.Editor
                     if (h.Position == h.Steps.Count) h.Current = state.Clone();
                     return;
                 }
-                SceneStep step = recorded?.StepTo(state, sceneId, catchUp, leftOut);
+                SceneStep step = opening && recorded?.Differences(state, 1, true).Count == 0 ? null : recorded?.StepTo(state, sceneId, catchUp, leftOut);
                 if (step != null && step.Objects.Count > 0)
                 {
                     Write(step);
@@ -1226,7 +1231,7 @@ namespace Hindsight.Editor
                     WriteCheckpoint(sceneId, h, h.Current, h.Steps.Count);
                     return;
                 }
-                // Only left-out objects changed: adopted at the position, as below.
+                // Only left-out objects or the form of a text (#661) changed: adopted at the position, as below.
             }
             // The adopted state replaces the one at the position: a jump's cached state there is out of date.
             h.Cached = null;
@@ -1239,15 +1244,15 @@ namespace Hindsight.Editor
 
         /// <summary>True when <paramref name="state"/> is the state at the step the scene was last saved or opened at, not
         /// the one at its position.</summary>
-        private bool IsSavedState(string sceneId, SceneHistory h, SceneState state)
+        private bool IsSavedState(string sceneId, SceneHistory h, SceneState state, bool before661 = false)
         {
             if (h.SavedStep < 0 || (h.SavedBranch == h.Active.Id && h.SavedStep == h.Position) || !h.Branches.ContainsKey(h.SavedBranch)) return false;
             Settle();
             if (h.Checkpoints.Count == 0) return false;
             try
             {
-                return StateAt(sceneId, h.Position, out _).Differences(state, 1).Count > 0
-                    && StateAt(sceneId, h.SavedBranch, h.SavedStep, out _).Differences(state, 1).Count == 0;
+                return StateAt(sceneId, h.Position, out _).Differences(state, 1, before661).Count > 0
+                    && StateAt(sceneId, h.SavedBranch, h.SavedStep, out _).Differences(state, 1, before661).Count == 0;
             }
             catch (Exception e) when (e is InvalidDataException || e is InvalidOperationException) { return false; } // adopted at the position, as before
         }
@@ -1331,8 +1336,9 @@ namespace Hindsight.Editor
                 throw new InvalidOperationException("Hindsight has no checkpoint of the scene " + sceneId + ": it was recorded before checkpoints (#196) or not at all.");
             SceneState state = null;
             int from = 0;
-            // A short step forward from the last jump beats decoding the checkpoint between (#179).
-            if (h.Cached != null && h.CachedAt <= step && step - h.CachedAt < Math.Max(1, CheckpointEvery)) { state = h.Cached.Clone(); from = h.CachedAt; }
+            // A short step forward from the last jump (#179), unless a checkpoint is between: an adopted one differs from the steps before it.
+            if (h.Cached != null && h.CachedAt <= step && step - h.CachedAt < Math.Max(1, CheckpointEvery) && (packing == null || packing.Checkpoint.Step <= h.CachedAt)
+                && !h.Checkpoints.Exists(c => c.Step > h.CachedAt && c.Step <= step && !c.Damaged)) { state = h.Cached.Clone(); from = h.CachedAt; }
             // A checkpoint still packing is the state at its step (a baseline's can differ from the steps before it), newer
             // than a settled one at the same step.
             if (state == null && packing != null && !h.Checkpoints.Exists(c => c.Step > packing.Checkpoint.Step && c.Step <= step && !c.Damaged))

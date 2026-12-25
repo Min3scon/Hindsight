@@ -350,7 +350,9 @@ namespace Hindsight.Editor.Tests
             Scene scene = EditorSceneManager.OpenScene(PathOf("old"));
             string id = Id(scene);
             yield return Quiet(Own, id);
-            Assert.AreEqual(steps, Jumps.Length(id), "opening it is no step");
+            // One more than the file has: every opening is a scene event of its own ("scene-opened", #183), which changes no object.
+            Assert.AreEqual(steps + 1, Jumps.Length(id), "opening it is the scene event and no other step");
+            Assert.IsEmpty(Own.StateNow(id).Differences(Live(scene), 10), "the history has the text of the scene");
             Assert.AreEqual("ref:0", In(scene, "HS_text").GetComponent<TextMesh>().text, "the scene itself has the right text");
             void At(int step, bool body, bool mesh, string text)
             {
@@ -364,8 +366,11 @@ namespace Hindsight.Editor.Tests
             At(steps - 4, false, false, "before");
             At(steps - 3, true, false, "before");
             At(steps - 2, true, true, "before");
+            At(steps - 1, true, true, "null");
+            Jumps.JumpTo(id, steps);
+            Assert.AreEqual("ref:0", In(scene, "HS_text").GetComponent<TextMesh>().text, "back at the end");
             yield return Quiet(Own, id);
-            Assert.AreEqual(steps, Jumps.Length(id), "the jumps are no steps");
+            Assert.AreEqual(steps + 1, Jumps.Length(id), "the jumps are no steps");
             Assert.IsNull(HindsightSceneCapture.LastError);
         }
 
