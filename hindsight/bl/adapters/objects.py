@@ -25,7 +25,7 @@ from .materials import (
 from .membership import _coll_from_ref, _coll_ref, _write_constraints, users_collection
 from .loose import queue_left
 from .meshlists import mesh_lists, write_mesh_lists
-from .modifiers import modifier_values, write_modifiers
+from .modifiers import hook_points, modifier_values, set_hook, write_modifiers
 from .particles import _particles, _physics, _set_physics, _set_physics_modifier
 from .settings import DATA_STRUCTS, _BODY_SKIP, _DATA_SKIP, _id_props, write_settings
 
@@ -192,7 +192,8 @@ def object_body(ob) -> dict:
         "props": struct_values(ob, _BODY_SKIP),
         "constraints": [{"type": c.type, "name": c.name, "values": struct_values(c)} for c in ob.constraints],
         "modifiers": [{"type": m.type, "name": m.name, "values": struct_values(m), "custom": _id_props(m),
-                       "gn": _gn_inputs(m), "nested": _nested_values(m), "particles": _particles(m)}
+                       "gn": _gn_inputs(m), "nested": _nested_values(m), "particles": _particles(m),
+                       "hook": hook_points(m)}
                       for m in ob.modifiers],
         "physics": _physics(ob),
         "slots": [[s.link, idmap.ref_of(s.material) if s.material is not None else None] for s in ob.material_slots],
@@ -321,6 +322,7 @@ def _recreate_object(scene, uid, body, snap):
             m = ob.modifiers.new(w["name"], w["type"])
             m.name = w["name"]
             set_struct_values(m, w.get("values") or {}, ob, f'modifiers["{m.name}"].')
+            set_hook(ob, m, w)
             _set_id_props(m, w.get("custom"))
             _set_gn_inputs(m, w.get("gn"))
             _set_physics_modifier(ob, m, w)

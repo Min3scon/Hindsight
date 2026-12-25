@@ -1550,6 +1550,10 @@ def write(idb, st: MeshState, data_keys: dict, shape: bool = False) -> None:
                 _adapter_failed("rna", e, "apply")
     with contextlib.suppress(Exception):
         idb.update_tag()
+    for p in data_keys.get("object", ()):
+        v, m = st.values.get(("object", p)), p.startswith(adapters.MOD_PREFIX) and idb.modifiers.get(p[len(adapters.MOD_PREFIX):])
+        if m and m.type == "HOOK" and isinstance(v, dict) and "hook" not in v:
+            st.values["object", p] = {**v, "hook": adapters.hook_points(m)}      # recorded before #773: the points it kept
     sync_taken_names()
     sync_missing_refs(idb, st, data_keys)
     if failed:

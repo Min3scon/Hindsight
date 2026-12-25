@@ -1,0 +1,201 @@
+"""#773: a Hook the slider brings back holds its points, its rest position and its centre."""
+import os, sys, tempfile; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+import bpy
+import numpy as np
+import tests.harness as H
+from tests import t1_gate_lib as L
+from hindsight.bl import datarec, runtime
+
+C = bpy.context
+
+
+def start(kind="MESH"):
+    L.fresh_scene()
+    if kind == "MESH":
+        ob = bpy.data.objects["A"]
+    else:
+        d = bpy.data.lattices.new("L") if kind == "LATTICE" else bpy.data.curves.new("L", "CURVE")
+        if kind == "CURVE":
+            d.dimensions = "3D"
+            d.splines.new("POLY").points.add(5)
+            for i, p in enumerate(d.splines[0].points):
+                p.co = (i, 0, 0, 1)
+        ob = bpy.data.objects.new("L", d)
+        C.collection.objects.link(ob)
+    L.track_all()
+    for o in C.selected_objects:
+        o.select_set(False)
+    C.view_layer.objects.active = ob
+    ob.select_set(True)
+    return ob
+
+
+def labels(h, n=0):
+    return [h.step(i).label for i in range(n, len(h.entries))]
+
+
+def look(ob):
+    """Every hook, and where the points go when what it follows is moved."""
+    ob = bpy.data.objects[ob]
+    return [(m.name, m.object and m.object.name, m.subtarget, m.vertex_group, tuple(m.vertex_indices),
+             np.round([x for r in m.matrix_inverse for x in r], 4).tolist(), np.round(m.center, 4).tolist())
+            for m in ob.modifiers if m.type == "HOOK"]
+
+
+def edit(ob, fn):
+    C.view_layer.objects.active = ob
+    bpy.ops.object.mode_set(mode="EDIT")
+    sel = {"MESH": bpy.ops.mesh, "CURVE": bpy.ops.curve, "LATTICE": bpy.ops.lattice}[ob.type]
+    sel.select_all(action="SELECT")
+    fn()
+    bpy.ops.object.mode_set(mode="OBJECT")
+
+
+def play(ob, states, n0):
+    """Own history to every place and back, from both sides."""
+    h = runtime.history_of(ob)
+    n = len(h.entries)
+    assert n - n0 == len(states) - 1, ("steps", n - n0, len(states) - 1, labels(h))
+    for p in [*range(n, n0 - 1, -1), *range(n0, n + 1), n0, n]:
+        runtime._goto_history(h, p, True)
+        C.view_layer.update()
+        assert look(ob.name) == states[p - n0], (p, look(ob.name), states[p - n0])
+        datarec.tick(flush=True)
+        assert len(h.entries) == n, "a jump makes no step"
+
+
+def run(kind, ops):
+    ob = start(kind)
+    n0 = len(h.entries) if (h := runtime.history_of(ob)) else 0
+    states = [look(ob.name)]
+    for label, fn in ops:
+        fn(ob)
+        L.tick_like(label)
+        states.append(look(ob.name))
+        assert states[-1] != states[-2], label
+    play(ob, states, n0)
+    return ob
+
+
+def hook(ob):
+    edit(ob, bpy.ops.object.hook_add_newob)
+
+
+def assign(ob):
+    m = ob.modifiers[0]
+    m.vertex_indices_set([0, 2, 3])
+    ob.update_tag()
+
+
+def moved_reset(ob):
+    ob.modifiers[0].object.location.x += 2
+    C.view_layer.update()
+    edit(ob, lambda: bpy.ops.object.hook_reset(modifier=ob.modifiers[0].name))
+
+
+def recenter(ob):
+    C.scene.cursor.location = (3, 2, 1)
+    edit(ob, lambda: bpy.ops.object.hook_recenter(modifier=ob.modifiers[0].name))
+
+
+def order(ob):
+    ob.modifiers.move(1, 0)
+
+
+def test_points_come_back():
+    for kind in ("MESH", "CURVE", "LATTICE"):
+        run(kind, [("hook", hook), ("assign", assign), ("reset", moved_reset), ("recenter", recenter), ("two", hook),
+                   ("order", order), ("remove", lambda ob: ob.modifiers.remove(ob.modifiers[0]))])
+
+
+def test_bone():
+    def bone(ob):
+        a = bpy.data.objects.new("Arm", bpy.data.armatures.new("Arm"))
+        C.collection.objects.link(a)
+        C.view_layer.objects.active = a
+        bpy.ops.object.mode_set(mode="EDIT")
+        b = a.data.edit_bones.new("B")
+        b.head, b.tail = (0, 0, 0), (0, 0, 1)
+        bpy.ops.object.mode_set(mode="OBJECT")
+        m = ob.modifiers.new("Hook", "HOOK")
+        m.object, m.subtarget = a, "B"
+        m.vertex_indices_set([1, 2])
+        C.view_layer.update()
+        a.pose.bones["B"].location.x = 1        # the bone stands elsewhere than when it was hooked
+        C.view_layer.update()
+    run("MESH", [("bone", bone), ("remove", lambda ob: ob.modifiers.remove(ob.modifiers[0]))])
+
+
+def test_deleted_points_are_no_step():
+    ob = start()
+    hook(ob)
+    L.tick_like("hook")
+    h = runtime.history_of(ob)
+    n, had = len(h.entries), look("A")
+    bpy.ops.object.mode_set(mode="EDIT")
+    bpy.ops.mesh.select_all(action="DESELECT")
+    bpy.ops.object.mode_set(mode="OBJECT")
+    ob.data.vertices[0].select = True
+    bpy.ops.object.mode_set(mode="EDIT")
+    bpy.ops.mesh.delete(type="VERT")
+    L.tick_like("Delete")
+    bpy.ops.object.mode_set(mode="OBJECT")
+    L.tick_like("Toggle Edit Mode")
+    now = look("A")
+    assert now != had
+    runtime._goto_history(h, n, True)
+    assert look("A") == had
+    runtime._goto_history(h, len(h.entries), True)
+    assert look("A") == now
+    assert len(h.entries) == n + 1, labels(h, n)
+
+
+def test_global_and_file():
+    ob = start()
+    C.scene.hindsight.use_global = True
+    hook(ob)
+    L.tick_like("hook")
+    want, name = look("A"), ob.modifiers[0].object.name
+    path = os.path.join(tempfile.mkdtemp(), "h.blend")
+    for again in (False, True):
+        from hindsight.core import globaltl
+        g = globaltl.global_length(runtime.reg(), runtime._visible_uids())
+        runtime.global_goto(C, g - 1, True)
+        assert not look("A") and name not in C.scene.objects
+        runtime.global_goto(C, g, True)
+        C.view_layer.update()
+        assert look("A") == want, (again, look("A"), want)
+        if not again:
+            bpy.ops.wm.save_as_mainfile(filepath=path)
+            bpy.ops.wm.open_mainfile(filepath=path)
+            C.view_layer.update()
+
+
+def test_older_record():
+    ob = start()
+    hook(ob)
+    L.tick_like("hook")
+    ob.modifiers[0].strength = 0.5
+    L.tick_like("strength")
+    h = runtime.history_of(ob)
+    k = ("object", "mod:" + ob.modifiers[0].name)
+    for e in range(len(h.entries)):             # as the version before wrote it
+        for r in h.step(e).records:
+            if k[1] in r.changes:
+                r.changes[k[1]] = tuple({a: b for a, b in v.items() if a != "hook"} if isinstance(v, dict) else v
+                                        for v in r.changes[k[1]])
+    want, n = look("A"), len(h.entries)
+    for p in (n - 1, n):
+        runtime._goto_history(h, p, True)
+        datarec.tick(flush=True)
+        L.tick_like("nothing")
+        assert look("A") == want and len(h.entries) == n, "it keeps its points, no step"
+    assign(ob)
+    L.tick_like("assign")
+    assert len(h.entries) == n + 1, "a change after it is recorded"
+
+
+if __name__ == "__main__":
+    for t in (test_points_come_back, test_bone, test_deleted_points_are_no_step, test_global_and_file, test_older_record):
+        H.run(t)
+    H.finish()

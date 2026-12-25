@@ -1,7 +1,11 @@
 """Data adapters: modifiers (see ADAPTERS.md)."""
 from __future__ import annotations
 
+import base64
+import sys
+
 import bpy
+import numpy as np
 from ...core.types import MISSING
 from .. import idmap
 from .core import refused, _UI_PROPS, animated_paths, set_struct_values, struct_values
@@ -26,6 +30,8 @@ def modifier_values(ob) -> dict:
     for m in mods:
         try:
             rec = {"values": struct_values(m, _MOD_SKIP, anim=anim)}
+            if m.type == "HOOK":
+                rec["hook"] = hook_points(m)
             nested = _nested_values(m)
             if nested:
                 rec["nested"] = nested
@@ -42,6 +48,23 @@ def modifier_values(ob) -> dict:
         except Exception:
             continue
     return out
+
+
+def hook_points(m):
+    """#773: the points a Hook holds, as text (one string for equal ones). RNA only shows them, struct_values leaves them out."""
+    if m.type != "HOOK":
+        return None
+    i = np.empty(len(m.vertex_indices), np.int32)
+    m.vertex_indices.foreach_get(i)
+    return sys.intern(base64.b64encode(np.diff(i, prepend=np.int32(0)).tobytes()).decode("ascii"))
+
+
+def set_hook(ob, m, rec: dict) -> None:
+    """The points (none recorded before #773: it keeps its own), and the rest position after the object and bone, which reset it."""
+    if m.type == "HOOK":
+        set_struct_values(m, {k: v for k, v in (rec.get("values") or {}).items() if k == "matrix_inverse"}, ob)
+        if rec.get("hook") not in (None, hook_points(m)):
+            m.vertex_indices_set(np.frombuffer(base64.b64decode(rec["hook"]), np.int32).cumsum().tolist())
 
 
 def write_modifiers(ob, values: dict, recorded=None) -> None:
@@ -91,6 +114,7 @@ def _set_modifier(ob, m, rec: dict) -> None:
     if "node_group" in vals:                    # the node group first: the inputs are its sockets
         set_struct_values(m, {"node_group": vals["node_group"]}, ob, f'modifiers["{m.name}"].')
     set_struct_values(m, vals, ob, f'modifiers["{m.name}"].')
+    set_hook(ob, m, rec)
     _set_id_props(m, rec.get("custom"))
     _set_gn_inputs(m, rec.get("gn"))
     _set_physics_modifier(ob, m, {"nested": rec.get("nested"), "particles": None})

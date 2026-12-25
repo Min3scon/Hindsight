@@ -65,7 +65,7 @@ from .meshlists import (  # noqa: F401
     _PENDING_UV, _SK_FIELDS, _fill_made, _give_name, _reorder, _write_shapekeys, _write_vgroups,
     after_mesh_write, drop_recreated_orphans, group_lists, mesh_lists, shape_key_list, write_mesh_lists)
 from .modifiers import (  # noqa: F401
-    MOD_PREFIX, _MOD_SKIP, _NOT_REMADE, _set_modifier, modifier_values, write_modifiers)
+    MOD_PREFIX, _MOD_SKIP, _NOT_REMADE, _set_modifier, hook_points, modifier_values, write_modifiers)
 from .objects import (  # noqa: F401
     OBJECT_TYPES_REMADE, ObjectAdapter, _REMAKE, _anim_body, _data_body, _recreate_object, _remake_data,
     _remove_object, object_body)
