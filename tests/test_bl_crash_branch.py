@@ -405,6 +405,18 @@ def test_killed_again_right_after_the_file_was_opened():
         back(path)
 
 
+def test_a_script_that_ends_without_saving_costs_no_steps():
+    """Blender switches Hindsight off as it ends, which takes the branch: the file doesn't count as left by the person (#639)."""
+    for tag, ops in (("ends", "sA sA sA save 1 sA"), ("ends_earlier", "sA sA sA save 1 sA earlier sA"), ("ends_clear", "sA sA sA save 1 sA clear sA")):
+        path = crashes(tag, ops)
+        with open(path + ".state", "rb") as fh:
+            was = pickle.load(fh)[0]
+        bpy.ops.wm.open_mainfile(filepath=path)
+        persistence.on_save_pre(turning_off=True)
+        opened(path)
+        assert state()["A"][:len(was["A"])] == was["A"] and not R.notes(), (tag, state(), was, R.notes())
+
+
 def test_a_script_saves_after_steps_were_deleted():
     path = crashes("script_earlier", "sA sA sA save 1 sA earlier sA")
     with open(path + ".state", "rb") as fh:
