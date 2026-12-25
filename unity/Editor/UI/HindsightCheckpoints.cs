@@ -1722,9 +1722,14 @@ namespace Hindsight.Editor
                 if (!string.Equals(now, pair.Value, StringComparison.Ordinal)) paths.Add(pair.Key);
             }
             if (paths.Count == 0) return;
+            // A managed reference that changes type (#743) gets a new object with its type's own values: made before any size in
+            // it is set, and written whole.
+            bool IsType(string path) => values[path]?.StartsWith("type:", StringComparison.Ordinal) == true;
+            foreach (string type in paths.FindAll(IsType))
+                foreach (string path in values.Keys) if (path.StartsWith(type + ".", StringComparison.Ordinal)) paths.Add(path);
             paths.Sort((a, b) =>
             {
-                bool sa = a.EndsWith(".Array.size", StringComparison.Ordinal), sb = b.EndsWith(".Array.size", StringComparison.Ordinal);
+                bool sa = IsType(a) || a.EndsWith(".Array.size", StringComparison.Ordinal), sb = IsType(b) || b.EndsWith(".Array.size", StringComparison.Ordinal);
                 return sa != sb ? (sa ? -1 : 1) : a.Length.CompareTo(b.Length);
             });
             using (var serialized = new SerializedObject(target))

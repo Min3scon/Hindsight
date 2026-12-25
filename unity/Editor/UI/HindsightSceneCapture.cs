@@ -1794,31 +1794,32 @@ namespace Hindsight.Editor
             Dictionary<string, string> values = HindsightPropertyValues.Read(target);
             var shorter = new List<(string Elements, int Size)>();
             var replaced = new List<(string Path, string Id)>();
-            using (var serialized = new SerializedObject(target))
-            {
-                foreach (PropertyModification modification in previous)
-                    foreach (string path in ReadPaths(serialized, values, modification.propertyPath))
+            using var serialized = new SerializedObject(target);
+            foreach (PropertyModification modification in previous)
+                foreach (string path in ReadPaths(serialized, values, modification.propertyPath))
+                {
+                    SerializedProperty property = serialized.FindProperty(path);
+                    if (property != null && property.propertyType == SerializedPropertyType.ManagedReference
+                        && modification.value != property.managedReferenceId.ToString(CultureInfo.InvariantCulture)) replaced.Add((path, modification.value));
+                    if (values.ContainsKey(path) && HindsightPropertyValues.TryReadPrevious(property, modification, out string value))
                     {
-                        SerializedProperty property = serialized.FindProperty(path);
-                        if (property != null && property.propertyType == SerializedPropertyType.ManagedReference
-                            && modification.value != property.managedReferenceId.ToString(CultureInfo.InvariantCulture)) replaced.Add((path, modification.value));
-                        if (values.ContainsKey(path) && HindsightPropertyValues.TryReadPrevious(property, modification, out string value))
-                        {
-                            values[path] = value;
-                            if (path.EndsWith(".Array.size", StringComparison.Ordinal) && int.TryParse(value, out int size))
-                                shorter.Add((path.Substring(0, path.Length - 4) + "data[", size));
-                        }
+                        values[path] = value;
+                        if (path.EndsWith(".Array.size", StringComparison.Ordinal) && int.TryParse(value, out int size))
+                            shorter.Add((path.Substring(0, path.Length - 4) + "data[", size));
                     }
-                var now = new Dictionary<string, string>(values, StringComparer.Ordinal);
-                foreach ((string path, string id) in replaced) PutBack(serialized, values, now, previous, path, id);
-            }
+                }
             // #187: the elements an array grew by were not there before, so the step records their values (a list element's
             // m_Active, say), and a jump forward writes them instead of leaving a new element's defaults.
             if (shorter.Count > 0)
                 foreach (string path in new List<string>(values.Keys))
                     foreach ((string elements, int size) in shorter)
                         if (path.StartsWith(elements, StringComparison.Ordinal) && ElementIndex(path, elements.Length) >= size) { values.Remove(path); break; }
-            return values;
+            if (replaced.Count == 0) return values;
+            // After #187's: the sizes above are those of the object that is there now, not of the one put back.
+            var now = new Dictionary<string, string>(values, StringComparer.Ordinal);
+            foreach ((string path, string id) in replaced) PutBack(serialized, values, now, previous, path, id);
+            // As Read has them: an object before what is in it, an array's size before its elements.
+            return System.Linq.Enumerable.ToDictionary(System.Linq.Enumerable.OrderBy(values, p => p.Key.Length), p => p.Key, p => p.Value, StringComparer.Ordinal);
         }
 
         private const string Managed = "managedReferences[";
@@ -1856,22 +1857,14 @@ namespace Hindsight.Editor
             Held held = ScriptableObject.CreateInstance<Held>();
             using (var old = new SerializedObject(held))
                 if (HindsightPropertyValues.TryWrite(old, "value", values[path], null, out _) && old.ApplyModifiedPropertiesWithoutUndo())
-                {
-                    // A new object's lists have its own defaults: empty them, and let each reported element make room for itself.
-                    foreach (string key in HindsightPropertyValues.Read(held).Keys)
-                        if (key.StartsWith("value.", StringComparison.Ordinal) && key.EndsWith(".Array.size", StringComparison.Ordinal) && HindsightPropertyValues.TryWrite(old, key, "0", null, out _)) values[path + key.Substring(5)] = "0";
                     foreach (PropertyModification part in previous.FindAll(m => In(m.propertyPath, root) && m.propertyPath != root))
                     {
                         string rest = part.propertyPath.Substring(root.Length);
-                        for (int i = rest.IndexOf(".Array.data[", StringComparison.Ordinal); i >= 0; i = rest.IndexOf(".Array.data[", i + 1, StringComparison.Ordinal))
-                            if (old.FindProperty("value" + rest.Substring(0, i)) is SerializedProperty list && list.arraySize <= ElementIndex(rest, i + 12))
-                                values[path + rest.Substring(0, i) + ".Array.size"] = (list.arraySize = ElementIndex(rest, i + 12) + 1).ToString(CultureInfo.InvariantCulture);
                         SerializedProperty property = old.FindProperty("value" + rest);
                         if (property?.propertyType == SerializedPropertyType.ManagedReference) PutBack(serialized, values, now, others, path + rest, part.value);
                         else if (HindsightPropertyValues.TryReadPrevious(property, part, out string value)) values[path + rest] = value;
                         if (rest.EndsWith(".Array.size", StringComparison.Ordinal)) HindsightPropertyValues.TryWrite(old, "value" + rest, part.value, null, out _);
                     }
-                }
             UnityEngine.Object.DestroyImmediate(held);
         }
 

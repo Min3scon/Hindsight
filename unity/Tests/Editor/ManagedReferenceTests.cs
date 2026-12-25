@@ -10,6 +10,7 @@ using UnityEngine.SceneManagement;
 using UnityEngine.TestTools;
 using static Hindsight.Editor.Tests.CheckpointTests;
 using Node = Hindsight.Tests.Fixtures.HindsightReferenceFixture.Node;
+using Item = Hindsight.Tests.Fixtures.HindsightReferenceFixture.Item;
 using Leaf = Hindsight.Tests.Fixtures.HindsightReferenceFixture.Leaf;
 
 namespace Hindsight.Editor.Tests
@@ -60,13 +61,17 @@ namespace Hindsight.Editor.Tests
 
         [UnityTest]
         public IEnumerator AChangeInsideAManagedReferenceIsAStep([Values("first edit", "number", "second edit", "at once after another", "after the slider",
-            "after Undo", "after Redo", "list", "nested", "held twice", "null to A", "A to null", "A to B", "prefab instance")] string way)
+            "after Undo", "after Redo", "list", "nested", "held twice", "null to A", "A to null", "A to B", "prefab instance",
+            "A to null 0", "A to null 1", "A to null 5", "A to B 0", "A to B 1", "A to B 5")] string way)
         {
             yield return WaitUntil(() => HindsightSceneCapture.IsRecording, "recording");
             string file = Folder + "/" + way.Replace(" ", "") + ".unity";
             Scene scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+            // The number says how long the lists are; its B has A's values, which are not those of a new object.
+            bool counted = char.IsDigit(way[way.Length - 1]);
+            int[] numbers = Enumerable.Range(3, counted ? way[way.Length - 1] - '0' : 2).ToArray();
             var fixture = new GameObject("HS_holder").AddComponent<HindsightReferenceFixture>();
-            if (way != "null to A") fixture.a = new Node { s = "start", f = 1.1f, numbers = new[] { 3, 4 }, to = fixture.gameObject, inner = new Node { s = "within", numbers = new int[0], to = fixture.gameObject } };
+            if (way != "null to A") fixture.a = new Node { s = "start", f = 1.1f, numbers = numbers, items = numbers.Select(i => new Item { s = "item" + i, numbers = numbers }).ToList(), to = fixture.gameObject, inner = new Node { s = "within", numbers = new int[0], to = fixture.gameObject } };
             fixture.b = way == "held twice" ? fixture.a : new Node { s = "other" };
             fixture.list.Add(new Node { s = "zero" }); fixture.list.Add(new Node { s = "one" });
             if (way == "prefab instance") PrefabUtility.SaveAsPrefabAssetAndConnect(fixture.gameObject, Folder + "/holder.prefab", InteractionMode.AutomatedAction);
@@ -94,9 +99,10 @@ namespace Hindsight.Editor.Tests
                 case "number": Edit("a.f", p => p.floatValue = 2.5f); break;
                 case "list": Edit("list.Array.data[1].s", p => p.stringValue = "changed"); break;
                 case "nested": Edit("a.inner.s", p => p.stringValue = "changed"); break;
-                case "A to null": Edit("a", p => p.managedReferenceValue = null); break;
+                case "A to null": case "A to null 0": case "A to null 1": case "A to null 5": Edit("a", p => p.managedReferenceValue = null); break;
                 case "null to A":
                 case "A to B": Edit("a", p => p.managedReferenceValue = new Leaf { s = "leaf", extra = 7 }); break;
+                case "A to B 0": case "A to B 1": case "A to B 5": Edit("a", p => p.managedReferenceValue = new Leaf { s = "start", f = 1.1f, numbers = numbers, extra = 7 }); break;
                 default: Edit("a.s", p => p.stringValue = "changed"); break;
             }
             string after = State();
