@@ -1143,7 +1143,7 @@ def commit(obj, label: str | None = None, mode: str | None = None, full: bool = 
             # not a real state. Put the mesh back (never record it, never drop later steps).
             _put_back_after_native_undo(obj, st, step)
             return None
-        if mode == "EDIT" and _edit:
+        if mode == "EDIT" and _edit and edit_steps_on(obj):
             # D40: Blender's own Edit Mode undo landed somewhere that isn't next to the cursor (with
             # Global Undo off a jump isn't on Blender's undo). Blender's undo never records a step
             # or drops later ones: put the mesh back and say so.
@@ -1935,6 +1935,16 @@ def commit_waiting() -> bool | None:
     return datarec.flush_pending()
 
 
+def _commit_edits(context, pos: int | None = None) -> int | None:
+    """#738: a jump can take any object out of Edit Mode, so what was changed there is a step before it. Returns pos, or
+    where the slider is now if pos was its place (a click on it moves nothing)."""
+    was = scrub_info(context)
+    for ob in list(context.view_layer.objects):
+        if ob.mode == "EDIT" and not _mesh_owned_elsewhere(ob) and (history_of(ob) is not None or extras_on(ob)):
+            commit_edit(ob, "Edit Mode")
+    return scrub_info(context)["pos"] if was and was["pos"] == pos else pos
+
+
 def goto(context, pos: int, final: bool = True, compared: bool = False, failed: set | None = None) -> None:
     """compared: a later frame of a drag, whose first frame compared the paused objects (bridge_paused).
     failed: see global_goto."""
@@ -1950,6 +1960,8 @@ def goto(context, pos: int, final: bool = True, compared: bool = False, failed: 
         bridge_paused([h])                   # so is what was changed while paused: the jump writes over it
     if commit_waiting():                     # #107: so is a change still waiting to settle (a filter)
         return
+    if not compared:
+        pos = _commit_edits(context, pos)
     if use_global(context):
         global_goto(context, pos, final, compared, failed)
     else:
@@ -2303,6 +2315,7 @@ def step(context, delta: int) -> bool:
     if not stroke_running() and not _movie_locked(context):    # goto makes these steps first: one back counts from them
         end_paused(now=True)
         _commit_dirty(0.0)
+        _commit_edits(context)
     info = scrub_info(context)
     if info is None or info["locked"]:
         return False
