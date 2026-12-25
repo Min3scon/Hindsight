@@ -1,6 +1,6 @@
 """A value that a driver sets is never the person's: when what the driver reads moves, by hand or by the slider, the
 driven object gets no step, and no step after its place is lost. What the person changes beside it is still a step."""
-import os, sys, time; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+import os, sys, tempfile, time; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import bpy
 import tests.harness as H
 from hindsight.bl import datarec, prefs, runtime
@@ -322,10 +322,79 @@ def test_what_the_person_changes_in_a_list_with_a_keyed_item_is_a_step():
     assert not bad, bad
 
 
+def test_a_broken_or_muted_driver_leaves_the_value_to_the_person():
+    """A driver whose expression fails, or a muted one, sets nothing: what the person changes under it is a step, and
+    every place keeps its value, its driver and its label, back and forward, also in the file opened again."""
+    bad = []
+    for use_global in (False, True):
+        for name in ("Value node", "one item of an input", "Bevel", "Solidify", "Geometry Nodes input"):
+            get, path, *item = TARGETS[name]
+            scene(use_global)
+
+            def curves():
+                return [f for f in get().animation_data.drivers] if get().animation_data else []
+
+            def put(v):
+                st, _dot, last = path.rpartition(".")
+                if item:
+                    get().path_resolve(path)[item[0]] = v
+                elif st:
+                    setattr(get().path_resolve(st), last, v)
+                else:                                   # 'modifiers["GN"]["Socket_1"]', before 5.2
+                    get().modifiers["GN"]["Socket_1"] = v
+                get().update_tag()
+
+            def each(attr, v):
+                for f in curves():
+                    setattr(f if attr == "mute" else f.driver, attr, v)
+                get().update_tag()
+
+            def now():
+                return round(value(name), 4), [(f.driver.expression, f.mute) for f in curves()]
+
+            def pos():
+                if use_global:
+                    vis = runtime._visible_uids()
+                    return runtime._gpos(vis, runtime._groups(vis))
+                return runtime.history_of(D.objects["A"]).cursor
+
+            wrong, places = [], {}
+            for label, fn in (("Broken", lambda: drive(name, "1/0")), ("By hand", lambda: put(0.5)),
+                              ("Repaired", lambda: each("expression", "0.25")), ("Broken 2", lambda: each("expression", "(")),
+                              ("Removed", lambda: get().driver_remove(path, *item)), ("After", lambda: put(0.75)),
+                              ("Driven", lambda: drive(name, "0.25")), ("Muted", lambda: each("mute", True)),
+                              ("By hand 2", lambda: put(0.5)), ("Heard", lambda: each("mute", False))):
+                t = total()
+                do(label, fn)
+                if total() - t != 1:
+                    wrong.append((label, total() - t))
+                places[pos()] = now()
+            for when in ("", "opened "):
+                if when:
+                    f = os.path.join(tempfile.mkdtemp(), "x.blend")
+                    bpy.ops.wm.save_as_mainfile(filepath=f)
+                    H.fresh()
+                    prefs.FORCE["record_scope"] = "EVERYTHING"
+                    bpy.ops.wm.open_mainfile(filepath=f)
+                    timer()
+                labels = steps("A")
+                for k in sorted(places)[::-1] + sorted(places)[1:]:
+                    go("A", k)
+                    if (pos(), now()) != (k, places[k]):
+                        wrong.append((when, k, pos(), now(), places[k]))
+                if steps("A") != labels:
+                    wrong.append((when, "steps", steps("A")))
+            if wrong:
+                bad.append((name, "Global" if use_global else "own", len(wrong), *wrong[:3]))
+    print("RESULT broken", 10 - len(bad), "of", 10)
+    assert not bad, bad
+
+
 if __name__ == "__main__":
     H.run(test_what_a_driver_reads_moves_and_the_driven_object_gets_no_step)
     H.run(test_what_the_person_changes_beside_a_driver_is_a_step)
     H.run(test_a_file_from_before_715_loses_no_step)
     H.run(test_what_the_person_changes_in_a_list_with_a_driven_item_is_a_step)
     H.run(test_what_the_person_changes_in_a_list_with_a_keyed_item_is_a_step)
+    H.run(test_a_broken_or_muted_driver_leaves_the_value_to_the_person)
     H.finish()

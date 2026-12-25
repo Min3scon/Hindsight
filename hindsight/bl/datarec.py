@@ -1476,6 +1476,7 @@ def write(idb, st: MeshState, data_keys: dict, shape: bool = False) -> None:
     failed = {}         # adapter -> the paths Blender refused (None: not known which), empty: it set the nearest (#653)
     whole = False       # did one fail as a whole?
     adapters.REFUSED.clear()
+    drivers = adapters.core.DRIVERS_WRITTEN[0]
     with rt.suspended():
         for aid, paths in items:
             a = adapters.ADAPTERS.get(aid)
@@ -1493,8 +1494,12 @@ def write(idb, st: MeshState, data_keys: dict, shape: bool = False) -> None:
                     failed[aid] = set(adapters.REFUSED[before[0]:])
         if any(_plays(p) for ps in data_keys.values() for p in ps):
             # A step made before #681 or #715 doesn't hold the value its driver took over: what the driver left is no
-            # change the person made, so the value goes back to the last one recorded. So does one that the curve took
-            # over just now (#723: 4.2 plays an action again when its keys are back): here a curve's value isn't skipped
+            # change the person made, so the value goes back to the last one recorded. Blender runs a broken driver once
+            # before it calls it invalid, and that writes 0 (#715): first let it
+            if adapters.core.DRIVERS_WRITTEN[0] != drivers:     # (only then: else 4.2 plays the keyframes over it)
+                with contextlib.suppress(Exception):
+                    bpy.context.view_layer.update()
+            # (#723: what the curve took over just now goes back too: 4.2 plays an action again when its keys are back)
             back, now = {}, {k: {**v} if isinstance(v, adapters.Keyed) else v for k, v in capture(idb).items()}
             for (aid, p), (a, b) in _diff(st.values, now).items():
                 if aid in ("rna", "object") and MISSING not in (a, b):
