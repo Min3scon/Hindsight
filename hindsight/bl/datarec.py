@@ -129,12 +129,17 @@ def set_file_tracked(on: bool) -> int:
     """Switch Record everything on (or off) for every local scene and object. Returns how many
     objects that is. Objects added later are recorded while a scene is (D36)."""
     with idmap.frame():
-        was, every = set(_rt().reg().everything), file_candidates()
+        r, every = _rt().reg(), file_candidates()
         todo = [x for x in every if is_tracked(x) != on]
-        if on:      # all of them before the first is read: who records a shared material is worked out once
-            _rt().reg().everything.update(u for u in map(idmap.claim, todo) if u is not None)
+        if on:
+            for x in todo:      # those with a history first: they take in what changed on shared data they recorded
+                if (h := r.history_for(idmap.claim(x))) is not None and h.entries:
+                    set_tracked(x, True, _refresh=False)
+                    idmap.frame_cache().clear()     # who records shared data is worked out anew for the next
+            # then all others before the first is read: who records a shared material is worked out once
+            r.everything.update(u for u in map(idmap.claim, todo) if u is not None)
         for x in todo:
-            set_tracked(x, on, _refresh=False, _was=was)
+            set_tracked(x, on, _refresh=False)
         n = sum(isinstance(x, bpy.types.Object) for x in every)
         refresh_mesh_users()            # once for all (per object it was one walk each)
     _rt()._journal("META_EVERYTHING", {"unnamed": bool(on)})    # #104: also objects a crash loses the id of
@@ -163,7 +168,7 @@ def record_file_default() -> None:
         refresh_mesh_users()
 
 
-def set_tracked(idb, on: bool, _refresh: bool = True, _was=None) -> None:
+def set_tracked(idb, on: bool, _refresh: bool = True) -> None:
     """Switch "Record everything on this object" (also used by tests). Linked data is refused."""
     rt = _rt()
     if on and is_linked(idb):
@@ -180,7 +185,7 @@ def set_tracked(idb, on: bool, _refresh: bool = True, _was=None) -> None:
     rt.reg().file_default = False         # someone chose: no longer the default (#10)
     rt.reg().everything_chosen = True     # and the file keeps that choice (#61)
     if on:
-        was_on = uid in (rt.reg().everything if _was is None else _was)
+        was_on = uid in rt.reg().everything
         rt.reg().everything.add(uid)
         h = rt.reg().history_for(uid)
         if not was_on and h is not None and h.entries and _state(uid).values:

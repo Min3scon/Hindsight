@@ -991,6 +991,35 @@ def test_first_change_of_a_shared_material_is_a_step():
         assert rough() == was, (how, rough(), was)
 
 
+def test_a_shared_material_changed_while_off_is_taken_in():
+    """One of two objects that share a material has a history and is switched off; the material changes, then the whole
+    file is switched on: that history takes the change in, whichever of the two comes first by name."""
+    for a, b in (("cube", "Sphere"), ("Cube", "Sphere"), ("Sphere", "Cube")):
+        H.fresh()
+        prefs.FORCE["record_scope"] = "EVERYTHING"
+        m = bpy.data.materials.new("M")
+        for n in (a, b):
+            me = bpy.data.meshes.new(n)
+            me.from_pydata([(0, 0, 0), (1, 0, 0), (0, 1, 0)], [], [(0, 1, 2)])
+            me.materials.append(m)
+            bpy.context.scene.collection.objects.link(bpy.data.objects.new(n, me))
+        ob = bpy.data.objects[a]
+        bpy.context.view_layer.objects.active = ob
+        datarec.set_tracked(ob, True)
+        m.roughness = 0.3
+        bpy.context.view_layer.update()
+        assert len(datarec.finish_operation("Roughness")) == 1, a
+        datarec.set_tracked(ob, False)
+        m.roughness = 0.77
+        bpy.context.view_layer.update()
+        datarec.set_file_tracked(True)
+        h = runtime.history_of(ob)
+        assert [h.step(i).label for i in range(len(h.entries))] == ["Roughness", datarec.CHANGES_WHILE_OFF], a
+        for at, want in ((1, 0.3), (2, 0.77)):
+            runtime.goto(bpy.context, at)
+            assert round(bpy.data.materials["M"].roughness, 4) == want, (a, at)
+
+
 if __name__ == "__main__":
     for t in (test_resume_with_many_later_steps, test_resume_with_a_few_later_steps, test_resume_after_ctrl_z_while_paused,
               test_resume_with_nothing_changed, test_save_while_paused, test_clear_history_asks,
@@ -1013,6 +1042,7 @@ if __name__ == "__main__":
               test_a_crash_after_back_went_with_its_stroke,
               test_a_crash_after_a_stroke_behind_an_applied_modifier,
               test_another_object_that_was_played_already_is_as_on_screen,
-              test_first_change_of_a_shared_material_is_a_step):
+              test_first_change_of_a_shared_material_is_a_step,
+              test_a_shared_material_changed_while_off_is_taken_in):
         H.run(t)
     H.finish()
