@@ -1,5 +1,6 @@
 """#727: a colour ramp, a curve mapping, a bevel profile and the Normal node's direction are recorded."""
 import contextlib, os, shutil, sys, tempfile; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+from unittest import mock
 import bpy
 import tests.harness as H
 from tests import t1_gate_lib as L
@@ -189,6 +190,37 @@ def test_a_ramp_changed_in_an_older_version():
     bpy.ops.wm.open_mainfile(filepath=path)
     L.tick_like("opened")
     assert len(hist().entries) == n and ramp()[0][1][0] == 0.4, "said once"
+
+
+def test_a_ramp_changed_in_an_older_version_with_the_position_back():
+    """The same file with the slider back, before the step in which the older version took the ramp out. Its slider doesn't move a ramp: 0.7 is untouched."""
+    name = f"ramp_{'42' if bpy.app.version < (5, 0) else '53'}.blend"
+    fresh()
+    for at in (0, 1):
+        for put in (0.4, 0.7):
+            path = shutil.copy(os.path.join(os.path.dirname(__file__), "fixtures", "older_builds", "ramps", name), tempfile.mkdtemp())
+            with before_727(), mock.patch.object(runtime, "_saved_or_dropped", lambda rec, u, left: runtime._saved_values(rec)):
+                bpy.ops.wm.open_mainfile(filepath=path)
+                L.tick_like("opened")
+                n = len(hist().entries)
+                assert [e.meta["label"] for e in hist().entries].index(runtime.OUTSIDE_LABEL) == 1 and n == 2, [e.meta["label"] for e in hist().entries]
+                runtime._goto_history(hist(), at, True)
+                node("Ramp").color_ramp.elements[1].position = put
+                datarec._state(idmap.uid_of(D.objects["B"])).values = datarec.capture(D.objects["B"])
+                bpy.ops.wm.save_as_mainfile(filepath=path)
+            bpy.ops.wm.open_mainfile(filepath=path)
+            L.tick_like("opened")
+            made = [e.meta["label"] for e in hist().entries[n:]]
+            assert ramp()[0][1][0] == put, (at, ramp())
+            if put == 0.7:
+                assert not made and hist().cursor == at, (at, made, "a step nobody made")
+                continue
+            assert made == [runtime.OUTSIDE_LABEL] and hist().cursor == n + 1, (at, made, "the change is lost")
+            for i, want in ((n, 0.7), (n + 1, 0.4), (0, None), (n + 1, 0.4)):
+                runtime._goto_history(hist(), i, True)
+                L.tick_like("nothing")
+                assert want is None or ramp()[0][1][0] == want, (at, i, ramp(), want)
+                assert len(hist().entries) == n + 1, (at, i, "a step nobody made")
 
 
 def test_only_what_older_versions_lacked_is_filled_in():

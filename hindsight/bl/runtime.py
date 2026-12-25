@@ -3000,9 +3000,10 @@ def _saved_values(rec) -> dict:
 
 def _saved_or_dropped(rec, u, left) -> dict:
     """_saved_values, with what an older version took out of them on opening because it didn't know it (#727): its step for
-    that still holds it, so another value now is a change."""
+    that still holds it, so another value now is a change. The last such step counts, wherever the position is: an older
+    version's slider doesn't move what it doesn't know."""
     old, h = _saved_values(rec), _REG.history_for(u)
-    for i in reversed(range(h.cursor if h is not None and old else 0)):
+    for i in reversed(range(len(h.entries) if h is not None and old else 0)):
         e = h.entries[i]
         if e.target == u and e.meta.get("label") == OUTSIDE_LABEL and _take(left, [e]):
             for r in getattr(h.step(i), "records", ()):
