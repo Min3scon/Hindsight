@@ -474,56 +474,96 @@ def _ids_from(recs) -> None:
                     idmap.note(idb, u)
 
 
-def _leans_on(ob) -> set:
-    """What ob's place or shape is made from: its parent, the targets of its constraints, modifiers and drivers.
+def _once(op) -> dict:
+    """What the steps of one operation found out: looked up once, and named by the first of them only (#646)."""
+    if (_J.get("op") or (None,))[0] != (_J["sid"], op):
+        _J["op"] = (_J["sid"], op), {"gone": set(), "said": set(), "whole": False}
+    return _J["op"][1]
+
+
+def _leans_on(o, once) -> set:
+    """What o's place or shape is made from: the objects and collections that its parent, modifiers, constraints and
+    drivers point at, also in their settings and in a node group; of a collection its objects.
     shortcut: not the targets of bones' constraints and shape keys' drivers, when a lost step shows there."""
-    ad = ob.animation_data
-    rows = [ob, *ob.constraints, *ob.modifiers, *(t for f in (ad.drivers if ad else ()) for v in f.driver.variables for t in v.targets)]
-    return {o for r in rows for p in (("parent",) if r is ob else [p.identifier for p in r.bl_rna.properties if p.type == "POINTER"])
-            if isinstance(o := getattr(r, p), bpy.types.Object)}
+    if o.session_uid not in once:
+        out = once[o.session_uid] = {*getattr(o, "all_objects", ()), getattr(o, "parent", None)} - {None}
+        rows = [x for n in getattr(o, "nodes", ()) for x in (n, *n.inputs) if x.type in ("GROUP", "OBJECT", "COLLECTION")]
+        if isinstance(o, bpy.types.Object):
+            ad = o.animation_data
+            rows = [*o.modifiers, *o.constraints, *(t for c in o.constraints for t in getattr(c, "targets", ())),
+                    *(t for f in (ad.drivers if ad else ()) for v in f.driver.variables for t in v.targets)]
+        for r in rows:                             # grows: settings in settings
+            at = [getattr(r, p.identifier) for p in r.bl_rna.properties if p.type == "POINTER" and p.identifier != "rna_type"]
+            for v in at + (r.values() if isinstance(r, bpy.types.NodesModifier) and not hasattr(r, "properties") else []):
+                if isinstance(v, (bpy.types.Object, bpy.types.Collection)):
+                    out.add(v)
+                elif isinstance(v, bpy.types.NodeTree):
+                    out |= _leans_on(v, once)
+                elif isinstance(v, bpy.types.bpy_struct) and not isinstance(v, bpy.types.ID) and v not in rows:
+                    rows.append(v)
+    return once[o.session_uid]
+
+
+def _called(o, member=False) -> set:
+    """What ties call o: its history, and a number for one without an id. One of a collection only if it has steps."""
+    if isinstance(o, bpy.types.Collection):
+        return {f"collection {o.session_uid}"}
+    u = runtime.obj_uid(o) or idmap.uid_of(o)
+    h = runtime.reg().history_for(u) if u else None
+    if member:
+        return {h.uid} if h is not None and h.entries else set()
+    return {f"object {o.session_uid}", getattr(h, "uid", u)} - {None}
 
 
 def _tied(uid, op) -> list:
-    """What ties a step's objects to others now: all they lean on, data with other users, and the operation
-    if it changed the scene too (it joined or separated them, #646)."""
-    out, h = set(), runtime.reg().histories.get(uid)
+    """What ties a step's objects to others now: all they lean on (what an earlier step of the operation leans on too,
+    that one says), data with other users, and the operation if it changed the scene too (#646)."""
+    out, once, h = set(), _once(op), runtime.reg().histories.get(uid)
     for m in h.members if h is not None else ():
-        ob = idmap.find(m)
+        ob = idmap.find(m) if m not in once["gone"] else None
         if isinstance(ob, bpy.types.Scene):
-            _J["scene_op"] = op                    # an operation's step of the scene comes first
+            once["whole"] = True                   # an operation's step of the scene comes first
         if not isinstance(ob, bpy.types.Object):
             continue
         if ob.data is not None and ob.data.users > 1:
             out.add(f"data {ob.data.session_uid}")
         todo = [ob]
-        for o in todo:                             # grows: also what those lean on
-            todo += _leans_on(o) - set(todo)
-        for o in todo[1:]:
-            out.add(f"object {o.session_uid}")     # also one without an id
-            if u := runtime.obj_uid(o) or idmap.uid_of(o):
-                out.add(getattr(runtime.reg().history_for(u), "uid", u))
-    if _J.get("scene_op") == op:
+        for i, o in enumerate(todo):               # grows: also what those lean on
+            if i and o.session_uid in once["said"]:
+                continue
+            once["said"].add(o.session_uid)
+            for n in _leans_on(o, once):
+                todo.append(n)
+                out |= _called(n, isinstance(o, bpy.types.Collection))
+    if once["whole"]:
         out.add(f"op {op}")
     return sorted(out)
 
 
 def _was_tied(step, op) -> list:
-    """What the objects of a step that changes a parent or a mesh, or deletes, were tied to before it (#646)."""
-    reg, old = runtime.reg(), [(p, v[0]) for r in step.records or () for p, v in getattr(r, "changes", {}).items()] if step else []
+    """What the objects of a step that changes a parent or a mesh, or deletes, were tied to before it (#646). What
+    many steps would say (the deleted, the parents of parents, a mesh's other users) the first says for its operation."""
+    reg, once, out, ups, all_ = runtime.reg(), _once(op), set(), set(), set()
     hist = lambda u: getattr(reg.history_for(u), "uid", u)
-    gone = [u for p, v in old if p.startswith("body:") and isinstance(v, dict) for u in (p[5:], v.get("parent"))]
-    if gone:
-        _J["gone"] = op, gone                      # the scene's step comes first: for the operation's other steps too
-    ids = {u for u in (gone or (_J["gone"][1] if _J.get("gone", (0,))[0] == op else ())) if u}
-    ids.update(u for p, u in old if p == "parent" and type(u) is str)
-    out = {hist(u) for u in ids}
-    for ob in [idmap.find(u) for u in ids]:
-        while ob is not None:                      # and the parents of parents
-            out.update({f"object {ob.session_uid}", hist(idmap.uid_of(ob) or "")} - {""})
-            ob = ob.parent
-    for d in [idmap.find(u) for p, u in old if p == "data" and type(u) is str]:
-        out.update(hist(idmap.uid_of(ob)) for ob in bpy.data.objects if d and ob.data == d and idmap.uid_of(ob))
-    return sorted(out)
+    for p, v in [(p, v[0]) for r in (step.records if step else None) or () for p, v in getattr(r, "changes", {}).items()]:
+        if p.startswith("body:") and isinstance(v, dict):
+            once["gone"].add(p[5:])
+            all_.add(hist(p[5:]))
+            ups.add(v.get("parent"))
+        elif p == "parent" and type(v) is str:
+            ups.add(v)
+        elif p == "data" and type(v) is str and v not in once and (d := idmap.find(v)):
+            once[v] = True
+            all_.update(hist(u) for ob in bpy.data.objects if ob.data == d and (u := idmap.uid_of(ob)))
+    for u in ups - once["gone"] - {None}:
+        out.add(hist(u))
+        if (ob := idmap.find(u)) is not None:
+            out |= _called(ob)
+            while (ob := ob.parent) is not None and ("up", ob.session_uid) not in once:
+                once["up", ob.session_uid] = True
+                all_ |= _called(ob)
+    once["whole"] = once["whole"] or bool(all_)
+    return sorted(out | all_)
 
 
 def _on_journal(rtype, header, payload_fn=None) -> None:
@@ -548,9 +588,11 @@ def _on_journal(rtype, header, payload_fn=None) -> None:
     header = dict(header, s=_J["sid"])
     if rtype == "STEP":
         try:
-            ties = {"tied": _tied(header["hist"], payload_fn.op), "was": _was_tied(payload_fn.step, payload_fn.op)}
+            was = _was_tied(payload_fn.step, payload_fn.op)       # first: it says whether the operation is tied
+            ties = {"tied": _tied(header["hist"], payload_fn.op), "was": was}
             header.update({k: v for k, v in ties.items() if v}, op=payload_fn.op)
         except Exception as e:          # the step is written all the same
+            _J["op"] = None             # the next step looks again
             log.error_once(("ties", str(e)), f"crash-recovery ties error: {e}", e)
     q = _JW["q"]
     if getattr(payload_fn, "on_main", False):
