@@ -12,7 +12,7 @@ from tests.test_bl_outside_backup import NAME, setup
 from tests.test_bl_outside_change_cases import stroke, without_hindsight
 
 C = bpy.context
-SHORT = runtime.NO_MEMORY_TEXT.split("{")[0]
+SHORT = runtime.LATE_TEXT.split("{")[0]
 
 
 @contextmanager
@@ -50,7 +50,7 @@ def everything_in_reach(ob, h, states, what="", now=None):
 
 def test_a_step_with_no_memory_at_opening_gets_no_wall():
     """The next look is a jump, a stroke, a save, or the timer; or it is the next opening."""
-    looks = {"jump": lambda ob, _p: runtime.step(C, -1), "timer": lambda ob, _p: (runtime._LOOKED.__setitem__(0, 0.0), runtime._tick_once()),
+    looks = {"jump": lambda ob, _p: runtime.step(C, -1), "timer": lambda ob, _p: (runtime._LOOK_AT.__setitem__(0, 0.0), runtime._tick_once()),
              "save": lambda ob, _p: bpy.ops.wm.save_mainfile(), "stroke": lambda ob, _p: stroke(ob, 7),
              "opening": lambda ob, p: reopen(p), "saved and opened": lambda ob, p: save_short(p)}
     for how, look in looks.items():
@@ -181,6 +181,50 @@ def test_only_the_object_that_was_hit_waits():
                     assert late.count(True) <= 1, (what, late)
                 runtime.commit_waiting()
                 assert ends() == want, (what, late, ends(), want)
+
+
+def test_the_timer_waits_for_a_move_and_says_it_once():
+    path, states = changed("timer")
+    with short(10 ** 9), mock.patch.object(runtime.log, "warn") as warn:
+        ob, h = reopen(path)
+        for _ in range(5):
+            runtime._LOOK_AT[0] = runtime._TOLD[1] = 0.0
+            runtime._tick_once()
+        assert h.late and runtime._LOOK_AT[0] >= runtime.time.monotonic() + 4
+        assert not [c for c in warn.call_args_list if SHORT in str(c)], warn.call_args_list      # the opening said it
+    runtime._tick_once()
+    assert h.late                           # not at every tick
+    runtime._LOOK_AT[0] = 0.0
+    for owner, name in ((datarec, "_operation_running"), (runtime, "stroke_running")):
+        with mock.patch.object(owner, name, lambda *_a, **_k: True):
+            runtime._tick_once()
+            assert h.late, name
+    runtime._tick_once()
+    everything_in_reach(ob, h, states)
+
+
+def test_a_stroke_that_becomes_part_of_the_step_is_told():
+    path, states = changed("told")
+    with short(10 ** 9):
+        ob, h = reopen(path)
+        H.enter(ob, "SCULPT")
+        H.fake_stroke(ob, 7, n=80)
+        runtime._TOLD[:] = "", 0.0, False
+        assert runtime.commit(ob) is None and runtime._TOLD[0] == runtime.LATE_TEXT.format(name=NAME), runtime._TOLD
+    H.enter(ob, "OBJECT")
+    runtime.commit_waiting()
+    everything_in_reach(ob, h, states)
+
+
+def test_no_memory_after_the_step_was_made_makes_no_second_one():
+    path, states = changed("after")
+    with short():
+        ob, h = reopen(path)
+    with short(1, runtime, "saved_prints") as left:
+        runtime.look_again()
+    assert left == [0]
+    runtime.commit_waiting()
+    everything_in_reach(ob, h, states)
 
 
 def ends():

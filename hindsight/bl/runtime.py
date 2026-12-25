@@ -1005,7 +1005,9 @@ def commit(obj, label: str | None = None, mode: str | None = None, full: bool = 
     h = _REG.history_for(uid)
     if h is not None and h.late:
         n = len(h.entries)
-        look_again()                         # what was done since the opening is in that step too
+        look_again()                         # what was done since the opening is in that step too, as LATE_TEXT says
+        if h.late:
+            tell(_late_text(h))
         return h.step(len(h.entries) - 1) if len(h.entries) > n else None
     if h is not None and (not h.enabled or h.held()):
         return None
@@ -1333,7 +1335,7 @@ def _on_depsgraph(scene, depsgraph=None) -> None:
 
 @guard.guarded("recorder")
 def _tick_once() -> bool:
-    look_again(LATE_SECONDS)
+    look_again(timer=True)
     check_mode_transition()
     painting = _watch_image_paint()
     multires.flush()
@@ -1591,6 +1593,8 @@ DAMAGED_TEXT = "You can't go {way} past step {n}: the mesh saved in the step the
 
 
 NO_MEMORY_TEXT = "There wasn't enough memory to go past step {n}. Nothing is lost: close something and try again"
+LATE_TEXT = ("There isn't enough memory to check {name} against its steps yet. Until there is, you can't move through them, and "
+             "what you change becomes one step. Close something: it is tried again by itself")
 WAITS_TEXT = "There isn't enough memory to record your change yet. Close something: it is tried again by itself"
 # D221: a Multires snapshot is a mesh datablock, not arrays
 History.adds_up = staticmethod(lambda counts, arrays: arrays.keys() == {multires.MR_KEY} or meshio.adds_up(counts, arrays))
@@ -2333,7 +2337,7 @@ def _refused(h, pos: int) -> str:
         return ""
     back = pos < lo
     if h.late:
-        return NO_MEMORY_TEXT.format(n=h.cursor)
+        return _late_text(h)
     e = h.entries[lo - 1 if back else hi]
     text = DAMAGED_TEXT if e.sound is False else WALL_TEXT if is_wall(e._bc[0]) else STOPPED_TEXT
     return text.format(way="back" if back else "forward", n=lo if back else hi)
@@ -3299,29 +3303,37 @@ def _compare_later(u, rec, end: bool) -> None:
     h = _REG.history_for(u)
     if h is not None and h.entries:
         h.late[u] = rec, end
-        note = "WARNING", NO_MEMORY_TEXT.format(n=h.cursor)
+        note = "WARNING", _late_text(h)
         if note not in load_notes:
             load_notes.append(note)
 
 
+def _late_text(h) -> str:
+    u = next(iter(h.late), h.members[0] if h.members else "")
+    return LATE_TEXT.format(name=getattr(idmap.find(u) or find_object(u), "name", "this object"))
+
+
 LATE_SECONDS = 5.0
-_LOOKED = [0.0]
+_LOOK_AT = [0.0]        # when the timer may look again
 
 
-def look_again(wait: float = 0.0) -> None:
-    """#654: compares what waits (_compare_later) again, unless that was tried less than wait seconds ago."""
+def look_again(timer: bool = False) -> None:
+    """#654: compares what waits (_compare_later) again. The timer's look costs at most a twentieth of the time, and never
+    comes in the middle of a move: what it finds then would become a step nobody finished."""
     hists = [h for h in _REG.histories.values() if h.late]
-    if not hists or time.monotonic() < _LOOKED[0] + wait or _SUSPEND[0] or stroke_running():
+    if (not hists or _SUSPEND[0] or stroke_running() or bpy.app.is_job_running("RENDER")
+            or timer and (time.monotonic() < _LOOK_AT[0] or datarec._operation_running())):
         return
     late = {u: x for h in hists for u, x in h.late.items()}
     obs = {u: ob for u in late if isinstance(ob := idmap.find(u) or find_object(u), bpy.types.Object)}
     if any(ob.mode == "EDIT" or u in _PAUSED or _blocking(ob) for u, ob in obs.items()):
         return                                  # its mesh can't be read there: once it is left
-    was = {h: h.late for h in hists}
+    was = {h: (h.late, len(h.entries)) for h in hists}
     for h in hists:
         h.late = {}
-    load_notes[:] = [n for n in load_notes if not n[1].startswith(NO_MEMORY_TEXT.split("{")[0])]
-    seen = len(load_notes)
+    old = list(load_notes)
+    load_notes[:] = [n for n in old if not n[1].startswith(LATE_TEXT.split("{")[0])]
+    began = time.monotonic()
     try:
         for u, ob in obs.items():
             if u in _STATES:
@@ -3329,13 +3341,15 @@ def look_again(wait: float = 0.0) -> None:
         check_outside_changes({u: rec for u, (rec, _end) in late.items()}, {u for u, (_rec, end) in late.items() if end})
     except Exception as e:
         log.error_once(("outside", str(e)), f"could not compare the file with how it was saved: {e}", e)
-        for h, x in was.items():
-            h.late = x
-        load_notes.append(("WARNING", NO_MEMORY_TEXT.format(n=hists[0].cursor)))
-    _LOOKED[0] = time.monotonic()
-    for sev, text in load_notes[seen:]:
-        if sev == "WARNING":
-            tell(text)
+        for h, (x, n) in was.items():
+            if len(h.entries) == n:             # else its step is there
+                h.late = x
+                load_notes.append(("WARNING", _late_text(h)))
+    now = time.monotonic()
+    _LOOK_AT[0] = now + max(LATE_SECONDS, 20 * (now - began))
+    for note in load_notes:
+        if note[0] == "WARNING" and note not in old:
+            tell(note[1])
     tag_redraw_all()
 
 
