@@ -14,7 +14,10 @@ def _fallback(op, context, native, edge_text):
     object has no history, or Hindsight hasn't written its mesh since it entered this mode."""
     obj = _ctx_active(context)
     info = runtime.scrub_info(context)
-    if op.native_fallback and _KEYED[0] != _place(context) and (info is None or not info.get("len") or obj is None or not runtime.wrote(obj)):
+    h, j = runtime.history_of(obj), bpy.ops.ed.redo.poll() and datarec._jump_candidate("undo")
+    # Blender's undo has come back to a jump of ours that went back: its next one would go forward (#500)
+    was, now = j["hists"].get(h.uid, (0, 0))[:2] if j and h is not None else (0, 0)
+    if op.native_fallback and _KEYED[0] != _place(context) and not was > now == h.cursor and (info is None or not info.get("len") or obj is None or not runtime.wrote(obj)):
         try:
             return native()
         except RuntimeError:
