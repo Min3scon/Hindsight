@@ -483,6 +483,37 @@ def test_a_scene_setting_joins_the_drag():
     assert own == 1 and got == [(0, 0), (3, -3)], f"{own} {got}"
 
 
+def test_a_scene_value_typed_in_the_drag_after_its_driver_broke():
+    """#717: the scene waits for the step that goes on, and what its broken driver left is noted once, after the wait:
+    noted before it too, the typed value counts as the driver's and is no step."""
+    ob, _one = two_objects()
+    scene = bpy.context.scene
+    ob.location.x, scene.frame_end = 1, scene.frame_end + 1     # (the scene's first step)
+    bpy.context.view_layer.update()
+    wait(3)
+    f = scene.driver_add("audio_volume")
+    v = f.driver.variables.new()
+    v.name, v.type, v.targets[0].id = "far", "TRANSFORMS", ob
+    f.driver.expression = "1/far"
+    scene.update_tag()
+    made(ob)
+    ob.location.x = 0           # the driver breaks
+    bpy.context.view_layer.update()
+    wait(3)
+    was = len(hist(scene).entries)
+    for y in (1, 2):
+        ob.location.y = y
+        if y == 2:
+            scene.audio_volume = 0.7
+            scene.update_tag()
+        bpy.context.view_layer.update()
+        wait(0.5)
+    wait(2)
+    got = len(hist(scene).entries) - was
+    print(f"RESULT {bpy.app.version_string[:3]} typed under a broken driver in the drag: scene {got}", flush=True)
+    assert got == 1, got
+
+
 def test_an_object_deleted_in_the_drag():
     """One is dragged with B, B is deleted while the drag goes on: One's drag stays one step."""
     ob, one = two_objects()

@@ -98,6 +98,8 @@ def anim_values(ob):
 
 
 def _write_drivers(ob, ad, want: list) -> None:
+    if any(w.get("extrapolation", "LINEAR") not in ("CONSTANT", "LINEAR") for w in want):      # before one is removed
+        return refused(("driver", "extrapolation"), "could not restore drivers: a curve's extrapolation is no known one")
     if [(_d["path"], _d["index"]) for _d in want] != [(f.data_path, f.array_index) for f in ad.drivers]:
         for fc in list(ad.drivers):
             ad.drivers.remove(fc)

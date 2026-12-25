@@ -509,22 +509,24 @@ def test_a_broken_or_muted_driver_leaves_the_value_to_the_person():
 
 def test_the_value_set_after_a_light_loses_its_driver_is_a_step():
     """4.2 tells nobody that a driver is removed: the light's kept record still called the value driven, and what the
-    person set next was no step."""
-    for use_global in (False, True):
+    person set next was no step. The same for a driver in its nodes."""
+    for use_global, in_nodes in ((False, False), (True, False), (False, True), (True, True)):
         scene(use_global)
         light = bpy.data.lights.new("Lamp", "POINT")
+        light.use_nodes = in_nodes
+        owner, path = (light.node_tree, 'nodes["Emission"].inputs[1].default_value') if in_nodes else (light, "energy")
         bpy.context.scene.collection.objects.link(bpy.data.objects.new("Lamp", light))
         do("Light", lambda: None)
 
         def add():
-            light.driver_add("energy").driver.expression = "0.375"
-            light.update_tag()
+            owner.driver_add(path).driver.expression = "0.375"
+            owner.update_tag()
         do("Add", add)
-        do("Remove", lambda: light.driver_remove("energy"))
+        do("Remove", lambda: owner.driver_remove(path))
         n = total()
-        do("By hand", lambda: setattr(light, "energy", 0.5))
-        assert total() == n + 1, ("Global" if use_global else "own", total() - n)
-    print("RESULT light 2 of 2")
+        do("By hand", lambda: exec(f"x.{path} = 0.5", {"x": owner}))
+        assert total() == n + 1, ("Global" if use_global else "own", in_nodes, total() - n)
+    print("RESULT light 4 of 4")
 
 
 def test_a_jump_that_puts_drivers_back_updates_the_scene_once():
@@ -929,6 +931,23 @@ def test_a_driver_curve_shaped_by_hand_comes_back_as_it_was():
         ob.driver_remove("location", 2)
         animation._write_drivers(ob, ob.animation_data, [old])
         assert ob.animation_data.drivers[0].extrapolation == how.upper(), how
+
+
+def test_a_record_with_an_unknown_extrapolation_changes_no_driver():
+    """A damaged record is refused before the drivers there are removed, not after the first one is made again."""
+    scene()
+    ob = D.objects["A"]
+    for i in (0, 1):
+        ob.driver_add("location", i).driver.expression = f"{i} + 0.25"
+    now = lambda: [animation._driver_values(f) for f in ob.animation_data.drivers]
+    was = now()
+    for bad in ("SIDEWAYS", None, 3, ["LINEAR"]):
+        want = [dict(was[0], path="scale"), dict(was[1], expression="9"), dict(was[0], path="rotation_euler", extrapolation=bad)]
+        for w in (want, [dict(was[0], expression="9"), dict(was[1], extrapolation=bad)]):
+            core.REFUSED.clear()
+            animation.write_anim(ob, dict(animation.anim_values(ob), drivers=w))
+            assert now() == was and core.REFUSED, (bad, now())
+    core.REFUSED.clear()
 
 
 def test_two_objects_with_a_broken_driver_show_their_own_value_after_one_jump():
