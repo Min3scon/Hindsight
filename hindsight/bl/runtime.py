@@ -2152,7 +2152,7 @@ def _jump(h, pos: int, final: bool, acc: dict | None, at: dict) -> dict:
                 with suspended(), bpy.context.temp_override(object=editor, active_object=editor):
                     bpy.ops.object.mode_set(mode="OBJECT")
             # in every mode: without it any undo that left the values alone was taken for this jump's (#446)
-            fp = pushing and ob.type == "MESH" and target in datarec.tracked_uids()
+            fp = pushing and ob.type == "MESH"        # tracked or not: each jump is on Blender's undo (#500)
             if fp and target not in meshes:
                 meshes[target] = [mesh_fingerprint(ob), None, ob.data.session_uid]     # D205: the mesh written
             if ob.type == "MESH":

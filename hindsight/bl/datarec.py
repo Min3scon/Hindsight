@@ -2002,11 +2002,9 @@ def _on_undo(direction: str):
             seen[uid] = capture(idb)
         elif _scene_deleted(uid):
             seen[uid] = {}        # #110: Blender's undo took a scene away (its making, or a jump's)
-    if not seen:
-        return moved
     # Blender's undo reaches the newest jump not undone yet, its redo the oldest undone one; it
     # counts only while the histories are where that jump left them and the data (values and
-    # meshes) is exactly the state on its other side.
+    # meshes) is exactly the state on its other side. Also when nothing is tracked: that jump is on Blender's undo too (#500).
     j = _jump_candidate(direction)
     if j is not None and _jump_matches(j, seen):
         for hid, (cb, ca, *_ids) in j["hists"].items():
@@ -2030,6 +2028,8 @@ def _on_undo(direction: str):
                 owner = rt.find_object(ou) if ou and ou != m else None
                 if owner is not None:
                     rt.refresh_state_any_mode(owner)    # D204: the jump wrote into its state too
+                if m not in seen and rt._STATES[m].values:      # not tracked: nobody reads its values below
+                    rt._STATES[m].values = _values_here(h, m, h._id(was), rt._STATES[m].values) or rt._STATES[m].values
         j["undone"] = not j["undone"]
     jumped, todo, stray = set(moved), {}, {}
     for uid, vals in seen.items():
