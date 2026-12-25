@@ -131,11 +131,13 @@ def set_file_tracked(on: bool) -> int:
     with idmap.frame():
         r, every = _rt().reg(), file_candidates()
         todo = [x for x in every if is_tracked(x) != on]
-        if on:
-            for x in todo:      # those with a history first: they take in what changed on shared data they recorded
-                if (h := r.history_for(idmap.claim(x))) is not None and h.entries:
-                    set_tracked(x, True, _refresh=False)
-                    idmap.frame_cache().clear()     # who records shared data is worked out anew for the next
+        if on:      # those with a history first: they take in what changed on shared data they recorded
+            old = {u: x for x in todo if (u := idmap.claim(x)) is not None and (h := r.history_for(u)) and h.entries}
+            r.everything.update(old)    # all of them before the first is read: who records what is worked out once
+            for u, x in old.items():
+                r.everything.discard(u)     # (it was off: set_tracked puts it back)
+                set_tracked(x, True, _refresh=False)
+            idmap.frame_cache().clear()     # who records shared data is worked out anew with the others
             # then all others before the first is read: who records a shared material is worked out once
             r.everything.update(u for u in map(idmap.claim, todo) if u is not None)
         for x in todo:
@@ -193,7 +195,8 @@ def set_tracked(idb, on: bool, _refresh: bool = True) -> None:
             # D46: switched on again: what changed while it was off becomes one step, so every
             # position of its history is a state that existed
             refresh_mesh_users()
-            if isinstance(idb, bpy.types.Object) and idb.type == "MESH" and idb.mode == "OBJECT":
+            if isinstance(idb, bpy.types.Object) and idb.type == "MESH" and idb.mode == "OBJECT" \
+                    and not mesh_owned_elsewhere(idb):      # (its mesh is taken in by the object that records it)
                 _MESH_DIRTY.add(uid)
             commit(label=CHANGES_WHILE_OFF, uids={uid}, mesh=True)
         baseline(idb, uid, refresh=True)
