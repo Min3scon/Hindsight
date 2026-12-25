@@ -1156,6 +1156,7 @@ def commit(obj, label: str | None = None, mode: str | None = None, full: bool = 
         if step is None:
             return None
     _number(step)
+    step.extra = dict(step.extra or {}, on=idmap.uid_of(obj.data, create=True))   # #500: the mesh it is of
     at = h.cursor
     if uid not in h.sums:
         h.note(uid, st)
@@ -1214,9 +1215,10 @@ def _put_back_after_native_undo(obj, st: MeshState, step: Step, text: str = NATI
 
     def _later():
         ob = bpy.data.objects.get(name)
-        if ob is not None:
+        h = history_of(ob) if ob is not None else None
+        if ob is not None and not (h is not None and _of_other_mesh(h, obj_uid(ob), h.cursor, ob)):
             _write_state(ob, st, keys)
-            if (h := history_of(ob)) is not None:
+            if h is not None:
                 h.loose.discard(obj_uid(ob))
             tag_redraw_all()
         return None
@@ -1231,6 +1233,9 @@ def _put_back_after_native_undo(obj, st: MeshState, step: Step, text: str = NATI
 
 
 def _revert(obj, st: MeshState, step: Step) -> None:
+    h = history_of(obj)
+    if h is not None and _of_other_mesh(h, obj_uid(obj), h.cursor, obj):
+        return                    # st is of the mesh it had before (#500)
     if step.kind == DELTA:
         _write_state(obj, st, {d.key for d in step.deltas} | set(st.removed))
     else:
@@ -1885,11 +1890,47 @@ def changed_since(context, everywhere: bool) -> bool:
     return any(x.away() for x in (_REG.histories.values() if everywhere else (h,) if h is not None else ()))
 
 
+OTHER_MESH_TEXT = '"{name}" uses another mesh now ("{mesh}"), so the steps made on its old mesh can\'t be shown. Nothing was changed.'
+
+
+def _of_other_mesh(h, uid: str, pos: int, ob) -> bool:
+    """Would h's way to pos write what was read from another mesh into the one ob uses now? A sculpted step knows its mesh
+    (extra["on"], not in older files); over a recorded change of mesh the jump changes it itself."""
+    if ob is None or ob.type != "MESH":
+        return False
+    here = idmap.uid_of(ob.data) or ""      # none: it is no mesh a step was made on
+    for i in range(h.cursor - 1, -1, -1) if pos <= h.cursor else range(h.cursor, pos):
+        x = h.entries[i].meta
+        if h.entries[i].target != uid:
+            continue
+        if datarec.is_switch(x) or (x.get("extra") or {}).get("mesh") and (s := h.step(i)) is not None and any(
+                r.target == uid and r.adapter == "rna" and "data" in r.changes for r in s.records or ()):
+            here = None
+        elif on := (x.get("extra") or {}).get("on"):
+            if here is not None and on != here:
+                break
+            here = on
+            if i < pos <= h.cursor:         # the step it lands on
+                return False
+    else:
+        return False
+    # a copy that only ob uses, with the shape of the cursor's place: nothing of anybody else is written over
+    if ob.data.users - ob.data.use_fake_user > 1 or not h.seen(uid):
+        return True
+    snap = read_mesh_snapshot(ob)
+    return not h.fits(uid, h.cursor, MeshState(snap.counts, snap.arrays))
+
+
 def _bases_right(moves, final: bool) -> bool:
     """Does every object of a jump hold the data its steps were made from (or get it back)? Asked for all of them
     before the first is moved: a jump happens whole or not at all."""
     for h, pos in moves:
         span = h.entries[min(h.cursor, pos):max(h.cursor, pos)]
+        for u in {e.target for e in span if e.meta.get("kind") != DATA} | h.loose | h.half:
+            ob = find_object(u)
+            if _of_other_mesh(h, u, pos, ob):
+                tell(OTHER_MESH_TEXT.format(name=ob.name, mesh=ob.data.name))
+                return False
         for u in {e.target for e in span if e.meta.get("kind", DELTA) == DELTA} | h.loose | h.half:
             ob = find_object(u)
             st = ensure_state(ob) if ob is not None else _STATES.get(u)     # the jump can bring it back
