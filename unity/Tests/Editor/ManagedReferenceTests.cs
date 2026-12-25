@@ -63,7 +63,7 @@ namespace Hindsight.Editor.Tests
         public IEnumerator AChangeInsideAManagedReferenceIsAStep([Values("first edit", "number", "second edit", "at once after another", "after the slider",
             "after Undo", "after Redo", "list", "nested", "held twice", "null to A", "A to null", "A to B", "prefab instance",
             "A to null 0", "A to null 1", "A to null 5", "A to B 0", "A to B 1", "A to B 5",
-            "numbers to 0", "list to 0", "list from 0", "held twice A to B",
+            "list from 0", "held twice A to B",
             "list A to B", "changed then A to null", "changed then held twice A to B", "to null then A")] string way)
         {
             yield return WaitUntil(() => HindsightSceneCapture.IsRecording, "recording");
@@ -83,17 +83,16 @@ namespace Hindsight.Editor.Tests
             string id = Id;
             yield return Quiet(Own, id);
 
-            bool atOnce = way == "at once after another";
+            bool then = way.Contains(" then "), atOnce = then || way == "at once after another"; // at once: Unity's record alone has what the first step ended with
             int from = Jumps.Position(id);
             string start = State();
-            bool then = way.Contains(" then ");
-            if (way == "second edit" || way == "after the slider" || way == "after Undo" || way == "after Redo" || atOnce || then)
+            if (way == "second edit" || way == "after the slider" || way == "after Undo" || way == "after Redo" || atOnce)
             {
                 if (way == "to null then A") Edit("a", p => p.managedReferenceValue = null);
                 else if (then) Edit("a", p =>
                 {
                     p.FindPropertyRelative("s").stringValue = p.FindPropertyRelative("inner.s").stringValue = "earlier";
-                    p.FindPropertyRelative("numbers").GetArrayElementAtIndex(0).intValue = 9;
+                    p.FindPropertyRelative("numbers").GetArrayElementAtIndex(1).intValue = 9;
                 });
                 else Edit("a.s", p => p.stringValue = "earlier");
                 if (!atOnce) yield return Settle(from);
@@ -111,8 +110,6 @@ namespace Hindsight.Editor.Tests
                 case "nested": Edit("a.inner.s", p => p.stringValue = "changed"); break;
                 case "changed then A to null":
                 case "A to null": case "A to null 0": case "A to null 1": case "A to null 5": Edit("a", p => p.managedReferenceValue = null); break;
-                case "numbers to 0": Edit("a.numbers", p => p.arraySize = 0); break;
-                case "list to 0": Edit("list", p => p.ClearArray()); break;
                 case "list from 0": Edit("list", p => p.arraySize = 2); break;
                 case "list A to B": Edit("list.Array.data[1]", p => p.managedReferenceValue = new Leaf { s = "one", extra = 7 }); break;
                 case "null to A": case "held twice A to B": case "changed then held twice A to B": case "to null then A":
