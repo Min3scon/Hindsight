@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include: [{"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 0, "args": "x"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 0, "args": "x"}]
+        include: [{"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 0, "args": "tests"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 1, "args": "plant"}, {"version": "5.2", "bpy": "5.2.*", "py": "3.13", "n": 0, "args": "tests"}, {"version": "5.2", "bpy": "5.2.*", "py": "3.13", "n": 1, "args": "plant"}, {"version": "5.1", "bpy": "5.1.*", "py": "3.13", "n": 0, "args": "tests"}, {"version": "5.1", "bpy": "5.1.*", "py": "3.13", "n": 1, "args": "plant"}, {"version": "5.0", "bpy": "5.0.*", "py": "3.11", "n": 0, "args": "tests"}, {"version": "5.0", "bpy": "5.0.*", "py": "3.11", "n": 1, "args": "plant"}, {"version": "4.5", "bpy": "4.5.*", "py": "3.11", "n": 0, "args": "tests"}, {"version": "4.5", "bpy": "4.5.*", "py": "3.11", "n": 1, "args": "plant"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 0, "args": "tests"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 1, "args": "plant"}]
     env:
       PIP_DISABLE_PIP_VERSION_CHECK: "1"
       PYTHONHASHSEED: "0"
@@ -26,7 +26,7 @@ jobs:
       - uses: actions/checkout@v4
         with: {sparse-checkout: lab, persist-credentials: false}
       - uses: actions/checkout@v4
-        with: {ref: "3c8979eae833d0fa1e549c899210de2b65d773f5", path: product, persist-credentials: false}
+        with: {ref: "f36a14ec4c967d5f851214f1bc8246d13d6d38de", path: product, persist-credentials: false}
       - uses: actions/checkout@v4
         with: {ref: "b825fb8bd928e3bf6a0bff593a7a8c7b177bbcff", path: base, persist-credentials: false}
       - uses: actions/setup-python@v5
@@ -43,7 +43,7 @@ jobs:
           unzip -q base/hindsight/wheels/*manylinux*x86_64.whl -d base-eng
       - name: The part
         env:
-          SCRIPT: "gpc12_why.py"
+          SCRIPT: "gpc12_all.py"
           ARGS: ${{ matrix.args }}
           PYTHONPATH: ${{ github.workspace }}/product:${{ github.workspace }}/eng
         run: |
