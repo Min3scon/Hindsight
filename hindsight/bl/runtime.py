@@ -247,8 +247,9 @@ class suspended:
 MESH_STEPS_ON_MAIN = bpy.app.version < (5, 1, 0)
 # #481: any Python thread of ours can crash it there (its PyC_IsInterpreterActive takes that thread's Python for its
 # own), so there is none: the engine's threads, which hold no Python, make the blobs (persistence.write_ready,
-# Packer.pack_ready). Saving's own threads (persist._encode_raw) are safe: the main thread waits for them.
+# Packer.pack_ready).
 NO_THREADS = bpy.app.version < (5, 1, 0)
+persist.PYTHON_THREADS[0] = not NO_THREADS
 
 
 def step_payload(entry):

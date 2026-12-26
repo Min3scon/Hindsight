@@ -117,6 +117,7 @@ def registry_to_bytes(reg, codec: str = "auto") -> bytes:
 # threads take about a third of the time of one (64 strokes of a 1M mesh: about 50 ms on one).
 _ENCODE_THREADS = min(4, os.cpu_count() or 1)
 _PAR_MIN_BYTES = 4 << 20        # raw bytes to encode before threads pay
+PYTHON_THREADS = [True]         # False up to Blender 5.0 (#481): the engine's own thread helps instead
 ENCODED_ON_THREADS = [0]        # tests: raw steps the last save encoded on threads
 
 
@@ -128,6 +129,11 @@ def _encode_raw(raw, codec: str) -> dict:
         return {}
     if len(raw) < 2 or sum(e.nbytes() for e in raw) < _PAR_MIN_BYTES:
         return {}
+    if not PYTHON_THREADS[0]:      # the engine begins with the oldest, this thread with the newest
+        from .step import step_to_bytes
+        jobs = [(id(e), step_to_bytes(e.step, codec, 0, later=True)) for e in raw]
+        ENCODED_ON_THREADS[0] = len(raw)
+        return {k: (b, crc32(b) & 0xFFFFFFFF) for k, b in ((k, job.result()) for k, job in reversed(jobs))}
     from concurrent.futures import ThreadPoolExecutor
 
     def enc(e):

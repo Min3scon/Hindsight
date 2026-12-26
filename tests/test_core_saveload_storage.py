@@ -364,6 +364,13 @@ def test_save_encodes_raw_steps_on_threads():
         many = b"".join(persist.registry_parts(reg))
         assert persist.ENCODED_ON_THREADS[0] == 40, persist.ENCODED_ON_THREADS[0]
         assert many == one
+        import threading
+        start, threading.Thread.start = threading.Thread.start, None      # up to Blender 5.0 (#481): no Python thread
+        try:
+            persist.PYTHON_THREADS[0], persist.ENCODED_ON_THREADS[0] = False, 0
+            assert b"".join(persist.registry_parts(reg)) == one and persist.ENCODED_ON_THREADS[0] == 40
+        finally:
+            persist.PYTHON_THREADS[0], threading.Thread.start = True, start
         persist._ENCODE_THREADS, persist._PAR_MIN_BYTES = 4, 1 << 40      # little to encode: one thread
         persist.ENCODED_ON_THREADS[0] = 0
         assert b"".join(persist.registry_parts(reg)) == one and persist.ENCODED_ON_THREADS[0] == 0
