@@ -263,7 +263,8 @@ def _claim(idb, ptr):
     if owner is None or owner == ptr:
         _own(u, idb, ptr)
         return u
-    if any(x.as_pointer() == owner for x in _all_with(u)):
+    if any(x.as_pointer() == owner for x in _all_with(u)) or any(
+            t.as_pointer() == owner and t.get(UID_PROP) == u for t in _own_trees()):    # (Blender uses an address again)
         nu = new_uid()
         idb[UID_PROP] = nu
         _own(nu, idb, ptr)
@@ -360,8 +361,11 @@ def find(uid: str):
                 idb = col.get(hit[1])
         else:
             idb = col.get(hit[1]) if col is not None else None
-        if idb is not None and idb.library is None and idb.get(UID_PROP) == uid:
-            return idb
+        try:
+            if idb is not None and idb.library is None and idb.get(UID_PROP) == uid:
+                return idb
+        except ReferenceError:
+            pass                    # removed since the frame's index was made
     for c in COLLECTIONS:
         col = getattr(bpy.data, c, None)
         if col is None:
@@ -384,7 +388,13 @@ def find(uid: str):
                     return idb
             except Exception:
                 continue
-    return None
+    return next((t for t in _own_trees() if t.library is None and t.get(UID_PROP) == uid), None)
+
+
+def _own_trees():
+    """The node trees inside a material, world, light or scene, which bpy.data doesn't list: a driver can read one."""
+    return [t for c in ("materials", "worlds", "lights", "scenes") for x in getattr(bpy.data, c)
+            if (t := getattr(x, "node_tree", None)) is not None]
 
 
 def forget(session: bool = False) -> None:

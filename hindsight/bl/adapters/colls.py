@@ -35,6 +35,7 @@ def collection_settings(sc) -> dict:
     layers = {}
     for vl in sc.view_layers:
         rows = {}
+        _ = vl.active_layer_collection      # (a layer a jump just made has no layer_collection until this is read)
         stack = list(vl.layer_collection.children)
         while stack:
             lc = stack.pop()

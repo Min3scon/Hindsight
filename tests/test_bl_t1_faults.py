@@ -99,13 +99,18 @@ def check_fault(aid, where):
         assert others is not None and len(others.entries) > {"rna": before["B"], "object": before["A"],
                                                              "scene": before["A"]}[aid], \
             f"{where} fault in {aid}: the other adapters stopped recording too"
+        guard.hurry()
+        tick("tried again")                 # what failed is recorded now: nothing is lost
+        assert not guard.waiting(), guard.waiting()
+        h = {"rna": hist("A"), "object": hist("B"), "scene": scene_hist()}[aid]
+        assert len(h.entries) > {"rna": before["A"], "object": before["B"], "scene": sh_len}[aid], (aid, where, "lost")
     # the history is still there and playable
     assert len(hist("A").entries) >= before["A"] and len(scene_hist().entries) >= sh_len
     for h in (hist("A"), hist("B"), scene_hist()):
         runtime._goto_history(h, 0, True)
         runtime._goto_history(h, len(h.entries), True)
     assert sculpt_still_records(), "sculpt recording stopped"
-    # Self-check switches it back on, with a fresh baseline (no step for what changed while off)
+    # Self-check clears the line in the sidebar; everything is recorded already
     n_before = {n: len(hist(n).entries) for n in ("A", "B")}
     selfcheck.run_checks(retry_failed=True)            # what the Self-check button runs
     assert not guard.failed(), guard.failed()
@@ -238,10 +243,9 @@ def test_animated_constraint_settings_are_not_steps():
     assert len(hist("A").entries) == n + 1
 
 
-def test_strokes_while_the_recorder_is_off_are_one_step():
-    """#118 (D46, D95): strokes made while a fault had the recorder switched off become one step of
-    their own when Self-check switches it back on; the next stroke is the step after it, and going back
-    over it gives the mesh from before the fault. A recorded object not changed meanwhile gets no step."""
+def test_a_stroke_after_an_error_is_its_own_step():
+    """After an error the recorder goes on: the stroke that failed is recorded with the next try, each later one is
+    its own step, and going back gives the mesh before each. A recorded object not changed meanwhile gets no step."""
     H.fresh()
     other = H.make_mesh(400, name="Other", location=(3, 0, 0))
     ob = H.make_mesh(400, name="Blob")
@@ -265,19 +269,19 @@ def test_strokes_while_the_recorder_is_off_are_one_step():
         runtime._tick_once()                        # the recorder's timer commits it and fails
     finally:
         runtime._observe = real
-    assert not guard.ok("recorder") and len(h.entries) == 2
-    H.fake_stroke(ob, 3)                            # made while the recorder is off
+    assert guard.ok("recorder") and len(h.entries) == 2
+    guard.hurry()
+    runtime._tick_once()                            # the next try
+    assert len(h.entries) == 3, "the stroke that failed is recorded"
     off = H.snapshot(ob)
-    selfcheck.run_checks(retry_failed=True)         # what the Self-check button runs
-    assert guard.ok("recorder")
+    selfcheck.run_checks(retry_failed=True)         # what the Self-check button runs: nothing is left to record
     assert len(ho.entries) == n_other               # nothing changed on it: no step
     H.fake_stroke(ob, 4)
     H.commit(ob)
     assert len(h.entries) == 4, [e.meta.get("label") for e in h.entries]
-    assert h.entries[2].meta.get("label") == "Changes While Off"
     runtime._goto_history(h, 3, True)               # back one step: only the last stroke is undone
     assert all((H.snapshot(ob)[k] == v).all() for k, v in off.items())
-    runtime._goto_history(h, 2, True)               # back over "Changes While Off": the mesh before the fault
+    runtime._goto_history(h, 2, True)               # back over the one that failed: the mesh before the fault
     assert all((H.snapshot(ob)[k] == v).all() for k, v in before.items())
 
 
@@ -374,7 +378,7 @@ def test_changes_while_off_hold_the_values_too():
 
 for fn in (test_rna_adapter_faults, test_object_adapter_faults, test_scene_adapter_faults, test_edit_steps_fault,
            test_object_mode_mesh_check_fault, test_mesh_change_without_an_operator_is_recorded,
-           test_animated_constraint_settings_are_not_steps, test_strokes_while_the_recorder_is_off_are_one_step,
+           test_animated_constraint_settings_are_not_steps, test_a_stroke_after_an_error_is_its_own_step,
            test_changes_while_off_never_ask_to_drop_steps, test_changes_while_off_go_on_past_an_object_that_fails,
            test_changes_while_off_hold_the_values_too):
     H.run(fn)

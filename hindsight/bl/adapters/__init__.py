@@ -26,9 +26,11 @@ from .colls import (  # noqa: F401
     write_collection_settings)
 from .core import (  # noqa: F401
     ALLOWLIST, Adapter, DEPENDENTS, ENABLED_KINDS, KINDS, MISSING_REFS, NAME_TAKEN, NEAREST, REFUSED, REF_NAMES, RNAAdapter,
-    WANTED, _F64, _MATH_SEQ, _PLAIN, _PROPS, _SIMPLE_PATH, _UI_PROPS, _anim_base, _fcurves, _live,
-    _note_ref, _props, _split, _without_animated, animated_paths, animated_slots, drop_changed_refs,
+    WANTED, _F64, _MATH_SEQ, _PLAIN, _PROPS, _SIMPLE_PATH, _UI_PROPS, _anim_base,
+    _note_ref, _props, _split, _without_animated, drop_changed_refs,
     kind_on, missing_refs, name_taken, normalise, note_name, same, set_struct_values, struct_values, to_rna)
+from .drivers import (  # noqa: F401
+    _fcurves, _live, animated_paths, animated_slots)
 from .extparts import (  # noqa: F401
     _FAILED, _ext_part, _part, _put, _upd)
 from .geometry import (  # noqa: F401
@@ -65,7 +67,7 @@ from .meshlists import (  # noqa: F401
     _PENDING_UV, _SK_FIELDS, _fill_made, _give_name, _reorder, _write_shapekeys, _write_vgroups,
     after_mesh_write, drop_recreated_orphans, group_lists, mesh_lists, shape_key_list, write_mesh_lists)
 from .modifiers import (  # noqa: F401
-    MOD_PREFIX, _MOD_SKIP, _NOT_REMADE, _set_modifier, modifier_values, write_modifiers)
+    MOD_PREFIX, _MOD_SKIP, _NOT_REMADE, _set_modifier, as_in_file, modifier_values, write_modifiers)
 from .objects import (  # noqa: F401
     OBJECT_TYPES_REMADE, ObjectAdapter, _REMAKE, _anim_body, _data_body, _recreate_object, _remake_data,
     _remove_object, object_body)

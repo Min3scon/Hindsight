@@ -5,7 +5,8 @@ import bpy
 from ...core.types import MISSING
 from .. import idmap
 from . import core
-from .core import refused, animated_slots, note_name, set_struct_values
+from .core import refused, note_name, set_struct_values
+from .drivers import animated_slots
 from .keys import ANIMATED, _RECREATED
 
 

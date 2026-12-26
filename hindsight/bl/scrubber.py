@@ -349,7 +349,7 @@ class _Drag:
         self.applied = self.start_pos     # last position sent to runtime.goto
         self.target = self.start_pos      # latest position under the mouse
         self.last_t = -1.0e9
-        self.compared = False            # paused objects are compared once a drag, at its first jump
+        self.compared = []               # what its first jump compared and read, for the release (runtime._left)
         self.timer = None
 
     def begin(self, context, x):
@@ -372,7 +372,6 @@ class _Drag:
             return
         rt = _runtime()
         rt.goto(context, self.target, final=False, compared=self.compared)
-        self.compared = True
         self.applied = self.target
         self.last_t = now
         rt.tag_redraw_all()

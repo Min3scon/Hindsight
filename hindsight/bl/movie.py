@@ -197,13 +197,12 @@ def _step_fcurve(scene):
 
 
 def action_fcurves(ad):
-    """F-Curves of an AnimData's action: legacy Action.fcurves (<= 4.x) or the slot's channel bag (5.x)."""
+    """F-Curves of an AnimData's action: Action.fcurves (<= 4.3) or the slot's channel bag (4.4+)."""
     act = ad.action if ad is not None else None
     if act is None:
         return None
-    fcs = getattr(act, "fcurves", None)
-    if fcs is not None:
-        return fcs
+    if not hasattr(act, "slots"):       # 4.4 and 4.5 still have Action.fcurves: the first slot's only (#804)
+        return act.fcurves
     try:
         from bpy_extras.anim_utils import action_get_channelbag_for_slot
         cb = action_get_channelbag_for_slot(act, ad.action_slot)

@@ -1044,6 +1044,7 @@ def test_global_opening_with_many_objects():
     before = where()
     path = os.path.join(tempfile.mkdtemp(prefix="hs_outside_"), "many.blend")
     bpy.ops.wm.save_as_mainfile(filepath=path)
+    bpy.ops.wm.open_mainfile(filepath=path)      # the first opening is always the quickest: it may not count for one side
     real, calls, took = runtime._back_together, [], {True: [], False: []}
     try:
         for compared in (False, True) * 4:

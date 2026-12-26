@@ -757,7 +757,7 @@ jobs:
             f=.tmp/two_blenders_$g
             one() {
               xvfb-run -a -s "-screen 0 1600x900x24 +extension GLX" \
-                python tests_ui/hs_ui.py run two_blenders --blender "${{ matrix.version }}" \
+                python tests_ui/hs_ui.py run two_blenders --blender "${{ matrix.version }}" --out-tag "${{ matrix.version }}_$g$1" \
                 $2 --geometry 0,0,1600,900 --timeout 300 --arg phase=$1 --arg glob=$g --arg dir=$f
             }
             one first --fresh & first=$!

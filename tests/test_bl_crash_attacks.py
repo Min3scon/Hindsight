@@ -325,7 +325,8 @@ def test_a_change_that_is_not_simply_recorded_is_told():
     told[:] = "", 0.0, False
     try:
         with mock.patch.object(datarec, "_commit", side_effect=ValueError("planted")):
-            datarec.commit("Move")
+            assert guard.attempt("datarec", datarec.commit, "Move", since=runtime.time.time(),
+                                 name="datarec") is guard.FAILED        # as the timer does
         assert "may not be recorded" in told[0], told
     finally:
         guard.reset()

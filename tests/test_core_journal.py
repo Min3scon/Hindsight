@@ -6,6 +6,7 @@ Uses the real core.step / core.history / core.registry when importable; otherwis
 HS_STANDINS=1 / --standins) installs simple stand-ins so this layer is testable on its own.
 """
 import base64
+import io
 import json
 import pickle
 import shutil
@@ -336,8 +337,8 @@ def test_open_keeping_records():
             j.append(*r)
         j.flush()
         j.close()
-        with open(path, "ab") as fh:                 # a record cut off by a crash
-            fh.write(_HEAD.pack(MAGIC, RTYPES["STEP"], 2, 5000) + b"{}" + b"x" * 100)
+        with open(path, "ab") as fh:                 # a record cut off by a crash, as append() writes it since #646
+            fh.write(_HEAD.pack(MAGIC, RTYPES["STEP"], 12, 5000) + b'{"len":5000}' + b"x" * 100)
         k = Journal(path, keep=True)
         assert k.read() == recs
         assert k.read() == recs                      # the second read reads the file
@@ -353,7 +354,7 @@ def test_open_keeping_records():
         k.truncate(0)
         assert k.read() == []
         k.close()
-        # a header that isn't JSON: read() has always stopped there, and so do the kept records
+        # a header that isn't JSON: damaged, and what comes after it is read (#646)
         bad = os.path.join(d, "bad.hsj")
         b = Journal(bad)
         b.append("STEP", {"hist": "H", "at": 0}, b"p0")
@@ -367,7 +368,7 @@ def test_open_keeping_records():
         b.append("STEP", {"hist": "H", "at": 2}, b"p2")
         b.close()
         plain = Journal(bad).read()
-        assert plain == [("STEP", {"hist": "H", "at": 0}, b"p0")], plain
+        assert [(r[0], r[2]) for r in plain] == [("STEP", b"p0"), ("DAMAGED", None), ("STEP", b"p2")], plain
         kb = Journal(bad, keep=True)
         assert kb.read() == plain and kb.size() == os.path.getsize(bad)
         kb.close()
@@ -409,17 +410,24 @@ def test_crash_tolerance():
             assert j.read() == recs[:3] + [("CURSOR", {"hist": "H", "cursor": 2}, b"")], cut
             j.close()
 
+        # What can't be read stays in the file and is read as DAMAGED, the sound records around it come back and new
+        # ones go behind it (#646: cutting it off lost what could still be read, and every sound record after it).
+        def sound(recs):
+            return [r for r in recs if r[0] != "DAMAGED"]
+
         # 2) garbage tail
         offs, full = fresh()
         with open(path, "ab") as fh:
             fh.write(b"HSJ1" + os.urandom(77))
         j = Journal(path)
-        assert j.read() == recs and j.size() == full and os.path.getsize(path) == full
+        got = j.read()
+        assert got[:5] == recs and [r[0] for r in got[5:]] == ["DAMAGED"], [r[0] for r in got]
+        assert j.size() == os.path.getsize(path) == full + 81
         j.append("RESET", {"hist": "H"})
-        assert j.read() == recs + [("RESET", {"hist": "H"}, b"")]
+        assert j.read() == got + [("RESET", {"hist": "H"}, b"")]
         j.close()
 
-        # 3) flipped byte in a payload, in a header JSON, in the magic -> stops before that record
+        # 3) flipped byte in a payload, in a header JSON, in the magic -> costs that record only
         for where in ("payload", "json", "magic"):
             offs, full = fresh()
             pos = {"payload": offs[2] + 17 + 30 + 50, "json": offs[2] + 17 + 2, "magic": offs[2]}[where]
@@ -428,30 +436,143 @@ def test_crash_tolerance():
                 b = fh.read(1)
                 fh.seek(pos)
                 fh.write(bytes([b[0] ^ 0x40]))
-            # reading through a fresh reader (no truncation yet) stops before record 2
             j = Journal(path)
-            assert j.read() == recs[:2], where
-            assert j.size() == offs[2], where
+            got = j.read()
+            assert sound(got) == recs[:2] + recs[3:] and [r[0] for r in got].index("DAMAGED") == 2, where
+            assert j.size() == os.path.getsize(path) == full, where
             j.append("SAVE", {"blend": "x.blend"})
-            assert j.read() == recs[:2] + [("SAVE", {"blend": "x.blend"}, b"")], where
+            assert j.read() == got + [("SAVE", {"blend": "x.blend"}, b"")], where
             j.close()
 
-        # 4) corruption appearing under a live journal: read() still stops silently
+        # 4) corruption appearing under a live journal: read() passes over it
         offs, full = fresh()
         j = Journal(path)
         with open(path, "r+b") as fh:
             fh.seek(offs[1] + 20)
             fh.write(b"\xff\xff\xff\xff")
-        assert j.read() == recs[:1]
+        got = j.read()
+        assert sound(got) == recs[:1] + recs[2:] and got[1][0] == "DAMAGED", [r[0] for r in got]
         j.close()
 
         # 5) empty / non-journal file
         with open(path, "wb") as fh:
             fh.write(b"not a journal at all")
         j = Journal(path)
-        assert j.read() == [] and j.size() == 0 and os.path.getsize(path) == 0
+        assert sound(j.read()) == [] and j.size() == os.path.getsize(path) == 20
         j.close()
     finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+
+def test_a_damaged_end_is_no_half_written_one():
+    """#646: a crash in the middle of a write leaves the start of a record: it is cut off and nothing is said. Two
+    damaged bytes in a whole last record, one in its lengths, looked the same and were cut off without a word."""
+    from hindsight.core import journal
+    d = _tmp()
+    try:
+        path = os.path.join(d, "j.hsj")
+        step = b"HSS3" + bytes(range(7, 256, 5))
+        plain = b'{"hist":"H","at":2}'
+        old = journal._HEAD.pack(b"HSJ1", 1, len(plain), len(step)) + plain + step     # as written before "len"
+        old += journal._CRC.pack(journal.crc32(old) & 0xFFFFFFFF)
+
+        def end(data, file=False):
+            """What Journal() finds in data and keeps of it. Thousands of files take a minute: file for a few."""
+            if not file:
+                recs = []
+                ends = [r[1] for r in journal._records(journal._scan(io.BytesIO(data), len(data), True), recs)]
+                return [r[0] for r in recs][1:], ends[-1]
+            with open(path, "wb") as fh:
+                fh.write(data)
+            j = journal.Journal(path, keep=True)
+            try:
+                return [r[0] for r in j.read()][1:], j.size()
+            finally:
+                j.close()
+        errors = []
+        for what, last in (("step", ("STEP", {"hist": "H", "at": 2}, step)), ("cursor", ("CURSOR", {"hist": "H", "cursor": 1})),
+                           ("old step", None)):
+            if os.path.exists(path):
+                os.remove(path)
+            j = journal.Journal(path)
+            j.append("SAVE", {"blend": "x"})
+            at = j.size()
+            if last:
+                j.append(*last)
+            j.close()
+            with open(path, "rb") as fh:
+                data = fh.read() + (b"" if last else old)
+            assert end(data) == end(data, True) == ([what.split()[-1].upper()], len(data)), what
+            assert end(data[:at + 9], True) == ([], at) and os.path.getsize(path) == at, what
+            hurt = bytearray(data)
+            hurt[at + 5] ^= 0xFF
+            hurt[-9] ^= 0xFF
+            assert end(hurt, True) == (["DAMAGED"], len(data)) and os.path.getsize(path) == len(data), what
+            for cut in range(at + 1, len(data)):
+                # an old one that stops in its payload: nobody can tell, so it is kept and said
+                if end(data[:cut]) != ([], at) and (last or cut < at + journal._HEAD.size + len(plain)):
+                    errors.append(f"{what}, cut at {cut - at}: not taken for a half-written end")
+            for a in range(4, journal._HEAD.size):
+                for b in range(at + a + 1, len(data)):
+                    for x in (0xFF, 1 << b % 8):
+                        hurt = bytearray(data)
+                        hurt[at + a] ^= x
+                        hurt[b] ^= x
+                        if end(hurt) != (["DAMAGED"], len(data)):
+                            errors.append(f"{what}, bytes {a} and {b - at} ^ {x}: cut off as if half-written")
+        assert not errors, f"{len(errors)}:\n" + "\n".join(errors[:12])
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+
+def test_a_damaged_record_is_kept():
+    """#646: starting again renames a record with damage. The newest three stay; if it can't be renamed nothing is
+    emptied and the next records go behind it."""
+    from hindsight.core import journal
+    d = _tmp()
+    replace = journal.os.replace
+    try:
+        path, left = os.path.join(d, "j.hsj"), []
+
+        def hurt(n):
+            with open(path, "wb") as fh:
+                fh.write(b"HSJ1" + bytes([100 + n]) * 50)
+            os.utime(path, (1000 - n, 1000 - n))        # its time doesn't say which was renamed last
+            return journal.Journal(path)
+        for n in range(1, 6):
+            j = hurt(n)
+            j.truncate(0)
+            j.append("SAVE", {"n": n})
+            assert j.read() == [("SAVE", {"n": n}, b"")]
+            j.close()
+            left = sorted(open(os.path.join(d, f), "rb").read()[4] - 100 for f in os.listdir(d) if "-damaged-" in f)
+            assert n in left and len(left) == min(n, 3), (n, left)
+
+        # each window of a .blend has a record of its own (j-1.hsj): three together, not three each; another .blend's stay
+        path = os.path.join(d, "k.hsj")
+        hurt(1).truncate(0)
+        path = os.path.join(d, "j-1.hsj")
+        for n in (6, 7):
+            hurt(n).truncate(0)
+        left = sorted(open(os.path.join(d, f), "rb").read()[4] - 100 for f in os.listdir(d) if f.startswith("j")
+                      and "-damaged-" in f)
+        assert len(left) == 3 and 7 in left, left
+        assert [f for f in os.listdir(d) if f.startswith("k-damaged-")]
+        path = os.path.join(d, "j.hsj")
+
+        def held(*_a):
+            raise PermissionError("held")
+        j = hurt(9)
+        journal.os.replace = held
+        j.truncate(0)
+        journal.os.replace = replace
+        j.append("SAVE", {"n": 9})
+        assert [r[0] for r in j.read()] == ["DAMAGED", "SAVE"]
+        j.close()
+        with open(path, "rb") as fh:
+            assert fh.read().startswith(b"HSJ1" + bytes([109]) * 50)
+    finally:
+        journal.os.replace = replace
         shutil.rmtree(d, ignore_errors=True)
 
 
@@ -992,9 +1113,58 @@ def test_embed_base64():
     _assert_reg_matches(reg2, originals, reg)
 
 
+def test_a_record_whose_header_is_no_object_does_not_stop_the_opening():
+    import hindsight.core.journal as journal_mod
+    """A header that is a number or a list, with a right checksum: the record still opens, and nothing is cut off."""
+    for text in (b"7", b"[]", b"null", b'"x"'):
+        path = os.path.join(tempfile.mkdtemp(), "a-b.hsj")
+        j = journal_mod.Journal(path); j.append("STEP", {"seq": 1}, b"abc"); j.close()
+        raw = journal_mod._HEAD.pack(journal_mod.MAGIC, journal_mod.RTYPES["STEP"], len(text), 0) + text
+        with open(path, "ab") as fh:
+            fh.write(raw + journal_mod._CRC.pack(journal_mod.crc32(raw) & 0xFFFFFFFF))
+        size = os.path.getsize(path)
+        for keep in (False, True):
+            j = journal_mod.Journal(path, keep=keep)
+            assert [r[0] for r in j.read()] == ["STEP", "DAMAGED"], text       # said, not passed over
+            j.close()
+            assert os.path.getsize(path) == size, text
+
+
+def test_many_damaged_records_are_read_in_one_pass():
+    """#646: every other record has a wrong byte: the sound ones come back, and the file isn't read again for each."""
+    import io
+    from hindsight.core import journal as J
+
+    class Counted(io.BytesIO):
+        n = 0
+
+        def read(self, size=-1):
+            out = super().read(size)
+            self.n += len(out)
+            return out
+
+    d = tempfile.mkdtemp(prefix="hs_many_")
+    try:
+        path = os.path.join(d, "m.hsj")
+        with J.Journal(path) as j:
+            for i in range(6000):
+                j.append("META", {"hist": "%016x" % i})
+        data = bytearray(open(path, "rb").read())
+        size = len(data) // 6000
+        for i in range(1, 6000, 2):
+            data[i * size + 25] ^= 1
+        fh = Counted(bytes(data))
+        found = [rec[2] for rec in J._scan(fh, len(data), True)]
+        assert (len(found) - found.count(None), found.count(None)) == (3000, 3000), len(found)
+        assert fh.n < 100 * len(data), "%d times the file" % (fh.n // len(data))
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+
 TESTS = [
+    test_many_damaged_records_are_read_in_one_pass, test_a_record_whose_header_is_no_object_does_not_stop_the_opening,
     test_append_read_roundtrip,
-    test_crash_tolerance,
+    test_crash_tolerance, test_a_damaged_end_is_no_half_written_one, test_a_damaged_record_is_kept,
     test_atomic_write,
     test_registry_roundtrip,
     test_sidecar,
