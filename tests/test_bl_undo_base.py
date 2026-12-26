@@ -61,6 +61,13 @@ def grow():
     cube().scale.x += 1
 
 
+def swap():
+    me = cube().data.copy()
+    me.name = "Other"
+    me.vertices[7].co.z += 2
+    cube().data = me
+
+
 def mode(m):
     C.view_layer.objects.active = cube()
     bpy.ops.object.mode_set(mode=m)
@@ -89,7 +96,7 @@ def note():
     look()
 
 
-def play(acts, undos, after=(bump, 0, 0.25), quiet_start=False):
+def play(acts, undos, after=(bump, 0, 0.25), quiet=None):
     """acts: (has it its own entry on Blender's undo, function, arguments). Then Ctrl+Z, the whole slider both ways, one more
     change, the whole slider again"""
     H.fresh()
@@ -115,10 +122,10 @@ def play(acts, undos, after=(bump, 0, 0.25), quiet_start=False):
             at[pos()[0]] = shown()
         made, last = ids(), pos()[1]
         assert last > first and set(at) == set(range(first, last + 1)), ("the acts made no steps", sorted(at), last)
-        if quiet_start:                     # Hindsight's own Ctrl+Z in a sculpt mode: no entry on Blender's undo
+        if quiet is not None:                     # Hindsight's own Ctrl+Z in a sculpt mode: no entry on Blender's undo
             runtime.IN_HANDLER[0] = True
             try:
-                runtime.goto(C, first - 1)
+                runtime.goto(C, first + quiet)
             finally:
                 runtime.IN_HANDLER[0] = False
             look()
@@ -150,7 +157,7 @@ def play(acts, undos, after=(bump, 0, 0.25), quiet_start=False):
         extra = pos()[1] - last
         assert extra <= undos, ("more steps than undos", extra)
         go(pos()[1])
-        if scene is not None and not quiet_start:
+        if scene is not None and quiet is None:
             assert shown() == scene, ("what the undo brought is at no place of the slider", extra)
         if after and cube() is not None:
             fn, *a = after
@@ -190,8 +197,12 @@ def test_in_edit_mode():
     play([(1, bump, 4, 0.1), (1, mode, "EDIT"), (1, bump, 5, 0.3), (1, bump, 6, 0.3), (0, mode, "OBJECT"), (0, bump, 2, 0.2)], 1)
 
 
+def test_after_a_change_of_mesh():
+    play([(1, bump, 1, 1), (1, swap), (1, bump, 3, 4), (1, bump, 4, 1), (0, bump, 5, 3)], 1)
+
+
 def test_the_making_undone_and_two_undos():
-    play([(1, bump, 1, 1), (1, bump, 2, 2), (1, bump, 3, 4)], 2, quiet_start=True)
+    play([(1, bump, 1, 1), (1, bump, 2, 2), (1, bump, 3, 4)], 2, quiet=-1)
 
 
 def test_an_ordinary_undo_makes_no_step():
