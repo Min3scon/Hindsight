@@ -512,7 +512,7 @@ def _leans_on(o, once) -> set:
                 *(t for f in getattr(getattr(o, "animation_data", None), "drivers", ()) for v in f.driver.variables for t in v.targets)]
         for r in rows:                             # grows: settings in settings
             at = [getattr(r, p.identifier) for p in r.bl_rna.properties if p.type == "POINTER" and p.identifier != "rna_type"]
-            for v in at + (r.values() if isinstance(r, bpy.types.NodesModifier) and not hasattr(r, "properties") else []):
+            for v in (*at, *(r.values() if isinstance(r, bpy.types.NodesModifier) and not hasattr(r, "properties") else ())):
                 if isinstance(v, bpy.types.ID):
                     out |= _leans_on(v, once) if isinstance(v, bpy.types.NodeTree) else {v}
                 elif isinstance(v, bpy.types.bpy_struct) and v not in rows:
@@ -642,6 +642,7 @@ def _on_journal(rtype, header, payload_fn=None) -> None:
             header.update({k: v for k, v in ties.items() if v}, op=payload_fn.op)
         except Exception as e:          # the step is written all the same
             _J["op"] = None             # the next step looks again
+            header["tied"] = ["data unknown"]       # never free: like a shared mesh, any damage then stops all (as_ever)
             log.error_once(("ties", str(e)), f"crash-recovery ties error: {e}", e)
     q = _JW["q"]
     if getattr(payload_fn, "on_main", False):
