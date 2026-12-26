@@ -754,18 +754,17 @@ def _hold_unused(text) -> None:
         colls = {*loose._DATA_COLLS, "grease_pencils", "grease_pencils_v3"} - {"meshes", "volumes"}
         left = {u: d for c in colls for d in getattr(bpy.data, c, ())
                 if not d.users and d.library is None and (u := idmap.uid_of(d)) and idmap.find(u) == d}   # not a copy with its id
-        steps = [e for h in runtime.reg().all() for e in reversed(h.entries) if e.kind == runtime.DATA] if left else []
+        steps = [e for h in runtime.reg().all() for e in reversed(h.entries)] if left else []
         live = set(steps)
         if any(u in _NAMED and _NAMED[u]() not in live for u in left):      # that step is gone: another may name it
             _READ.clear()
             _NAMED.clear()
         extra = left.keys() - _NAMED.keys()     # what no step read so far names
-        stop = time.perf_counter() + READ_S
-        for e in steps:
+        unread = [e for e in steps if e not in _READ] if extra else ()
+        stop = time.perf_counter() + READ_S     # (after that: a slow computer reads on at every save too)
+        for e in unread:
             if not extra:
                 break
-            if e in _READ:
-                continue
             try:
                 ids = ids_in(e) if time.perf_counter() < stop else None
             except Exception:

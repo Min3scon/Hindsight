@@ -6,7 +6,8 @@ import tests.harness as H
 from tests import oracle as O
 from tests import t1_gate_lib as L
 from hindsight.core import globaltl
-from hindsight.bl import cleanup, datarec, persistence as ps, runtime
+from hindsight.bl import cleanup, datarec, idmap, persistence as ps, runtime
+from hindsight.core.step import ids_in
 
 C, D = bpy.context, bpy.data
 OLD = bpy.app.version < (4, 3)
@@ -262,6 +263,76 @@ def test_what_no_step_needs_leaves_the_file():
         assert not bones(), (how, bones())
 
 
+def held():
+    """What a save made now would keep."""
+    text = D.texts.get(ps.TEXT_NAME) or D.texts.new(ps.TEXT_NAME)
+    ps._hold_unused(text)
+    names = {d.name for d in (text.get(KEPT) or {}).values()}
+    text.pop(KEPT, None)
+    return names
+
+
+def test_no_time_to_read_the_steps_keeps_everything():
+    low, top, was = begin("armature")
+    go(low)
+    idmap.uid_of(D.armatures.new("Spare"), create=True)     # no step names it
+    was_s, ps.READ_S = ps.READ_S, 0
+    try:
+        for _ in range(3):
+            assert held() == {"Armature", "Spare"}, held()
+        save_open("no time")
+        assert len(D.armatures) == 2, D.armatures.keys()
+    finally:
+        ps.READ_S = was_s
+    for _ in range(50):         # each save reads on
+        names = held()
+    assert names == {"Armature"}, names
+    save_open("time")
+    assert D.armatures.keys() == ["Armature"], D.armatures.keys()
+    go(top)
+    assert look() == was
+
+
+def points_at(both):
+    """A curve only a custom property uses, set alone or in one step with a change of the mesh: (before, after)"""
+    begin("empty")
+    bpy.ops.mesh.primitive_cube_add(); tick(); L.tick_like("Cube"); tick()
+    ob, low = C.object, length()
+    if both:
+        ob.data.vertices[0].co.x += 1; ob.data.update()
+    ob["points at"] = D.curves.new("Held", "CURVE")
+    ob.update_tag(); tick(); L.tick_like("Points at"); tick()
+    return low, length()
+
+
+def test_data_only_a_property_uses():
+    for both in (False, True):
+        low, top = points_at(both)
+        for packed in (False, True):
+            if packed:
+                runtime.packer.drain(30)
+            go(low)
+            save_open("property")
+            go(top)
+            got = [o.get("points at") for o in C.scene.objects if o.name == "Cube"]
+            assert got and got[0] and got[0].name == "Held", (both, packed, got)
+
+
+def test_kept_as_long_as_one_step_names_it():
+    for last_first in (False, True):
+        low, top = points_at(False)
+        ob, d = D.objects["Cube"], D.curves["Held"]
+        del ob["points at"]; ob.update_tag(); tick(); L.tick_like("Gone"); tick()       # a second step that names it
+        idmap.uid_of(D.armatures.new("Spare"), create=True)     # so every step is read
+        naming = [(h, e) for h in runtime.reg().all() for e in h.entries if idmap.uid_of(d) in ids_in(e)]
+        assert len(naming) == 2 and not d.users, (len(naming), d.users)
+        for h, e in naming[::-1 if last_first else 1]:
+            assert held() == {"Held"}, held()
+            h.entries.remove(e)
+        del e, naming
+        assert held() == set(), held()
+
+
 def test_data_that_is_gone_is_said_in_the_sidebar():
     low, top, _was = begin("armature")
     go(low)
@@ -280,6 +351,7 @@ if __name__ == "__main__":
     for t in (test_saved_before_the_step, test_saved_at_the_start_twice, test_saved_in_the_middle,
               test_saved_after_deleting, test_a_copy_leaves_the_session_as_it_was, test_two_at_once_and_a_second_scene,
               test_a_copy_with_the_same_id_is_not_kept_instead, test_an_object_without_its_details_makes_no_step, test_what_no_step_needs_leaves_the_file,
-              test_data_that_is_gone_is_said_in_the_sidebar):
+              test_data_that_is_gone_is_said_in_the_sidebar, test_no_time_to_read_the_steps_keeps_everything,
+              test_data_only_a_property_uses, test_kept_as_long_as_one_step_names_it):
         H.run(t)
     H.finish()
