@@ -929,6 +929,7 @@ def _hold_unused(text) -> None:
         need = {u: d for u, d in left.items() if u not in extra}
         if need:
             text[KEPT_PROP] = need
+        runtime.reg().saved[runtime.UNUSED_KEY] = sorted(left)
     except Exception as e:
         guard.fail("saving", e, "could not keep the data of objects the slider can bring back")
 
