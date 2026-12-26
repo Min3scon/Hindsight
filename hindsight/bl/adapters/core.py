@@ -505,10 +505,16 @@ def struct_values(st, skip=_UI_PROPS, skip_prefix: tuple = (), anim=None, at=Non
             if is_flag and (v is None or v.type == "NONE"):      # no force field yet: turning it on is a change
                 out[ident] = {"type": "NONE"}
             elif v is not None:
+                once = None if anim else (idmap.frame_cache() or {}).get("structs")      # a commit reads these for the step and for the body
+                if once is not None and (key := (st.as_pointer(), st.bl_rna.identifier, ident)) in once:
+                    out[ident] = dict(once[key])
+                    continue
                 out[ident] = struct_values(v, _UI_PROPS if ident in _WITH_POINTERS and skip is not _DEEP_SKIP else _DEEP_SKIP, (), anim, None if base is None else f"{base}{ident}.")
                 for names in _SAME_VALUE.get(v.bl_rna.identifier, ()) if anim else ():       # one value under more names: keyed as one, keyed as all
                     if any(out[ident].get(n) == ANIMATED for n in names):
                         out[ident].update(dict.fromkeys(names, ANIMATED))
+                if once is not None:
+                    once[key] = dict(out[ident])
             continue
         if ptype == "POINTER":
             if v is None or isinstance(v, bpy.types.ID):
