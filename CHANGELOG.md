@@ -29,6 +29,8 @@ This build was tested headless on Blender 4.2 and 5.0 to 5.3, and in real Blende
 
 Damage in a crash record costs as little as possible (#646): before, one damaged byte lost every unsaved step behind it, and what couldn't be read was cut off. Now only the object whose step is damaged loses its steps from there on (with the objects a join ties to it; a join that was finished before the damage stays whole), the others come back complete (one large operation, such as a deletion of many tied objects, stops as a whole), a message says so, and the damaged record is kept (the newest three of each .blend).
 
+A crash record that can't be read, because another program holds it or the disk gives an error, is kept (#646): before, it counted as empty and was deleted with every unsaved step in it. Now a message asks you to open the file again, and then the steps come back.
+
 Deleting many objects at once (about ten or more) whose meshes have the objects' names is recorded whole (#646): before, recording could stop halfway, so that deletion was only partly in the history and moves of the objects left behind made no step.
 
 New:
