@@ -320,7 +320,7 @@ def _recreate_object(scene, uid, body, snap):
         try:
             m = ob.modifiers.new(w["name"], w["type"])
             m.name = w["name"]
-            set_struct_values(m, w.get("values") or {}, ob, f'modifiers["{m.name}"].')
+            set_struct_values(m, w.get("values") or {}, ob, f'modifiers["{m.name}"].', "mod:" + m.name)
             _set_id_props(m, w.get("custom"))
             _set_gn_inputs(m, w.get("gn"))
             _set_physics_modifier(ob, m, w)

@@ -82,7 +82,7 @@ def _physics(ob) -> dict:
 
 
 def _set_physics_modifier(ob, m, w) -> None:
-    set_struct_values(m, w.get("nested") or {}, ob, f'modifiers["{m.name}"].')
+    set_struct_values(m, w.get("nested") or {}, ob, f'modifiers["{m.name}"].', "mod:" + m.name)
     pr = w.get("particles")
     ps = getattr(m, "particle_system", None)
     if isinstance(pr, dict) and ps is not None:

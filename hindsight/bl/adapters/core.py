@@ -243,6 +243,7 @@ def same(a, b) -> bool:
 ENABLED_KINDS = [None]       # set of kind ids, or None for all (datarec keeps this up to date)
 MISSING_REFS: dict = {}      # D37: object uid -> {path: (referenced id, adapter, adapter path)}
 WANTED: dict = {}            # D60: (object uid, adapter, adapter path) -> the recorded value MISSING_REFS
+UNFOUND: set = set()         # ids the write that is going on didn't find for a struct without an owner (datarec.sync_missing_refs files them)
 REF_NAMES: dict = {}         # D57: id -> how the sidebar named it when the file was saved
 NAME_TAKEN: dict = {}        # D47: uid -> the name it should have, which another datablock holds
 
@@ -588,8 +589,10 @@ def set_struct_values(st, values: dict, owner=None, prefix: str = "", apath: str
             ref = v["ref"]
             v = idmap.find(ref) if ref else None
             _note_ref(owner, prefix + ident, ref, v, "scene" if isinstance(owner, bpy.types.Scene) else "object", apath)
+            if v is None and ref and owner is None:
+                UNFOUND.add(ref)
             world = v is None and cur is not None and isinstance(st, bpy.types.RigidBodyWorld)
-            if world or v is None and ref and owner is None:
+            if world:
                 refused()         # what is there instead is no change the person made
             if world:
                 return            # (without its collection every body in it is lost)

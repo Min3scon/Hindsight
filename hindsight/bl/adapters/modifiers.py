@@ -89,8 +89,8 @@ def write_modifiers(ob, values: dict, recorded=None) -> None:
 def _set_modifier(ob, m, rec: dict) -> None:
     vals = rec.get("values") or {}
     if "node_group" in vals:                    # the node group first: the inputs are its sockets
-        set_struct_values(m, {"node_group": vals["node_group"]}, ob, f'modifiers["{m.name}"].')
-    set_struct_values(m, vals, ob, f'modifiers["{m.name}"].')
+        set_struct_values(m, {"node_group": vals["node_group"]}, ob, f'modifiers["{m.name}"].', MOD_PREFIX + m.name)
+    set_struct_values(m, vals, ob, f'modifiers["{m.name}"].', MOD_PREFIX + m.name)
     _set_id_props(m, rec.get("custom"))
     _set_gn_inputs(m, rec.get("gn"))
     _set_physics_modifier(ob, m, {"nested": rec.get("nested"), "particles": None})
