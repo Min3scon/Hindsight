@@ -27,6 +27,21 @@ def changes(q):
             return {k: str(getattr(e, k))[:260] for k in ("data", "changes", "delta", "payload") if getattr(e, k, None) is not None} or str({k: str(v)[:200] for k, v in vars(e).items()} if hasattr(e, "__dict__") else dir(e))[:500]
 
 
+def sel(w):
+    t = D.objects.get("Thing"); a = C.view_layer.objects.active
+    if ON[0]: print("RESULT    sel", w, t and (t.type, t.select_get(), len(t.users_collection)), "active", a and a.name, "| Twin", (x := D.objects.get("Twin")) and (x.type, x.data.name, x.data.users), flush=True)
+
+
+ON = [False]
+from hindsight.bl import adapters
+def wrap(m, n):
+    f = getattr(m, n)
+    def g(*a, **k):
+        w = f"{n} {[getattr(x, 'name', x if isinstance(x, (str, bool)) else type(x).__name__) for x in a]}"[:150]; sel("before " + w); r = f(*a, **k); sel("after " + w); return r
+    setattr(m, n, g)
+wrap(datarec, "write"); wrap(adapters, "with_data") if hasattr(adapters, "with_data") else None; wrap(datarec, "let_drivers_run"); wrap(datarec, "push_undo"); wrap(runtime, "_after_mesh_write")
+
+
 def walk(add, target, more=None):
     T.H.fresh(); T.L.track_all(); datarec.set_file_tracked(True); runtime.set_global(C, True)
     T.tick(); T.L.tick_like("Start"); T.tick(); seen = {}
@@ -46,7 +61,9 @@ def walk(add, target, more=None):
     for q in was: print("RESULT   ", q, flush=True)
     for place in [*range(top - 1, min(seen) - 1, -1), *range(min(seen) + 1, top + 1), min(seen), top]:
         for when in ("goto", "commit"):
-            if when == "goto": runtime.global_goto(C, place); T.tick()
+            ON[0] = when == "goto" and place in (3, 4)
+            sel(f"PLACE {place} {when}")
+            if when == "goto": runtime.global_goto(C, place); sel("jumped"); T.tick(); sel("ticked")
             else: datarec.commit(label="Change", uids=None, mesh=True, settled=True); T.tick()
             now = full(); gone = [q for q in was if q[2:] not in [p[2:] for p in now] or q[0] not in [p[0] for p in now]]; new = [q for q in now if q not in was]
             if now != was:
