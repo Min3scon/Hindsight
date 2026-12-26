@@ -1439,6 +1439,7 @@ def check_mode_transition() -> None:
         if prev is None or all(guard.attempt(("leave", uid), _leave, prev, m, since=0.0 if same else time.time(),
                                              what=RECORDING_TEXT.format(prev.name)) is not guard.FAILED for m in modes):
             _LEAVING.pop(uid, None)
+            guard.healed(("leave", uid), ("commit", uid))      # recorded, or gone: named no more
     if not same and obj is not None and obj.type == "MESH" and mode in TRACK_MODES \
             and (mode != "TEXTURE_PAINT" or texture_on()) and not is_excluded(obj):
         part = "enter", _TRACK["uid"]
