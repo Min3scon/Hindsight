@@ -1837,16 +1837,17 @@ def resolve_missing_refs() -> None:
 
 def left_behind(moves, first=None):
     """#793: call it before a jump of these (history, position) and its answer after: loose data that came or went, and collections
-    and hiding of objects if a scene's history moves, that differ from the record only then are the state now: the jump left them,
+    and hiding of the objects moved (of all if a scene's history moves), that differ from the record only then are the state now: the jump left them,
     no step cuts what is ahead. No id is given (uid_of): a jump takes away what has one and no step."""
     moved = [h for h, p in moves if any(e.meta.get("kind") == DATA for e in h.entries[min(h.cursor, p):max(h.cursor, p)])]
     if not moved and first is None:
         return lambda: None
-    places, mine = first or (not _local_scene_ids().isdisjoint(m for h in moved for m in h.members), None)
+    ids = {m for h in moved for m in h.members}
+    only, mine = first or (ids | _local_scene_ids() if _local_scene_ids().isdisjoint(ids) else None, None)
     found, uid, inv, A = set(), idmap.uid_of, ("scene", adapters.INV_LOOSE), adapters.objects
     with idmap.frame():
         refs = {c: uid(c) or "" for c in bpy.data.collections} | {s.collection: f"scene:{uid(s)}" for s in bpy.data.scenes}
-        for u in tracked_uids() if places else tracked_uids() & _local_scene_ids():
+        for u in tracked_uids() if only is None else tracked_uids() & only:
             idb, was = idmap.find(u), _state(u).values
             if idb is None or not was or is_linked(idb):
                 continue
@@ -1864,7 +1865,7 @@ def left_behind(moves, first=None):
             if ids := {k for k in rest if isinstance(k, str)}:
                 was[inv] = sorted({*was[inv]} ^ ids)
             was.update({k: now[k] for k in rest & now.keys()})
-    return lambda: left_behind((), (places, found))
+    return lambda: left_behind((), (only, found))
 
 
 def _recorded(st: MeshState, aid: str, path: str):
