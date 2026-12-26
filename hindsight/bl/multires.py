@@ -193,9 +193,10 @@ def hash_of(raw: bytes) -> bytes:
     out[(pos + 8)[:, None] + np.arange(8)] = 0                          # the blocks' addresses
     # 4.5 writes a material under a new address each time: in raw data the mesh itself points to (its list of them) read by number
     words = lambda b: out[b[0] + hs:b[0] + b[2] - (b[2] - hs) % 8].view(np.uint64)
-    held = np.concatenate([words(b) for b in keep if b[1] in _OWN_IDS])
+    held = np.unique(np.concatenate([words(keep[i]) for i in np.flatnonzero(struct) if keep[i][1] in _OWN_IDS]))
     ids = [a for a in (raw[b[0] + 8:b[0] + 16] for b in blocks if b[1] != b"DATA") if any(a)]
-    for i in np.flatnonzero(np.isin(u8[(pos + 8)[:, None] + np.arange(8)].view(np.uint64).ravel(), held) & ~struct):
+    was = u8[(pos + 8)[:, None] + np.arange(8)].view(np.uint64).ravel()
+    for i in np.flatnonzero((held[np.searchsorted(held, was) % len(held)] == was) & ~struct):   # np.isin sorts every block: 5 % more
         for k, a in enumerate(ids, 1):
             words(keep[i])[words(keep[i]) == np.frombuffer(a, np.uint64)] = k
     structs = [keep[i] for i in np.flatnonzero(struct)]
