@@ -241,7 +241,7 @@ def _others_steps(p: str) -> bool:
         recs = journal.headers(p)
     except OSError as e:
         return not isinstance(e, FileNotFoundError) or os.path.isfile(p)
-    return bool(_since_save(recs)) and recs[-1][1].get("s") != _J["sid"]
+    return bool(_since_save(recs) or _made_since_save(recs)) and recs[-1][1].get("s") != _J["sid"]
 
 
 def _was_left(recs) -> bool:
@@ -1184,12 +1184,15 @@ def _end_beside(path) -> None:
     if not _J["beside"]:
         return
     runtime.load_notes[:] = [n for n in runtime.load_notes if n[1] != LEFT_IN_5_TEXT]
-    own = journal_path(path)
-    first, _J["beside"] = _J["beside"], None
-    if not _same_path(first, path):
+    own, j = journal_path(path), _J["journal"]
+    if not _same_path(_J["beside"], path):
+        _J["beside"] = None
         return              # a Save As: the first file and its journal are as they were
-    kept, theirs = False, journal_path(path)
+    kept, theirs = False, journal_path(path, False)
     try:
+        if (j is None or j.closed) and os.path.isfile(own):
+            _open_journal(path)                 # turned off and on since: its record goes with the file all the same
+        _J["beside"] = None
         kept = not journal.held(theirs)
         with contextlib.suppress(OSError):      # one that can't be read is kept too
             kept = kept and bool(_made_since_save(_read_record(theirs)))
@@ -1471,11 +1474,11 @@ def _made_since_save(recs, save_id=None) -> list:
     out, opened = [], 0
     for r in recs:
         out.append(r)
-        if r[0] == "SAVE" or (r[0] == "META" and r[1].get("resync")):
+        if r[0] in ("SAVE", "DAMAGED") or (r[0] == "META" and r[1].get("resync")):     # it may have been either
             opened = len(out)
         elif r[0] == "META" and "saved" in r[1]:
             del out[opened:]
-    return _since_save(out, save_id)
+    return _since_save(out, save_id) or [r for r in recs if r[0] == "DAMAGED"]      # damage is never "no steps"
 
 
 @guard.guarded("loading")
@@ -1585,8 +1588,6 @@ def on_load_post(*args) -> None:
                 elif _made_since_save(recs, getattr(reg, "save_id", None)):
                     _warn_once(OTHER_SAVE_45_TEXT if _J["beside"] else OTHER_SAVE_TEXT)
                     j = _start_new(path, j)
-                elif hurt:
-                    _note("WARNING", CRASH_SOME_TEXT.format(folder=journal_dir()))
             except Exception as e:
                 guard.fail("loading", e, "crash recovery failed")
                 if not kept:
