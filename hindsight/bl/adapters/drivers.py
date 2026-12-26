@@ -121,29 +121,26 @@ def playing(idb) -> dict:
     return out
 
 
-_WROTE: dict = {}       # node tree -> how often Blender's animation has run over it, the action and slot it plays
-_SEEN: dict = {}        # node tree, path, item -> (how often, the number) when it was read last, was it Blender's?
+_WROTE: dict = {}       # node tree -> how often Blender's animation has run over it
+_SEEN: dict = {}        # node tree, path, item -> (that and its action, the number) when it was read last, was it Blender's?
 
 
-def wrote(depsgraph, frame=False) -> None:
-    """#912: Blender's animation ran over the node trees of this update: at a new frame, with an action that
-    changed, or with another action."""
+def wrote(depsgraph, frame=False) -> list:
+    """#912: Blender's animation ran over the node trees of this update: at a new frame, or with an action that changed. Returns them."""
     ids = [u.id.original for u in depsgraph.updates]
     ran = frame or any(isinstance(x, bpy.types.Action) for x in ids)
-    for x in ids:
-        if isinstance(x, bpy.types.NodeTree) and (ad := x.animation_data):
-            n, was = _WROTE.get(x.session_uid, (0, None))
-            plays = ad.action and (ad.action.session_uid, getattr(ad, "action_slot_handle", 0))
-            if ran or plays != was:
-                _WROTE[x.session_uid] = n + 1, plays
+    trees = [x for x in ids if isinstance(x, bpy.types.NodeTree) and x.animation_data] if ran else []
+    for x in trees:
+        _WROTE[x.session_uid] = _WROTE.get(x.session_uid, 0) + 1
+    return trees
 
 
 def evaluated(nt, path, curves, v):
     """#912: v (a value now) with the numbers Blender's keyframes wrote marked: a number is theirs only if they ran since it was
     read last, else the person's, also when it is the curve's own.
     shortcut: the playing action only, a number an NLA strip gives counts as the person's: read the strips if that cuts steps."""
-    now, out = bpy.context.scene.frame_current_final, v if isinstance(v, list) else [v]
-    ran = _WROTE.get(nt.session_uid, (0,))[0]
+    now, out, ad = bpy.context.scene.frame_current_final, v if isinstance(v, list) else [v], nt.animation_data
+    ran = _WROTE.get(nt.session_uid), ad.action and ad.action.session_uid, getattr(ad, "action_slot_handle", 0)
     for f in curves:
         i = f.array_index
         if i < len(out) and type(out[i]) is float:
