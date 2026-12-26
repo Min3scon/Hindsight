@@ -35,7 +35,9 @@ fn many_jobs_each_its_own_result() {
     static FREED: AtomicUsize = AtomicUsize::new(0);
     static L: Lane<In, usize> = Lane::new(sum);
     let n = if cfg!(miri) { 20 } else { 200 };
-    let jobs: Vec<_> = (0..n).map(|k| L.start(input(vec![k as u8; k], &FREED))).collect();
+    let jobs: Vec<_> = (0..n)
+        .map(|k| L.start(input(vec![k as u8; k], &FREED)))
+        .collect();
     // the newest first: the main thread helps from the other end
     for (k, j) in jobs.iter().enumerate().rev() {
         j.wait();
@@ -81,12 +83,25 @@ fn polling_and_dropping_never_wait() {
 #[test]
 fn a_panic_is_an_error_and_the_lane_lives_on() {
     static FREED: AtomicUsize = AtomicUsize::new(0);
-    static L: Lane<In, usize> = Lane::new(|i: &In| if i.0.is_empty() { panic!("made up") } else { sum(i) });
-    let (a, b) = (L.start(input(vec![], &FREED)), L.start(input(vec![7], &FREED)));
+    static L: Lane<In, usize> = Lane::new(|i: &In| {
+        if i.0.is_empty() {
+            panic!("made up")
+        } else {
+            sum(i)
+        }
+    });
+    let (a, b) = (
+        L.start(input(vec![], &FREED)),
+        L.start(input(vec![7], &FREED)),
+    );
     b.wait();
     a.wait();
     assert_eq!(a.take(ok), Some(Err(())));
-    assert_eq!(a.take(|o| Ok::<_, ()>(o.is_none())), Some(Ok(true)), "a take that failed can be tried again");
+    assert_eq!(
+        a.take(|o| Ok::<_, ()>(o.is_none())),
+        Some(Ok(true)),
+        "a take that failed can be tried again"
+    );
     assert_eq!(b.take(ok), Some(Ok(7)));
     let c = L.start(input(vec![3], &FREED));
     while !c.done() {
