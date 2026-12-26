@@ -1267,6 +1267,8 @@ def replay(reg, records: list) -> int:
             resync()
         if payload and is_unknown(payload) and not is_wall(payload) and _sound(payload):
             raise UnknownEncoding("a step of a newer version")
+        if rtype == "META" and isinstance(header.get("members"), int) and header["members"] > NEWER:
+            raise UnknownEncoding("a mark of a newer version")
         knew = crc                  # what a "resync" can have known of: not its own damage
         crc = damage_seen([(rtype, header, None)], crc)
         if rtype == "DAMAGED":
@@ -1594,6 +1596,8 @@ def replay(reg, records: list) -> int:
             traceback.print_exception(e)
             crc = crc32(json.dumps(header, default=repr).encode(), crc)
             hurt(uid, header) if uid else damaged.setdefault("", 0)
+            if not uid and (r[0] == "DAMAGED" or header.get("resync")) and (as_ever or not header.get("ties", r[0] == "DAMAGED" and knows[0])):
+                everything[0] = True                 # an older build's steps don't say what they stand on
             damaged[uid or ""] += r[0] == "STEP"
             applied += 1
     closed()

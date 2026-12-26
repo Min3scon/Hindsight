@@ -138,6 +138,23 @@ def test_delete_earlier_steps_past_the_saved_step():
     check(ob, after, file_state)
 
 
+def test_strokes_after_a_save_that_followed_delete_earlier_steps():
+    """#640: the file starts with its first step now, so the steps after that save count from there."""
+    setup()
+    ob, after, path = start("deleted_saved", 4)
+    runtime.goto(C, 2)
+    assert runtime.delete_past(C, ob) == 2
+    runtime.goto(C, 2)
+    file_state = save(ob, path)
+    stroke(ob, 50, after)
+    stroke(ob, 51, after)
+    live = seqs(ob)
+    assert len(live) == 4
+    ob = interrupt(path)
+    assert seqs(ob) == live, (seqs(ob), live)
+    check(ob, after, file_state)
+
+
 # D78, #637: going back past the saved state and recording there replaces the steps that lead to the file's mesh. In a
 # window the mesh goes back through them and the new steps take their place; in the background they wait. Every session
 # here is killed: one that is closed without saving stays as saved (test_bl_crash_branch, closed_without_saving)

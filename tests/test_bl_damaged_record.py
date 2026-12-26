@@ -324,7 +324,8 @@ def test_a_half_written_end_is_no_damage():
         data += data[step[1]:step[1] + 200]
     persistence._close_journal()            # a crash: nothing is written behind it
     record = change(path, how)
-    assert opened(path, shapes, {R.NAME: 3, OTHER: 3}) == [], R.notes()
+    said = opened(path, shapes, {R.NAME: 3, OTHER: 3})
+    assert said == ["The crash record was cut short: at least one unsaved step is missing"], said      # half a step was lost
     bpy.ops.wm.save_mainfile()
     assert not aside(record)
 

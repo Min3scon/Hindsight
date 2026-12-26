@@ -1089,6 +1089,58 @@ def test_an_error_nobody_foresaw_costs_only_its_history():
         assert reg.replay_report["damaged"] == {"H2": 1} and reg.replay_hurt, reg.replay_report
 
 
+def test_an_error_nobody_foresaw_is_counted():
+    """#640: a step it happened in is told as missing; the record counts as damaged, for the next "resync" too, and as read."""
+    from hindsight.core.persist import replay
+    hurt = set()
+    for bad, told in (((*_numbered(4, 2, 1, 2)[:2], 5), {"H1": 1}), (("CURSOR", {"hist": "H2", "cursor": "x", "s": "s1"}, b""), {})):
+        reg, _h, _h2 = _two_objects()
+        n = replay(reg, [("SAVE", {"s": "s1", "ties": 1}, b""), bad])
+        assert (n, reg.replay_report.get("damaged")) == (1, told), (bad[0], n, reg.replay_report)
+        hurt.add(reg.replay_hurt)
+    assert len(hurt) == 2 and 0 not in hurt, hurt
+
+
+def test_an_error_in_a_record_nobody_can_place_stops_an_older_record():
+    """#640: a damaged record that names no history and whose step can't be read. An older build's steps don't say what they
+    stand on: none is played after it, and it is said. The same when a "resync" fails. This version's go on where they fit,
+    but not where a step was on data with more users."""
+    from zlib import crc32
+    from hindsight.core.persist import replay
+    body = bytes(8)
+    bad = ("DAMAGED", {"head": bytes(40), "raw": bytes(40)}, b"HSS3" + crc32(body).to_bytes(4, "little") + body)
+
+    class Fails(dict):
+        def get(self, k, *d):
+            return 1 // 0 if k == "damaged" else super().get(k, *d)
+    again = ("META", Fails(resync=True, s="s1", had=1), b"")
+    old, new, b = {"s": "s1"}, {"s": "s1", "ties": 1}, _step_rec(6, 1, "H2", "objB")
+    data = _numbered(4, 2, 1, 2, tied=["data 1"])
+    for n, (save, recs, want) in enumerate((
+            (old, [_step_rec(4, 2), bad, b, _step_rec(7, 3)], ([1, 2, 4], [3])),
+            (old, [_step_rec(4, 2), again, b, _step_rec(7, 3)], ([1, 2, 4], [3])),
+            (new, [data, bad, _numbered(7, 3, 3, 4)], ([1, 2, 4], [3])),
+            (new, [_numbered(4, 2, 1, 2), bad, _numbered(7, 3, 3, 4)], ([1, 2, 4, 7], [3])))):
+        reg, h, h2 = _two_objects()
+        replay(reg, [("SAVE", save, b""), *recs])
+        assert (_seqs(h), _seqs(h2)) == want, (n, _seqs(h), _seqs(h2))
+        assert "" in reg.replay_report["damaged"] and reg.replay_hurt, (n, reg.replay_report)
+
+
+def test_a_mark_of_a_newer_version_asks_for_an_update():
+    """#640: "members" above NEWER is a later build's: not read as damage of one history, the record is kept for that build."""
+    from hindsight.core.persist import NEWER, replay
+    from hindsight.core.step import UnknownEncoding
+    save = ("SAVE", {"s": "s1", "ties": 1}, b"")
+    for mark in (NEWER, NEWER + 1):
+        reg, h, _h2 = _two_objects()
+        try:
+            replay(reg, [save, ("META", {"s": "s1", "hist": "H2", "members": mark}, b""), _numbered(4, 2, 1, 2)])
+            assert mark == NEWER and _seqs(h) == [1, 2, 4], (mark, _seqs(h), reg.replay_report)
+        except UnknownEncoding:
+            assert mark > NEWER
+
+
 def test_a_step_after_a_join_that_never_happened():
     """#640: the join's last record is damaged, so the histories are as before it, and so are the places of their steps."""
     from hindsight.core.persist import replay
@@ -1481,6 +1533,8 @@ def test_many_damaged_records_are_read_in_one_pass():
 TESTS = [
     test_a_step_made_below_the_first_step_that_is_here, test_an_error_nobody_foresaw_costs_only_its_history,
     test_a_step_after_a_join_that_never_happened,
+    test_an_error_nobody_foresaw_is_counted,
+    test_an_error_in_a_record_nobody_can_place_stops_an_older_record, test_a_mark_of_a_newer_version_asks_for_an_update,
     test_many_damaged_records_are_read_in_one_pass, test_a_record_whose_header_is_no_object_does_not_stop_the_opening,
     test_append_read_roundtrip,
     test_last_number_in_place,
