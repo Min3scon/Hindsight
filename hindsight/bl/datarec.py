@@ -1872,6 +1872,7 @@ def left_behind(moves, first=None):
             if ids := {k for k in rest if isinstance(k, str)}:
                 was[inv] = sorted({*was[inv]} ^ ids)
             was.update({k: now[k] for k in rest & now.keys()})
+    adapters.forget_loose_data()        # what was read here is kept: a rename right after would be two steps, its name and its record
     return lambda: left_behind((), (only, found))
 
 
