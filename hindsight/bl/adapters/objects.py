@@ -7,7 +7,7 @@ from ...core.types import MISSING
 from .. import idmap, log
 from . import settings
 from .animation import write_action, write_anim
-from .bones import write_bones, write_pose
+from .bones import bones_of, write_bones, write_pose
 from .core import (
     Adapter, _note_ref, kind_on, note_name, refused, set_struct_values, struct_values, to_rna)
 from .drivers import animated_paths
@@ -225,8 +225,12 @@ _REMAKE = {"Camera": lambda n, v: bpy.data.cameras.new(n),
            "TextCurve": lambda n, v: bpy.data.curves.new(n, type="FONT")}
 for _lt in ("PointLight", "SunLight", "SpotLight", "AreaLight"):
     _REMAKE[_lt] = (lambda t: lambda n, v: bpy.data.lights.new(n, type=t))(_lt[:-5].upper())
+for _lt in ("Sphere", "Plane", "Volume"):
+    _REMAKE["LightProbe" + _lt] = (lambda t: lambda n, v: bpy.data.lightprobes.new(n, t))(_lt.upper())
+_REMAKE.update(Armature=lambda n, v: bpy.data.armatures.new(n), Curves=lambda n, v: bpy.data.hair_curves.new(n),
+               PointCloud=lambda n, v: bpy.data.pointclouds.new(n))
 OBJECT_TYPES_REMADE = frozenset({"MESH", "EMPTY", "CAMERA", "SPEAKER", "LATTICE", "META", "CURVE", "SURFACE",
-                                 "FONT", "LIGHT", "VOLUME"})
+                                 "FONT", "LIGHT", "VOLUME", "ARMATURE", "LIGHT_PROBE", "CURVES", "POINTCLOUD"})
 
 
 def _data_body(d) -> dict:
@@ -238,6 +242,8 @@ def _data_body(d) -> dict:
     geo = geometry_of(d)
     if geo is not None:
         out["data_geom"] = geo
+    if t == "Armature":
+        out["data_bones"] = bones_of(d)
     return out
 
 
@@ -287,7 +293,7 @@ def _recreate_object(scene, uid, body, snap):
         log.warn("an object can't be brought back: its details weren't recorded")
         refused(path=uid)       # as below: the next look makes no step of it
         return None
-    data = idmap.find(body["data"]) if body.get("data") else None
+    data = had = idmap.find(body["data"]) if body.get("data") else None
     if data is None and body.get("type") == "MESH" and snap is not None:
         from .. import datarec
         data = datarec.make_mesh(body.get("data_name") or body.get("name") or "Mesh", body.get("data"), snap,
@@ -308,6 +314,8 @@ def _recreate_object(scene, uid, body, snap):
     idmap.note(ob, uid)
     note_name(ob, body.get("name") or "Object")
     _link_recorded(scene, ob, body)
+    if had is None and body.get("data_bones"):
+        write_bones(ob, body["data_bones"])     # bones are made in Edit Mode, so once it is an object in the scene (#831)
     ob.matrix_basis = to_rna(body["matrix"])
     if body.get("parent_inverse"):        # kept without a parent too: deleting a parent leaves it (setting one resets it)
         ob.matrix_parent_inverse = to_rna(body["parent_inverse"])

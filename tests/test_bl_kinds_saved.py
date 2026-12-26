@@ -8,6 +8,7 @@ from tests import t1_gate_lib as L
 from hindsight.core import globaltl
 from hindsight.bl import cleanup, datarec, idmap, persistence as ps, runtime
 from hindsight.core.step import ids_in
+from hindsight.bl.adapters import objects
 ps.READ_S = float("inf")      # every save reads every step, however slow the computer is; one test below sets it to 0
 
 C, D = bpy.context, bpy.data
@@ -335,6 +336,7 @@ def test_kept_as_long_as_one_step_names_it():
 
 
 def test_data_that_is_gone_is_said_in_the_sidebar():
+    remake = objects._REMAKE.pop("Armature")        # as a kind that can't be made again from the record (#831)
     low, top, _was = begin("armature")
     go(low)
     D.orphans_purge()
@@ -343,6 +345,7 @@ def test_data_that_is_gone_is_said_in_the_sidebar():
         go(n)
         assert length() == top, f"the slider made a step: {length()} for {top}"
         assert not look(), look()
+    objects._REMAKE["Armature"] = remake
     said = [t for _sev, t in runtime.load_notes if "its data is gone" in t]
     assert said == ["Armature can't be brought back: its data is gone"], said
     assert "Could not show" not in runtime._TOLD[0], runtime._TOLD[0]       # one message, the one with its name
