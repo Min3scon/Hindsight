@@ -1,0 +1,117 @@
+# Settings that make no step yet: issue, Blender versions, start of the name, the rest of each name.
+# test_bl_every_setting.py reads it both ways: a new gap is red, and so is a line that is not true any more.
+383 4.2+ Action. name
+383 4.2+ Armature. name
+383 4.2+ Camera. name
+383 4.2+ Curve. name
+383 4.2+ Key. name
+383 4.2+ Lattice. name
+383 4.2+ Light. name
+383 4.2+ LightProbe. name
+383 4.2+ Mesh. name
+383 4.2+ MetaBall. name
+383 4.2+ NodeTree. name
+383 4.2+ ParticleSettings. name
+383 4.2+ Speaker. name
+383 4.2+ Volume. name
+383 5.3+ NodeTree.interface.root_panel. name
+444 4.2+ Action. use_fake_user
+444 4.2+ Armature. use_fake_user
+444 4.2+ Camera. use_fake_user
+444 4.2+ Collection. use_fake_user
+444 4.2+ Curve. use_fake_user
+444 4.2+ Key. use_fake_user
+444 4.2+ Lattice. use_fake_user
+444 4.2+ Light. use_fake_user
+444 4.2+ LightProbe. use_fake_user
+444 4.2+ Material. use_fake_user
+444 4.2+ Mesh. use_fake_user
+444 4.2+ MetaBall. use_fake_user
+444 4.2+ NodeTree. use_fake_user
+444 4.2+ Object. use_fake_user
+444 4.2+ ParticleSettings. use_fake_user
+444 4.2+ Scene. use_fake_user
+444 4.2+ Speaker. use_fake_user
+444 4.2+ Volume. use_fake_user
+444 4.2+ World. use_fake_user
+747 4.2+ ClothModifier.point_cache. frame_end frame_start name use_library_path
+747 4.2+ Object.field. source_object
+747 4.2+ ParticleSettings.force_field_1. apply_to_location apply_to_rotation distance_max distance_min falloff_power flow harmonic_damping noise seed size strength use_absorption use_global_coords use_gravity_falloff use_max_distance use_min_distance use_multiple_springs wind_factor z_direction
+747 4.2+ ParticleSettings.force_field_2. apply_to_location apply_to_rotation distance_max distance_min falloff_power flow harmonic_damping noise seed size strength use_absorption use_global_coords use_gravity_falloff use_max_distance use_min_distance use_multiple_springs wind_factor z_direction
+747 4.2+ ParticleSystem. parent reactor_target_object
+747 4.2+ ParticleSystem.point_cache. filepath frame_end frame_start frame_step name use_external use_library_path
+747 4.2+ SoftBodyModifier.point_cache. frame_end frame_start frame_step name use_library_path
+747 4.2-4.5 ClothModifier.point_cache. compression
+747 4.2-4.5 ParticleSystem.point_cache. compression
+747 4.2-4.5 SoftBodyModifier.point_cache. compression
+748 4.2+ AOV. name type
+748 4.2+ FreestyleLineSet. collection collection_negation edge_type_combination edge_type_negation exclude_border exclude_contour exclude_crease exclude_edge_mark exclude_external_contour exclude_material_boundary exclude_ridge_valley exclude_silhouette exclude_suggestive_contour face_mark_condition face_mark_negation name qi_end qi_start show_render visibility
+748 4.2+ Lightgroup. name
+748 4.2+ Scene. frame_preview_end frame_preview_start lock_frame_selection_to_range show_keys_from_selected_only show_subframe use_preview_range
+748 4.2+ Scene.cursor. location rotation_axis_angle rotation_euler rotation_mode rotation_quaternion
+748 4.2+ Scene.rigidbody_world. collection constraints
+748 4.2+ Scene.rigidbody_world.effector_weights. collection
+748 4.2+ Scene.rigidbody_world.point_cache. frame_end frame_start name use_library_path
+748 4.2+ Scene.safe_areas. action action_center title title_center
+748 4.2+ SceneRenderView. file_suffix name use
+748 4.2+ TimelineMarker. frame name
+748 4.2+ World. use_eevee_finite_volume
+748 4.2-4.5 Scene. use_nodes
+748 4.2-4.5 Scene.rigidbody_world.point_cache. compression
+748 4.2-4.5 World. use_nodes
+748 4.2-5.0 World. lightgroup
+748 5.0+ Scene. time_jump_delta time_jump_unit
+748 5.3+ Scene. wrap_timeline_navigation
+749 4.2+ CompositorNodeTree. use_viewer_border
+749 4.2+ GeometryNodeTree. is_mode_edit is_mode_object is_mode_sculpt is_modifier is_tool is_type_curve is_type_mesh use_wait_for_click
+749 4.2+ Node. color height hide location show_options show_preview show_texture use_custom_color width
+749 4.2+ Node.image_user. tile
+749 4.2+ Node.mapping. black_level clip_max_x clip_max_y clip_min_x clip_min_y use_clip white_level
+749 4.2+ NodeTree. color_tag description
+749 4.2-4.2 GeometryNodeTree. is_type_point_cloud
+749 4.5+ GeometryNodeTree. is_mode_paint is_type_grease_pencil is_type_pointcloud
+749 4.5+ Node. warning_propagation
+749 4.5+ NodeTree. default_group_node_width
+749 5.0+ GeometryNodeTree. show_modifier_manage_panel
+749 5.1+ GeometryNodeTree. node_tool_idname
+749 5.2+ CompositorNodeTree. is_strip_modifier
+749 5.3+ CompositorNodeTree. allow_usage_in_scene_compositor_effect
+749 5.3+ NodeTree.interface.root_panel. default_closed description
+750 4.2+ CameraBackgroundImage. alpha display_depth frame_method offset rotation scale show_background_image source use_camera_clip use_flip_x use_flip_y
+750 4.2+ CameraBackgroundImage.clip_user. proxy_render_size use_render_undistorted
+750 4.2+ CameraBackgroundImage.image_user. frame_duration frame_offset frame_start tile use_auto_refresh use_cyclic
+750 4.2+ Key. eval_time
+750 4.2+ Material. preview_render_type use_preview_world
+750 4.2+ Mesh. use_mirror_topology use_mirror_vertex_groups use_mirror_x use_mirror_y use_mirror_z use_paint_mask use_paint_mask_vertex
+750 4.2+ Modifier. use_pin_to_last
+750 4.2+ Object.animation_visualization.motion_path. bake_location frame_after frame_before frame_end frame_start frame_step range show_frame_numbers show_keyframe_action_all show_keyframe_highlight show_keyframe_numbers type use_camera_space_bake
+750 4.2+ Object.light_linking. blocker_collection receiver_collection
+750 4.2+ ShapeKey. lock_shape
+750 4.2+ Spline. hide
+750 4.2+ TextBox. height width x y
+750 4.2+ TextCharacterFormat. kerning material_index use_bold use_italic use_small_caps use_underline
+750 4.2-4.5 Material. use_nodes
+750 5.0+ Mesh. radial_symmetry
+751 4.2+ Armature. use_mirror_x
+751 4.2+ Bone. hide hide_select
+751 4.2+ Bone.color. palette
+751 4.2+ Bone.color.custom. normal show_colored_constraints
+751 4.2+ PoseBone. bbone_curveinx bbone_curveinz bbone_curveoutx bbone_curveoutz bbone_easein bbone_easeout bbone_rollin bbone_rollout bbone_scalein bbone_scaleout custom_shape_rotation_euler custom_shape_scale_xyz custom_shape_translation custom_shape_wire_width ik_linear_weight ik_max_x ik_max_y ik_max_z ik_min_x ik_min_y ik_min_z ik_rotation_weight ik_stiffness_x ik_stiffness_y ik_stiffness_z ik_stretch lock_ik_x lock_ik_y lock_ik_z lock_location lock_rotation lock_rotation_w lock_rotations_4d lock_scale use_custom_shape_bone_size use_ik_limit_x use_ik_limit_y use_ik_limit_z use_ik_linear_control use_ik_rotation_control
+751 4.2+ PoseBone.color. palette
+751 4.2+ PoseBone.color.custom. normal show_colored_constraints
+751 4.2-4.2 PoseBone. custom_shape
+751 5.0+ PoseBone. hide use_transform_around_custom_shape use_transform_at_custom_shape
+752 4.2+ Action. frame_end frame_start use_cyclic use_frame_range
+752 4.2+ ActionGroup. color_set lock mute name use_pin
+752 4.2+ ActionGroup.colors. normal show_colored_constraints
+752 4.2+ FCurve. auto_smoothing color hide
+752 4.2+ FModifier. blend_in blend_out frame_end frame_start influence mute name use_influence use_restricted_range
+752 4.2+ FModifierCycles. cycles_after cycles_before mode_after mode_before
+752 4.2+ FModifierEnvelope. default_max default_min reference_value
+752 4.2+ FModifierGenerator. coefficients mode poly_order use_additive
+752 4.2+ FModifierLimits. max_x max_y min_x min_y use_max_x use_max_y use_min_x use_min_y
+752 4.2+ FModifierNoise. blend_type depth offset phase scale strength
+752 4.2+ FModifierStepped. frame_offset frame_step use_frame_end use_frame_start
+752 4.2-4.5 Action. id_root
+752 4.5+ FModifierNoise. lacunarity roughness use_legacy_noise
+752 4.5-4.5 FCurve. array_index color_mode data_path extrapolation
