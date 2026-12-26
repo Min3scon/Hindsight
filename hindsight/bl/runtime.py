@@ -2001,8 +2001,8 @@ def _left(moves, final, compared):
 
 
 def _untold() -> dict:
-    """The datablocks Blender tells nobody of when one is made or removed (texts, unused materials, images ...)."""
-    names = {*adapters.loose._PROP_COLLS, "materials", "worlds"} - {*adapters.loose._DATA_COLLS}
+    """The datablocks Blender tells nobody of when one is made or removed (texts, unused materials, node groups, images ...)."""
+    names = {*adapters.loose._PROP_COLLS, "materials", "worlds", "node_groups"} - {*adapters.loose._DATA_COLLS}
     return {i.session_uid: idmap.uid_of(i) for n in names for i in getattr(bpy.data, n, ())}
 
 
