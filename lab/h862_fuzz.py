@@ -65,9 +65,11 @@ def bend(g):
     if c == "longname": ls[0]["name"] = "n" * 5000
     return g
 H.fresh(); bpy.ops.mesh.primitive_cube_add(); L.track_all(); datarec.set_file_tracked(True); runtime.set_global(C, True); tick(); L.tick_like("Start"); tick()
-low = glen(); (bpy.ops.object.gpencil_add if OLD else bpy.ops.object.grease_pencil_add)(type="STROKE"); g = C.object; rec("Add"); g.location.x = 2; rec("Move"); top = glen()
-runtime.goto(C, low); tick(); settle()
-f = os.path.join(os.environ["HS_OUT"], f"fz_{TREE}_{CASE}.blend"); bpy.ops.wm.save_as_mainfile(filepath=f); bpy.ops.wm.open_mainfile(filepath=f); os.remove(f); tick(); tick(); settle(); top = glen()
+low = glen(); (bpy.ops.object.gpencil_add if OLD else bpy.ops.object.grease_pencil_add)(type="STROKE"); g = C.object; rec("Add"); fr = g.data.layers[0].frames[0] if len(g.data.layers[0].frames) else g.data.layers[0].frames.new(1)
+if OLD: k = fr.strokes.new(); k.points.add(4)
+else: fr.drawing.add_strokes([4])
+rec("Stroke"); top = glen()
+runtime.goto(C, low + 1); tick(); settle()
 hit = [0]; orig = geometry._write_gp
 def bad(d, r, *a, **k): hit[0] += 1; return orig(d, bend(r), *a, **k)
 geometry._write_gp = bad
