@@ -36,7 +36,7 @@ def records(data):
         at = end
 
 
-def two_objects(tag, before_saving=lambda: None):
+def two_objects(tag, before_saving=lambda: None, between=lambda: None):
     """A saved file with two objects, and two unsaved strokes on each: (path, {name: shapes})."""
     H.fresh()
     R.setup()
@@ -54,6 +54,7 @@ def two_objects(tag, before_saving=lambda: None):
         shapes[name] = {"file": H.snapshot(ob)}
         H.enter(ob, "SCULPT")
         R.stroke(ob, 2, shapes[name])
+        between()
         R.stroke(ob, 3, shapes[name])
         H.enter(ob, "OBJECT")
     persistence.current_journal().flush()
@@ -285,6 +286,33 @@ def test_a_damaged_record_of_an_opening_is_said():
         change(path, how)
         said = opened(path, shapes, {R.NAME: 3, OTHER: 3})
         assert said == [persistence.CRASH_SOME_TEXT.format(folder=persistence.journal_dir())], (hit, said)
+
+
+def family():
+    """Both objects have the same parent, so the steps of both name their ties."""
+    bpy.data.objects[R.NAME].parent = bpy.data.objects[OTHER].parent = leader("EMPTY")
+
+
+def hit(nth, field, by=0xFF):
+    """Changes one byte of the nth step's header: the third behind the start of this field."""
+    def how(data):
+        step = [r for r in records(data) if r[0] == "STEP"][nth]
+        data[data.index(b'"%s"' % field, step[1], step[2]) + 2] ^= by
+    return how
+
+
+def test_a_whole_step_comes_back_whatever_byte_of_its_header_is_wrong():
+    for n, field in enumerate((b"hist", b"at", b"s", b"no", b"under", b"after", b"tied", b"op", b"len")):
+        path, shapes = two_objects(f"field{n}", family)
+        change(path, hit(3, field))
+        assert opened(path, shapes, {R.NAME: 3, OTHER: 3}) == [], (field, R.notes())
+
+
+def test_a_step_whose_ties_can_no_longer_be_read_stops_the_other_too():
+    """Only its last step says them: the wrong byte in the key must not read as "it has none"."""
+    path, shapes = two_objects("key", between=family)
+    change(path, hit(1, b"tied"))
+    assert opened(path, shapes, {R.NAME: 2, OTHER: 1}), "nothing said"
 
 
 def test_a_half_written_end_is_no_damage():

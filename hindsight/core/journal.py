@@ -32,6 +32,7 @@ RTYPE_NAMES = {v: k for k, v in RTYPES.items()}
 
 _HEAD = struct.Struct("<4sBIQ")
 _CRC = struct.Struct("<I")
+_LAST = _HEAD.pack(MAGIC, RTYPES["META"], 27, 0) + b'{"last":"000000","end":"0"}'      # Journal.last writes here
 _MAX_HEADER = 64 * 2 ** 20          # sanity bound for header JSON length
 _CHUNK = 4 * 2 ** 20
 # R065: reading a journal goes through a 1 MB buffer: a record's parts (head, header, payload, checksum)
@@ -75,8 +76,12 @@ def _one(fh, pos: int, limit: int, want_payload: bool):
             crc = crc32(chunk, crc)
             left -= len(chunk)
     tail = fh.read(_CRC.size)
-    if len(tail) < _CRC.size or _CRC.unpack(tail)[0] != (crc & 0xFFFFFFFF):
+    if len(tail) < _CRC.size:
         return None
+    if _CRC.unpack(tail)[0] != (crc & 0xFFFFFFFF):
+        if raw != _LAST[:_HEAD.size] or hbytes[:9] + hbytes[15:24] + hbytes[25:] != b'{"last":"","end":""}':
+            return None
+        hbytes = b'{"last":null}'       # Journal.last was cut short: only its number is gone, the rest plays (#637)
     return pos, end, code, hbytes, payload
 
 
@@ -292,6 +297,7 @@ class Journal:
             if keep:
                 self._kept = (self._size, recs)
         self._good = self._size          # size up to which every record was written out whole
+        self._last = None                # (start, bytes) of the record last() writes in: see room_for_last()
         self._fh = open(self.path, "ab")
 
     def _cut_back(self, size: int) -> None:
@@ -333,6 +339,30 @@ class Journal:
             raise
         self._size = start + len(prefix) + len(payload) + _CRC.size
         return start
+
+    def room_for_last(self) -> None:
+        """A record of its own for last(), at the start of a session: cut short in the middle of it, a number costs no
+        other record. Without room for it the session goes on without."""
+        with contextlib.suppress(OSError):
+            start = self.append("META", {"last": "000000", "end": "0"})
+            self.flush(fsync=False)
+            self._last = start, _LAST + _CRC.pack(crc32(_LAST) & 0xFFFFFFFF)
+
+    def last(self, no: int, end: int = 0) -> None:
+        """Put number `no` in the record of room_for_last, where it stands in the file: that needs no room on the disk,
+        so a full one can still say which record it had no room for. end: META "left" had none after number `no` (1; a
+        script's: 2)."""
+        if self._last is None or no > 999999:
+            return
+        start, was = self._last
+        new = _LAST[:_HEAD.size] + b'{"last":"%06d","end":"%d"}' % (no, end)
+        new += _CRC.pack(crc32(new) & 0xFFFFFFFF)
+        with open(self.path, "r+b") as fh:
+            fh.seek(start)
+            if fh.read(len(was)) == was:      # else the file isn't as this one wrote it
+                fh.seek(start)
+                fh.write(new)
+                self._last = start, new
 
     def flush(self, fsync: bool = True) -> None:
         """Write the appended records out. Raises OSError if they could not be written (the records

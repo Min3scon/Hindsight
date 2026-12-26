@@ -38,10 +38,12 @@ import functools
 import json
 import operator
 import os
+import re
 import struct
 import time
 import weakref
 from itertools import accumulate
+from math import inf
 from .crc import crc32
 
 import numpy as np
@@ -650,6 +652,7 @@ def _put_history(reg, h, hd, slots: list, report: dict) -> None:
                                   "lost_before": lo})
     h.entries = entries
     h.cursor = cursor
+    h.gone += lo
     h.enabled = bool(hd.get("enabled", True))
     h.morph_target = mt
     h.waits = entries[at - lo] if type(at) is int and lo <= at < lo + len(entries) else False
@@ -815,7 +818,12 @@ def _sound(payload) -> bool:
 
 
 # records without a step in them, by the first key of their header (one byte of it may be damaged)
-_KEYS = [b'{"%s":' % k for k in (b"resync", b"saved", b"uid", b"unnamed", b"left", b"ids", b"parts")]
+_KEYS = [b'{"%s":' % k for k in (b"resync", b"saved", b"uid", b"unnamed", b"left", b"ids", b"parts", b"last")]
+
+
+# where a header names ties, one byte of the key may be wrong: the names behind it can't be read then
+_HIDDEN = {k: re.compile(b"|".join(re.escape(t[:i]) + b"." + re.escape(t[i + 1:]) for t in [b'"%s":[' % k.encode()] for i in range(len(t))), re.S)
+           for k in ("tied", "was")}
 
 
 def _said(raw):
@@ -848,6 +856,19 @@ def _group(e) -> int:
         return e.seq
 
 
+# As "members" of a crash record's META: from there on an older Hindsight would show wrong shapes (a branch was taken, a
+# record is missing). It wants a list, fails, keeps the record whole and asks for an update (its on_load_post).
+NEWER = 2
+
+# The fields #637 gave the records -> whether a value is one this version writes there (replay)
+_WRITTEN = {
+    "last": lambda v: v is None or type(v) is str and v.isdecimal() and len(v) == 6,
+    "end": lambda v: v in ("0", "1", "2"),
+    "lost": lambda v: type(v) is dict and all(type(at) is int for at in v.values()),
+    **dict.fromkeys(("had", "no", "after", "under"), lambda v: type(v) is int),
+    **dict.fromkeys(("left", "alone"), lambda v: v is True)}
+
+
 def replay(reg, records: list) -> int:
     """Apply journal records after the last SAVE onto reg. Returns records applied.
 
@@ -858,10 +879,27 @@ def replay(reg, records: list) -> int:
     - The session dropped more of the oldest steps than lie before the saved state (step cap, memory
       limit, Delete earlier steps). Those before it are dropped; the rest stay, and later positions in
       the records are shifted by their count (``skew``).
-    - The session went back past the saved state and recorded a new step, which removed the steps
-      leading to the saved state, or cleared the history while it stood somewhere else. Nothing
+    - The session went back past the saved state and recorded a new step, which replaced the steps
+      leading to the saved state (#637). The saved mesh gets there by going back through those steps, so
+      the history keeps them and what the session went on with is in ``h.branch``, for the caller to
+      take (persistence._take_branches, which writes META "branch"; not taken, a "resync" ends it with
+      the next step). Steps dropped there are kept. A clear or join on such a branch isn't followed: ``stopped``. Neither is one of a
+      session that ended without saving (META "left" is its last record): that was the person's choice, and a script's
+      ("script") ends only what it went on with itself, not the branch of the crash before it (``leave``).
+    - The session cleared the history while it stood somewhere else than at the saved state. Nothing
       recorded from there on can be reached from the saved mesh: that history stops being replayed
-      (``stopped``) and keeps what it had (or stays empty after a clear).
+      (``stopped``) and stays empty.
+    - A cut (TRUNC) counts from the next step on: a crash between the two leaves the steps it cut. One that is
+      all the person did ("alone") counts by itself.
+    - A record is missing (no room on the disk for it): a step names the one it stands on ("after", 0 for the first; older
+      builds only count, "at"). It goes where that step is, here or on a branch offered before. When that step isn't
+      there the history stops, until a step names one that is. The next record written also says at which place one is
+      missing ("lost"; -1: before the first step, -2: where the file's mesh is, 10**9: that a branch was taken), for what no name can tell.
+      The disk stayed full: "last" in the META after the SAVE or "resync" of the session has the number of the newest step it couldn't write;
+      with "end" 1 or 2 the session was left without saving (2: a script) after that number, and META "left" had no room.
+    - Places are counted in the file: a record says how many of the file's steps lay "under" the first one its session had
+      (unreadable, deleted, cleared), ``History.gone`` how many do now, whenever a step was damaged. A step whose "after" is
+      gone plays only at the lowest place that is here, when that is its own and the step below it was one of the file's.
     - A join rewrites the target's history as RESET plus every step again. Steps known from before
       are recognised by their number, and the cursor goes after the ones that are part of the file.
     - A join whose merged history lacks steps that lead from the file's state of one of its objects
@@ -870,6 +908,18 @@ def replay(reg, records: list) -> int:
     - The steps of one operation in several histories are one global position (extra "op"). When one
       of them is left out, the others go too, with what follows them, so the global timeline never
       plays half an operation.
+    - A damaged record (#646) stops its own history until the next "resync", the join it is part of, and the histories
+      tied to it ("tied" in the records: the same data, a parent), not the other objects of its operation. One that
+      nobody can place stops them all, and so does any in a record that doesn't tell ties ("ties" in SAVE and
+      "resync": 2.0.0 and later say them). A "resync" counts only if its session
+      knew of the damage ("damaged", damage_seen): else its steps start from steps that are lost.
+    - A whole record whose step can't be read (damaged before it was written) counts as one. A newer version's step is no
+      damage: UnknownEncoding, and the caller keeps the whole record for that version (reg may be half changed then).
+    - Both rules at once: a step plays when no damage stopped its history and the step it names is there. A whole step whose
+      record has one wrong byte in its header plays if the rest is what the records before it say it must be (``meant``);
+      else it names none: it is left out and said. It stops the others only if its header may have named ties.
+    A changed record can have anything in these fields: what no Hindsight writes there reads as a missing record
+    (``_WRITTEN``), and what is there plays.
     A META record with "resync" and no history (written when a recovered file is opened) says that the
     session went on from the recovered state, so all of this bookkeeping starts again there.
     Records carry the id of the session that wrote them ("s"). The session named by the last SAVE (or a
@@ -879,17 +929,9 @@ def replay(reg, records: list) -> int:
     RESET of a history left out (the fingerprints its later steps start from), "file_at" for a history
     that got a step for changed values (the file's state is after that step), "saved" for the values.
 
-    - A damaged record (#646) stops its own history until the next "resync", the join it is part of, and the histories
-      tied to it ("tied" in the records: the same data, a parent), not the other objects of its operation. One that
-      nobody can place stops them all, and so does any in a record that doesn't tell ties ("ties" in SAVE and
-      "resync": 2.0.0 and later say them). A "resync" counts only if its session
-      knew of the damage ("damaged", damage_seen): else its steps start from steps that are lost.
-    - A whole record whose step can't be read (damaged before it was written) counts as one. A newer version's step is no
-      damage: UnknownEncoding, and the caller keeps the whole record for that version (reg may be half changed then).
-
     ``reg.replay_report`` is {"stopped": {history uid: steps left out}, "damaged": the same for damage ("": some may be
-    missing, nobody can say whose)}. ``reg.replay_hurt`` is the checksum of all damage, 0 without any. The last
-    journaled cursor of a history is kept in ``h.recovered_cursor``."""
+    missing, nobody can say whose)}. ``reg.replay_hurt`` is the checksum of all damage, 0 without any. ``h.stood``: the number of the step
+    a history stood on when the session crashed, 0 before the first; None: the session didn't touch it."""
     from .history import History
     from .step import CorruptStep, UnknownEncoding, is_unknown, is_wall, step_from_bytes
 
@@ -901,6 +943,7 @@ def replay(reg, records: list) -> int:
     if start and records[start - 1][0] == "DAMAGED":
         after = [h["s"] for _t, h, _p in records[start:] if h and h.get("s")]
         owner = _names_one(records[start - 1][1], after) or (after[0] if after else None)
+    last = 0                         # the owner's: a STEP there was no room for
     known_members = {}
     for rtype, header, _p in records[:start]:
         if rtype == "META" and header.get("hist") and header.get("members") is not None:
@@ -915,6 +958,7 @@ def replay(reg, records: list) -> int:
             members = [target] if target else []
         h = History(uid, list(members))
         reg.histories[uid] = h
+        sure[uid] = holes
         for m in members:     # only real object uids (History may default members to [uid])
             reg.by_object.setdefault(m, uid)
         return h
@@ -925,26 +969,156 @@ def replay(reg, records: list) -> int:
     resets = {}      # uid -> [was the session at the saved state?, steps put back, sources replayed
                      #         in full?, numbers of the file's steps that must come back]
     home = {}        # step number -> (part of the file's state?, from a history replayed in full?)
+    stood = {}       # uid -> h.stood, of the last session that crashed (#671)
     absorbed = []    # (history, replayed in full?, file's steps) of those a join cleared just before
     left_ops = set()  # operations (global positions) that lost a step
+    cuts = {}        # uid -> steps to keep, of the cuts no step has followed yet
+    filed = {}       # uid -> the history as the file's mesh needs it, while it is replayed on a branch below that (#637)
+    lost = {}        # uid -> place of a record that is missing: nothing beyond it follows what is there (#644)
+    gaps = set()     # those of `stopped` that a step can go on with: it names one that is there
+    offered = {}     # uid -> (where the branch starts, the branch), not taken when the file was opened
+    number, missing = 0, 0      # of the last STEP, DROP or RESET; how many are missing that no writer knew of
+    seen, named = set(), {}  # numbers of the steps read; number of a step whose record is missing -> uid, as the next one of that history says
+    known = False    # a record since then said "lost": the next number left out is that one
+    holes, sure = 0, {}      # times a number was left out; uid -> how many of them can't have changed that history: what
+    #                          stands on the start of another may not fit
+    waiting = {}     # `offered` as the session that writes now found it
+    first = reg.next_seq     # the file's own steps have lower numbers
+    ended = None     # `left` as "last" says it, for the session `last` is of
+    left = None      # the last record of the session that writes now, if it says that it ended without saving
+    spot = {}        # uid -> [steps dropped, {step number: its place, those counted}], see place()
+
     damaged = {}      # uid -> steps left out since a damaged record of this history (#646)
     # until #722 is in: a stroke on a mesh with more users is two steps, so where a step was on one, any damage stops all
     as_ever = any(t.startswith("data ") for rt, h, _p in records[start:]
                   for t in _names((_said(h["raw"]) if rt == "DAMAGED" else h) or {}))
     everything = [as_ever and damage_seen(records[:start]) != 0]    # a damaged record nobody can place: nothing after it is played
-    before = {}       # uid -> (entries, cursor, morph target, members) before the join that is being replayed
+    before = {}       # uid -> (view(), gone, members, steps left out) before the join that is being replayed
     took = {}         # uid -> the histories a join put into it
-    seen = damage_seen(records[:start])
+    crc = damage_seen(records[:start])
     told = {}         # damaged before a "resync": said at every opening until the next save
-    lost = set()      # histories whose last CURSOR or TRUNC is damaged: their next step says where they were
+    astray = set()      # histories whose last CURSOR or TRUNC is damaged: their next step says where they were
     uids = {*reg.histories, *(h["hist"] for _t, h, _p in records if h and h.get("hist"))}
 
     ties = {}         # uid -> what its last step said ties it to others: the top parent's history, shared data
     by = {}           # name -> the histories that ever said it: hurt() asks ties whether they still do
     was = {}          # (uid, operation) -> what its steps there tied it to before: it is again when they are taken back
-    cut = set()       # the same of all histories that lost steps
+    severed = set()       # the same of all histories that lost steps
     knows = [start and (records[start - 1][1] or {}).get("ties")]     # older records don't say it: all stop, as before
-    last = [None]     # the operation of the last step played
+    played = [None]     # the operation of the last step played
+    origin = None       # "from" in the records of the session that writes now
+
+    uncut = {}        # uid -> its ties, while the record of a cut of it is damaged: until its next step it isn't where it was
+
+    def view(h):
+        return h.entries, h.cursor, h.morph_target, h.unknown
+
+    def show(h, v):
+        h.entries, h.cursor, h.morph_target, h.unknown = v
+
+    def cut(h, keep):
+        if keep < h.cursor:                          # replaces steps that lead to the saved state
+            filed[h.uid] = (keep, filed[h.uid][1] if h.uid in filed else view(h))
+            h.cursor = keep
+        h.entries = h.entries[:keep]
+        _clamp_hist(h)
+
+    def cut_all():
+        for u, keep in cuts.items():
+            if u not in stopped:
+                cut(reg.histories[u], keep)
+        cuts.clear()
+
+    def off_branch(h, but=()):
+        """What comes now isn't followed on a branch: back to the file's own steps. but: these aren't given up."""
+        if h.uid in filed:
+            at, v = filed.pop(h.uid)
+            new = [e for e in h.entries[at:] if e.seq not in but]
+            stopped[h.uid] = stopped.get(h.uid, 0) + len(new)
+            left_ops.update(_group(e) for e in new)
+            show(h, v)
+
+    def first_version():
+        """1.x, whose SAVE names no session, wrote no mark when it opened a file again after a crash, and went on from
+        another shape: nobody can say what its branch stands on. Told, not brought back."""
+        if start and owner is None:
+            for u in list(filed):
+                off_branch(reg.histories[u])
+
+    def closed():
+        """Take `ended` for `left`, unless that session went on after it."""
+        nonlocal left, ended
+        if ended and number <= last:
+            left = ended
+        ended = None
+
+    def leave():
+        """The session ended without saving: a branch it went on with is gone for good (#637)."""
+        its = waiting if left.get("script") else {}
+        for u in list(filed):
+            off_branch(reg.histories[u], {e.seq for e in its[u][1][0][its[u][0]:]} if u in its else ())
+        offered.clear()
+        offered.update(its)
+        gaps.update(its)
+
+    def take(h):
+        at, (entries, *rest) = offered.pop(h.uid)
+        filed[h.uid] = (at, view(h))
+        show(h, (list(entries), *rest))              # `waiting` keeps its own
+
+    def place(h, seq):
+        """How many steps lead up to and with step `seq`, on the branch or the file's own steps if it is there. None: missing."""
+        if h.uid not in spot:        # a branch starts with the file's steps, so one place for each number does for both
+            known = [d[h.uid][1][0] for d in (offered, filed) if h.uid in d]
+            spot[h.uid] = [0, {e.seq: n for entries in (*known, h.entries) for n, e in enumerate(entries, 1)}]
+        dropped, places = spot[h.uid]
+        n = places.get(seq, 0) - dropped
+
+        def there(entries):
+            return 0 < n <= len(entries) and entries[n - 1].seq == seq
+        if there(h.entries):
+            return n
+        if h.uid in offered and there(offered[h.uid][1][0]):     # it was taken when the file was opened
+            take(h)
+            return n
+        if h.uid in filed and there(filed[h.uid][1][0]):
+            show(h, filed.pop(h.uid)[1])
+            return n
+        return None
+
+    def own(uid, seq):
+        """Step `seq` of the file is gone: was it this history's? Not when another object has, had or may have had it (a join whose records are missing)."""
+        return (seq > 0 and seq not in home and not any(e.seq == seq for h in reg.histories.values() for e in h.entries)
+                and all(d["uid"] == uid for d in (getattr(reg, "load_report", None) or {}).get("damaged", ())))
+
+    def meant(uid, head, payload):
+        """The header of a whole step whose record has one wrong byte in it: what the records before it say it must be
+        (its object, the step it stands on, its number, ties and operation). None: it differs, so nobody can say (#646)."""
+        if not uid or uid in astray or not _sound(payload):
+            return None
+        try:
+            op = _group(_journal_entry(payload, {}, step_from_bytes))
+        except (CorruptStep, UnknownEncoding):
+            return None
+        h, k = reg.histories.get(uid) or History(uid, []), skew.get(uid, 0)
+        at = cuts.get(uid, len(h.entries))
+        if not 0 <= at <= len(h.entries):
+            return None                 # a cut among steps that aren't here
+        want = {"hist": uid, "at": at - k, **({"s": owner} if owner else {})}
+        new = {**want, **({"from": origin} if origin else {}), "no": number + 1, "under": h.gone + k,
+               "after": h.entries[at - 1].seq if at else h.below}
+        tied = {"tied": list(ties[uid])} if ties.get(uid) else {}
+        for base in (new, want):                                 # older builds write no number and no name
+            for ends in ({**tied, "op": op}, {"op": op}, {}):    # nor the operation of a step without ties
+                said = {**base, **ends}
+                for more in ({"len": len(payload)}, {}):         # Journal.append's, the oldest have none
+                    text = json.dumps({**said, **more}, separators=(",", ":")).encode()
+                    if len(text) == len(head) and sum(map(operator.ne, text, head)) < 2:
+                        return said
+        return None
+
+    def as_before(h):
+        before[h.uid] = view(h), h.gone, list(h.members), stopped.get(h.uid, 0)
 
     def half(u, op):
         """Take back what u already has of the operation whose step in a history tied to it is damaged."""
@@ -953,6 +1127,8 @@ def replay(reg, records: list) -> int:
             h.entries.pop()
             damaged[u] = damaged.get(u, 0) + 1
             _clamp_hist(h)
+        if u in filed and len(h.entries) <= filed[u][0]:        # nothing of the branch is left: the file's steps stay
+            show(h, filed.pop(u)[1])
 
     def hurt(uid, said=None):
         """A record of uid is damaged: nothing after it is played, nor of the histories tied to it, and a join it is
@@ -962,29 +1138,33 @@ def replay(reg, records: list) -> int:
             damaged.setdefault(uid, 0)
             return
         halfway = uid in resets or bool(absorbed)
-        if not knows[0] or (said is None and uid not in ties):
+        if not knows[0] or (said is None and not ties.get(uid)):
             everything[0] = True
         h = reg.histories.get(uid)                  # one that has its step of the last operation is past it
-        op = (said or {}).get("op", None if h and h.entries and _group(h.entries[-1]) == last[0] else last[0])
+        op = (said or {}).get("op", None if h and h.entries and _group(h.entries[-1]) == played[0] else played[0])
         tied = functools.cache(lambda u: {n for n in ties.get(u, ()) if n[:3] != "op " or n == f"op {op}"})      # not by one that is over
-        done, names, more = set(), set(), {uid, *({*tied(uid), *([f"op {op}"] if said is None else _names(said))} - cut)}
-        while more:                                 # also through others; what is in cut has all of its own there
+        done, names, more = set(), set(), {uid, *({*tied(uid), *([f"op {op}"] if said is None else _names(said))} - severed)}
+        while more:                                 # also through others; what is in severed has all of its own there
             names |= more
             us = {u for m in more for u in (m, *by.get(m, ())) if u in ties and (u == m or m in tied(u))} - done
             done |= us
-            more = {n for u in us for n in (u, *tied(u), *was.pop((u, op), ()))} - names - cut
-        cut.update(names)
+            more = {n for u in us for n in (u, *tied(u), *was.pop((u, op), ()))} - names - severed
+        severed.update(names)
         for u in {uid, *(names & uids), *(took.get(uid, ()) if halfway else ()), *(a[0] for a in absorbed)}:
             if u in damaged:
                 continue
-            damaged[u] = 0
+            damaged[u] = before[u][3] if halfway and u in before else stopped.get(u, 0)       # still said
             if u != uid and u in names:
                 half(u, op)
             stopped.pop(u, None)
+            gaps.discard(u)
+            cuts.pop(u, None)                    # no step has followed it
+            uncut.pop(u, None)
             resets.pop(u, None)
             if halfway and u in before:
                 h = get_hist(u)
-                h.entries, h.cursor, h.morph_target, h.members = before.pop(u)
+                v, h.gone, h.members, _n = before.pop(u)
+                show(h, v)
                 for m in h.members:
                     reg.by_object[m] = u
         absorbed.clear()
@@ -1015,93 +1195,198 @@ def replay(reg, records: list) -> int:
             h.cursor = 0
         _clamp_hist(h)
 
+    def stand():
+        """Where the session that ends here stood. A script that ended leaves the crash before it as it was."""
+        if left:
+            if not left.get("script"):
+                stood.clear()
+            return
+        for u, n in live.items():
+            if u in stopped or u in astray or everything[0]:
+                stood[u] = -1                        # its steps don't all fit: nobody can say
+            elif u not in offered:                   # a branch it hadn't gone back to yet: as before
+                entries = reg.histories[u].entries
+                stood[u] = entries[min(n, len(entries)) - 1].seq if n > 0 and entries else 0
+        stood.update((u, -1) for u in damaged)
+
+    def resync():
+        """The session went on from the recovered state."""
+        nonlocal holes
+        for u in list(resets):
+            settle(reg.histories[u])
+        stand()
+        if left:
+            leave()
+        astray.clear(); uncut.clear()
+        skew.clear(); stopped.clear(); live.clear(); cuts.clear(); lost.clear(); gaps.clear(); sure.clear()
+        holes = 0
+        for u, (at, v) in filed.items():        # opened as the file is; a branch taken before stays offered
+            offered[u] = (at, view(reg.histories[u]))
+            show(reg.histories[u], v)
+        filed.clear()
+        waiting.clear()
+        waiting.update(offered)
+
     max_seq = None
     applied = 0
     for rtype, header, payload in records[start:]:
         header = header or {}
+        odd = [k for k, ok in _WRITTEN.items() if k in header and not ok(header[k])]
+        if odd:                     # a changed record: read without them, and told like a missing one (#637)
+            header = {k: 0 if k in odd else v for k, v in header.items() if k == "had" or k not in odd}
         uid = header.get("hist")
         if rtype == "META" and not uid and header.get("resync"):
-            owner = header.get("s", owner)          # a recovered session took the journal over
-            lost.clear()
-            if header.get("damaged", 0) == seen:
-                if everything[0]:
-                    damaged.setdefault("", 0)
-                told.update({u: n for u, n in damaged.items() if n or not u})
-                damaged.clear()
-                cut.clear()
-                everything[0] = False
-            ties.clear()
-            knows[0] = header.get("ties")
+            first_version()
+            missing += max(0, header.get("had", 0) - number)      # there when the file was opened, gone since (#657)
+            closed()
+            owner, number, known = header.get("s", owner), 0, False       # a recovered session took the journal over
+            last = 0
         elif owner is not None and header.get("s", owner) != owner:
-            continue                                # written by another Blender with the file open
+            if header.get("from") != [owner, getattr(reg, "save_id", None)]:
+                continue                            # written by another Blender with the file open
+            closed()
+            owner, number, known = header["s"], 0, False          # it did, and the record that says so is missing
+            last = 0
+            resync()
         if payload and is_unknown(payload) and not is_wall(payload) and _sound(payload):
             raise UnknownEncoding("a step of a newer version")
         if rtype == "DAMAGED":
-            seen = crc32(header["raw"], seen)
-            everything[0] = everything[0] or as_ever
+            crc = crc32(header["raw"], crc)
             head = header["head"] or b""
             key = _starts(head, _KEYS)
+            if key == b'{"last":' and not head.startswith(key) and b'"end":' not in head:
+                key = None                             # {"hist": with one wrong byte can look the same
             uid = None if key else _names_one({"head": head[:26]}, uids)        # behind {"hist":", not an object it is tied to
             if not (key or uid) and _sound(payload):
                 uid = _journal_entry(payload, strings, step_from_bytes).target      # the step itself says whose it is
                 uid = reg.by_object.get(uid, uid if uid in uids else None)
+            whole = meant(uid, head, payload)
+            everything[0] = everything[0] or as_ever and not whole
+            left = None
             if key == _KEYS[0]:
                 damaged.setdefault("", 0)                 # said: a change made without Hindsight may have been behind it
+                first_version()
+                closed()
                 owner = _names_one(header, {h.get("s") for _t, h, _p in records if h})
                 everything[0] = everything[0] or owner is None
-                for u in list(resets):
-                    settle(reg.histories[u])
-                skew.clear(); stopped.clear(); live.clear(); lost.clear()
+                number, known, last = 0, False, 0
+                resync()
+            elif key == b'{"left":':
+                left = {"left": True, "script": b'"script"' in head}
+            elif key == b'{"last":':
+                damaged.setdefault("", 0)              # it may have told of steps there was no room for
             elif uid and _starts(head[len(uid) + 11:], (b'"cursor":', b'"keep":')):       # behind {"hist":"UID",
-                lost.add(uid)
-            elif uid and uid not in lost and _sound(payload) and (owner is None or _names_one(header, [owner])):
-                rtype, header = "STEP", {"hist": uid, "tied": ties.get(uid, ())}       # only its header is damaged: a step goes to the end
+                astray.add(uid)
+                if b'"keep"' in head[:len(uid) + 20]:
+                    uncut[uid] = {uid, *ties.get(uid, ())}
+            elif whole:
+                rtype, header = "STEP", whole           # only its header is damaged
             elif uid:
-                hurt(uid, _said(header["raw"]) or ({} if payload == b"" else None))
+                number += b'"no"' in head or not _said(header["raw"])       # it had one: not missing too
+                said = _said(header["raw"]) or {}
+                hurt(uid, None if any(k not in said and _HIDDEN[k].search(head) for k in _HIDDEN) else said)
                 damaged[uid] += bool(payload)
             elif not key:
+                number += 1
                 for u in [u for u in resets if took.get(u)] + [a[0] for a in absorbed[:1]]:
                     hurt(u)                         # a join half way through
                 if said := _said(header["raw"]):
                     hurt("", said)                  # nobody can say whose, but what it was tied to
                 for u in {n for u, t in ties.items() if t for n in (u, *t)} & uids if not said else ():
-                    half(u, last[0])
+                    half(u, played[0])
                 everything[0] = True
-            if rtype == "DAMAGED":
+            if not whole:
                 applied += 1
                 continue
+        if "s" in header:
+            origin = header.get("from")
+        if odd:
+            missing, known = missing + 1, True
+        if "last" in header:
+            last = inf if header["last"] is None else int(header["last"])       # None: cut short, so there is one
+            ended = {"1": {"left": True}, "2": {"left": True, "script": True}}.get(header.get("end"))
+            continue
+        if rtype != "META" or uid or not header.get("resync"):
+            left = header if rtype == "META" and header.get("left") else None
+        known = known or bool(header.get("lost"))
+        if "no" in header:
+            if header["no"] > number + 1 and not known:
+                missing += header["no"] - number - 1
+                holes += 1
+            number, known = header["no"], False
+        for u, at in header.get("lost", {}).items():
+            lost[u] = min(at, lost.get(u, at))
         if rtype == "STEP" and uid:
             try:
                 entry = _journal_entry(payload, strings, step_from_bytes)
             except (CorruptStep, UnknownEncoding):
-                seen = crc32(json.dumps(header).encode() + payload[:2 ** 16], seen)
+                crc = crc32(json.dumps(header).encode() + payload[:2 ** 16], crc)
                 hurt(uid, header)
                 damaged[uid] += 1
                 applied += 1
                 continue
+            seen.add(entry.seq)
+            max_seq = entry.seq if max_seq is None else max(max_seq, entry.seq)
             ties[uid] = header.get("tied", ())
             for n in ties[uid]:
                 by.setdefault(n, set()).add(uid)
             was.setdefault((uid, header.get("op")), []).extend(header.get("was", ()))
-            if not cut.issuperset(_names(header)) if uid in damaged else not cut.isdisjoint((uid, entry.target, *_names(header))):
+            if not severed.issuperset(_names(header)) if uid in damaged else not severed.isdisjoint((uid, entry.target, *_names(header))):
                 hurt(uid, header)
-            last[0] = _group(entry)
+            uncut.pop(uid, None)
+            for u in [u for u, names in uncut.items() if not names.isdisjoint((uid, entry.target, *_names(header)))]:
+                if u in uncut:
+                    hurt(u, header)             # it was somewhere else when this step was made
+            played[0] = _group(entry)
         if rtype in ("STEP", "CURSOR"):
-            lost.discard(uid)
-        elif rtype == "RESET" and uid in lost:
+            astray.discard(uid)
+        elif rtype == "RESET" and uid in astray:
             hurt(uid, header)                       # a join starts from where it was
-        if rtype == "META" and uid and any(reg.by_object.get(m) in damaged for m in header.get("members") or ()
+        if rtype == "META" and uid and any(reg.by_object.get(m) in damaged for m in (header.get("members") if header.get("members") != NEWER else None) or ()
                                            if reg.by_object.get(m) != uid):
             hurt(uid, header)                       # joins a history that lost steps
-        if everything[0] or uid in damaged:
+        again = rtype == "META" and not uid and header.get("resync")
+        if (everything[0] or uid in damaged) and not again:
             if everything[0]:
                 damaged.setdefault("", 0)
             if rtype == "STEP" and uid:
-                max_seq = entry.seq if max_seq is None else max(max_seq, entry.seq)
                 damaged["" if everything[0] else uid] += 1
             continue
         if rtype not in ("RESET", "META", "STEP"):
             absorbed.clear()
+        if "under" in header and uid in reg.histories:
+            skew[uid] = header["under"] - reg.histories[uid].gone
+        at = header.get({"STEP": "at", "TRUNC": "keep"}.get(rtype), inf if rtype in ("RESET", "DROP") else -1)
+        after = header.get("after") if rtype in ("STEP", "TRUNC") and uid in reg.histories and lost.get(uid, 0) > -2 else None
+        counted = uid not in lost and sure.get(uid, 0) == holes       # no record is missing that its places hang on
+        if after is not None and (after or counted):
+            h = reg.histories[uid]
+            n = place(h, after) if after else None
+            if n is None and at + skew.get(uid, 0) == 0 and after < first and (counted or "under" in header and own(uid, after)):
+                n = 0
+            if n is None:
+                if after >= first and after not in seen:
+                    named[after] = uid
+                if uid not in stopped:
+                    gaps.add(uid)
+                stopped.setdefault(uid, 0)
+            elif uid not in stopped or uid in gaps:
+                if uid in gaps:
+                    gaps.discard(uid)
+                    stopped.pop(uid)
+                lost.pop(uid, None)
+                sure[uid] = holes
+                skew[uid] = n - at
+        elif rtype == "STEP" and sure.get(uid, 0) < holes and uid in reg.histories:
+            stopped.setdefault(uid, 0)               # the first step of a history that may have been cleared
+        elif at > lost.get(uid, inf) or rtype == "STEP" and at + skew.get(uid, 0) > cuts.get(uid, inf):
+            stopped.setdefault(uid, 0)               # before the cut: the steps whose replacement is missing stay
+        elif rtype == "STEP":
+            lost.pop(uid, None)
+        if rtype in ("STEP", "RESET", "DROP"):
+            cut_all()
+            if uid not in gaps:
+                offered.pop(uid, None)               # the session went on without that branch
         if rtype == "STEP":
             if not uid:
                 continue
@@ -1115,7 +1400,6 @@ def replay(reg, records: list) -> int:
                 took[uid] = [u for u, _c, _s in absorbed]
                 absorbed.clear()
             h = get_hist(uid, entry.target)
-            max_seq = entry.seq if max_seq is None else max(max_seq, entry.seq)
             st = resets.get(uid)
             if st is not None:
                 if entry.seq in home and uid not in stopped:
@@ -1124,15 +1408,17 @@ def replay(reg, records: list) -> int:
                     settle(h)
             k = skew.get(uid, 0)
             at = int(header.get("at", len(h.entries) - k)) + k
-            if uid not in stopped and at < h.cursor:
-                stopped[uid] = 0                     # replaces steps that lead to the saved state
+            if at > len(h.entries):
+                stopped.setdefault(uid, 0)           # the step before it is missing
             if uid in stopped:
                 stopped[uid] += 1
                 left_ops.add(_group(entry))
                 continue
             if 0 <= at < len(h.entries):
-                h.entries = h.entries[:at]
+                cut(h, at)
             h.entries.append(entry)
+            if uid in spot:
+                spot[uid][1][entry.seq] = len(h.entries) + spot[uid][0]
             h.unknown += entry.step is None and is_wall(entry._bc[0])      # #309: reach() stops there again
             live[uid] = len(h.entries)
             _clamp_hist(h)
@@ -1140,20 +1426,16 @@ def replay(reg, records: list) -> int:
             if not uid:
                 continue
             h = get_hist(uid)
-            h.recovered_cursor = int(header.get("cursor", 0))
-            live[uid] = h.recovered_cursor + skew.get(uid, 0)
+            live[uid] = int(header.get("cursor", 0)) + skew.get(uid, 0)
         elif rtype == "TRUNC":
             if not uid:
                 continue
             h = get_hist(uid)
             settle(h)
             keep = max(0, int(header.get("keep", len(h.entries)))) + skew.get(uid, 0)
-            if uid not in stopped and keep < h.cursor:
-                stopped[uid] = 0                     # removes steps that lead to the saved state
-            if uid in stopped:
-                continue
-            h.entries = h.entries[:keep]
-            _clamp_hist(h)
+            cuts[uid] = min(keep, cuts.get(uid, keep))
+            if header.get("alone"):
+                cut_all()
         elif rtype == "DROP":
             if not uid:
                 continue
@@ -1161,16 +1443,17 @@ def replay(reg, records: list) -> int:
             settle(h)
             if uid in stopped:
                 continue
-            k = skew.get(uid, 0)
-            n = max(0, min(int(header.get("n", 0)), len(h.entries) - k))
-            d = min(n, h.cursor)                     # only steps before the saved state may go
+            n = skew.get(uid, 0) + (0 if "under" in header else int(header.get("n", 0)))      # "under" counts them already
+            n = max(0, min(n, len(h.entries)))
+            d = 0 if uid in filed else min(n, h.cursor)      # only steps before the saved state may go, none on a branch
             mt = h.morph_target
             if d:
                 h.drop_oldest(d)
-            if mt is not None and mt - k < n:
+                if uid in spot:
+                    spot[uid][0] += d
+            if mt is not None and mt < n:
                 h.morph_target = None                # the session dropped its morph target
-            if n > d:
-                skew[uid] = k + n - d
+            skew[uid] = n - d
             if uid in live:
                 live[uid] = max(0, live[uid] - d)
             _clamp_hist(h)
@@ -1179,10 +1462,13 @@ def replay(reg, records: list) -> int:
                 continue
             h = get_hist(uid)
             settle(h)
+            off_branch(h)
             if not (absorbed and uid in before):
-                before[uid] = h.entries, h.cursor, h.morph_target, list(h.members)
-            clean = uid not in stopped and not skew.get(uid)
+                as_before(h)
             at = header.get("at")
+            if at is not None and "under" in header:
+                skew[uid] -= int(at)             # as it was before the clear
+            clean = uid not in stopped and not skew.get(uid)
             where = live.get(uid, h.cursor) if at is None else int(at) + skew.get(uid, 0)
             for i, e in enumerate(h.entries):
                 home[e.seq] = (i < h.cursor, clean)
@@ -1204,8 +1490,9 @@ def replay(reg, records: list) -> int:
                     rec = reg.saved.get(m)
                     reg.saved[m] = dict(rec, mesh=fp) if isinstance(rec, dict) else {"mesh": fp}
             h.entries = []
-            h.cursor = 0
+            h.cursor, h.gone = 0, header.get("under", 0)
             h.morph_target = None
+            spot.pop(uid, None)
             skew.pop(uid, None)
             live[uid] = 0
         elif rtype == "META_EVERYTHING":
@@ -1227,24 +1514,41 @@ def replay(reg, records: list) -> int:
         elif rtype == "META":
             if not uid:
                 if header.get("resync"):
-                    for u in list(resets):
-                        settle(reg.histories[u])
-                    skew.clear(); stopped.clear(); live.clear()
+                    resync()
+                    if header.get("damaged", 0) == crc:
+                        if everything[0]:
+                            damaged.setdefault("", 0)
+                        told.update({u: n for u, n in damaged.items() if n or not u})
+                        damaged.clear()
+                        severed.clear()
+                        everything[0] = False
+                    ties.clear()
+                    knows[0] = header.get("ties")
+                    if "had" not in header:          # an older version: it left the branch out and went on without it
+                        offered.clear()
+                        waiting.clear()
+                    left = None
                     applied += 1
                 elif isinstance(header.get("saved"), dict):      # objects as the file holds them now
                     if isinstance(getattr(reg, "saved", None), dict):
                         reg.saved.update(header["saved"])
                     applied += 1
                 continue
+            if header.get("members") == NEWER and "branch" not in header:
+                continue                         # only for older builds
             h = get_hist(uid)
+            if header.get("branch") and uid in offered:
+                take(h)
+            if "branch" in header or "stuck" in header:       # on the way to where it stood: that still counts
+                live.pop(uid, None)
             if "file_at" in header and uid not in stopped:
                 # a step made when the file was opened, for changes the file already holds
                 settle(h)
                 h.cursor = int(header["file_at"]) + skew.get(uid, 0)
                 live[uid] = h.cursor
-            if header.get("members") is not None:
+            if header.get("members") not in (None, NEWER):
                 if absorbed and uid not in resets:      # the history a join puts the others into
-                    before[uid] = h.entries, h.cursor, h.morph_target, list(h.members)
+                    as_before(h)
                 h.members = list(header["members"])
                 known_members[uid] = list(h.members)
                 for m in h.members:
@@ -1258,8 +1562,12 @@ def replay(reg, records: list) -> int:
         else:
             continue
         applied += 1
+    closed()
     for u in list(resets):
         settle(reg.histories[u])
+    stand()
+    if left:
+        leave()
     # A crash in the middle of a join can leave an object pointing at a history that no longer lists
     # it (the join cleared it and was cut off before the merged history was written). It stays that
     # object's history, or jumps would move the cursor without moving its mesh.
@@ -1269,6 +1577,25 @@ def replay(reg, records: list) -> int:
             del reg.by_object[m]
         elif m not in h.members:
             h.members.append(m)
+    first_version()
+    for u, (at, v) in offered.items():               # a branch nobody took yet
+        if u not in filed and (u not in stopped or u in gaps):
+            filed[u] = (at, view(reg.histories[u]))
+            show(reg.histories[u], v)
+            if lost.get(u) == 10**9:                  # only that it was taken is missing
+                del lost[u]
+    for u in lost:
+        u = u if u in reg.histories else None        # its history was never written: nobody can say of which object
+        stopped[u] = stopped.get(u, 0) + 1
+    if not left and not known:                       # `left`: closed without saving, so nothing is missing
+        missing += max(0, last - number) if last < inf else 1
+    if len(reg.histories) > 1:
+        missing -= sum(bool(stopped.get(u)) for u in named.values())
+    elif any(stopped.values()) or any(damaged.values()):
+        missing = 0
+    if missing > 0:
+        stopped[None] = missing                      # nobody can say of which object
+    reg.journal_owner, reg.journal_no = owner, number
     # One operation is one global position: no history keeps a step of an operation that lost a step
     # elsewhere, nor what comes after it (its later steps start from that step's result). Steps of the
     # file's state (before the cursor) are never touched: an operation is either all in the file or not.
@@ -1277,21 +1604,27 @@ def replay(reg, records: list) -> int:
         for h in reg.histories.values():
             for i in range(h.cursor, len(h.entries)):
                 if _group(h.entries[i]) in left_ops:
-                    cut = h.entries[i:]
-                    more.update(_group(e) for e in cut)
+                    gone = h.entries[i:]
+                    more.update(_group(e) for e in gone)
                     h.entries = h.entries[:i]
-                    stopped[h.uid] = stopped.get(h.uid, 0) + len(cut)
+                    stopped[h.uid] = stopped.get(h.uid, 0) + len(gone)
                     _clamp_hist(h)
                     break
         if not more - left_ops:
             break
         left_ops |= more
+    for u, (at, v) in filed.items():
+        entries, _cursor, mt, unknown = view(reg.histories[u])
+        show(reg.histories[u], v)
+        reg.histories[u].branch = (at, entries, mt, unknown)
+    for u, h in reg.histories.items():
+        h.stood = stood.get(u)
     if everything[0]:
         damaged.setdefault("", 0)
     reg.replay_report = {"stopped": {u: n for u, n in stopped.items() if n}}
-    if seen:
+    if crc:
         reg.replay_report["damaged"] = {**told, **{u: n for u, n in damaged.items() if n or not u}}
-    reg.replay_hurt = seen
+    reg.replay_hurt = crc
     if max_seq is not None and reg.next_seq <= max_seq:
         reg.next_seq = int(max_seq) + 1
     return applied

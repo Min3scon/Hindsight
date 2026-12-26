@@ -140,7 +140,7 @@ def test_file_without_its_parts_saved_over_the_blend_starts_its_journal_again():
     bpy.ops.wm.save_mainfile(filepath=path)
     recs = persistence.current_journal().read()
     sid = H.stored_registry(path).save_id
-    assert sid and [(t, h.get("save_id")) for t, h, _p in recs] == [("SAVE", sid)], recs
+    assert sid and [(t, h.get("save_id")) for t, h, _p in recs if "last" not in h] == [("SAVE", sid)], recs     # "last": Journal.room_for_last
     hindsight.unregister()
     hindsight.register()
     after = _strokes([31])
@@ -258,7 +258,7 @@ def test_step_parts_lost_after_the_file_was_written_are_read_back_from_it():
     assert _count() == 3, f"{_count()} steps in the session"
     recs = persistence.current_journal().read()
     sid = H.stored_registry(path).save_id
-    assert sid and [(t, h.get("save_id")) for t, h, _p in recs] == [("SAVE", sid)], recs
+    assert sid and [(t, h.get("save_id")) for t, h, _p in recs if "last" not in h] == [("SAVE", sid)], recs     # "last": Journal.room_for_last
     assert persistence.PARTS_PROP not in bpy.data.texts[persistence.TEXT_NAME], "the history is held twice"
     _open(path)
     assert _count() == 3, f"{_count()} steps after reopening"

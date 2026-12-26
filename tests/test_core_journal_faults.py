@@ -331,6 +331,22 @@ def recover(file_bytes, records):
     return reg
 
 
+def take_branches(reg, meshes, journal=None, sid=None):
+    """persistence._take_branches: each mesh goes back to where the crashed session went on (#637)."""
+    for h in reg.histories.values():
+        if h.branch is None:
+            continue
+        at = h.branch[0]
+        for x in h.members:
+            v = state_at(h, at, x)
+            if v is not None and x in meshes:
+                meshes[x] = v
+        h.take_branch()
+        assert h.cursor == at
+        if journal is not None:
+            journal.append("META", {"hist": h.uid, "branch": True, "s": sid})
+
+
 def reopen(s, new_sid):
     """on_load_post with Interrupted session: what the next session starts from."""
     file_bytes, meshes = s.file
@@ -351,6 +367,8 @@ def reopen(s, new_sid):
     s.journal = Journal(s.jpath)
     s.reg = reg
     s.sid = new_sid
+    meshes = dict(meshes)
+    take_branches(reg, meshes, s.journal, new_sid)
     s.mesh = dict(meshes)
     s.st = dict(meshes)
     s.n += 1000
@@ -364,7 +382,10 @@ def check_replay(file_bytes, meshes, records, where):
             persist.replay(reg, records)
     except Exception:
         return [f"{where}: replay raised\n{traceback.format_exc()}"], reg
-    return consistency_errors(reg, meshes, where + ": "), reg
+    errs = consistency_errors(reg, meshes, where + ": ")
+    meshes = dict(meshes)
+    take_branches(reg, meshes)                      # and so is what the person sees
+    return errs + consistency_errors(reg, meshes, where + ", branch: "), reg
 
 
 # ---------------------------------------------------------------------------------------- sessions
@@ -540,6 +561,21 @@ def test_one_damaged_byte_costs_one_object():
         errors = []
         for s, data, one, more in damage_cases(d).values():
             errors += _damaged_all(s, data, one, True) + _damaged_all(s, data, more, False)
+        assert not errors, f"{len(errors)} places:\n" + "\n".join(errors[:12])
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+
+def test_a_damaged_history_key_is_not_taken_for_the_last_number():
+    """{"hist": with one wrong byte can be as near to {"last": as to itself: it is still that object's record."""
+    d = tempfile.mkdtemp(prefix="hs_faults_")
+    try:
+        errors, tried = [], 0
+        for s, data, _one, _more in damage_cases(d).values():
+            places = [[(m.start() + 3, b"a")] for m in re.finditer(rb'{"hist":', data)]
+            tried += len(places)
+            errors += _damaged_all(s, data, places, True)
+        assert tried > 20, tried
         assert not errors, f"{len(errors)} places:\n" + "\n".join(errors[:12])
     finally:
         shutil.rmtree(d, ignore_errors=True)
@@ -838,8 +874,8 @@ def test_two_sessions_on_one_journal():
 
 
 def test_operation_on_several_objects_is_kept_whole():
-    """One operation's steps in several histories are one global position (D16, extra "op"). When
-    replay leaves one history's step out, the others' steps of that operation can't stay: the global
+    """One operation's steps in several histories are one global position (D16, extra "op"). One below the saved state
+    of one of them comes back whole (#637: A's half was left out, and B's with it). When replay leaves one history's step out, the others' steps of that operation can't stay: the global
     timeline would apply half an operation. They go too, with what follows them, and are counted."""
     d = tempfile.mkdtemp(prefix="hs_faults_")
     try:
@@ -850,8 +886,18 @@ def test_operation_on_several_objects_is_kept_whole():
             s.stroke(m)
         s.save()
         s.scrub("A", 1)                  # below A's saved state
-        s.operation(["A", "B"])          # A's half is left out
+        s.operation(["A", "B"])
         s.stroke("B")
+        recs = Journal(s.jpath).read()
+        errs, reg = check_replay(*s.file, recs, "operation")
+        assert not errs, "\n".join(errs)
+        assert [[e.seq for e in reg.history_for(m).entries] for m in "AB"] == [[1, 5], [3, 4, 6, 7]]
+        assert not reg.replay_report["stopped"], reg.replay_report
+        s.delete_past("A")                # the steps deleted there are kept: nothing is left out
+        errs, reg = check_replay(*s.file, Journal(s.jpath).read(), "operation")
+        assert not errs and not reg.replay_report["stopped"], (errs, reg.replay_report)
+        assert [[e.seq for e in reg.history_for(m).entries] for m in "AB"] == [[1, 5], [3, 4, 6, 7]]
+        s.clear("A")                      # not followed there: A's half is left out
         recs = Journal(s.jpath).read()
         errs, reg = check_replay(*s.file, recs, "operation")
         assert not errs, "\n".join(errs)

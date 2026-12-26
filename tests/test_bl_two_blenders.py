@@ -13,6 +13,7 @@ import time
 import bpy
 import tests.harness as H
 from hindsight.bl import persistence, runtime, selfcheck
+from hindsight.core import journal
 from tests import test_bl_recovery as R
 
 TMP = R.TMP
@@ -72,9 +73,29 @@ def start(role, path):
     return python(os.path.abspath(__file__), "child", role, path)
 
 
-def kill(process):
+def forget(path):
+    """Windows holds a file of a killed process a moment longer (WinError 32)."""
+    for left in range(50, -1, -1):
+        try:
+            return os.remove(path)
+        except FileNotFoundError:
+            return None
+        except PermissionError:
+            if not left:
+                raise
+            time.sleep(0.1)
+
+
+def kill(process, path=None):
     process.kill()
     process.wait(60)
+    ours = persistence.current_journal()
+    if path and ours and os.path.samefile(ours.path, persistence.journal_path(path, False)):
+        return          # this process holds it, not the dead one
+    end = time.monotonic() + 30
+    while path and journal.held(persistence.journal_path(path, False)):      # Windows frees a dead process's lock a moment later
+        assert time.monotonic() < end, "the record is still held"
+        time.sleep(0.01)
 
 
 def record(path):
@@ -235,6 +256,31 @@ def test_the_status_bar_says_that_steps_are_kept_and_that_they_are_back():
         finally:
             runtime.show_recovered = shown
         assert len(R.seqs(ob)) == 3 and len(said) == 1 and len(said[0]) == 1, (R.seqs(ob), said)
+
+
+def test_steps_set_aside_are_told_when_a_later_session_of_the_save_comes_first():
+    """An older Hindsight couldn't read a crash record and set it aside, and somebody worked on there (#637): those steps
+    come back, and a note says once where the first ones are."""
+    R.setup()
+    ob, after, path = R.start("first_session", 2)
+    R.save(ob, path)
+    R.stroke(ob, 20, after)
+    persistence._close_journal()                  # killed
+    persistence._set_aside(path, persistence.journal_path(path))
+    H.fresh()
+    R.SETTINGS.crash_recovery = "LAST_SAVED"           # goes on from the file, in a record of its own
+    ob = R.interrupt(path)
+    H.enter(ob, "SCULPT")
+    R.stroke(ob, 70, {})
+    persistence._close_journal()                  # killed
+    R.setup()
+    ob = R.interrupt(path)
+    assert len(R.seqs(ob)) == 3 and R.notes().count(persistence.TWO_LEFT_TEXT) == 1, (R.seqs(ob), R.notes())
+    persistence._close_journal()                  # killed
+    H.fresh()
+    ob = R.interrupt(path)
+    assert len(R.seqs(ob)) == 3 and len(aside(path)) == 1, (R.seqs(ob), aside(path))
+    assert persistence.TWO_LEFT_TEXT not in R.notes(), "told twice"
 
 
 def test_a_second_blender_is_told_of_steps_in_a_record_that_came_back():
@@ -415,6 +461,7 @@ if __name__ == "__main__":
                   test_a_frozen_blender_keeps_its_steps_and_the_second_one_is_told,
                   test_a_frozen_blender_keeps_its_steps_and_the_second_one_is_told_with_global_history,
                   test_the_status_bar_says_that_steps_are_kept_and_that_they_are_back,
+                  test_steps_set_aside_are_told_when_a_later_session_of_the_save_comes_first,
                   test_a_second_blender_is_told_of_steps_in_a_record_that_came_back,
                   test_two_blenders_never_keep_a_record_under_the_same_name,
                   test_a_record_that_cannot_be_renamed_is_left_as_it_is,
