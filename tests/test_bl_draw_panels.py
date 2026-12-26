@@ -126,12 +126,29 @@ def test_wrap_same_lines_kept():
                             log = []
                             ui_panel.wrap(_Layout(log), ctx, text, icon, units)
                             w = units * 20 * scale if units is not None else (width or 260 * scale)
-                            chars = max(18, int((w - (44 if icon != 'NONE' else 24) * scale) / (6.3 * scale)))
+                            rest = 24 + (26 if icon != 'NONE' else 0) + (30 if units is None else 0)
+                            chars = max(18, int((w / scale - rest) / 6.3))
                             want = textwrap.wrap(text, chars, break_on_hyphens=False) or [""]
                             assert [t for t, _i in log] == want, (text, chars, log)
                             assert [i for _t, i in log] == [icon] + [
                                 'BLANK1' if icon != 'NONE' else 'NONE'] * (len(want) - 1)
     assert len(ui_panel._WRAPPED) <= 64
+
+
+def test_wrapped_lines_with_icon_fit_the_sidebar():
+    """Measured in Blender's own font: beside the icon and the tabs, 80 of the sidebar's pixels are not for text."""
+    import blf
+    blf.size(0, 11)
+    texts = ["Locked while Movie Mode is on.", "Playback and rendering are quicker in Object Mode.",
+             "This scene has a light of its own, so Hindsight adds none.", ui_panel.NO_HISTORY, ui_panel.OBJECTS_OFF]
+    for width in (200, 220, 300):
+        ctx = SimpleNamespace(preferences=SimpleNamespace(system=SimpleNamespace(ui_scale=1.0)),
+                              region=SimpleNamespace(width=width))
+        for text in texts:
+            log = []
+            ui_panel.wrap(_Layout(log), ctx, text, 'INFO')
+            for line, _icon in log:
+                assert 0 < blf.dimensions(0, line)[0] <= width - 80, (width, line, blf.dimensions(0, line))
 
 
 class _AnyLayout:
@@ -180,7 +197,7 @@ def test_warnings_panel_checks_once_per_redraw():
 
 
 for f in (test_overlay_errors_same_as_collect, test_overlay_draws_errors_without_other_checks,
-          test_wrap_same_lines_kept, test_warnings_panel_checks_once_per_redraw):
+          test_wrap_same_lines_kept, test_wrapped_lines_with_icon_fit_the_sidebar, test_warnings_panel_checks_once_per_redraw):
     R.run(f)
 
 R.finish()
