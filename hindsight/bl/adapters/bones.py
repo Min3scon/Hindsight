@@ -166,7 +166,9 @@ def write_pose(ob, want: dict) -> None:
             continue
         try:
             if pb.rotation_mode != row.get("rotation_mode", pb.rotation_mode):
-                pb.rotation_mode = row["rotation_mode"]
+                pb.rotation_mode = row["rotation_mode"]      # converts the rotation, animated numbers too: the animation plays again
+                if ob.animation_data is not None:
+                    ob.update_tag(refresh={"TIME"})
             for f, _k in _POSE_FIELDS:
                 v = row.get(f)
                 if not v:

@@ -147,7 +147,7 @@ class ObjectAdapter(Adapter):
         if dv and idb.data is not None and idb.data.library is None:
             write_id_props(idb.data, dv)
             if DATA_VALUES in dv and dv[DATA_VALUES] is not MISSING:
-                write_settings(idb.data, dv[DATA_VALUES], DATA_STRUCTS.get(idb.data.bl_rna.identifier) or ())
+                write_settings(idb.data, dv[DATA_VALUES], DATA_STRUCTS.get(idb.data.bl_rna.identifier) or (), idb, DATA_PREFIX, DATA_PREFIX + DATA_VALUES)
             if GEOM in dv and dv[GEOM] is not MISSING and idb.mode != "EDIT":
                 write_geometry(idb.data, dv[GEOM])          # after the settings (lattice resolution)
         if SETTINGS_KEY in values and values[SETTINGS_KEY] is not MISSING:
@@ -327,6 +327,9 @@ def _recreate_object(scene, uid, body, snap):
     _link_recorded(scene, ob, body)
     if had is None and body.get("data_bones"):
         write_bones(ob, body["data_bones"])     # bones are made in Edit Mode, so once it is an object in the scene (#831)
+    # again, now it has an owner: what it points to (a hair's surface) comes back later, or was deleted since and left the kept data (#891)
+    if body.get("data_values") and data.users - data.use_fake_user == 1:       # another object's data now: its own steps say what it holds
+        write_settings(data, body["data_values"], DATA_STRUCTS.get(body["data_type"]) or (), ob, DATA_PREFIX, DATA_PREFIX + DATA_VALUES)
     ob.matrix_basis = to_rna(body["matrix"])
     if body.get("parent_inverse"):        # kept without a parent too: deleting a parent leaves it (setting one resets it)
         ob.matrix_parent_inverse = to_rna(body["parent_inverse"])

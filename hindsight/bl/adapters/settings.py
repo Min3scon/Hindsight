@@ -168,14 +168,14 @@ def settings_of(idb, skip, nested=()) -> dict:
     return v
 
 
-def write_settings(idb, v, nested=(), owner=None) -> None:
+def write_settings(idb, v, nested=(), owner=None, prefix="", apath=SETTINGS_KEY) -> None:
     """owner: the object whose settings these are; a datablock they point to that isn't there yet (the scene
     makes a deleted collection again after the objects, D178) is put in once it is back (D37)."""
     if not isinstance(v, dict):
         return
     _VAL_CACHE.pop(idb.session_uid, None)
     try:
-        set_struct_values(idb, {k: x for k, x in v.items() if k not in nested and k != "node_tree"}, owner, "", SETTINGS_KEY)
+        set_struct_values(idb, {k: x for k, x in v.items() if k not in nested and k != "node_tree"}, owner, prefix, apath)
         if v.get("node_tree") and hasattr(idb, "node_tree"):
             from .materials import write_tree
             if idb.node_tree is None:       # a light made again with its nodes off (4.2): it has none until they were on
@@ -185,6 +185,6 @@ def write_settings(idb, v, nested=(), owner=None) -> None:
         for n in nested:
             st = getattr(idb, n, None)
             if st is not None and isinstance(v.get(n), dict):
-                set_struct_values(st, v[n])
+                set_struct_values(st, v[n], owner, f"{prefix}{n}.", apath)
     except Exception as e:
         refused(("settings", str(e)), f"could not restore the settings of {idb.name}: {e}", e)
