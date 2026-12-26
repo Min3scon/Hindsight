@@ -1922,6 +1922,15 @@ def crossed(moves) -> list:
                                        for i in range(len(h.entries))[min(h.cursor, p):max(h.cursor, p)])]
 
 
+_UNUSED: set = set()           # #838: ids of the loose data (node groups too) our own jumps left unused
+
+
+def left_changed() -> set:
+    """#838: the scenes whose record gives something our jumps left unused another name or Fake User than it has now: Blender tells nobody."""
+    return {u for u in (_local_scene_ids() & tracked_uids() if _UNUSED else ()) for x in _UNUSED
+            if (m := _state(u).values.get(("scene", adapters.keys.META_PREFIX + x))) and (d := idmap.find(x)) and [d.name, bool(d.use_fake_user)] != m[1:3]}
+
+
 def left_behind(moves, first=None, gone=()):
     """#793: call it before a jump of these (history, position) and its answer after: loose data (node groups too, #875) that came or went, and collections
     and hiding of the objects moved (of all if a scene's history moves), that differ from the record only then are the state now: the jump left them,
@@ -1953,6 +1962,7 @@ def left_behind(moves, first=None, gone=()):
                 was.pop(k, None)        # (an id of the inventory is no key)
             for i, x in [k for k in rest if k[0] in invs]:
                 was[i] = sorted({*was[i]} ^ {x})
+                (_UNUSED.add if x in now[i] else _UNUSED.discard)(x)
             was.update({k: now[k] for k in rest & now.keys()})
     adapters.forget_loose_data()        # what was read here is kept: a rename right after would be two steps, its name and its record
     return lambda only=only, gone=(): left_behind((), (only, found), gone)
@@ -2377,6 +2387,7 @@ def forget() -> None:
     _SWITCHES.clear()
     _RECENT.clear()
     _LEFT.clear()
+    _UNUSED.clear()
     _CLOCK.update(last=None, gap=0.0, batch=None)
     adapters.forget_materials()
     adapters.loose.forget_snapshots()
