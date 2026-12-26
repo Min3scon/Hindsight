@@ -1701,6 +1701,14 @@ def _after_mesh_write(ob) -> None:
         adapters.after_mesh_write(ob)      # D108: UV map flags, once the UV maps exist again
     except Exception as e:
         log.error_once(("after_mesh_write", str(e)), f"could not finish restoring {ob.name}: {e}", e)
+    # A mesh's first UV map, made in Edit Mode, was a step of its own (files of older versions): the place between
+    # the two has the mesh with the map and the list without it. The mesh just written says which maps there are.
+    st = datarec._state(idmap.uid_of(ob))
+    old = st.values.get(datarec.UVMAPS)
+    if old is not None and ob.type == "MESH" and ob.data is not None and not dyntopo_active(ob):
+        new = adapters.group_lists(ob)["uvmaps"]
+        if [u[0] for u in new] != [u[0] for u in old]:
+            st.values[datarec.UVMAPS] = new
 
 
 STOPPED_TEXT = "You can't go {way} past step {n}: a newer Hindsight saved a step there that this version can't read"
