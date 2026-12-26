@@ -1231,7 +1231,7 @@ namespace Hindsight.Editor
                         WriteCheckpoint(sceneId, h, h.Current, h.Steps.Count);
                         return;
                     }
-                    catch (ArgumentException e) { HindsightSceneCapture.ReportCaptureError(e, "\"" + catchUp + "\""); } // too big: adopted at the position (#545)
+                    catch (ArgumentException e) { HindsightSceneCapture.ReportCaptureError(e, "\"" + catchUp + "\"", step.Written); } // too big: adopted at the position (#545)
                 }
                 // Only left-out objects changed: adopted at the position, as below.
             }

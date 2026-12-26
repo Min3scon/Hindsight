@@ -14,6 +14,7 @@ namespace Hindsight.Editor
         public string SceneId;
         /// <summary>The Unity Undo group's name ("Move", "Add Component"), the step's name on the timeline (#178).</summary>
         public string Name;
+        internal bool Written; // it is in the journal: an error after this didn't lose it
         public long UtcTicks;
         /// <summary>What happened to the whole scene (#183): a step of its own with no objects or assets.</summary>
         public SceneEvent Scene;
@@ -237,6 +238,7 @@ namespace Hindsight.Editor
             string json = meta.ToJson();
             journal.Append(EngineJournal.StepRecord, Encoding.UTF8.GetBytes(json), payload);
             journal.Flush(false);
+            step.Written = true;
             SceneHistory h = History(record.SceneId);
             try { Track(record.SceneId, payload, step); }
             finally
