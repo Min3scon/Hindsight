@@ -1889,7 +1889,8 @@ def resolve_taken_names() -> int:
 def jump_written(own: bool = True) -> None:
     """A jump has written every scene: objects no scene holds now go. own: one history moved alone, so an object
     it made again gets the values of its own history's position, not those of the step that made it."""
-    adapters.objects.remove_left()
+    sc = bpy.data.scenes if len(bpy.data.scenes) > 1 else ()
+    adapters.objects.remove_left([(s, v) for s in sc if type(v := _state(idmap.uid_of(s)).values.get(("scene", "objects"))) in (list, tuple)])
     made, adapters.objects._MADE = adapters.objects._MADE, set()
     for u in made if own else ():
         ob, st, keys = idmap.find(u), _state(u), {}

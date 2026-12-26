@@ -112,6 +112,7 @@ class ObjectAdapter(Adapter):
                     continue
                 try:
                     c.objects.link(idb)
+                    _OWN_PUT.append((idb, ref, True))
                 except Exception as e:
                     log.error_once(("coll_link", str(e)), f"could not put the object back in a collection: {e}", e)
             # D55: a collection that's deleted now: the object goes in when it's back (the global
@@ -121,6 +122,7 @@ class ObjectAdapter(Adapter):
                 if len(idb.users_collection) > 1:      # never take an object out of its last collection
                     try:
                         have[ref].objects.unlink(idb)
+                        _OWN_PUT.append((idb, ref, False))
                     except Exception:
                         refused()
         if "hide" in values and values["hide"] is not MISSING:
@@ -262,6 +264,9 @@ _LEFT: set = set()       # ids of the objects a jump took out of a scene, until 
 _MADE: set = set()       # ids of the objects a jump made again, until datarec.jump_written
 
 
+_OWN_PUT: list = []      # (object, collection, put in or taken out) by its own record, until remove_left
+
+
 def _own_colls(scene) -> set:
     return {scene.collection, *scene.collection.children_recursive}
 
@@ -276,8 +281,19 @@ def _leave_scene(ob, own) -> None:
         c.objects.unlink(ob)
 
 
-def remove_left() -> None:
-    """The jump is written: what it took out of a scene and no collection holds now leaves the file."""
+def remove_left(lists=()) -> None:
+    """The jump is written: what it took out of a scene and no collection holds now leaves the file.
+    lists: (scene, ids of its objects). They decide who holds what: an object's own record, which can be older or newer
+    than a scene's (two steps for one deed), says only in which of a scene's collections it is."""
+    lists = [(s, _own_colls(s), ids) for s, ids in lists] if _OWN_PUT else ()
+    for ob, ref, put in sorted(_OWN_PUT, key=lambda x: x[2]):       # back in first, so none leaves its last collection
+        c = _coll_from_ref(ref)
+        of = [(s, idmap.uid_of(ob) in ids) for s, colls, ids in lists if c in colls]
+        if put and of and not any(x for _s, x in of) and c.objects.get(ob.name) == ob and len(ob.users_collection) > 1:
+            c.objects.unlink(ob)
+        elif not put and any(x and s.objects.get(ob.name) != ob for s, x in of):
+            c.objects.link(ob)
+    _OWN_PUT.clear()
     while _LEFT:
         ob = idmap.find(_LEFT.pop())
         if ob is not None and not ob.users_collection and not ob.use_fake_user:
