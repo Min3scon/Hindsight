@@ -1,0 +1,61 @@
+diff --git a/hindsight/blender_manifest.toml b/hindsight/blender_manifest.toml
+index 2c1f8912..bdc0a16a 100644
+--- a/hindsight/blender_manifest.toml
++++ b/hindsight/blender_manifest.toml
+@@ -14,12 +14,12 @@ copyright = ["2026 Min3scon"]
+ # The native engine (native/ at the repository root): Blender installs the wheel that matches the
+ # platform; anywhere else the add-on uses its Python code (same results).
+ wheels = [
+-  "./wheels/hindsight_native-0.14.0-cp311-abi3-manylinux2014_x86_64.manylinux_2_17_x86_64.whl",
+-  "./wheels/hindsight_native-0.14.0-cp311-abi3-win_amd64.whl",
+-  "./wheels/hindsight_native-0.14.0-cp311-abi3-macosx_11_0_arm64.whl",
+-  "./wheels/hindsight_native-0.14.0-cp311-abi3-macosx_10_12_x86_64.whl",
+-  "./wheels/hindsight_native-0.14.0-cp311-abi3-manylinux2014_aarch64.manylinux_2_17_aarch64.whl",
+-  "./wheels/hindsight_native-0.14.0-cp311-abi3-win_arm64.whl",
++  "./wheels/hindsight_native-0.15.0-cp311-abi3-manylinux2014_x86_64.manylinux_2_17_x86_64.whl",
++  "./wheels/hindsight_native-0.15.0-cp311-abi3-win_amd64.whl",
++  "./wheels/hindsight_native-0.15.0-cp311-abi3-macosx_11_0_arm64.whl",
++  "./wheels/hindsight_native-0.15.0-cp311-abi3-macosx_10_12_x86_64.whl",
++  "./wheels/hindsight_native-0.15.0-cp311-abi3-manylinux2014_aarch64.manylinux_2_17_aarch64.whl",
++  "./wheels/hindsight_native-0.15.0-cp311-abi3-win_arm64.whl",
+ ]
+ 
+ [permissions]
+diff --git a/native/Cargo.lock b/native/Cargo.lock
+index c780c9a6..4645a5dc 100644
+--- a/native/Cargo.lock
++++ b/native/Cargo.lock
+@@ -88,7 +88,7 @@ checksum = "2304e00983f87ffb38b55b444b5e3b60a884b5d30c0fca7d82fe33449bbe55ea"
+ 
+ [[package]]
+ name = "hindsight_native"
+-version = "0.14.0"
++version = "0.15.0"
+ dependencies = [
+  "crc32fast",
+  "flate2",
+diff --git a/native/Cargo.toml b/native/Cargo.toml
+index 7a3b50ce..efd901e7 100644
+--- a/native/Cargo.toml
++++ b/native/Cargo.toml
+@@ -1,6 +1,6 @@
+ [package]
+ name = "hindsight_native"
+-version = "0.14.0"
++version = "0.15.0"
+ edition = "2021"
+ description = "Hindsight's delta engine (bit-exact twin of hindsight/core/delta.py)"
+ license = "GPL-3.0-or-later"
+diff --git a/native/src/lib.rs b/native/src/lib.rs
+index 809348ab..d640e16b 100644
+--- a/native/src/lib.rs
++++ b/native/src/lib.rs
+@@ -35,7 +35,7 @@ pyo3::create_exception!(hindsight_native, NewerFormatError, PyValueError, "A fil
+ use pyo3::types::{PyByteArray, PyBytes, PyDict, PyList, PyString};
+ 
+ /// Bumped when a function's meaning changes; hindsight/core/native.py refuses a different one.
+-const API: u32 = 13;
++const API: u32 = 14;
+ 
+ const TAG_RAW: u8 = 255;
+ const MAX_ORDER: u8 = 3;
