@@ -481,6 +481,9 @@ namespace Hindsight.Editor
             return true;
         }
 
+        /// <summary>No step has these versions: the next change of each starts from the last one that a step has.</summary>
+        internal static void NotInAnyStep(List<AssetChange> assets) => assets.ForEach(asset => known[asset.guid] = (asset.before == "" ? null : asset.before, asset.metaBefore));
+
         /// <summary>The assets changed since the last step, as they are now; called by the scene capture as it commits. What a file
         /// held that was changed outside Unity too becomes a step of <paramref name="sceneId"/> before it.</summary>
         internal static List<AssetChange> Collect(string sceneId = null)
@@ -522,6 +525,7 @@ namespace Hindsight.Editor
                     });
                 }
             }
+            catch { NotInAnyStep(result); throw; }
             finally
             {
                 busy = false;

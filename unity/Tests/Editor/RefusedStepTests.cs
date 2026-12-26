@@ -59,6 +59,8 @@ namespace Hindsight.Editor.Tests
             EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
             AssetDatabase.DeleteAsset(ScenePath);
             AssetDatabase.DeleteAsset(CopyPath);
+            HindsightSceneCapture.StepWriter = null;
+            for (int i = 0; i < 2; i++) AssetDatabase.DeleteAsset(MaterialPath(i));
         }
 
         [UnityTest]
@@ -367,6 +369,144 @@ namespace Hindsight.Editor.Tests
             big.waypoints[0].label = Huge; other.localPosition = Vector3.right; Undo.FlushUndoRecordObjects();
             yield return Quiet();
             yield return NextIsRecorded();
+        }
+
+        [UnityTest]
+        public IEnumerator BesideAChangeTooBigAssetsGetTheirOwnStep([Values(1, 2)] int assets, [Values(false, true)] bool ordinary, [Values(false, true)] bool lighting)
+        {
+            Material[] materials = Materials(assets);
+            yield return Quiet();
+            int count = Writer.Position(id);
+            string line = Writer.BranchOf(id);
+            LogAssert.Expect(LogType.Error, NotRecorded);
+            var edited = new List<UnityEngine.Object>(materials) { big };
+            if (ordinary) edited.Add(other);
+            if (lighting) edited.Add((UnityEngine.Object)typeof(RenderSettings).GetMethod("GetRenderSettings", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic).Invoke(null, null));
+            Undo.IncrementCurrentGroup();
+            Undo.RecordObjects(edited.ToArray(), "Edit");
+            foreach (Material material in materials) material.color = Color.red;
+            if (ordinary) other.localPosition = Vector3.right;
+            if (lighting) RenderSettings.fogDensity = 0.5f;
+            big.waypoints[0].label = Huge;
+            Undo.FlushUndoRecordObjects();
+            yield return Quiet();
+            Assert.AreEqual(count + 1, Writer.Position(id), "one step, of the assets");
+            CollectionAssert.AreEquivalent(materials.Select(Guid), Writer.AssetsBetween(id, line, count, line, count + 1).Keys, "the assets of that step");
+            Undo.PerformUndo();
+            yield return Quiet();
+            Assert.AreEqual(count, Writer.Position(id), "Undo goes back over it");
+            Assert.AreEqual(count + 1, Writer.StepCount(id, line), "Undo makes no step");
+            yield return NextIsRecorded();
+        }
+
+        [UnityTest]
+        public IEnumerator AnAssetNoStepCanHoldIsNamedAndTheOtherIsRecorded([Values(1, 2)] int assets)
+        {
+            Material[] materials = Materials(assets);
+            yield return Quiet();
+            var writer = new Refuses { At = step => step.Assets.Any(asset => asset.path == MaterialPath(0)) };
+            HindsightSceneCapture.StepWriter = writer;
+            for (int time = 0; time < 2; time++) // the second loss is said too
+            {
+                LogAssert.Expect(LogType.Error, new Regex("could not record .*" + Regex.Escape(MaterialPath(0)) + ".*recorded as always\\.$"));
+                Paint(materials, time == 0 ? Color.red : Color.green);
+                yield return Quiet();
+            }
+            Assert.AreEqual(2 * (assets - 1), writer.Written.Count, "the other asset's steps");
+            writer.At = step => false;
+            writer.Written.Clear();
+            Paint(materials, Color.blue);
+            yield return Quiet();
+            List<AssetChange> later = writer.Written.SelectMany(step => step.Assets).Where(asset => asset.path == MaterialPath(0)).ToList();
+            Assert.IsNotEmpty(later, "the next change of the refused asset");
+            string last = Writer.AssetsBetween(id, Writer.BranchOf(id), 0, Writer.BranchOf(id), Steps).TryGetValue(Guid(materials[0]), out AssetChange held) ? held.after : "";
+            Assert.AreEqual(last, later[0].before, "it starts from the last version a step has");
+        }
+
+        [UnityTest]
+        public IEnumerator ATooBigChangeLeavesTheOtherScenesStep()
+        {
+            EditorSceneManager.SaveScene(scene, ScenePath);
+            yield return Quiet();
+            id = HindsightSceneCapture.GetSceneIdForHistory(scene);
+            Scene second = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Additive);
+            Transform there = Made("HS_There").transform;
+            SceneManager.MoveGameObjectToScene(there.gameObject, second);
+            yield return Quiet();
+            string secondId = HindsightSceneCapture.GetSceneIdForHistory(second);
+            int count = Writer.Position(secondId), here = Writer.Position(id);
+            LogAssert.Expect(LogType.Error, NotRecorded);
+            Undo.IncrementCurrentGroup();
+            Undo.RecordObjects(new UnityEngine.Object[] { big, there }, "Edit");
+            big.waypoints[0].label = Huge;
+            there.localPosition = Vector3.right;
+            Undo.FlushUndoRecordObjects();
+            yield return Quiet();
+            Assert.AreEqual(count + 1, Writer.Position(secondId), "the other scene's step");
+            Undo.PerformUndo();
+            LogAssert.ignoreFailingMessages = true; // the text going back is too big as well, and may be said
+            yield return Quiet();
+            Assert.AreEqual(count, Writer.Position(secondId), "Undo goes back over it");
+            Assert.AreEqual(here, Writer.Position(id), "no step in the first scene");
+        }
+
+        [UnityTest]
+        public IEnumerator RecordOffAndOnKeepsTheIdsOfASceneNeverSaved()
+        {
+            string before = CheckpointTests.Live(scene).Digest();
+            int count = Steps;
+            foreach (bool on in new[] { false, true })
+            {
+                HindsightSettings.Preferences.recordingEnabled = on;
+                HindsightSettings.Save();
+                yield return null;
+            }
+            double end = EditorApplication.timeSinceStartup + 15;
+            while (!HindsightSceneCapture.IsRecording && EditorApplication.timeSinceStartup < end) yield return null;
+            yield return Quiet();
+            Assert.AreEqual(id, HindsightSceneCapture.GetSceneIdForHistory(scene), "the scene's");
+            Assert.AreEqual(before, CheckpointTests.Live(scene).Digest(), "the objects', with their values");
+            Assert.AreEqual(count, Steps, "a step nobody made");
+        }
+
+        [Test]
+        public void ASceneEventThatCannotBeWrittenIsSaidEveryTime()
+        {
+            HindsightSceneCapture.StepWriter = new Refuses { At = step => true };
+            for (int i = 0; i < 2; i++)
+            {
+                LogAssert.Expect(LogType.Error, new Regex("could not record \"scene-saved\""));
+                HindsightSceneCapture.WriteSceneStep(new SceneStep { SceneId = id, Scene = new SceneEvent { kind = "scene-saved", sceneId = id } });
+            }
+        }
+
+        private sealed class Refuses : ISceneStepWriter
+        {
+            public Predicate<SceneStep> At;
+            public readonly List<SceneStep> Written = new List<SceneStep>();
+            public void Write(SceneStep step)
+            {
+                if (At(step)) throw new ArgumentException("too big");
+                Written.Add(step);
+            }
+        }
+
+        private static string MaterialPath(int i) => "Assets/HS858_Material" + i + ".mat";
+        private static string Guid(Material material) => AssetDatabase.AssetPathToGUID(AssetDatabase.GetAssetPath(material));
+
+        private static Material[] Materials(int count) => Enumerable.Range(0, count).Select(i =>
+        {
+            var material = new Material(Shader.Find("Standard"));
+            AssetDatabase.CreateAsset(material, MaterialPath(i));
+            return material;
+        }).ToArray();
+
+        private static void Paint(Material[] materials, Color color)
+        {
+            Undo.IncrementCurrentGroup();
+            Undo.RecordObjects(materials, "Paint");
+            foreach (Material material in materials) material.color = color;
+            Undo.FlushUndoRecordObjects();
         }
 
         /// <summary>One change that no step holds: said once, no step, no branch, every place the same, still recording.</summary>

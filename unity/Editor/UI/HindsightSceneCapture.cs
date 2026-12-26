@@ -458,7 +458,7 @@ namespace Hindsight.Editor
             var step = new SceneStep { SceneId = sceneId, UtcTicks = DateTime.UtcNow.Ticks, Name = name };
             step.Assets.AddRange(assets);
             try { writer.Write(step); }
-            catch (Exception exception) { ReportCaptureError(exception); return false; }
+            catch (Exception exception) { ReportCaptureError(exception, HindsightAssetHistory.Names(assets.ConvertAll(asset => asset.path)), step.Written, false); return step.Written; }
             return true;
         }
 
@@ -819,7 +819,7 @@ namespace Hindsight.Editor
                 if (writer is EngineStepWriter engine && engine.Position(step.SceneId) < engine.StepCount(step.SceneId, engine.BranchOf(step.SceneId))) return;
                 step.UtcTicks = DateTime.UtcNow.Ticks;
                 try { writer?.Write(step); }
-                catch (Exception exception) { ReportCaptureError(exception); }
+                catch (Exception exception) { ReportCaptureError(exception, "\"" + step.Kind + "\"", step.Written, false); }
             });
         }
 
@@ -1442,8 +1442,10 @@ namespace Hindsight.Editor
                 steps.Clear();
             }
             string name = replay ? undoName : Undo.GetCurrentGroup() == pendingGroup ? Undo.GetCurrentGroupName() : pendingName;
-            foreach (SceneStep step in steps.Values)
+            var writes = new List<SceneStep>(steps.Values);
+            for (int w = 0; w < writes.Count; w++)
             {
+                SceneStep step = writes[w];
                 step.UtcTicks = now;
                 step.Name = name;
                 try
@@ -1456,9 +1458,19 @@ namespace Hindsight.Editor
                 catch (Exception exception)
                 {
                     List<string> names = step.Objects.ConvertAll(change => (change.After ?? change.Before)?.name ?? "the scene");
-                    ReportCaptureError(exception, "\"" + step.Name + "\" on " + (names.Count > 0 ? HindsightAssetHistory.Names(names) : "the scene"), step.Written);
+                    // What was too big doesn't take the assets with it: a step of their own, in halves while they are too many for one.
+                    bool objects = names.Count > 0, split = !step.Written && step.Assets.Count > (objects ? 0 : 1) && !StopsRecording(exception);
+                    int size = objects ? step.Assets.Count : (step.Assets.Count + 1) / 2;
+                    for (int from = 0; split && from < step.Assets.Count; from += size)
+                    {
+                        writes.Add(new SceneStep { SceneId = step.SceneId });
+                        writes[writes.Count - 1].Assets.AddRange(step.Assets.GetRange(from, Math.Min(size, step.Assets.Count - from)));
+                    }
+                    if (!split) names.AddRange(step.Assets.ConvertAll(asset => asset.path));
+                    if (!split && !step.Written) HindsightAssetHistory.NotInAnyStep(step.Assets);
+                    if (!split || objects) ReportCaptureError(exception, "\"" + step.Name + "\" on " + (names.Count > 0 ? HindsightAssetHistory.Names(names) : "the scene"), step.Written, objects);
                     if (step.Written) resync.Add(step.SceneId);
-                    else { resync.Remove(step.SceneId); Refuse(step.SceneId, step.Objects.ConvertAll(change => change.ObjectId)); } // the places keep their values
+                    else if (objects) { resync.Remove(step.SceneId); Refuse(step.SceneId, step.Objects.ConvertAll(change => change.ObjectId)); } // the places keep their values
                 }
             }
             if (resync.Count > 0 && writer is ISceneCheckpointWriter checkpoints)
@@ -2203,16 +2215,18 @@ namespace Hindsight.Editor
 
         /// <summary>A step that can't be made is said, and the next change is recorded as always (#858). Only a history
         /// that can't be written stops the recording.</summary>
-        internal static void ReportCaptureError(Exception exception, string what = null, bool written = false)
+        internal static void ReportCaptureError(Exception exception, string what = null, bool written = false, bool inScene = true)
         {
-            if (exception is IOException || exception is UnauthorizedAccessException || exception is ObjectDisposedException) captureError = exception;
+            if (StopsRecording(exception)) captureError = exception;
             string message = captureError != null ? "Hindsight scene capture failed: " + exception.Message
                 : written ? "Hindsight recorded " + what + ", but an error came after it: " + exception.Message
                 : "Hindsight could not record " + (what ?? "a change") + " (" + exception.Message + "). It is not on the timeline; the next change is recorded as always."
-                    + (what != null ? " Until then, going to another step takes it out of the scene, and only Undo brings it back." : "");
-            if (what != null || said.Add(message)) Debug.LogError(message);
+                    + (what != null && inScene ? " Until then, going to another step takes it out of the scene, and only Undo brings it back." : "");
+            if (what != null || said.Add(Undo.GetCurrentGroup() + message)) Debug.LogError(message); // once for each thing the user did, not at every frame
             NotifyStatusChanged();
         }
+
+        private static bool StopsRecording(Exception exception) => exception is IOException || exception is UnauthorizedAccessException || exception is ObjectDisposedException;
 
         /// <summary>One object that can't be read doesn't take the others' changes with it: it is known as it is now.</summary>
         private static void Take(GameObject gameObject, Action read)
