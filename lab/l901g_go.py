@@ -16,6 +16,10 @@ if sys.argv[1] == "a":
     shutil.copy(W + "/tests/" + T, B + "/tests")
     for f in ("l901e_open.py", T) + (("l901f_973.py",) if V in ("4.5", "5.3") else ()):
         one("without", f); bad |= one("with", f)
+elif sys.argv[1] == "c":
+    shutil.copy(W + "/tests/" + T, B + "/tests")
+    for f in (T,) + (("l901g_973.py",) if V in ("4.5", "5.3") else ()):
+        one("without", f); bad |= one("with", f)
 elif V in ("4.2", "4.5", "5.3"):
     for f in "evening_rest every_setting jump_silent_change no_silent_loss quick_two reopen_reads reopen_unused".split():
         if one("with", f"test_bl_{f}.py"): bad = 1; one("without", f"test_bl_{f}.py")

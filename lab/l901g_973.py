@@ -17,10 +17,10 @@ for z in sorted(glob.glob(os.path.dirname(os.path.abspath(__file__)) + f"/made_{
     bpy.ops.wm.open_mainfile(filepath=f); T.tick()
     was = {(u, q) for u, q, _l in eval(open(f + ".txt").read())[0]}
     for h in runtime.reg().histories.values():
-        for e in h.entries:
+        for i, e in enumerate(h.entries):
             if (h.uid, str(e.meta.get("seq"))) in was: continue
-            for r in e.records:
-                ls = [x for v in vars(r).values() if isinstance(v, dict) for k, t in v.items() if isinstance(t, tuple) and len(t) == 2 for x in leaves(*t, str(k))] if hasattr(r, "__dict__") else [("?", type(r).__name__, str(getattr(r, "__slots__", "")))]
+            for r in h.step(i).records:
+                ls = [x for k, (o, n) in r.changes.items() for x in leaves(o, n, str(k))]
                 new, gone = [a for a, o, _n in ls if o == ascii("NONE")], [a for a, _o, n in ls if n == ascii("NONE")]
                 both = [x for x in ls if x[0] not in new and x[0] not in gone]
                 print("RESULT 973", ver, "step", e.meta.get("label"), type(r).__name__, "BOTH", both[:12], flush=True)
