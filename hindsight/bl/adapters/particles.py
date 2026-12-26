@@ -82,10 +82,7 @@ def _physics(ob) -> dict:
 
 
 def _set_physics_modifier(ob, m, w) -> None:
-    for name, vals in (w.get("nested") or {}).items():
-        st = getattr(m, name, None)
-        if st is not None:
-            set_struct_values(st, vals, ob, f'modifiers["{m.name}"].{name}.')
+    set_struct_values(m, w.get("nested") or {}, ob, f'modifiers["{m.name}"].', "mod:" + m.name)
     pr = w.get("particles")
     ps = getattr(m, "particle_system", None)
     if isinstance(pr, dict) and ps is not None:
@@ -106,9 +103,10 @@ def _set_physics(ob, phys) -> None:
     if phys.get("collision") and getattr(ob, "collision", None) is not None:
         set_struct_values(ob.collision, phys["collision"])
     f = phys.get("field")
-    if f and getattr(ob, "field", None) is not None:
-        if "type" in f:                           # the type first: it decides which settings exist
-            set_struct_values(ob.field, {"type": f["type"]})
+    if f:
+        if ob.field is None:
+            with bpy.context.temp_override(object=ob, active_object=ob):
+                bpy.ops.object.forcefield_toggle()
         set_struct_values(ob.field, f)
     rb = phys.get("rigid_body")
     if rb:
@@ -117,8 +115,6 @@ def _set_physics(ob, phys) -> None:
                 with bpy.context.temp_override(object=ob, active_object=ob, selected_objects=[ob]):
                     bpy.ops.rigidbody.object_add()
             if ob.rigid_body is not None:
-                if "type" in rb:
-                    set_struct_values(ob.rigid_body, {"type": rb["type"]})
                 set_struct_values(ob.rigid_body, rb)
         except Exception as e:
             log.error_once(("rigid_body", str(e)), f"could not bring back a rigid body: {e}", e)

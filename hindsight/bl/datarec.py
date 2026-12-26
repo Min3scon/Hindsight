@@ -1028,8 +1028,9 @@ def _diff(old: dict, new: dict) -> dict:
                     continue    # identical (see _same_values): the adapter would find no change
             except Exception:
                 pass
-        if (whole := known(a, b, k[1])) is not a:
-            a = old[k] = whole      # what a record from an older version doesn't hold: known from now on, no change
+        if (whole := known(a, b, k[1])) is not a or a is not MISSING and b is not MISSING:
+            # what a record from an older version doesn't hold: known from now on, no change. Nor is a struct that is gone, alone
+            a = old[k] = b if whole != b and known(b, whole, k[1]) == whole else whole
         try:
             changed = a is MISSING or b is MISSING or adapters.ADAPTERS[aid].changed(k[1], a, b)
         except Exception as e:
@@ -1582,6 +1583,7 @@ def write(idb, st: MeshState, data_keys: dict, shape: bool = False) -> None:
     whole = False       # did one fail as a whole?
     driven = adapters.animated_slots(idb) if any(_plays(p) for ps in data_keys.values() for p in ps) else {}
     adapters.REFUSED.clear()
+    adapters.UNFOUND.clear()
     with rt.suspended():
         for aid, paths in items:
             a = adapters.ADAPTERS.get(aid)
@@ -1716,10 +1718,17 @@ def sync_missing_refs(idb, st: MeshState, data_keys: dict) -> None:
     recorded value waits with the note (resolve_missing_refs puts it in when that object is back) and
     the state is what Blender has, so the next operation doesn't record the difference as a change."""
     ou = idmap.uid_of(idb)
-    d = adapters.MISSING_REFS.get(ou)
+    d = adapters.MISSING_REFS.setdefault(ou, {})
+    cap = capture(idb) if adapters.UNFOUND else None
+    for aid, p in [(aid, p) for aid, ps in data_keys.items() for p in ps] if d or cap else ():
+        for name in [n for n, (ref, *at) in d.items() if at == [aid, p] and n == f"{p} {ref}"]:
+            del d[name]           # this part is written again
+        for ref in adapters.UNFOUND if (aid, p) in (cap or ()) else ():
+            if repr({"ref": ref})[1:-1] in repr(st.values.get((aid, p))):
+                d[f"{p} {ref}"] = (ref, aid, p)      # a struct without an owner: the recorded part that names it
     if not d:
+        adapters.MISSING_REFS.pop(ou, None)
         return
-    cap = None
     # D164: once per recorded value; two references it waits for (two slots) would set WANTED to the capture
     for aid, apath in {(aid, apath) for _ref, aid, apath in d.values()}:
         if apath not in data_keys.get(aid, ()) or (aid, apath) not in st.values:
