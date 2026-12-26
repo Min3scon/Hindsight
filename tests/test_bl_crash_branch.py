@@ -153,6 +153,27 @@ def test_a_script_gets_the_file_as_saved_and_the_steps_wait():
     H.assert_same(H.snapshot(ob()), known[was["A"][1]], "the new stroke")
 
 
+def test_a_history_a_script_cleared_after_a_crash_stays_cleared():
+    path = crashes("script_clears", "sA sA sA save 1 sA")
+    bpy.ops.wm.open_mainfile(filepath=path)
+    ob = lambda: bpy.data.objects["A"]
+    as_saved = H.snapshot(ob())
+    runtime.reset_history(bpy.context, ob())
+    bpy.ops.wm.save_mainfile()
+    assert state()["A"] == [], state()
+    H.enter(ob(), "SCULPT")
+    R.stroke(ob(), 50, known := {})
+    bpy.ops.object.mode_set(mode="OBJECT")
+    bpy.ops.wm.save_mainfile()
+    was = state()["A"]
+    assert len(was) == 1, was
+    bpy.ops.wm.open_mainfile(filepath=path)
+    assert state()["A"] == was, (state(), was)
+    H.assert_same(H.snapshot(ob()), known[was[0]], "the stroke after it")
+    runtime._goto_history(runtime.history_of(ob()), 0, True)
+    H.assert_same(H.snapshot(ob()), as_saved, "opened again")
+
+
 def back(path, want=None):
     """The file, opened again in a window, has the steps it had, each with its shape."""
     with open(path + ".state", "rb") as fh:

@@ -1234,7 +1234,7 @@ def _put_back_far(obj, step: Step, hists, dirty) -> None:
         if played := x.cursor != at:         # to its end, before the error
             del x.entries[n:]
             x.cursor = at
-            _journal("TRUNC", {"hist": x.uid, "keep": n})
+            _journal("TRUNC", {"hist": x.uid, "keep": n, "alone": True})
             _journal("CURSOR", {"hist": x.uid, "cursor": at})
         x.waits = waits
         for m, (st, snap, values) in kept.items():
