@@ -47,6 +47,7 @@ LOST_TEXT = "{} failed, so your last change may not be recorded. Run Self-check 
 
 _FAILED = {}      # name -> (time, short error text)
 _TRIES = {}       # part of the recording -> (errors in a row, time of the last one, what failed)
+_PARTS = set()    # names in _FAILED that a part put there
 _ON_FAIL = {}     # name -> callable run once when the feature is switched off
 _LAST_OK = {}     # name -> time of the last successful call (only for features that ask for it)
 
@@ -70,9 +71,19 @@ def attempt(part, fn, *args, since=0.0, what=None, name="recorder", **kwargs):
     except Exception as exc:
         again(part, exc, name, what)
         return FAILED
-    if was is not None and _TRIES.get(part) is was:
-        del _TRIES[part]
+    if was is not None and _TRIES.get(part) is was and out is not FAILED:       # (it had no chance to try)
+        healed(part)
     return out
+
+
+def healed(*parts):
+    """parts work again, or have nothing left to record: once none waits, nothing says that one failed."""
+    for part in parts:
+        _TRIES.pop(part, None)
+    if _PARTS and not _TRIES:
+        while _PARTS:
+            _FAILED.pop(_PARTS.pop(), None)
+        _redraw()
 
 
 def due(part, since=0.0):
@@ -86,6 +97,7 @@ def again(part, exc, name, what=None):
     what = what or LABELS[name]
     _TRIES[part] = min(_TRIES.get(part, (0,))[0] + 1, 10), time.time(), what
     fail(name, exc, part if isinstance(part, str) else part[0], what)
+    _PARTS.add(name)
 
 
 def hurry():

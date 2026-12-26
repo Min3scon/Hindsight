@@ -890,14 +890,14 @@ def tick(flush: bool = False) -> None:
     guard.attempt("datarec", _tick, flush, since=_now() if flush else max(_DIRTY.values(), default=0.0), name="datarec")
 
 
-def _tick(flush: bool = False) -> None:
+def _tick(flush: bool = False):
     """Called from the runtime timer: commit when an operation has ended. When an operator finishes,
     every tracked datablock is compared (some operators, such as hiding in the viewport, don't send
     the object an update); otherwise only those that changed, once changes settle. flush (before a
     jump, which runs suspended): changes are recorded without waiting for them to settle."""
     rt = _rt()
     if not flush and (rt._SUSPEND[0] or _operation_running()):
-        return
+        return guard.FAILED                     # not tried: what waits after an error goes on waiting
     idle = not any_tracked()
     if not idle:
         check_exclusion()
@@ -912,7 +912,7 @@ def _tick(flush: bool = False) -> None:
         ob = rt.find_object(uid)
         if ob is None or ob.mode != "EDIT":     # leaving Edit Mode recorded it
             _EDIT_AGAIN.discard(uid)
-            guard._TRIES.pop(("edit", uid), None)
+            guard.healed(("edit", uid))
         elif not finished:
             _edit_one(ob, "Edit Mode", since=_now() if flush else 0.0)
     if flush:                                   # what failed is tried now
@@ -942,6 +942,8 @@ def _tick(flush: bool = False) -> None:
         else:
             refresh_mesh_users()
             commit(label="Change", uids=None, mesh=True, settled=True)
+    else:
+        return guard.FAILED                     # not settled: not tried
 
 
 def finish_operation(label: str, select_only: bool = False, topology: bool = True) -> list:
@@ -1183,17 +1185,16 @@ def flush_pending() -> bool | None:
     return bool(_WAITS)
 
 
-@guard.guarded("datarec")
 def commit(label: str = "Change", uids=None, mesh: bool = True, settled: bool = False) -> list:
     """Record what changed on the dirty (or given) datablocks as one step per history. With mesh,
     a tracked mesh object in Object Mode whose mesh got an update is compared too, and what changed
     goes into the same step."""
-    marks = list(_DIRTY)
+    marks = {*_DIRTY, *(uids or ())}
     try:
         with idmap.frame():
             return _commit(label, uids, mesh, settled)
     except Exception:       # nothing drops out: compared again at the next try
-        for u in marks:
+        for u in marks | _MADE:
             _DIRTY.setdefault(u, _now())
         raise
 
@@ -1211,11 +1212,16 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
     scenes, late = set(_scene_uids_in(targets)), set()
     targets.sort(key=lambda u: (u not in scenes, u not in _RECENT, u))
     steps = []
-    for u in targets:
+    for u in list(targets):
         h = rt.reg().history_for(u)
         if h is not None and h.waits and h.enabled and not h.held():
             n = len(h.entries)
-            rt.after_recovered(h, label, force=is_scene_state(u) and idmap.find(u) is None)     # deleted: its steps stay
+            if guard.attempt(("recovered", u), rt.after_recovered, h, label, name="datarec", since=since.get(u, 0.0),
+                             what=rt.RECORDING_TEXT.format(getattr(idmap.find(u), "name", "")),
+                             force=is_scene_state(u) and idmap.find(u) is None) is guard.FAILED:     # deleted: its steps stay
+                targets.remove(u)                                       # later; the others are recorded
+                _DIRTY.setdefault(u, since.get(u, 0.0))
+                continue
             steps += [h.step(i) for i in range(n, len(h.entries))]      # the change is recorded there
     group = rt.OP_GROUP[0]   # set while one operator's changes are recorded (shared with Edit Mode steps)
     op_first = group[0] if group else None   # this operation's first step (global timeline: one position)
@@ -1450,7 +1456,7 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
             for had, k in zip((_MESH_DIRTY, _MADE, _SWITCHES), kept) if len(steps) == n else ():
                 had.update(k)
         if was is not None and guard._TRIES.get(part) is was:
-            del guard._TRIES[part]                  # recorded now
+            guard.healed(part)                      # recorded now
     _CLOCK["next"] = rt.reg().next_seq
     if steps:
         drop_undone_jumps()   # a new step: Blender can no longer redo the jumps it undid
@@ -1478,14 +1484,14 @@ def _scenes_made(targets: list) -> None:
         _SCENES_SEEN[0] = None
         return
     now = {u for sc in bpy.data.scenes if sc.library is None and (u := idmap.claim(sc))}
-    _SCENES_SEEN[0] = now
     reg = _rt().reg()
     for u in sorted(now - known) if known is not None else ():
         if u not in reg.everything and u not in reg.disabled:
-            reg.everything.add(u)
             _journal_new(u)
+            reg.everything.add(u)
             _MADE.add(u)
             targets.append(u)
+    _SCENES_SEEN[0] = now
 
 
 def is_scene_state(uid: str) -> bool:
@@ -1831,7 +1837,8 @@ def bring_back(uid: str):
             ob.parent = par
             ob.matrix_parent_inverse = adapters.to_rna(body["parent_inverse"])
     idmap.forget()
-    finish_operation(BROUGHT_BACK)            # the scene records it coming back; references resolve
+    # the scene records it coming back; references resolve
+    guard.attempt("datarec", finish_operation, BROUGHT_BACK, since=_now(), name="datarec")
     resolve_missing_refs()
     return ob
 

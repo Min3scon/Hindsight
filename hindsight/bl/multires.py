@@ -263,6 +263,7 @@ def changed(obj) -> bool:
     return base is not None and hash_of(_mesh_bytes(obj)) != base[0]
 
 
+_STALE: set = set()       # uids whose step is there, but the mesh wasn't read again after it
 _ENDING: set = set()      # uids whose Sculpt Mode just ended: the step is taken at the next flush, when the
                           # mesh has settled (inside the mode change Blender hasn't written sculpt data back)
 
@@ -301,6 +302,9 @@ def end_visit(obj, label: str = "Multires Sculpt"):
     raw = _mesh_bytes(obj)
     digest = hash_of(raw)
     if not added and digest == base[0]:
+        if uid in _STALE:
+            runtime.ensure_state(obj, refresh=True)
+            _STALE.discard(uid)
         return None
     after = pack(raw)
     before = st.to_snapshot() if added else _snap(obj, base[1])
@@ -310,9 +314,17 @@ def end_visit(obj, label: str = "Multires Sculpt"):
                 before=before, after=_snap(obj, after), extra={"multires": 1})
     if st is None or not st.counts:
         runtime.ensure_state(obj, refresh=True)
-    r = runtime.commit(obj, label=label, mode="SCULPT", _mr_step=step)
-    runtime.ensure_state(obj, refresh=True)     # D221: the state is the mesh, not the snapshot alone
+    _STALE.add(uid)
+    try:
+        r = runtime.commit(obj, label=label, mode="SCULPT", _mr_step=step)
+    except Exception:
+        h = runtime.reg().history_for(uid)
+        if h is not None and h.entries and h.entries[-1].seq == step.seq:
+            rebase(uid, after, raw)             # the step is there: never twice
+        raise
     rebase(uid, after, raw)
+    runtime.ensure_state(obj, refresh=True)     # D221: the state is the mesh, not the snapshot alone
+    _STALE.discard(uid)
     if not active(obj):
         _PLAIN.add(uid)            # read only while paused: it can be added again
         del _BASE[uid]             # applied or removed: from here on it is recorded as any mesh

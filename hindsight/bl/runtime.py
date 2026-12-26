@@ -225,7 +225,7 @@ def set_registry(r: Registry) -> None:
     _TOLD[:] = "", 0.0, False       # the status bar is another one after opening a file
     _TRACK.update(name=None, uid=None, mode=None)
     _LEAVING.clear()
-    guard._TRIES.clear()
+    guard.healed(*guard._TRIES)
     with contextlib.suppress(Exception):
         datarec.forget()
         idmap.forget(session=True)
@@ -1538,6 +1538,7 @@ def _commit_dirty(wait: float) -> None:
             if ob is None or not _mode_recorded(ob.mode):
                 _DIRTY.pop(uid, None)
                 _STROKE_SEEN.discard(uid)
+                guard.healed(("commit", uid))
                 continue
             guard.attempt(("commit", uid), commit, ob, _undo=True, since=t if wait else time.time(),
                           what=RECORDING_TEXT.format(ob.name))
