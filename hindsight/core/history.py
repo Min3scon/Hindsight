@@ -32,7 +32,7 @@ _NODES, _NODE = 1, 2       # where a part stands: among a tree's nodes (the pers
 
 def _later(key, value, at) -> bool:
     """Is this part of a record one that older versions didn't read? Every kind added inside a record goes in here, with where it stands."""
-    return ((key, at) in (("out", _NODE), ("node_tree", "data.values"))      # (#727)
+    return ((key, at) in (("out", _NODE), ("node_tree", "data.values"), ("grease_pencil", "values"))      # (#727, #820)
             or type(value) is dict and value.keys() == {"set", "points"})
 
 

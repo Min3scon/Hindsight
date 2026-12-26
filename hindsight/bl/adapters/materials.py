@@ -300,9 +300,14 @@ def material_record(m, owner=None) -> dict:
     if rec is not None:
         return rec
     vals = struct_values(m, _MAT_SKIP)
+    gp = getattr(m, "grease_pencil", None)       # #820 (a world has none)
+    if gp is not None:
+        vals["grease_pencil"] = struct_values(gp)
     for p, idx in animated_paths(m).items():     # (a Material has no path_from_id: struct_values can't mark them)
-        if p in vals:
-            vals[p] = without_driven(vals[p], idx)
+        at, _dot, p = p.rpartition(".")
+        d = vals.get(at) if at else vals
+        if isinstance(d, dict) and p in d:
+            d[p] = without_driven(d[p], idx)
     rec = {"values": vals}
     if nt is not None:
         rec["tree"] = capture_tree(nt)
@@ -446,7 +451,13 @@ def write_material(muid: str, rec: dict, make: str = "") -> None:
     _MAT_CACHE.pop(m.session_uid, None)
     _OBMAT_CACHE.clear()
     try:
-        set_struct_values(m, rec.get("values") or {})
+        vals = dict(rec.get("values") or {})
+        gp = vals.pop("grease_pencil", None)
+        set_struct_values(m, vals)
+        if gp:
+            if m.grease_pencil is None:         # made again (_make_again)
+                bpy.data.materials.create_gpencil_data(m)
+            set_struct_values(m.grease_pencil, gp)
         tree = rec.get("tree")
         if tree and getattr(m, "node_tree", None) is not None:
             write_tree(m.node_tree, tree)
