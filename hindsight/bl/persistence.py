@@ -35,7 +35,7 @@ from ..core.journal import Journal
 from ..core.registry import Registry
 from ..core.step import ids_in
 from ..core.types import SETTINGS
-from . import guard, idmap, log, runtime
+from . import adapters, guard, idmap, log, runtime
 
 TEXT_NAME = ".hindsight_history"
 DATA_PROP = "hindsight_data"            # base64 text: earlier builds (read; never written since R061)
