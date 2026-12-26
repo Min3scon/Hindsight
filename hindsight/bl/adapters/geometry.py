@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import contextlib
 import bpy
+import numpy as np
 from .. import log
 from .core import refused, _UI_PROPS, set_struct_values, struct_values
 from .keys import _GEOM_CACHE
@@ -141,7 +142,10 @@ _FLOATS = frozenset({"FLOAT", "FLOAT_VECTOR", "FLOAT2", "FLOAT_COLOR", "BYTE_COL
 _KEEP_KEY = dict(_ATTR_KEY, INT16_2D=("value", 2))     # every 5.1 type but STRING (read by item), for B2
 
 
-def _attrs_of(owner) -> dict:
+_BUF = {float: np.float32, int: np.int32}
+
+
+def _attrs_of(owner, packed=False) -> dict:
     out = {}
     for a in owner.attributes:
         kw = _ATTR_KEY.get(a.data_type)
@@ -149,7 +153,12 @@ def _attrs_of(owner) -> dict:
             continue
         key, width = kw
         kind = float if a.data_type in _FLOATS else int
-        out[a.name] = [a.domain, a.data_type, _bulk(a.data, key, len(a.data), width, kind)]
+        n = len(a.data)
+        if packed and n > 4096:                 # bytes, not a list: a million points in an object's body (#831)
+            vals = np.zeros(n * width, _BUF[kind])
+            a.data.foreach_get(key, vals)
+        out[a.name] = [a.domain, a.data_type,
+                       vals.tobytes() if packed and n > 4096 else _bulk(a.data, key, n, width, kind)]
     return out
 
 
@@ -162,6 +171,8 @@ def _write_attrs(owner, want: dict) -> None:
         except Exception:
             refused()
     for name, (domain, dtype, vals) in want.items():
+        if isinstance(vals, bytes):
+            vals = np.frombuffer(vals, _BUF[float if dtype in _FLOATS else int])
         a = owner.attributes.get(name)
         if a is None or a.data_type != dtype or a.domain != domain:
             if a is not None:
@@ -282,11 +293,11 @@ _GEOM_TYPES = frozenset({"Curves", "PointCloud", "GreasePencil", "GreasePencilv3
                          "Lattice", "MetaBall"})
 
 
-def _read_geometry(d, t):
+def _read_geometry(d, t, packed=False):
     if t == "Curves":
-        return {"sizes": _curve_sizes(d), "attrs": _attrs_of(d)}
+        return {"sizes": _curve_sizes(d), "attrs": _attrs_of(d, packed)}
     if t == "PointCloud":
-        return {"n": len(d.points), "attrs": _attrs_of(d)}
+        return {"n": len(d.points), "attrs": _attrs_of(d, packed)}
     if t in ("GreasePencil", "GreasePencilv3"):
         return _gp_record(d)
     if t == "Lattice":

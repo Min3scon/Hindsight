@@ -12,7 +12,7 @@ from .core import (
     Adapter, _note_ref, kind_on, note_name, refused, set_struct_values, struct_values, to_rna)
 from .drivers import animated_paths
 from .extparts import _FAILED, _ext_part, _part, _put, _upd
-from .geometry import _GEOM_TYPES, geometry_of, write_geometry
+from .geometry import _GEOM_TYPES, _read_geometry, geometry_of, write_geometry
 from .idprops import (
     _gn_inputs, _group_json, _hidden, _nested_values, _owns_data, _set_gn_inputs, _set_hidden,
     _set_id_props, _sys_group, _write_group, anim_of, id_props, write_anim_of, write_id_props)
@@ -239,7 +239,7 @@ def _data_body(d) -> dict:
     t = d.bl_rna.identifier
     out = {"data_type": t, "data_values": settings.settings_of(d, _DATA_SKIP, DATA_STRUCTS.get(t) or ()),
            "data_props": id_props(d)}
-    geo = geometry_of(d)
+    geo = _read_geometry(d, t, True) if t in ("Curves", "PointCloud") else geometry_of(d)
     if geo is not None:
         out["data_geom"] = geo
     if t == "Armature":
