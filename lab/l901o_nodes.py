@@ -6,14 +6,17 @@ if "GO" not in os.environ:
         w, e = os.environ[w], os.environ[e]
         r = subprocess.run([sys.executable, os.path.abspath(__file__)], env=dict(os.environ, GO=how, PYTHONPATH=w + os.pathsep + e, PYTHONIOENCODING="utf-8"), cwd=w, capture_output=True, text=True, encoding="utf-8", errors="replace")
         for l in (r.stdout + r.stderr).splitlines():
-            if l.startswith(("RESULT", "Traceback")): print("SUM", how, l[:330], flush=True)
+            if l.startswith("RESULT"): print("SUM", how, l[:420], flush=True)
         print("SUM", how, "exit", r.returncode, flush=True)
+        import collections, re
+        for l, n in collections.Counter(re.findall(r"^\w+Error.*", r.stdout + r.stderr, re.M)).most_common(4): print("SUM", how, "ERR", n, l[:200], flush=True)
     os._exit(0)
 import bpy, hindsight
 import tests.test_bl_other_slashes as T
 from hindsight.bl import datarec, idmap
 print("RESULT", hindsight.__file__, bpy.app.version_string, flush=True)
 P = T.PATHS[0] + "zz"
+ON = [False]
 FLAT = P.replace("\\", "/")
 def walk(s, at="", deep=0):
     for p in s.bl_rna.properties:
@@ -98,6 +101,45 @@ def case(name, make):
         if s != was: out.append((at, "cut", [x[2] for x in was if x not in s], "made", [x[2] for x in s if x not in was])); was = s
     ok = tuple(bpy.data.objects["Cube"].location) == (1, 2, 3)
     print("RESULT", name, "| recorded in", [a for a, v in before] or "nothing of the object", "| turned at opening", sum(v != P for v in now), "of", len(now), "|", "RED" if out or not ok else "green", out[:2], "" if ok else "CHANGE LOST", flush=True)
+def leaf(a, b, at=""):
+    if type(a) is type(b) and isinstance(a, dict):
+        return next((x for k in a.keys() | b.keys() if (x := leaf(a.get(k), b.get(k), f"{at}.{k}"))), None)
+    if type(a) is type(b) and isinstance(a, (list, tuple)) and len(a) == len(b):
+        return next((x for i, (p, q) in enumerate(zip(a, b)) if (x := leaf(p, q, f"{at}[{i}]"))), None)
+    return None if a == b else f"{at}: {str(a)[:40]!r} -> {str(b)[:40]!r}"
+diff, commit, last = datarec._diff, datarec._commit, {}
+def my_diff(old, new, hidden=None):
+    out = diff(old, new, hidden)
+    if out: last.clear(); last.update({k[1]: leaf(*v) if isinstance(v, tuple) and len(v) == 2 else v for k, v in out.items()})
+    return out
+def my_commit(label, uids, mesh, settled=False):
+    last.clear()
+    out = commit(label, uids, mesh, settled)
+    if out and ON[0]: print("RESULT   trace", [(k[:14], str(v)[:150]) for k, v in list(last.items())[:3]], flush=True)
+    return out
+datarec._diff, datarec._commit = my_diff, my_commit
+def bare():
+    cube()
+    m = bpy.context.object.modifiers.new("m", "NODES")
+    g = m.node_group = bpy.data.node_groups.new("g", "GeometryNodeTree")
+    g.interface.new_socket("F", in_out="INPUT", socket_type="NodeSocketFloat")
+def usual():
+    cube()
+    m = bpy.context.object.modifiers.new("m", "NODES")
+    g = m.node_group = bpy.data.node_groups.new("g", "GeometryNodeTree")
+    for io in ("INPUT", "OUTPUT"): g.interface.new_socket("Geometry", in_out=io, socket_type="NodeSocketGeometry")
+    g.links.new(g.nodes.new("NodeGroupInput").outputs[0], g.nodes.new("NodeGroupOutput").inputs[0])
+def folder():
+    usual(); bpy.context.object.modifiers["m"].bake_directory = P
+def baked():
+    usual(); bpy.context.object.modifiers["m"].node_group.nodes.new("GeometryNodeBake")
+for turnedpath in (True, False):
+    P = T.PATHS[0] + "zz" if turnedpath else FLAT
+    for name, make in (("bare", bare), ("usual", usual), ("folder", folder), ("baked", baked), ("text", text_socket)):
+        ON[0] = True
+        try: case(f"{name} {'turned' if turnedpath else 'own'}", make)
+        except Exception as e: print("RESULT", name, "ERROR", repr(e)[:170], flush=True)
+print("RESULT end", flush=True); os._exit(0)
 found = []
 for kind in [i.identifier for i in bpy.types.Modifier.bl_rna.properties["type"].enum_items]:
     T.fresh(); cube()
