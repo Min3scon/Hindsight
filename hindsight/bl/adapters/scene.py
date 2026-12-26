@@ -90,13 +90,14 @@ class SceneAdapter(Adapter):
         if "objects" not in values or values["objects"] is MISSING or recorded is None:
             _snapshots_back(values, recorded, colls=True)
             return
+        from .. import datarec
         want = set(values["objects"])
         # only what capture can list: a linked object, or one with no id yet, isn't this history's to remove
         have = {u: o for o in idb.objects if o.library is None and not rigmark.is_rig(o) and (u := idmap.uid_of(o))}
-        own = _own_colls(idb)
+        own, unheld = _own_colls(idb), datarec.unheld_before()
         for uid in sorted(set(have) - want):
             _queue_left_action(have[uid], recorded)
-            _leave_scene(have[uid], own)
+            _leave_scene(have[uid], own, unheld)
         made = []
         for uid in sorted(want - set(have)):
             ob = _recreate_object(idb, uid, recorded(f"body:{uid}"), recorded(f"snapshot:{uid}"))

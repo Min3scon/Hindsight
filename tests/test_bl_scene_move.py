@@ -1,5 +1,6 @@
 """An object that moves to another scene (linked there, deleted here), is linked in both, or is pasted there: no slider
 takes it out of the file, loses a change of it, or makes or cuts a step. The ids are fixed: the order of writing hung on them.
+Nor does one take out an object that was in the file in no collection before a step linked it, or that a shared collection holds.
 
 Run: blender -b --factory-startup --python tests/test_bl_scene_move.py (or tests/run_tests.py).
 """
@@ -46,19 +47,29 @@ def only(o):
     o.select_set(True); C.view_layer.objects.active = o
 
 
-def walk(case, kind, seed):
+def empty_file(seed):
     rnd = random.Random(seed)
     uuid.uuid4 = lambda: uuid.UUID(int=rnd.getrandbits(128), version=4)
     H.fresh(); prefs.FORCE.update(record_scope="EVERYTHING", record_kinds=None)
     for o in list(D.objects):
         D.objects.remove(o)
+
+
+def begin():
+    datarec._now = lambda: clock[0]; datarec._CLOCK.update(last=None, gap=0.0, batch=None)
+    L.track_all()
+    for s in D.scenes:
+        datarec.set_tracked(s, True)
+    L.tick_like("baseline"); datarec._RECENT.clear(); wait(3)
+
+
+def walk(case, kind, seed):
+    empty_file(seed)
     one, two = C.scene, D.scenes.new("Two")
     {"mesh": ops.mesh.primitive_cube_add, "arm": ops.object.armature_add, "light": ops.object.light_add}[kind]()
     m = C.object; m.name = "M"
     one.collection.objects.link(D.objects.new("Keep", None)); two.collection.objects.link(D.objects.new("There", None))
-    datarec._now = lambda: clock[0]; datarec._CLOCK.update(last=None, gap=0.0, batch=None)
-    L.track_all(); datarec.set_tracked(two, True); L.tick_like("baseline"); datarec._RECENT.clear(); wait(3)
-    runtime.set_global(C, True)
+    begin(); runtime.set_global(C, True)
     seen = []
 
     def did():
@@ -91,6 +102,39 @@ def walk(case, kind, seed):
         same(where(), top, f"{tag} {name}'s own slider there and back")
 
 
+def one_act(how, seed, scenes=2, fake=False):
+    """One act of the person is one step; back over it the file is as it was, and forward again as the act left it."""
+    def file():
+        return where() | {"file": sorted((o.name, o.use_fake_user, len(o.users_collection), round(o.location.x, 3)) for o in D.objects)}
+    empty_file(seed); mine, both = C.scene.collection, D.collections.new("Both")
+    mine.objects.link(D.objects.new("Keep", None)); tri = D.meshes.new("Tri"); tri.from_pydata([(0, 0, 0), (1, 0, 0), (0, 1, 0)], [], [(0, 1, 2)])
+    x = D.objects.new("X", {"light": D.lights.new("Lamp", "POINT"), "mesh": tri}.get(how)); x.use_fake_user = fake; x.location.x = 5
+    acts = {"add": lambda: both.objects.link(D.objects.new("N", None)), "delete": lambda: (only(x), ops.object.delete(use_global=False)),
+            "link": lambda: mine.children.link(both), "unlink": lambda: mine.children.unlink(both)}      # a collection both scenes hold
+    scenes > 1 and D.scenes.new("Two").collection.children.link(both)
+    if how in acts:
+        both.objects.link(x); how == "link" or mine.children.link(both)
+    begin(); low = file(); acts.get(how, lambda: mine.objects.link(x))(); wait(); top, was = file(), steps()       # else: X is in no collection
+    for shared in (True, False):
+        runtime.set_global(C, shared); h = runtime.reg().history_for(idmap.uid_of(C.scene)); n = len(h.entries)
+        for i, want in ((0, low), (n, top)) * 2:
+            runtime.goto(C, i) if shared else runtime._goto_history(h, i, True)
+            wait(); tag = f"{how}, {scenes} scenes, fake user {fake}, seed {seed}, shared {shared}, at {i}"
+            same(file(), want, tag); same(steps(), was, tag + ", the steps")
+
+
+def test_what_was_in_the_file_stays_in_it():
+    real, bad = uuid.uuid4, []
+    for seed in range(1, 9):
+        for a in [(("empty", "mesh", "light")[seed % 3], seed, n, k) for n in (1, 2) for k in (False, True)] + [(h, seed) for h in ("link", "add", "unlink", "delete")]:
+            try:
+                one_act(*a)
+            except AssertionError as e:
+                bad.append(str(e)[:330])
+    uuid.uuid4 = real
+    assert not bad, f"{len(bad)} wrong: " + "\n".join(bad[:8])
+
+
 def test_no_slider_loses_it_or_touches_the_steps():
     real = uuid.uuid4
     try:
@@ -101,5 +145,6 @@ def test_no_slider_loses_it_or_touches_the_steps():
         uuid.uuid4 = real
 
 
+H.run(test_what_was_in_the_file_stays_in_it)
 H.run(test_no_slider_loses_it_or_touches_the_steps)
 H.finish()

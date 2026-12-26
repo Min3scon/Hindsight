@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import bpy
 import contextlib
+import numpy as np
 from ...core.types import MISSING
 from .. import idmap, log
 from . import settings
@@ -262,8 +263,7 @@ def _remake_data(body):
 
 _LEFT: set = set()       # ids of the objects a jump took out of a scene, until remove_left
 _MADE: set = set()       # ids of the objects a jump made again, until datarec.jump_written
-
-
+_UNHELD, _UNHELD_TOP = set(), [0]       # session_uids of the objects seen while no collection held them; the highest seen
 _OWN_PUT: list = []      # (object, collection, put in or taken out) by its own record, until remove_left
 
 
@@ -271,9 +271,18 @@ def _own_colls(scene) -> set:
     return {scene.collection, *scene.collection.children_recursive}
 
 
-def _leave_scene(ob, own) -> None:
+def note_unheld() -> None:
+    """Note what is in the file but in no collection before a step links it: going back over that step leaves it there."""
+    ids = np.empty(len(bpy.data.objects), dtype=np.intc)
+    bpy.data.objects.foreach_get("session_uid", ids)
+    if (top := int(ids.max(initial=0))) > _UNHELD_TOP[0]:
+        _UNHELD.update(o.session_uid for o in bpy.data.objects if o.session_uid > _UNHELD_TOP[0] and not o.users_collection)
+        _UNHELD_TOP[0] = top
+
+
+def _leave_scene(ob, own, unheld) -> None:
     """Take ob out of one scene (own: its collections): another may hold it, or take it in later in the same jump."""
-    if len(bpy.data.scenes) == 1 and own.issuperset(ob.users_collection):
+    if len(bpy.data.scenes) == 1 and own.issuperset(ob.users_collection) and idmap.uid_of(ob) not in unheld:
         return _remove_object(ob)
     _LEFT.add(idmap.uid_of(ob))
     _object_mode(ob)
@@ -281,10 +290,9 @@ def _leave_scene(ob, own) -> None:
         c.objects.unlink(ob)
 
 
-def remove_left(lists=()) -> None:
-    """The jump is written: what it took out of a scene and no collection holds now leaves the file.
-    lists: (scene, ids of its objects). They decide who holds what: an object's own record, which can be older or newer
-    than a scene's (two steps for one deed), says only in which of a scene's collections it is."""
+def remove_left(lists=(), unheld=()) -> None:
+    """The jump is written: what it took out of a scene and no collection holds now leaves the file (not unheld).
+    lists: (scene, ids of its objects). They decide who holds what, an object's own record only in which collections."""
     lists = [(s, _own_colls(s), ids) for s, ids in lists] if _OWN_PUT else ()
     for ob, ref, put in sorted(_OWN_PUT, key=lambda x: x[2]):       # back in first, so none leaves its last collection
         c = _coll_from_ref(ref)
@@ -295,8 +303,7 @@ def remove_left(lists=()) -> None:
             c.objects.link(ob)
     _OWN_PUT.clear()
     while _LEFT:
-        ob = idmap.find(_LEFT.pop())
-        if ob is not None and not ob.users_collection and not ob.use_fake_user:
+        if (ob := idmap.find(_LEFT.pop())) is not None and not ob.users_collection and not ob.use_fake_user and idmap.uid_of(ob) not in unheld:
             _remove_object(ob)
 
 
@@ -312,8 +319,7 @@ def _remove_object(ob) -> None:
 
 
 def _link_recorded(scene, ob, body) -> None:
-    """Link ob into the collections it was recorded in, or the scene's own one if none of them is here.
-    Another scene's collections are left alone: what it holds is its own history's."""
+    """Link ob into the collections it was recorded in (not another scene's), or the scene's own one if none is here."""
     linked = False
     others = {c for s in bpy.data.scenes if s != scene for c in _own_colls(s)} - _own_colls(scene)
     for ref in (body.get("collections") or ()) if isinstance(body, dict) else ():

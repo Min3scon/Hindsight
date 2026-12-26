@@ -885,6 +885,7 @@ def tick(flush: bool = False) -> None:
         return
     idle = not any_tracked()
     if not idle:
+        adapters.objects.note_unheld()
         check_exclusion()
     marker = _ops_marker()
     # an operator ending adds itself to the list; a list that only got emptied is the undo step a UI
@@ -1324,6 +1325,8 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
                             body = dict(body, mesh=rest)    # #497: Blender doesn't save a mesh nothing uses
                     if ou in new_set:
                         by_adapter["scene"][f"body:{ou}"] = (MISSING, body if body is not None else MISSING)
+                        if (o := idmap.find(ou)) is not None and o.session_uid in adapters.objects._UNHELD:
+                            extra.setdefault("unheld", []).append(ou)
                     else:
                         by_adapter["scene"][f"body:{ou}"] = (body if body is not None else MISSING, MISSING)
             if snaps:
@@ -1886,11 +1889,18 @@ def resolve_taken_names() -> int:
     return done
 
 
+def unheld_before() -> set:
+    """Ids of the objects that were in the file, in no collection, before a step ahead of the position linked them."""
+    hs = [h for s in bpy.data.scenes if (h := _rt().reg().history_for(idmap.uid_of(s))) is not None]
+    return {u for h in hs for e in h.entries[h.cursor:] for u in (e.meta.get("extra") or {}).get("unheld", ())}
+
+
 def jump_written(own: bool = True) -> None:
     """A jump has written every scene: objects no scene holds now go. own: one history moved alone, so an object
     it made again gets the values of its own history's position, not those of the step that made it."""
     sc = bpy.data.scenes if len(bpy.data.scenes) > 1 else ()
-    adapters.objects.remove_left([(s, v) for s in sc if type(v := _state(idmap.uid_of(s)).values.get(("scene", "objects"))) in (list, tuple)])
+    adapters.objects.remove_left([(s, v) for s in sc if type(v := _state(idmap.uid_of(s)).values.get(("scene", "objects"))) in (list, tuple)],
+                                 unheld_before() if adapters.objects._LEFT else ())
     made, adapters.objects._MADE = adapters.objects._MADE, set()
     for u in made if own else ():
         ob, st, keys = idmap.find(u), _state(u), {}
