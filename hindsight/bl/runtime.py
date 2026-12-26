@@ -1190,7 +1190,7 @@ def commit(obj, label: str | None = None, mode: str | None = None, full: bool = 
         h = _REG.create(uid)
         _journal("META", {"hist": h.uid, "members": list(h.members), "enabled": True,
                           "morph_target": None})
-    if visit:
+    if visit or step.kind == TOPO:
         datarec.take_uvmaps(obj, st, step)
         _DYN_NATIVE.discard(uid)
     _number(step)
