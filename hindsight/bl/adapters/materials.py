@@ -220,10 +220,11 @@ def material_owner_map() -> dict:
     from .. import datarec
     out = {}
     users = []
-    for u in datarec.tracked_uids():
-        ob = idmap.find(u)
-        if isinstance(ob, bpy.types.Object) and ob.data is not None:
-            users.append((ob.name, u, ob))
+    with idmap.frame():         # one index of the objects for all lookups, also outside a recorder frame
+        for u in datarec.tracked_uids():
+            ob = idmap.find(u)
+            if isinstance(ob, bpy.types.Object) and ob.data is not None:
+                users.append((ob.name, u, ob))
     for _n, u, ob in sorted(users, key=lambda t: t[:2]):
         out.setdefault(ob.data.as_pointer(), u)
         for sl in ob.material_slots:
