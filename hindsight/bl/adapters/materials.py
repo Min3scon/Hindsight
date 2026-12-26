@@ -295,7 +295,11 @@ def material_record(m, owner=None) -> dict:
     rec = _MAT_CACHE.get(k)
     if rec is not None:
         return rec
-    rec = {"values": struct_values(m, _MAT_SKIP, anim=animated_paths(m))}
+    vals = struct_values(m, _MAT_SKIP)
+    for p in animated_paths(m):     # (a Material has no path_from_id: struct_values can't mark them)
+        if p in vals:
+            vals[p] = ANIMATED
+    rec = {"values": vals}
     nt = getattr(m, "node_tree", None)
     if nt is not None:
         rec["tree"] = capture_tree(nt)
@@ -356,7 +360,7 @@ def capture_tree(nt) -> dict:
 
 
 _ITEM_COLLS_SKIP = frozenset({"inputs", "outputs", "internal_links", "panel_states"})
-_ITEM_SKIP = frozenset(_UI_PROPS | {"color", "format"})
+_ITEM_SKIP = frozenset(_UI_PROPS | {"color"})
 
 
 def _sock_index(socks, sock) -> int:
