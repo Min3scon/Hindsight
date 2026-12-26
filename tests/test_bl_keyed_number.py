@@ -259,6 +259,13 @@ def test_the_number_of_an_object_hidden_later_comes_back():
     C.scene.frame_set(20)
     done()
     shows(0.7)
+    before = steps()
+    for at in (-1, None):       # (only the hiding is written: nothing says that its material is touched)
+        go(at)
+        done()
+        done()
+        shows(0.7)
+    assert steps() == before
     there_and_back()
     shows(0.7)
 
