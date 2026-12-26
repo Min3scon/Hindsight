@@ -10,11 +10,23 @@ D, C, O = bpy.data, bpy.context, bpy.ops
 def tick(): C.view_layer.update(); runtime._tick_once(); datarec.tick(); C.view_layer.update()
 def size(): return globaltl.global_length(runtime.reg(), runtime._visible_uids())
 def which(): return {(h.uid, e.seq): (getattr(h, "name", "?"), e.meta.get("label") or getattr(e, "label", ""), str(e.kind)) for h in runtime.reg().histories.values() for e in h.entries}
+def props(m):
+    try: return {k: (v if isinstance(v, (int, float, bool, str)) else str(v)) for k, v in m.items()}
+    except TypeError: pass
+    out = {}
+    def walk(x, pre):
+        for p in x.bl_rna.properties:
+            if p.identifier in ("rna_type", "name") : continue
+            v = getattr(x, p.identifier, None)
+            if p.type == "POINTER" and v is not None and pre.count(".") < 3 and not isinstance(v, bpy.types.ID): walk(v, pre + p.identifier + ".")
+            elif p.type != "COLLECTION": out[pre + p.identifier] = v if isinstance(v, (int, float, bool, str)) else str(v)
+    if getattr(m, "properties", None) is not None: walk(m.properties, "")
+    return out
 def data():
     r = {}
     for c in ("node_groups", "libraries", "meshes", "objects"):
         r[c] = [(i.name, i.users, bool(getattr(i, "library", None)), getattr(i, "is_library_indirect", None), i.get("hs_uid") or i.get("hindsight_uid")) for i in getattr(D, c)]
-    r["mods"] = [(m.name, m.type, getattr(m, "node_group", None) and m.node_group.name, {k: (v if isinstance(v, (int, float, bool, str)) else str(v)) for k, v in m.items()}) for o in D.objects for m in o.modifiers]
+    r["mods"] = [(m.name, m.type, getattr(m, "node_group", None) and m.node_group.name, props(m)) for o in D.objects for m in o.modifiers]
     return r
 def show(tag): print("RESULT", tag, {k: v for k, v in data().items() if v}, flush=True)
 def cube(): O.mesh.primitive_cube_add()
