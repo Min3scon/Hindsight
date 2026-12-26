@@ -21,6 +21,10 @@ A change of a light, camera, curve, text, armature or other object data that sev
 
 Going back over 10 or more steps and then sculpting, painting or changing the mesh in Edit Mode no longer takes the change away: it is recorded after the later steps, and all of them stay. With Global history on, Ctrl+Z after it stays in the same mode with the same object, and redo brings the change back.
 
+An object with Geometry Nodes comes back when the Global slider goes to a place before the object was added and forward again. It was lost, with every step after that place.
+
+Materials, a world, and a picture or script a material uses come back when the file was saved and opened with the slider before the step that added them. With an object's own history also a modifier's node group, an image empty's picture and an instance's collection. An empty with a picture also comes back in the Global history (part of #838).
+
 An armature, light probe, hair curves object or point cloud comes back when the file was saved and opened with the slider before the step that added it, and curves and surfaces come back with the spline order they had: Blender leaves data nothing uses out of a file, and Hindsight now keeps what its steps need (#813).
 
 A file recorded with Record everything in beta 2 keeps its later steps when a slider, an object's or the scene's, goes back to a step from beta 2: before, the next update or save cut them. With a second scene in such a file, the scene's slider at its start took the scene out of the file: it stays now. An object's custom properties, which beta 2 didn't record, stay as they are at those steps.

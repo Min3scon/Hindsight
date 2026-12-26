@@ -274,6 +274,25 @@ def test_drag_over_moves_reads_nothing():
         assert runtime.scrub_info(bpy.context)["pos"] == 0
 
 
+def cube():
+    H.make_mesh(8, name="C")
+
+
+def nodes():
+    D.objects["C"].modifiers.new("G", "NODES").node_group = D.node_groups.new("Ng", "GeometryNodeTree")
+
+
+def test_node_group_of_an_object_taken_away():
+    """#875: before the cube nothing uses its node group: the jump left it so, also when an add-on moves another object just then"""
+    for how in ("click", "drag"):
+        run(cube, nodes, how=how, seeds=SEEDS)
+    want, n = steps(), runtime.scrub_info(bpy.context)["len"]
+    bar([n, 1, 0, 1, n], between=lambda: setattr(D.objects["S"], "location", (9.125, 0, 0)))
+    now = steps()
+    assert all({*v} <= {*now.get(u, ())} for u, v in want.items()), (want, now)
+    assert said("9.125") and "C" in D.objects
+
+
 def said(word):
     return sum(word in repr((r.changes, [*r.changes.values()])) for h in runtime.reg().histories.values() for i in range(len(h.entries))
                for r in (getattr(h.step(i), "records", None) or ()))
@@ -315,6 +334,6 @@ if __name__ == "__main__":
     datarec._now = lambda: CLOCK[0]
     for t in (test_unused_material, test_unused_text, test_dragged, test_there_and_back, test_escape, test_press_without_a_move,
               test_rename_after_a_slider_move, test_object_alone, test_move_reads_nothing, test_drag_over_moves_reads_nothing,
-              test_changed_by_somebody_else_during_a_drag):
+              test_node_group_of_an_object_taken_away, test_changed_by_somebody_else_during_a_drag):
         H.run(t)
     H.finish()
