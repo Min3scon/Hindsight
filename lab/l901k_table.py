@@ -25,7 +25,7 @@ def tag(p): (HOLD[p]().id_data).update_tag()
 def case(p, k, act, seen, how):
     a, b = KINDS[k]; f = os.path.join(tempfile.mkdtemp(), "p.blend")
     H.fresh(); prefs.FORCE["record_scope"] = "EVERYTHING"; bpy.context.scene.hindsight.use_global = True
-    bpy.ops.wm.save_as_mainfile(filepath=f); tick()
+    bpy.ops.wm.save_as_mainfile(filepath=f); bpy.ops.wm.open_mainfile(filepath=f); tick()
     bpy.ops.mesh.primitive_cube_add(); bpy.context.object.data.materials.append(bpy.data.materials.new("M")); tick()
     bpy.ops.object.armature_add(); tick()
     if act != "add":

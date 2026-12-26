@@ -10,7 +10,9 @@ def one(tag, f, *args):
     for l in re.findall(r"^(?:RESULT|FAIL |AssertionError).*", o, re.M)[:60]: print("SUM   ", l[:500], flush=True)
 mode, *rest = sys.argv[1:]
 new = HERE + "/test_bl_unseen_change.py"
-for t in (W, B): shutil.copy(new, t + "/tests")
+for t in (W, B): shutil.copy(new, t + "/tests"); shutil.copy(HERE + "/test_bl_other_slashes.py", t + "/tests")
 if mode == "test": one("with", "test_bl_unseen_change.py"); one("without", "test_bl_unseen_change.py")
-elif V in ((5, 3), (4, 2)): one(rest[0], "l901k_table.py")
+elif mode == "prop":
+    for t in ("without", "with"): one(t, "l901k_prop.py")
+else: one(rest[0], "l901k_table.py")
 sys.stdout.flush(); os._exit(0)
