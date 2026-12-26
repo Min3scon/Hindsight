@@ -324,7 +324,14 @@ def test_a_stroke_is_one_step_wherever_the_error_is():
         H.enter(ob, "SCULPT")
     stroke(ob, 3)                           # before the next try: never read as the start
     later()
-    assert len(seqs(ob) - had) == 3, (had, seqs(ob))
+    H.enter(ob, "OBJECT")
+    with mock.patch.object(runtime, "_observe", boom):      # neither the start nor the stroke, and the mode is left
+        H.enter(ob, "SCULPT")
+        stroke(ob, 4)
+        H.enter(ob, "OBJECT")
+        runtime._tick_once()
+    later()
+    assert len(seqs(ob) - had) == 4, (had, seqs(ob))
 
 
 def test_an_error_that_is_over_is_not_named_and_a_shared_mesh_stops_both():

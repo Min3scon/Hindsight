@@ -1429,9 +1429,10 @@ def check_mode_transition() -> None:
     if same and not _LEAVING:
         return
     if not same:
-        if _TRACK["uid"] and _TRACK["mode"]:
-            _LEAVING[_TRACK["uid"]] = _TRACK["mode"]
-        _TRACK.update(name=name, uid=obj_uid(obj) if obj is not None else None, mode=mode)
+        left = _TRACK["mode"] or _TRACK.get("tried")        # its start couldn't be read: a stroke made there is still one
+        if _TRACK["uid"] and left and (name, mode) != (_TRACK["name"], left):
+            _LEAVING[_TRACK["uid"]] = left
+        _TRACK.update(name=name, uid=obj_uid(obj) if obj is not None else None, mode=mode, tried=None)
     for uid, pmode in list(_LEAVING.items()):
         prev = find_object(uid)
         if prev is None or guard.attempt(("leave", uid), _leave, prev, pmode, since=0.0 if same else time.time(),
@@ -1445,9 +1446,9 @@ def check_mode_transition() -> None:
             # update. The mesh is read once it is there, so that layer is never taken for a change.
             _TRACK["mode"] = None
         elif part in guard._TRIES and _TRACK["uid"] in _DIRTY:
-            _TRACK["mode"] = None       # a stroke came before the next try: it is recorded first, never read as the start
+            _TRACK.update(mode=None, tried=mode)    # a stroke came before the next try: it is recorded first, never read as the start
         elif guard.attempt(part, _enter, obj, what=RECORDING_TEXT.format(obj.name)) is guard.FAILED:
-            _TRACK["mode"] = None       # entered again at the next try
+            _TRACK.update(mode=None, tried=mode)    # entered again at the next try
         else:
             _TRACK["uid"] = obj_uid(obj)
 
