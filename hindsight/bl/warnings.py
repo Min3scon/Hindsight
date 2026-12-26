@@ -189,6 +189,7 @@ TXT_EV_PHYSICS = ("If this object is deleted and brought back by the global hist
 TXT_EV_NAME_TAKEN = "At this step it is called {want}, but another object has that name, so it's {got}"
 TXT_EV_MISSING_REF = ("This step refers to {names}, which is deleted now. This object's own history can't "
                       "bring it back; Bring back below or the global history can")
+TXT_EV_MISSING_FILE = "This step refers to {names}, which can't be found: its linked file is missing. No step is lost"
 TXT_EV_PARENT_DEFORM = ("Parenting with deform added a modifier ({names}). Modifiers and vertex groups aren't "
                         "recorded yet, so going back past the parenting keeps them")
 _DEFORM_MODIFIERS = {"ARMATURE", "LATTICE", "CURVE"}
@@ -259,7 +260,8 @@ def everything_notes(context, obj) -> list:
     refs = adapters.missing_refs(obj)
     if refs:
         names = sorted({datarec.ref_label(r) for _p, r in refs})
-        out.append((WARNING, TXT_EV_MISSING_REF.format(names=", ".join(names[:3]))))
+        far = any(r.startswith("lib:") for _p, r in refs)
+        out.append((WARNING, (TXT_EV_MISSING_FILE if far else TXT_EV_MISSING_REF).format(names=", ".join(names[:3]))))
     return out
 
 

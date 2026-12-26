@@ -319,14 +319,16 @@ def _find_linked(ref: str):
         col = getattr(bpy.data, coll, None)
         if col is None:
             return None
+        # not the empty stand-in for a group whose file is missing: Blender 4.5 and 5.0 crash when a modifier gets it
+        real = lambda x: x is not None and not (coll == "node_groups" and getattr(x, "is_missing", False))
         hit = col.get((name, path))              # recorded as Blender wrote the path (before D109)
-        if hit is not None:
+        if real(hit):
             return hit
         for lib in bpy.data.libraries:
-            if lib_path(lib) == path and (hit := col.get((name, lib.filepath))) is not None:
+            if lib_path(lib) == path and real(hit := col.get((name, lib.filepath))):
                 return hit
         # Blender 5 packs what it takes from its assets into a second library with the same path (Shade Auto Smooth)
-        return next((x for x in col if x.name == name and x.library is not None and lib_path(x.library) == path), None)
+        return next((x for x in col if x.name == name and x.library is not None and lib_path(x.library) == path and real(x)), None)
     except Exception:
         return None
 
