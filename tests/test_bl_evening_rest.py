@@ -418,11 +418,22 @@ def rough():
     D.materials["M"].roughness += 0.01
 
 
+def group_on_s():
+    group("Ng")
+    D.objects["S"].modifiers.new("G", "NODES").node_group = D.node_groups["Ng"]
+
+
+def test_another_object_later_in_a_drag():
+    """a drag reads an object before its first jump of it, not only what its first frame crossed"""
+    for how in ("drag", "there and back"):
+        run(scene, share, group_on_s, how=how)
+
+
 if __name__ == "__main__":
     datarec._now = lambda: CLOCK[0]
     for t in (test_unused_material, test_unused_text, test_dragged, test_there_and_back, test_escape, test_press_without_a_move,
               test_rename_after_a_slider_move, test_object_alone, test_move_reads_nothing, test_drag_over_moves_reads_nothing,
               test_node_group_of_an_object_taken_away, test_node_group_in_a_material, test_changed_by_somebody_else_during_a_drag, test_made_at_the_release_then_walked,
-              test_group_changed_between_two_drags):
+              test_group_changed_between_two_drags, test_another_object_later_in_a_drag):
         H.run(t)
     H.finish()
