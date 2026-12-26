@@ -70,6 +70,8 @@ def child(path, ops):
             journal.Journal.append = write
         elif op == "later":
             assert runtime.confirm_truncate(bpy.data.objects["A"]), "nothing deleted"
+        elif op == "clear":
+            runtime.reset_history(bpy.context, bpy.data.objects["B"])
         elif op == "undo":
             bpy.ops.ed.undo()
         elif op == "leave":
@@ -303,6 +305,33 @@ def test_the_last_step_of_the_session_before_is_gone_since():
 
 def test_no_room_on_the_disk_for_the_cut():
     back(crashes("full", "sA sA sA save 1 full sA sA"))
+
+
+def test_a_history_cleared_whose_first_step_had_no_room():
+    path = crashes("clear", "sA save sA norec sB room clear sB sA")
+    with open(path + ".state", "rb") as fh:
+        was = pickle.load(fh)[0]
+    opened(path)
+    assert (state()["A"], state()["B"]) == (was["A"], []), (state(), was)      # B's step stood on one that was never written
+    assert any("could not be brought back" in n for n in R.notes()), R.notes()
+
+
+def test_a_step_at_the_start_when_the_first_step_of_the_file_is_gone():
+    path = crashes("start_gone", "sA sA sA save nostep sA 0 sA")
+    replay = persistence.persist.replay
+
+    def damaged(reg, recs):              # as persist._put_history leaves a history whose first step can't be read
+        for h in reg.all():
+            if h.entries:
+                h.entries, h.cursor, h.gone = h.entries[1:], h.cursor - 1, 1
+        return replay(reg, recs)
+    persistence.persist.replay = damaged
+    try:
+        opened(path)
+    finally:
+        persistence.persist.replay = replay
+    assert state()["A"] == [2, 3], state()
+    assert any("'A'" in n for n in R.notes()), R.notes()
 
 
 def test_ctrl_z_after_the_new_stroke():

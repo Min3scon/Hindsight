@@ -41,6 +41,7 @@ import os
 import re
 import struct
 import time
+import traceback
 import weakref
 from itertools import accumulate
 from math import inf
@@ -1175,6 +1176,7 @@ def replay(reg, records: list) -> int:
             uncut.pop(u, None)
             resets.pop(u, None)
             if halfway and u in before:
+                spot.pop(u, None)                    # those were the join's places
                 h = get_hist(u)
                 v, h.gone, h.members, _n = before.pop(u)
                 show(h, v)
@@ -1242,7 +1244,9 @@ def replay(reg, records: list) -> int:
 
     max_seq = None
     applied = 0
-    for rtype, header, payload in records[start:]:
+
+    def play(rtype, header, payload):
+        nonlocal owner, number, known, missing, last, ended, left, origin, crc, holes, max_seq, applied
         header = header or {}
         odd = [k for k, ok in _WRITTEN.items() if k in header and not ok(header[k])]
         if odd:                     # a changed record: read without them, and told like a missing one (#637)
@@ -1256,7 +1260,7 @@ def replay(reg, records: list) -> int:
             last = 0
         elif owner is not None and header.get("s", owner) != owner:
             if header.get("from") != [owner, getattr(reg, "save_id", None)]:
-                continue                            # written by another Blender with the file open
+                return                            # written by another Blender with the file open
             closed()
             owner, number, known = header["s"], 0, False          # it did, and the record that says so is missing
             last = 0
@@ -1311,7 +1315,7 @@ def replay(reg, records: list) -> int:
                 everything[0] = True
             if not whole:
                 applied += 1
-                continue
+                return
         if "s" in header:
             origin = header.get("from")
         if odd:
@@ -1319,7 +1323,7 @@ def replay(reg, records: list) -> int:
         if "last" in header:
             last = inf if header["last"] is None else int(header["last"])       # None: cut short, so there is one
             ended = {"1": {"left": True}, "2": {"left": True, "script": True}}.get(header.get("end"))
-            continue
+            return
         if rtype != "META" or uid or not header.get("resync"):
             left = header if rtype == "META" and header.get("left") else None
         known = known or bool(header.get("lost"))
@@ -1338,7 +1342,7 @@ def replay(reg, records: list) -> int:
                 hurt(uid, header)
                 damaged[uid] += 1
                 applied += 1
-                continue
+                return
             seen.add(entry.seq)
             max_seq = entry.seq if max_seq is None else max(max_seq, entry.seq)
             ties[uid] = header.get("tied", ())
@@ -1365,11 +1369,11 @@ def replay(reg, records: list) -> int:
                 damaged.setdefault("", 0)
             if rtype == "STEP" and uid:
                 damaged["" if everything[0] else uid] += 1
-            continue
+            return
         if rtype not in ("RESET", "META", "STEP"):
             absorbed.clear()
-        if "under" in header and uid in reg.histories:
-            skew[uid] = header["under"] - reg.histories[uid].gone
+        if uid and "under" in header:                # a history that isn't here (its records are missing) has nothing in the file
+            skew[uid] = header["under"] - (reg.histories[uid].gone if uid in reg.histories else 0)
         at = header.get({"STEP": "at", "TRUNC": "keep"}.get(rtype), inf if rtype in ("RESET", "DROP") else -1)
         after = header.get("after") if rtype in ("STEP", "TRUNC") and uid in reg.histories and lost.get(uid, 0) > -2 else None
         counted = uid not in lost and sure.get(uid, 0) == holes       # no record is missing that its places hang on
@@ -1403,7 +1407,7 @@ def replay(reg, records: list) -> int:
                 offered.pop(uid, None)               # the session went on without that branch
         if rtype == "STEP":
             if not uid:
-                continue
+                return
             if absorbed:
                 # the first step after a join cleared the histories it took in. Without a RESET of
                 # this one (they had no steps left) this is the join itself: it starts from their
@@ -1422,13 +1426,13 @@ def replay(reg, records: list) -> int:
                     settle(h)
             k = skew.get(uid, 0)
             at = int(header.get("at", len(h.entries) - k)) + k
-            if at > len(h.entries):
-                stopped.setdefault(uid, 0)           # the step before it is missing
+            if not 0 <= at <= len(h.entries):
+                stopped.setdefault(uid, 0)           # the step before it is missing, or the file's first one is
             if uid in stopped:
                 stopped[uid] += 1
                 left_ops.add(_group(entry))
-                continue
-            if 0 <= at < len(h.entries):
+                return
+            if at < len(h.entries):
                 cut(h, at)
             h.entries.append(entry)
             if uid in spot:
@@ -1438,25 +1442,28 @@ def replay(reg, records: list) -> int:
             _clamp_hist(h)
         elif rtype == "CURSOR":
             if not uid:
-                continue
+                return
             h = get_hist(uid)
             live[uid] = int(header.get("cursor", 0)) + skew.get(uid, 0)
         elif rtype == "TRUNC":
             if not uid:
-                continue
+                return
             h = get_hist(uid)
             settle(h)
             keep = max(0, int(header.get("keep", len(h.entries)))) + skew.get(uid, 0)
+            if keep < 0:                             # below the first step that is here: the others stay
+                stopped.setdefault(uid, 0)
+                return
             cuts[uid] = min(keep, cuts.get(uid, keep))
             if header.get("alone"):
                 cut_all()
         elif rtype == "DROP":
             if not uid:
-                continue
+                return
             h = get_hist(uid)
             settle(h)
             if uid in stopped:
-                continue
+                return
             n = skew.get(uid, 0) + (0 if "under" in header else int(header.get("n", 0)))      # "under" counts them already
             n = max(0, min(n, len(h.entries)))
             d = 0 if uid in filed else min(n, h.cursor)      # only steps before the saved state may go, none on a branch
@@ -1473,7 +1480,7 @@ def replay(reg, records: list) -> int:
             _clamp_hist(h)
         elif rtype == "RESET":
             if not uid:
-                continue
+                return
             h = get_hist(uid)
             settle(h)
             off_branch(h)
@@ -1547,9 +1554,9 @@ def replay(reg, records: list) -> int:
                     if isinstance(getattr(reg, "saved", None), dict):
                         reg.saved.update(header["saved"])
                     applied += 1
-                continue
+                return
             if header.get("members") == NEWER and "branch" not in header:
-                continue                         # only for older builds
+                return                         # only for older builds
             h = get_hist(uid)
             if header.get("branch") and uid in offered:
                 take(h)
@@ -1574,8 +1581,21 @@ def replay(reg, records: list) -> int:
                 h.morph_target = None if mt is None else int(mt) + skew.get(uid, 0)
             _clamp_hist(h)
         else:
-            continue
+            return
         applied += 1
+
+    for r in records[start:]:
+        try:
+            play(*r)
+        except (UnknownEncoding, MemoryError):
+            raise
+        except Exception as e:                       # nobody foresaw it: like a damaged record, the other histories go on
+            header, uid = r[1] or {}, (r[1] or {}).get("hist")
+            traceback.print_exception(e)
+            crc = crc32(json.dumps(header, default=repr).encode(), crc)
+            hurt(uid, header) if uid else damaged.setdefault("", 0)
+            damaged[uid or ""] += r[0] == "STEP"
+            applied += 1
     closed()
     for u in list(resets):
         settle(reg.histories[u])

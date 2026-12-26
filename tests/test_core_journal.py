@@ -1056,6 +1056,55 @@ def test_a_step_on_a_damaged_saved_state():
     assert _on_file([old], 3) == ([], False, True), "without its place in the file nobody can tell"
 
 
+def test_a_step_made_below_the_first_step_that_is_here():
+    """#640: the file's first step can't be read any more, a record had no room, and the person made a step at the start: its place
+    is gone. It is left out and said, never put behind the file's steps; a cut there takes none of them."""
+    at_start = _numbered(5, 0, 2, 0, lost={"H1": 3})
+    assert _on_file([at_start]) == ([1, 2, 3], True, False), _on_file([at_start])                 # all of the file's steps are here
+    cut = ("TRUNC", {"hist": "H1", "keep": 0, "after": 0, "under": 0, "s": "s1", "lost": {"H1": 3}, "alone": True}, b"")
+    for recs in ([at_start], [cut, at_start]):
+        assert _on_file(recs, gone=1) == ([2, 3], False, True), (len(recs), _on_file(recs, gone=1))
+    assert _on_file([cut], gone=1)[0] == [2, 3]
+
+
+def _two_objects():
+    from hindsight.core.history import History
+    reg, h = _saved_history(2, 2)
+    h2 = reg.histories["H2"] = History("H2", ["objB"])
+    reg.by_object["objB"] = "H2"
+    h2.entries, h2.cursor = [Entry(_delta_step(3, "objB", np.random.default_rng(3)))], 1
+    return reg, h, h2
+
+
+def test_an_error_nobody_foresaw_costs_only_its_history():
+    from hindsight.core.persist import replay
+    save = ("SAVE", {"s": "s1", "ties": 1}, b"")
+    b = _step_rec(6, 1, "H2", "objB")
+    b = b[0], {**b[1], "s": "s1", "no": 3, "after": 3, "under": 0}, b[2]
+    for bad in (("RESET", {"hist": "H2", "at": "x", "s": "s1", "no": 2, "under": 0}, b""),
+                ("CURSOR", {"hist": "H2", "cursor": "x", "s": "s1"}, b"")):
+        reg, h, h2 = _two_objects()
+        replay(reg, [save, _numbered(4, 2, 1, 2), bad, b, _numbered(7, 3, 4, 4)])
+        assert (_seqs(h), _seqs(h2)) == ([1, 2, 4, 7], [3]), (bad[0], _seqs(h), _seqs(h2))
+        assert reg.replay_report["damaged"] == {"H2": 1} and reg.replay_hurt, reg.replay_report
+
+
+def test_a_step_after_a_join_that_never_happened():
+    """#640: the join's last record is damaged, so the histories are as before it, and so are the places of their steps."""
+    from hindsight.core.persist import replay
+    save = ("SAVE", {"s": "s1", "ties": 1}, b"")
+    resets = [("RESET", {"hist": u, "s": "s1", "no": n, "under": 0}, b"") for n, u in ((2, "H2"), (3, "H1"))]
+    put = [_numbered(q, i, 4 + i, a) for i, (q, a) in enumerate(((1, 0), (3, 1), (2, 3), (4, 2)))]
+    recs = [save, _numbered(4, 2, 1, 2), *resets, *put, (*_numbered(5, 4, 8, 4)[:2], b"no step")]
+    reg, h, h2 = _two_objects()
+    replay(reg, recs)
+    assert (_seqs(h), _seqs(h2)) == ([1, 2, 4], [3]), (_seqs(h), _seqs(h2))
+    again = ("META", {"resync": True, "s": "s2", "had": 8, "ties": 1, "damaged": reg.replay_hurt}, b"")
+    reg, h, h2 = _two_objects()
+    replay(reg, [*recs, again, _numbered(6, 3, 1, 4, s="s2")])
+    assert (_seqs(h), _seqs(h2)) == ([1, 2, 4, 6], [3]), (_seqs(h), _seqs(h2), reg.replay_report)
+
+
 def test_a_join_whose_first_records_are_missing_beside_a_damaged_step():
     """#637: H1 (steps 2 and 3, 2 can't be read) took in H2 (step 1). RESET and the first step put back are missing. Step 2 put
     back stands on step 1, H2's: it is not played on the file's step 3, neither when step 1 can be read nor when it can't."""
@@ -1430,6 +1479,8 @@ def test_many_damaged_records_are_read_in_one_pass():
 
 
 TESTS = [
+    test_a_step_made_below_the_first_step_that_is_here, test_an_error_nobody_foresaw_costs_only_its_history,
+    test_a_step_after_a_join_that_never_happened,
     test_many_damaged_records_are_read_in_one_pass, test_a_record_whose_header_is_no_object_does_not_stop_the_opening,
     test_append_read_roundtrip,
     test_last_number_in_place,
