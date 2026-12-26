@@ -258,6 +258,13 @@ def settle():
     C.view_layer.update()
 
 
+def alone():
+    """An update after each fluid domain. When one update rebuilds several, Blender aborts at random, without Hindsight too
+    (Manta::Error "can't clean grid cache, some grids are still in use")."""
+    if "fluid" in groups:
+        settle()
+
+
 def takes(get, path, i):
     """Which other value stays, in a Blender without Hindsight (None: it is computed, or there is nothing to choose)."""
     a, old = val(get(path), i), getattr(get(path), i)
@@ -295,15 +302,18 @@ def turn(todo):
     olds = [v if not isinstance(v := getattr(get(path), i), T.ID) else way(v) for _name, get, path, i, _k in todo]
     for _name, get, path, i, k in todo:
         put(get(path), i, others(get(path), i)[k])
+        alone()
     settle()
     b, seen = read(), []
     steps = step(todo, "Setting")
     for back in (1, 0):
         for h, n in steps:
             runtime._goto_history(h, n - back, True)
+            alone()
         seen.append(read())
     for (_name, get, path, i, _k), old, x in zip(todo, olds, a):
         put(get(path), i, old() if callable(old) else x)
+        alone()
     settle()
     ok = 0
     for t, *vals in zip(todo, a, b, *seen):
