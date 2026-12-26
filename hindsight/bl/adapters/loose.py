@@ -483,6 +483,8 @@ def _queue_loose_removals(sc, values: dict) -> None:
                     continue
                 u = idmap.uid_of(idb)
                 if u and u not in want:
+                    if values.get(META_PREFIX + u) is MISSING:
+                        _KEPT.pop(u, None)          # back over the step that kept it (the list alone may be older than that)
                     _LOOSE_GONE[u] = "lw" if isinstance(idb, bpy.types.World) else kind
 
 
