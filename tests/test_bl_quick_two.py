@@ -483,6 +483,37 @@ def test_a_scene_setting_joins_the_drag():
     assert own == 1 and got == [(0, 0), (3, -3)], f"{own} {got}"
 
 
+def test_a_scene_value_typed_in_the_drag_after_its_driver_broke():
+    """#717: the scene waits for the step that goes on, and what its broken driver left is noted once, after the wait:
+    noted before it too, the typed value counts as the driver's and is no step."""
+    ob, _one = two_objects()
+    scene = bpy.context.scene
+    ob.location.x, scene.frame_end = 1, scene.frame_end + 1     # (the scene's first step)
+    bpy.context.view_layer.update()
+    wait(3)
+    f = scene.driver_add("audio_volume")
+    v = f.driver.variables.new()
+    v.name, v.type, v.targets[0].id = "far", "TRANSFORMS", ob
+    f.driver.expression = "1/far"
+    scene.update_tag()
+    made(ob)
+    ob.location.x = 0           # the driver breaks
+    bpy.context.view_layer.update()
+    wait(3)
+    was = len(hist(scene).entries)
+    for y in (1, 2):
+        ob.location.y = y
+        if y == 2:
+            scene.audio_volume = 0.7
+            scene.update_tag()
+        bpy.context.view_layer.update()
+        wait(0.5)
+    wait(2)
+    got = len(hist(scene).entries) - was
+    print(f"RESULT {bpy.app.version_string[:3]} typed under a broken driver in the drag: scene {got}", flush=True)
+    assert got == 1, got
+
+
 def test_an_object_deleted_in_the_drag():
     """One is dragged with B, B is deleted while the drag goes on: One's drag stays one step."""
     ob, one = two_objects()
@@ -606,6 +637,74 @@ def test_an_operation_and_its_redo_panel():
     got = places(ob, first, lambda: plain(ob.location))
     print(f"RESULT {bpy.app.version_string[:3]} redo panel: {len(got) - 1} steps", got, flush=True)
     assert got[-3:] == [(1, 1, 1), (2, 1, 1), (2, 3, 1)]
+
+
+def drive(idb, path, index=-1):
+    """A driver that follows the object E."""
+    f = idb.driver_add(path, index)
+    v = f.driver.variables.new()
+    v.name, v.type, v.targets[0].id = "far", "TRANSFORMS", bpy.data.objects["E"]
+    f.driver.expression = "far"
+
+
+def with_e():
+    ob = fresh()
+    bpy.context.scene.collection.objects.link(bpy.data.objects.new("E", None))
+    return ob
+
+
+def test_two_values_beside_driven_ones():
+    """#715: a third of a modifier's values follow a driver, and what it follows moves with each change."""
+    ob = with_e()
+    m = ob.modifiers.new("Array", "ARRAY")
+    drive(ob, 'modifiers["Array"].constant_offset_displace', 0)
+    drive(ob, 'modifiers["Array"].merge_threshold')
+    made(ob)
+    e = bpy.data.objects["E"]
+    read = lambda: (ob.modifiers[0].count, plain(ob.modifiers[0].constant_offset_displace[1]))
+    first, want = len(hist(ob).entries), [read()]
+
+    def write(attr, index, x):
+        def w(v):
+            setter(lambda: m, attr, index)(v)
+            e.location.x = x
+        return w
+    drag(write("count", None, 0.3), [5])
+    want.append(read())
+    wait(0.8)
+    drag(write("constant_offset_displace", 1, 0.6), [3.0])
+    want.append(read())
+    wait(2)
+    h = hist(ob)
+    told = [set() for _ in h.entries[first:]]
+    for i, out in enumerate(told):
+        for r in h.step(first + i).records:
+            for path, (old, new) in r.changes.items():
+                datarec._settings(old, new, (r.adapter, path), out)
+    names = [sorted({str(x) for at in t for x in at if x in ("count", "constant_offset_displace", "merge_threshold")}) for t in told]
+    got = places(ob, first, read)
+    print(f"RESULT {bpy.app.version_string[:3]} beside driven values: {len(got) - 1} steps", got, names, flush=True)
+    assert got == want, f"{got} instead of {want}"
+    assert names == [["count"], ["constant_offset_displace"]], names
+    assert [at for at in told[1] if at[-1] == 0] == [], told      # (the driven item of that vector)
+    for old, new in ((datarec.adapters.ANIMATED, 0.0), (0.0, datarec.adapters.ANIMATED)):
+        out = set()                 # the driver breaks or runs again during the drag: that is not a setting they share
+        datarec._settings([1.0, old, 0.5], [2.0, new, 0.5], ("rna", "limits"), out)
+        assert out == {("rna", "limits", 0)}, out
+
+
+def test_a_colour_with_a_driven_channel_is_one_step():
+    ob = with_e()
+    mat = bpy.data.materials.new("M")
+    ob.data.materials.append(mat)
+    drive(mat, "diffuse_color", 1)
+    made(ob)
+    c = setter(lambda: mat, "diffuse_color", 0), setter(lambda: mat, "diffuse_color", 2)
+    c[0](0.1), c[1](0.1)
+    bpy.context.view_layer.update()
+    wait(3)
+    check_one("a colour with a driven channel", lambda v: c[v[0]](v[1]), [(0, 0.5), (1, 0.5), (0, 0.9), (1, 0.7)],
+              lambda: plain([mat.diffuse_color[0], mat.diffuse_color[2]]), ob)
 
 
 def test_values_typed_after_a_far_stroke():

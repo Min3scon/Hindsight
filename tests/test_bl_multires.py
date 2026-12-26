@@ -524,8 +524,66 @@ def test_digest_reads_the_mesh_not_its_addresses():
     print("PASS test_digest_reads_the_mesh_not_its_addresses")
 
 
+def test_digest_ignores_where_a_material_was_in_memory():
+    """4.5 writes a material under a new address each time, and the mesh's list of materials (raw data) holds
+    it: a visit that changed nothing was a step now and then."""
+    H.fresh()
+    bpy.ops.mesh.primitive_ico_sphere_add(subdivisions=3)
+    me = C.active_object.data
+    me.materials.append(bpy.data.materials.new("Skin"))
+    raw = multires.snapshot_bytes(me)
+    bh = 32 if raw[7:9] == b"17" else 24
+    ma = next(p for p, c, _n in multires.blend_blocks(raw) if c == b"MA\x00\x00")
+    old = raw[ma + 8:ma + 16]
+    held = [p + bh for p, c, n in multires.blend_blocks(raw) if c == b"DATA" and n == bh + 8 and raw[p + bh:p + n] == old]
+    assert held, "the mesh's list of materials isn't in the file"
+
+    def put(ma_at, slot):
+        x = bytearray(raw)
+        x[ma + 8:ma + 16] = ma_at
+        for p in held:
+            x[p:p + 8] = slot
+        return multires.hash_of(bytes(x))
+
+    moved = bytes([old[0] ^ 0x40]) + old[1:5] + b"\x5a" + old[6:]
+    assert put(moved, moved) == multires.hash_of(raw), "the material's address is in the digest"
+    assert put(old, bytes(8)) != multires.hash_of(raw), "a slot emptied isn't seen"
+
+
+def test_digest_tells_two_materials_apart():
+    """Two slots exchanged are a change; either material written under another address is none."""
+    H.fresh()
+    bpy.ops.mesh.primitive_ico_sphere_add(subdivisions=3)
+    me = C.active_object.data
+    for name in ("Skin", "Hair"):
+        me.materials.append(bpy.data.materials.new(name))
+    raw = multires.snapshot_bytes(me)
+    bh = 32 if raw[7:9] == b"17" else 24
+    blocks = multires.blend_blocks(raw)
+    head = {raw[p + 8:p + 16]: p + 8 for p, c, _n in blocks if c == b"MA\x00\x00"}
+    held = [p + bh for p, c, n in blocks if c == b"DATA" and n == bh + 16
+            and {raw[p + bh:p + bh + 8], raw[p + bh + 8:p + bh + 16]} == set(head)]
+    assert len(head) == 2 and held, "the mesh's list of materials isn't in the file"
+    first, second = raw[held[0]:held[0] + 8], raw[held[0] + 8:held[0] + 16]
+
+    def put(a, b, heads=()):
+        x = bytearray(raw)
+        for p in held:
+            x[p:p + 16] = a + b
+        for p, at in heads:
+            x[p:p + 8] = at
+        return multires.hash_of(bytes(x))
+
+    moved = lambda a: bytes([a[0] ^ 0x40]) + a[1:5] + b"\x5a" + a[6:]
+    assert put(second, first) != multires.hash_of(raw), "two materials exchanged aren't seen"
+    assert put(first, moved(second), [(head[second], moved(second))]) == multires.hash_of(raw), "the second slot's address is in the digest"
+    assert put(moved(first), second, [(head[first], moved(first))]) == multires.hash_of(raw), "the first slot's address is in the digest"
+    print("PASS test_digest_tells_two_materials_apart")
+
+
 if __name__ == "__main__":
     for t in (test_digest_reads_the_mesh_not_its_materials, test_digest_reads_the_mesh_not_its_addresses,
+              test_digest_ignores_where_a_material_was_in_memory, test_digest_tells_two_materials_apart,
               test_off_by_default_pauses_as_before, test_one_step_per_visit_and_exact,
               test_a_visit_that_changes_nothing_is_no_step, test_level_change_takes_the_step, test_save_and_reload,
               test_crash_recovery_replays_the_visits, test_steps_are_counted_by_the_caps,

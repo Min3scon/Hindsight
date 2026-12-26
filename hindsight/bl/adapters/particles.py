@@ -1,6 +1,8 @@
 """Data adapters: particles and physics (see ADAPTERS.md)."""
 from __future__ import annotations
 
+import contextlib
+
 import bpy
 from .. import idmap, log
 from . import settings
@@ -106,6 +108,9 @@ def _set_physics(ob, phys) -> None:
     if phys.get("collision") and getattr(ob, "collision", None) is not None:
         set_struct_values(ob.collision, phys["collision"])
     f = phys.get("field")
+    if f and ob.field is None:                    # made again: no field settings until it is switched on (#466)
+        with contextlib.suppress(Exception), bpy.context.temp_override(object=ob, active_object=ob):
+            bpy.ops.object.forcefield_toggle()
     if f and getattr(ob, "field", None) is not None:
         if "type" in f:                           # the type first: it decides which settings exist
             set_struct_values(ob.field, {"type": f["type"]})
