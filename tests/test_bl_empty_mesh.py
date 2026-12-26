@@ -49,6 +49,12 @@ def empty(points=(), name="e"):
 def two(): empty(); link("f", D.meshes["e"])
 
 
+def imported():
+    p = os.path.join(tempfile.mkdtemp(prefix="hs_obj_"), "e.obj")
+    with open(p, "w") as f: f.write("o e\nv 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n")
+    bpy.ops.wm.obj_import(filepath=p)
+
+
 def walk(seen, was, when):
     n = length()
     assert n == max(seen), f"{when}: {n} places, {max(seen)} were made"
@@ -81,6 +87,7 @@ def test_a_mesh_without_a_point(): case(empty)
 def test_filled_in_edit_mode(): case(empty, cube_in_edit)
 def test_filled_by_a_script(): case(empty, by_bmesh)
 def test_points_without_a_uv_map(): case(lambda: empty([(0, 0, 0), (1, 0, 0), (0, 2, 0)]), cube_in_edit)
+def test_an_imported_obj(): case(imported, cube_in_edit)
 def test_shared_by_two_objects(): [case(two, lambda: cube_in_edit(n), seed=s) for s in (1, 2) for n in "ef"]
 
 

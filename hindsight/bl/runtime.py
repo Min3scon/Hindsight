@@ -741,6 +741,10 @@ def _read_back(obj, st: MeshState) -> None:
     st.removed.clear()
 
 
+# #918: Blender drops these after Edit Mode when they are all 0: no list and such a list are one thing
+NO_LIST = ("sharp_face", "sharp_edge", "material_index", "uv_seam")
+
+
 def _observe(obj, st: MeshState, full: bool, label: str, mode: str, me=None, deep=True):
     """Diff the mesh (or `me`, a copy of it) against the state. Returns an unsaved Step (seq=0) or None.
     With full, every attribute is compared, and the topology too (deep: see meshio.topology_equal)."""
@@ -799,7 +803,7 @@ def _observe(obj, st: MeshState, full: bool, label: str, mode: str, me=None, dee
             if old.size != new.size:
                 continue
             d = D.diff(key, old, new, (True, True))
-        if d is not None and (len(d.vals) or key != "sharp_face|FACE|BOOLEAN"):      # #918: no sharp face and no such list: one thing
+        if d is not None and (len(d.vals) or key.split("|")[0].lstrip(".") not in NO_LIST):
             deltas.append(d)
     meshio.keep_buffers(keys)
     if not deltas:
