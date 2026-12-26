@@ -76,7 +76,7 @@ def test_group_from_another_file():
     print("RESULT", bpy.app.version_string, list(puts))
     bad = []
     for name, put in puts.items():
-        for saved in SAVED:
+        for saved in SAVED if name != "link" else {*SAVED} - {0}:     # linked, not packed: Blender leaves it out of a file saved at 0, as before
             try:
                 case(name, put, saved)
             except Exception as e:
