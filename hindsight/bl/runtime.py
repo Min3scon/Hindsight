@@ -1954,6 +1954,10 @@ def _jump(h, pos: int, final: bool, acc: dict | None, at: dict) -> dict:
                 meshes[target] = [mesh_fingerprint(ob), None, ob.data.name]     # D205: the mesh written
             if ob.type == "MESH":
                 _DYN_WANT[target] = _dyn_at(h, pos)
+            if mesh_keys and ob.type != "MESH":     # #966: the mesh Convert made is gone from the file: told, not an error
+                if final:
+                    tell(datarec.NOT_ALL_SHOWN_TEXT.format(ob.name))
+                continue
             merged = _owner_merge(ob, target, st, mesh_keys, at["held"].get(target))
             if merged is not False:
                 _write_state(ob, merged or st, mesh_keys, final)
