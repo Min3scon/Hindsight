@@ -83,11 +83,12 @@ def killed(place):
         top, was = pickle.load(f)
     T.opened(path); runtime.set_global(C, True); tick()
     assert length() == top, f"steps {top} -> {length()}"
-    for _ in range(2):
+    for turn in range(2):
         go(0)
         assert not look(), sorted(look())
         go(top)
         got = look()
+        assert length() == top, f"{place}, slider round {turn + 1}: steps {top} -> {length()}"
         wrong = {k: "GONE" if k not in got else str(O.diff(was[k], got[k])[:2])[-170:] for k in was if got.get(k) != was[k]}
         assert len(was) == len(KINDS) and not wrong, f"{place}: {wrong}"
 
