@@ -264,6 +264,18 @@ def action_fcurves(ad):
         return None
 
 
+def lapse_mark(scene) -> tuple:
+    """What Create time lapse changes in the file and a frame doesn't: Blender's undo of it is known by this"""
+    fc = _step_fcurve(scene)
+    return scene.hindsight.movie_mode, [tuple(kp.co) for kp in fc.keyframe_points] if fc is not None else None
+
+
+def undone_frame(scene) -> bool:
+    """Blender's undo or redo that just ended went to another frame than the one last shown"""
+    was, _SHOWN["frame"] = _SHOWN.get("frame"), scene.frame_current
+    return was not in (None, scene.frame_current)
+
+
 def _movie_frames(n: int, sh) -> int:
     """Frames from the first key to the last for n steps: Frames per step for each step, or, with
     Steps per frame above 1, that many steps on each frame."""
@@ -313,6 +325,7 @@ class HINDSIGHT_OT_create_time_lapse(bpy.types.Operator):
             return {'CANCELLED'}
         f0 = scene.frame_start
         f1 = f0 + _movie_frames(n, sh)
+        was = lapse_mark(scene)
         from . import camrig
         if not sh.movie_mode:     # #113: on now; the camera and lights come after the keys, below
             camrig._HOLD[0] = True
@@ -347,8 +360,10 @@ class HINDSIGHT_OT_create_time_lapse(bpy.types.Operator):
         old, pre = {u: h.cursor for u, h in runtime.reg().histories.items()}, runtime._recorded_values()
         _apply(context, sh.movie_step)
         # Blender's undo of this operator goes back over that jump: the cursors too, or the next change cuts every step
-        runtime.datarec.note_jump({u: [old[u], h.cursor, len(h.entries)] for u, h in runtime.reg().histories.items() if u in old},
-                                  pre, runtime._recorded_values(), movie=True)
+        runtime.datarec.drop_undone_jumps()
+        if (mark := lapse_mark(scene)) != was:      # else its undo is as a frame's
+            runtime.datarec.note_jump({u: [old[u], h.cursor, len(h.entries)] for u, h in runtime.reg().histories.items() if u in old},
+                                      pre, runtime._recorded_values(), movie=(was, mark))
         runtime.tag_redraw_all()
         self.report({'INFO'}, f"Keyed steps 0-{n} on frames {f0}-{f1}")
         return {'FINISHED'}

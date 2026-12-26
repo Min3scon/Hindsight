@@ -15,6 +15,7 @@ import time
 
 import bpy
 
+from ..core import globaltl
 from ..core.history import DATA_MARK, MeshState, known
 from ..core.native import ENGINE as _ENGINE
 from ..core.step import SNAPSHOTS_KEY
@@ -2055,12 +2056,12 @@ def mark_changed() -> None:
         prefs.is_dirty = unsaved
 
 
-def note_jump(hists: dict, values_before: dict, values_after: dict, meshes: dict | None = None, movie=False) -> None:
+def note_jump(hists: dict, values_before: dict, values_after: dict, meshes: dict | None = None, movie=None) -> None:
     """Remember a jump that was pushed onto Blender's undo stack (see on_undo). hists: history uid
     -> [cursor before, cursor after, length] for every history the jump moved; meshes: object uid ->
     [mesh fingerprint before, after] for every recorded mesh it wrote. Jumps undone in Blender and
     not redone are dropped: a new jump starts a new line of redo. movie: of Create time lapse, whose frames move the
-    cursors on without a jump of their own: they needn't be where it left them."""
+    cursors on without a jump of their own (they needn't be where it left them): movie.lapse_mark before and after."""
     drop_undone_jumps()
     _JUMPS.append({"hists": {k: list(v) for k, v in hists.items()}, "vb": values_before,
                    "va": values_after, "meshes": dict(meshes or {}), "undone": False, "movie": movie})
@@ -2108,6 +2109,10 @@ def _jump_matches(j, seen: dict) -> bool:
         h = rt.reg().histories.get(hid)
         if h is None or len(h.entries) != n or h.cursor != (ca if back else cb) and not j.get("movie"):
             return False
+    if j.get("movie"):
+        from . import movie
+        if movie.lapse_mark(bpy.context.scene) != j["movie"][0 if back else 1]:
+            return False            # the undo of a frame, or of a change after it (strokes change no recorded value)
     want = j["vb"] if back else j["va"]
     if not want and not j["meshes"]:
         return False
@@ -2187,6 +2192,8 @@ def _on_undo(direction: str):
     sh = bpy.context.scene.hindsight
     kept = not (sh.movie_mode and sh.movie_step) and any(("scene", adapters.SCENE_NAME) in _state(u).values and (h := rt.reg().history_for(u)) is not None
                and h.cursor < len(h.entries) and (h.entries[h.cursor].meta.get("extra") or {}).get("scene") == "made" for u in seen)
+    from . import movie
+    framed, lost = movie.undone_frame(sh.id_data), False
     for uid, vals in seen.items():
         st = _state(uid)
         h = rt.reg().history_for(uid)
@@ -2217,9 +2224,18 @@ def _on_undo(direction: str):
                         h.cursor += d
                     moved.add(h.uid)
                     break
+            else:
+                lost = True
         st.values = vals
         if mesh_step is not None:
             rt._apply_to_state(st, mesh_step)
+    if lost and framed and sh.movie_mode and sh.use_global:
+        # a frame over two or more steps, beside no neighbour: the scene says which step it shows
+        vis = frozenset(rt._visible_uids())
+        for hid, cur in globaltl.plan_global_goto(rt.reg(), sh.movie_step, vis, rt._groups(vis)).items():
+            h = rt.reg().histories[hid]
+            h.cursor = min(cur, h.reach()[1])
+            moved.add(hid)
     for uid in set(_SWITCHES) - queued:
         h = rt.reg().history_for(uid)
         if h is not None and h.uid in moved and not _of_another_mesh(h):
