@@ -1235,7 +1235,7 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
         _MADE.discard(uid)
         if not st.values and not made:
             st.values = capture(idb)          # first sight: just a baseline, but what its mesh changed is a step (#643)
-            keyed.take_curves(idb, uid, {}, st.values)
+            keyed.take_curves(idb, {}, st.values)
             if is_scene:
                 refresh_bodies(idb)
             if mesh_step is None:
@@ -1247,7 +1247,7 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
         else:
             new = capture(idb)
             changes = {} if fast and _same_values(st.values, new) else _diff(st.values, new, hidden)
-            if (changes or keyed.FRAMES[0] != keyed.ASKED.get(uid)) and keyed.take_curves(idb, uid, st.values, new):
+            if (changes or keyed._NOTED) and keyed.take_curves(idb, st.values, new):
                 hidden.clear()
                 changes = _diff(st.values, new, hidden)
         if (is_scene and (changes or hidden) and settled and not made and uid not in late
@@ -2429,7 +2429,7 @@ def forget() -> None:
     _RECENT.clear()
     _LEFT.clear()
     _WROTE.clear()
-    for d in (keyed._NOTED, keyed.ASKED, keyed._BEFORE, keyed._END):
+    for d in (keyed._NOTED, keyed._BEFORE, keyed._END):
         d.clear()
     _UNUSED.clear()
     adapters.loose._KEPT.clear()
