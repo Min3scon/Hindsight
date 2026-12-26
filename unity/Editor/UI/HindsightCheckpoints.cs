@@ -1722,15 +1722,30 @@ namespace Hindsight.Editor
                 if (!string.Equals(now, pair.Value, StringComparison.Ordinal)) paths.Add(pair.Key);
             }
             if (paths.Count == 0) return;
+            // A managed reference that changes type (#743) gets a new object with its type's own values: made before any size in
+            // it is set, and written whole.
+            bool IsType(string path) => values[path]?.StartsWith("type:", StringComparison.Ordinal) == true;
+            var made = new HashSet<string>(paths.FindAll(IsType), StringComparer.Ordinal);
+            bool InMade(string path)
+            {
+                for (int dot = path.IndexOf('.'); dot >= 0; dot = path.IndexOf('.', dot + 1)) if (made.Contains(path.Substring(0, dot))) return true;
+                return false;
+            }
+            if (made.Count > 0)
+            {
+                var changed = new HashSet<string>(paths, StringComparer.Ordinal);
+                paths = new List<string>(values.Keys).FindAll(path => changed.Contains(path) || InMade(path));
+            }
             paths.Sort((a, b) =>
             {
-                bool sa = a.EndsWith(".Array.size", StringComparison.Ordinal), sb = b.EndsWith(".Array.size", StringComparison.Ordinal);
+                bool sa = IsType(a) || a.EndsWith(".Array.size", StringComparison.Ordinal), sb = IsType(b) || b.EndsWith(".Array.size", StringComparison.Ordinal);
                 return sa != sb ? (sa ? -1 : 1) : a.Length.CompareTo(b.Length);
             });
             using (var serialized = new SerializedObject(target))
             {
                 foreach (string path in paths)
-                    if (HindsightPropertyValues.TryWrite(serialized, path, values[path], Find, out bool structural) && structural)
+                    if (HindsightPropertyValues.TryWrite(serialized, path, values[path], Find, out bool structural) && structural
+                        && !path.EndsWith(".Array.size", StringComparison.Ordinal)) // a size shows in this SerializedObject at once
                     {
                         Apply(serialized);
                         serialized.Update();
