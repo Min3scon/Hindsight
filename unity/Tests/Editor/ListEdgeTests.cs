@@ -131,6 +131,31 @@ namespace Hindsight.Editor.Tests
             Jumps.JumpTo(id, at); Assert.AreEqual(50000, F.texts.Count, "the length comes back");
         }
 
+        /// <summary>A new component's list starts with the script's element, and a place it grows by is a copy of that: an empty text is written.</summary>
+        [UnityTest] public IEnumerator AnObjectMadeAndDeletedComesBack()
+        {
+            yield return Open(Fill, Folder + "/check.unity");
+            string id = Id;
+            int at = Jumps.Position(id);
+            Undo.IncrementCurrentGroup();
+            var made = new GameObject("HS_made");
+            made.AddComponent<HindsightListFixture>().lines = new List<string> { "a", "" };
+            Undo.RegisterCreatedObjectUndo(made, "make");
+            yield return Settle(at);
+            Undo.IncrementCurrentGroup();
+            Undo.DestroyObjectImmediate(made);
+            yield return Settle(at + 1);
+            Assert.AreEqual(at + 2, Jumps.Position(id), "two steps");
+            for (int i = 0; i < 2; i++)
+            {
+                Jumps.JumpTo(id, at + 1);
+                CollectionAssert.AreEqual(new[] { "a", "" }, GameObject.Find("HS_made").GetComponent<HindsightListFixture>().lines, i == 0 ? "back" : "forward");
+                Jumps.JumpTo(id, at);
+                Assert.IsNull(GameObject.Find("HS_made"));
+            }
+            yield return Quiet(Own, id);
+        }
+
         [UnityTest] public IEnumerator InsideAnElement()
         {
             yield return Check(Fill, () => Edit("groups", p => p.arraySize = 2), () => Edit("groups.Array.data[1].words", p => p.arraySize = 3),
