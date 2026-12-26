@@ -55,6 +55,82 @@ namespace Hindsight.Editor.Tests
             }
         }
 
+        [Test]
+        public void TheGlobalHistoryTickIsKept()   // #652
+        {
+            ITimelineSource was = TimelineSources.Current;
+            TimelineSources.Use(StubTimelineSource.Demo(5));
+            HindsightTimelineWindow window = null;
+            void Reopen()
+            {
+                if (window != null) Object.DestroyImmediate(window);
+                window = ScriptableObject.CreateInstance<HindsightTimelineWindow>();
+                window.CreateGUI();
+            }
+            try
+            {
+                Reopen();
+                bool before = window.View.GlobalToggle.value;
+                foreach (bool tick in new[] { !before, before })
+                {
+                    window.View.GlobalToggle.value = tick;
+                    Reopen();
+                    Assert.AreEqual(tick, window.View.GlobalToggle.value, "the window closed and opened");
+                    Object.DestroyImmediate(HindsightSettings.Preferences);   // a restart: the settings are read from the project's file again
+                    Reopen();
+                    Assert.AreEqual(tick, window.View.GlobalToggle.value, "Unity closed and opened");
+                }
+            }
+            finally
+            {
+                Object.DestroyImmediate(window);
+                TimelineSources.Use(was is SceneHistorySource ? null : was);
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator TheToolsItemOpensAClosedTimelineWithTheGlobalHistory()   // #652: the menu item itself, the kept tick on and off
+        {
+            ITimelineSource was = TimelineSources.Current;
+            TimelineSources.Use(StubTimelineSource.Demo(5));
+            HindsightTimelineWindow Window() => Resources.FindObjectsOfTypeAll<HindsightTimelineWindow>().FirstOrDefault(w => w.View != null);
+            void CloseAll()
+            {
+                foreach (HindsightTimelineWindow w in Resources.FindObjectsOfTypeAll<HindsightTimelineWindow>()) w.Close();
+            }
+            IEnumerator Built()
+            {
+                double end = EditorApplication.timeSinceStartup + 20;
+                while (Window() == null && EditorApplication.timeSinceStartup < end) yield return null;
+                Assert.IsNotNull(Window(), "the timeline window opened");
+            }
+            bool? before = null;
+            try
+            {
+                foreach (bool kept in new[] { true, false })
+                {
+                    CloseAll();
+                    HindsightTimelineWindow.Open();
+                    yield return Built();
+                    before = before ?? Window().View.GlobalToggle.value;
+                    Window().View.GlobalToggle.value = kept;
+                    CloseAll();
+                    foreach (bool tick in new[] { true, false, true })   // the first opens the window, the others switch it
+                    {
+                        Assert.IsTrue(EditorApplication.ExecuteMenuItem(HindsightHelp.ToolsMenu + TimelineTexts.GlobalToggle));
+                        yield return Built();
+                        Assert.AreEqual(tick, Window().View.GlobalToggle.value, "closed with the tick " + kept);
+                    }
+                }
+            }
+            finally
+            {
+                if (before != null && Window() != null) Window().View.GlobalToggle.value = before.Value;
+                CloseAll();
+                TimelineSources.Use(was is SceneHistorySource ? null : was);
+            }
+        }
+
         private static class NotInThePlugin
         {
             [DllImport("hindsight")] internal static extern void hs_no_such_function();
