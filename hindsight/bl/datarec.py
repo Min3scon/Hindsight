@@ -2281,11 +2281,17 @@ def _on_undo(direction: str):
         idb = idmap.find(uid)
         mesh_step = None
         me = left.get(uid)
-        if isinstance(idb, bpy.types.Object) and idb.type == "MESH" and idb.mode == "OBJECT" and st.counts \
+        # Edit Mode's undo of a frame brings the scene from before the last edit: its mesh says whether that edit is there
+        edit = framed and me is None and getattr(idb, "mode", "") == "EDIT" and rt.edit_steps_on(idb) and idb.update_from_editmode()
+        if edit:
+            me = idb.data.copy()
+        if isinstance(idb, bpy.types.Object) and idb.type == "MESH" and (edit or idb.mode == "OBJECT") and st.counts \
                 and (me is not None or not mesh_owned_elsewhere(idb)):
             # deep: an undone Edit Mode step can change the edges alone (Sort Mesh Elements)
             mesh_step = rt._observe(idb, st, True, "Undo", "OBJECT", me=me, deep=True)
             rt._NATIVE_PENDING.discard(uid)
+        if edit:
+            bpy.data.meshes.remove(me)
         key = ("scene", adapters.SCENE_NAME)
         # a scene that came or went: everything comes or goes with it (no ownership moves, see _commit)
         diff = _diff(st.values, vals) if (key in st.values) != (key in vals) else _data_diff(st.values, vals)
@@ -2306,14 +2312,14 @@ def _on_undo(direction: str):
                     moved.add(h.uid)
                     break
             else:
-                if h.cursor < len(h.entries) and not framed:
+                if h.cursor < len(h.entries):
                     unknown.append((h, st, vals, mesh_step))
                     continue
         st.values = vals
         if mesh_step is not None:
             rt._apply_to_state(st, mesh_step)
-    moved |= walked
     ended = {h.uid for h in {x[0].uid: x[0] for x in unknown}.values() if h.uid not in moved and rt.to_end(h)}
+    moved |= walked
     for h, st, vals, mesh_step in unknown:
         if h.uid not in ended:
             st.values = vals
