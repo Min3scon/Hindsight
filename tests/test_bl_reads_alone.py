@@ -45,7 +45,7 @@ def other_values():
         for name, path, i in list(E.walk(get)):
             try:
                 E.put(get(path), i, E.others(get(path), i)[0])
-            except (IndexError, AttributeError, StopIteration):
+            except (IndexError, KeyError, AttributeError, StopIteration):      # (another kind has other settings)
                 pass
 
 
