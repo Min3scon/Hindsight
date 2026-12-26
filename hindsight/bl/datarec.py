@@ -1648,6 +1648,13 @@ def let_drivers_run() -> None:
                     _adapter_failed(aid, e, "apply")
 
 
+def _shape_of(v):
+    """A recorded value without its floats: two that are alike here differ in numbers only."""
+    if isinstance(v, dict):
+        return {k: _shape_of(x) for k, x in v.items()}
+    return [*map(_shape_of, v)] if isinstance(v, (list, tuple)) else 0.0 if isinstance(v, float) else v
+
+
 def write(idb, st: MeshState, data_keys: dict, shape: bool = False) -> None:
     """Write the recorded values of the given paths back to the datablock."""
     rt = _rt()
@@ -1687,6 +1694,8 @@ def write(idb, st: MeshState, data_keys: dict, shape: bool = False) -> None:
     sync_missing_refs(idb, st, data_keys)
     if failed or any(type(st.values.get((aid, p))) is dict for aid, ps in data_keys.items() for p in ps):
         differs = _diff(st.values, capture(idb))        # (it also takes in what an older version's record doesn't hold)
+        # What Blender made of the numbers just written is ours (a bone made again is 3e-8 off): known, no step (#891)
+        st.values.update((k, b) for k, (a, b) in differs.items() if k[1] in data_keys.get(k[0], ()) and _shape_of(a) == _shape_of(b))
     if failed:
         # what it really has is its baseline now: the next look at it doesn't record the difference as a step
         wrote = {(aid, p) for aid in failed for q in data_keys[aid] for p in (q, *adapters.DEPENDENTS.get(q, ()))}

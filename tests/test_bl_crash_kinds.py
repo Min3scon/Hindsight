@@ -1,6 +1,6 @@
 """#831: Blender is killed with the slider at the start, in the middle or at the end: every kind of object added since the
 last save comes back with its data (nothing in the file holds it, only the crash record)."""
-import os, pickle, sys, tempfile, time; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+import contextlib, os, pickle, sys, tempfile, time; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import bpy
 import numpy as np
 import tests.harness as H
@@ -8,7 +8,7 @@ from tests import oracle as O
 from tests import t1_gate_lib as L
 from tests import test_bl_crash_objects as T
 from hindsight.core import globaltl, step as S
-from hindsight.bl import datarec, persistence, prefs, runtime
+from hindsight.bl import datarec, idmap, persistence, prefs, runtime
 
 C, D, ops = bpy.context, bpy.data, bpy.ops
 TMP = tempfile.mkdtemp(prefix="hs_crash_kinds_")
@@ -116,13 +116,19 @@ def work(place, path):
     if place == "big":
         add_big()
     seen = keyed() if place == "keyed" else None
-    for name, (add, change) in KINDS.items() if place not in ("big", "keyed") else ():
+    for name, (add, change) in KINDS.items() if place not in ("big", "keyed", "again") else ():
         add(); C.object.name = name; tick(); L.tick_like("Add"); tick()
         change(C.object.data); C.object.data.update_tag(); tick(); L.tick_like("Change"); tick()
+    if place == "again":
+        seen = []
+    for name, (add, change) in AGAIN.items() if place == "again" else ():
+        add(); ob = C.object; tick(); L.tick_like("Add"); tick(); seen.append((name, length()))
+        change(ob); ob.update_tag(); (ob.data or ob).update_tag(); tick(); L.tick_like("Change"); tick(); seen.append((name, length()))
+        bpy.data.objects.remove(ob); tick(); L.tick_like("Delete"); tick(); seen.append((name, length()))
     top = length()
     with open(path + ".truth", "wb") as f:
         pickle.dump((top, seen or (numbers() if place == "big" else look())), f)
-    go({"start": 0, "big": 0, "keyed": top, "middle": top // 2, "end": top}[place])
+    go({"start": 0, "big": 0, "keyed": top, "middle": top // 2, "end": top, "again": top}[place])
     persistence.current_journal().flush()
     T.say(path + ".ready")
     time.sleep(100)                  # killed long before; never left behind
@@ -157,6 +163,61 @@ def killed(place):
 def test_killed_at_the_start(): killed("start")
 def test_killed_in_the_middle(): killed("middle")
 def test_killed_at_the_end(): killed("end")
+
+
+def rolled():
+    """Bones at angles whose matrices Blender rounds when they are made again."""
+    bpy.ops.object.armature_add(); bpy.ops.object.mode_set(mode="EDIT"); bones = C.object.data.edit_bones
+    for i in range(1, 12):
+        b = bones.new(f"b{i}"); b.head = bones[-2].tail; b.tail = (.05 * i % .13, .02 * i, 1 + .1 * i); b.roll = i * .1; b.parent = bones[-2]
+    bpy.ops.object.mode_set(mode="OBJECT")
+
+
+def under():
+    bpy.ops.object.empty_add(rotation=(.3, .5, .7)); up = C.object
+    bpy.ops.object.empty_add(location=(1, 2, 3)); C.object.parent = up; C.object.matrix_parent_inverse = up.matrix_world.inverted()
+
+
+OPS = bpy.ops
+AGAIN = {"bones": (rolled, lambda o: setattr(o.data.bones["b5"], "bbone_segments", 6)),
+         "handles": (lambda: OPS.curve.primitive_bezier_circle_add(rotation=(.3, .5, .7)), lambda o: (setattr(o.data.splines[0].bezier_points[1], "handle_left_type", "FREE"), setattr(o.data.splines[0].bezier_points[1], "handle_left", (.1, .7, .3)))),
+         "weights": (lambda: OPS.curve.primitive_nurbs_circle_add(), lambda o: setattr(o.data.splines[0].points[1], "weight", .3)),
+         "surface": (lambda: OPS.surface.primitive_nurbs_surface_torus_add(), lambda o: setattr(o.data.splines[0].points[1], "weight", .3)),
+         "parent": (under, lambda o: (setattr(o, "rotation_mode", "QUATERNION"), setattr(o, "rotation_quaternion", (.9, .3, .1, .2))))}
+
+
+def steps():
+    """Which steps there are: their number stays when one nobody made takes the place of a recorded one."""
+    return sorted((h.uid, e.seq) for h in runtime.reg().all() for e in h.entries)
+
+
+def look_again():
+    """What the timer finds once the changes have settled, however soon the slider goes on."""
+    datarec.commit(uids=list(datarec.tracked_uids())); tick()
+
+
+def test_what_a_jump_makes_again_is_no_step_and_what_a_person_types_is():
+    for far in (1e-3, 3e-8):        # the first change after the crash, each after a crash of its own
+        with contextlib.suppress(FileNotFoundError):
+            os.remove(os.path.join(TMP, "again.blend.ready"))
+        path, top, made = after_the_kill("again")
+        assert [n for _k, n in made] == [*range(1, 3 * len(AGAIN) + 1)], made
+        all_, wrong = steps(), {}
+        for i in (*range(top, -1, -1), *range(top + 1), 1):
+            go(i); look_again()
+            if (now := steps()) != all_:
+                wrong.setdefault([*AGAIN][max(i - 1, 0) // 3], (i, "cut", len({*all_} - {*now}), "made", len({*now} - {*all_}))); all_ = now
+        assert not wrong and length() == top, (top, length(), wrong)
+        arm = next(o for o in C.scene.objects if o.type == "ARMATURE"); C.view_layer.objects.active = arm
+        head, h = (lambda: arm.data.bones["b5"].head_local.x), runtime.reg().history_for(idmap.uid_of(arm))
+        was = head(); bpy.ops.object.mode_set(mode="EDIT"); arm.data.edit_bones["b5"].head.x += far; bpy.ops.object.mode_set(mode="OBJECT")
+        typed = head(); tick(); look_again()
+        # it takes the place of the one step ahead of it in the bones' own history (the number of all steps stays): so look at the step
+        new = [r.changes[k][1]["bones"][5]["head"][0] for r in h.step(h.cursor - 1).records for k in r.changes if k == "data.bones"] if h.cursor else []
+        assert typed != was and new == [typed] and (h.cursor, len(h.entries), length()) == (1, 1, top), (far, was, typed, new, h.cursor, len(h.entries), length())
+        runtime.set_global(C, False); tick(); go(0); look_again(); back = head(); go(1); look_again()
+        print("RESULT", far, "back off by", back - was, "there off by", head() - typed, "steps", len(h.entries), flush=True)
+        assert abs(back - was) < 5e-7 and abs(head() - typed) < 5e-7 and (h.cursor, len(h.entries)) == (1, 1), (far, back - was, head() - typed, h.cursor, len(h.entries))
 
 
 def test_a_bone_animated_in_one_rotation_mode_and_turned_in_another():
@@ -199,7 +260,7 @@ def test_a_cloud_is_never_brought_back_empty():
 if __name__ == "__main__":
     if "child" in sys.argv:
         work(*sys.argv[sys.argv.index("child") + 1:][:2])
-    for t in (test_killed_at_the_start, test_killed_in_the_middle, test_killed_at_the_end,
+    for t in (test_killed_at_the_start, test_killed_in_the_middle, test_killed_at_the_end, test_what_a_jump_makes_again_is_no_step_and_what_a_person_types_is,
               test_a_bone_animated_in_one_rotation_mode_and_turned_in_another,
               test_big_ones_after_a_kill_repacked_and_saved, test_a_cloud_is_never_brought_back_empty):
         H.run(t)
