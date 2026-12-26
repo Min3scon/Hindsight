@@ -106,7 +106,21 @@ namespace Hindsight.Editor.Tests
         /// <summary>Lost elements too large for one step: the smaller array is a step, and so is what comes after it.</summary>
         [UnityTest] public IEnumerator TooLongForOneStep()
         {
-            yield return Open(f => f.texts = Enumerable.Range(0, 50000).Select(i => "t" + i).ToList(), Folder + "/check.unity");
+            const string file = Folder + "/check.unity";
+            yield return WaitUntil(() => HindsightSceneCapture.IsRecording, "recording");
+            HindsightSceneCapture.Suspended = true; // the new object would not fit in a step either: only the edit is looked at here
+            try
+            {
+                Scene scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+                new GameObject("HS_list").AddComponent<HindsightListFixture>().texts = Enumerable.Range(0, 50000).Select(i => "t" + i).ToList();
+                EditorSceneManager.SaveScene(scene, file);
+                EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+                yield return null; // what Unity still reports about the making
+                yield return null;
+            }
+            finally { HindsightSceneCapture.Suspended = false; }
+            EditorSceneManager.OpenScene(file);
+            yield return Quiet(Own, Id);
             string id = Id;
             int at = Jumps.Position(id);
             Edit("texts", p => p.arraySize = 10); string shorter = State(); yield return Settle(at);
@@ -114,6 +128,7 @@ namespace Hindsight.Editor.Tests
             Assert.AreEqual(at + 2, Jumps.Position(id));
             Jumps.JumpTo(id, at + 1); Assert.AreEqual(shorter, State(), "back");
             Jumps.JumpTo(id, at + 2); Assert.AreEqual(after, State(), "forward");
+            Jumps.JumpTo(id, at); Assert.AreEqual(50000, F.texts.Count, "the length comes back");
         }
 
         [UnityTest] public IEnumerator InsideAnElement()
