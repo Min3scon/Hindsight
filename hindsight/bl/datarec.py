@@ -62,7 +62,6 @@ _BODIES: dict = {}           # object uid -> its latest body, packed (see _body)
 _BODY_DIRTY: set = set()     # object uids whose body must be read again
 _OPS = {"marker": None}      # (count, pointer of the newest) of window_manager.operators
 _JUMPS: list = []            # Hindsight jumps pushed onto Blender's undo stack (see on_undo)
-_DOUBT: dict = {}            # history uid -> its steps when Blender's undo went to a place that isn't certain: none before is known
 _MARK = [0, 0, None]         # the scenes' number before and after the newest of them (mark_jump), and before Blender's undo
 _WAITS: set = set()          # #309: those a lack of memory kept from being recorded (_commit)
 _MESH_DIRTY: set = set()     # tracked mesh objects whose mesh got a geometry update in Object Mode
@@ -2061,12 +2060,7 @@ def note_jump(hists: dict, meshes: dict) -> None:
     the name of the recorded mesh it wrote. Jumps undone in Blender and
     not redone are dropped: a new jump starts a new line of redo."""
     drop_undone_jumps()
-    put = {k: v[1] for j in _JUMPS for k, v in j["hists"].items()}
-    sides = {k: [(c, _entry_before(k, c), _rt().reg().histories[k].entries[-1:]) for c in v] for k, v in hists.items()}
-    for k, v in sides.items():
-        if [v[0][1]] != v[0][2] and v[0] != put.get(k):
-            v[0] = (0, False, None)      # before its end, and no jump put it there: Blender's entries before hold other places too
-    _JUMPS.append({"hists": sides, "doubt": {k: _DOUBT.pop(k, 0) for k in hists},
+    _JUMPS.append({"hists": {k: [(c, _entry_before(k, c)) for c in v] for k, v in hists.items()},
                    "was": _MARK[0], "mark": _MARK[1], "meshes": dict(meshes), "undone": False})
     del _JUMPS[:-_jumps_max()]
 
@@ -2139,11 +2133,8 @@ def _on_undo(direction: str):
             h = rt.reg().histories.get(hid)
             if h is None:
                 continue
-            sides[1] = sides[1] if j["undone"] or h.cursor == sides[1][0] else (0, False, None)     # it moved on from there
-            c, e, last = sides[j["undone"]]
-            sure = _entry_before(hid, c) is e and h.entries[-1:] == last    # a step made since: how far beyond the jump is open
-            h.cursor = c if sure else len(h.entries)
-            _DOUBT[hid] = h.cursor if not sure else 0 if j["undone"] else j["doubt"][hid]
+            c, e = sides[j["undone"]]
+            h.cursor = c if c <= len(h.entries) and _entry_before(hid, c) is e else len(h.entries)
             moved.add(hid)
             for m in h.members:                     # Blender put the meshes back too
                 ob = rt.find_object(m)
@@ -2185,7 +2176,7 @@ def _on_undo(direction: str):
                 d = -1 if inverse else 1
                 if _switch_of(h, idx, idx + d):
                     idx += d            # D231: the switch its operation recorded with it is crossed with it
-                near = h.step(idx) if idx >= _DOUBT.get(h.uid, 0) else None
+                near = h.step(idx)
                 if near is not None and _step_matches(near, uid, diff, mesh_step, st, inverse):
                     h.cursor = idx if inverse else idx + 1
                     if _switch_of(h, h.cursor - inverse, idx):
@@ -2201,7 +2192,7 @@ def _on_undo(direction: str):
         h = rt.reg().histories[hid]
         if h.cursor < len(h.entries):
             rt.tell(rt.UNKNOWN_UNDO_TEXT)
-        _DOUBT[hid] = h.cursor = len(h.entries)
+        h.cursor = len(h.entries)
     for uid in set(_SWITCHES) - queued:
         h = rt.reg().history_for(uid)
         if h is not None and h.uid in moved and not _of_another_mesh(h):
@@ -2427,7 +2418,6 @@ def forget() -> None:
     _SCENES_SEEN[0] = None
     _MADE.clear()
     _JUMPS.clear()
-    _DOUBT.clear()
     _MESH_DIRTY.clear()
     _MESH_USERS.clear()
     _MESH_NEW.clear()
