@@ -140,7 +140,25 @@ def test_an_error_in_the_tick_leaves_no_big_step_out_of_the_crash_record():
         guard.reset()
 
 
+def test_a_small_step_never_overtakes_a_big_one_in_the_crash_record():
+    H.fresh()
+    SETTINGS.crash_recovery, persistence.BIG_RECORD[0] = "INTERRUPTED", 10000
+    try:
+        ob = H.make_mesh(1500, name="O")
+        H.enter(ob, "SCULPT")
+        for i, n in enumerate((1400, 80)):
+            H.fake_stroke(ob, 10 + i, n=n)
+            assert H.commit(ob) is not None
+        assert len(persistence._JW["jobs"]) == 2 * OLD, "the small step didn't wait behind the big one"
+        persistence.drain_journal_writer()
+        sizes = [len(r[2]) for r in persistence._J["journal"].read() if r[0] == "STEP"]
+        assert len(sizes) == 2 and sizes[0] > sizes[1], sizes
+    finally:
+        persistence.BIG_RECORD[0] = persistence.BIG_RECORD_DEFAULT
+
+
 if __name__ == "__main__":
+    H.run(test_a_small_step_never_overtakes_a_big_one_in_the_crash_record)
     H.run(test_waiting_records_keep_their_order_and_an_error_loses_none)
     H.run(test_a_step_packed_while_its_job_waits_stays_as_it_is)
     H.run(test_an_error_in_the_tick_leaves_no_big_step_out_of_the_crash_record)
