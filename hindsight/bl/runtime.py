@@ -1533,8 +1533,8 @@ def _commit_dirty(wait: float) -> None:
         # A stroke that has finished is committed at once, so quick strokes stay separate steps.
         # Changes without a stroke operator (filters run from a menu, scripts) wait for the
         # updates to settle.
-        if uid in _STROKE_SEEN or now - t >= wait:
-            ob = find_object(uid)
+        if (uid in _STROKE_SEEN or now - t >= wait) and (not wait or guard.due(("commit", uid), t)):
+            ob = find_object(uid)       # (looks through all objects: not at every tick while it waits)
             if ob is None or not _mode_recorded(ob.mode):
                 _DIRTY.pop(uid, None)
                 _STROKE_SEEN.discard(uid)
