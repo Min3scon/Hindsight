@@ -8,7 +8,7 @@ Record everything now covers almost everything in a file, add-ons' data included
 
 Still to come in this section as their tickets land: the history always inside the .blend (no history folder option; files saved with V1 move in at the next save), Record everything as the default, and every step kept exactly.
 
-Moving a slider cuts far fewer steps: what the move itself leaves behind (a material or text nothing uses any more, an object's place in a scene that is gone, its hiding there) is no longer taken for your change, which cut all steps ahead. Some cases stay open (#793).
+Moving a slider cuts far fewer steps: what the move itself leaves behind (a material or text nothing uses any more, an object's place in a scene that is gone, its hiding there) is no longer taken for your change, which cut all steps ahead. The same when you drag the timeline bar; what an add-on changes while you hold it is still recorded. Some cases stay open (#793).
 
 The first change of a material, an action or particle settings that several objects use is recorded: before, in a file just opened or just switched on, only the second change became a step, and the first was lost. What changed on a shared material while recording was off is one step once the whole file is switched on again, in the history of an object that recorded it before.
 A colour ramp, a curve (in nodes, modifiers and the view's colour management), a bevel's custom profile, the Normal node's direction and a light's nodes are recorded (#727). A file from an older version opens without a step for them. Still not recorded: a new keyframe in a light's nodes, and Video Editor strips (the notes in the panel say so when the scene has one, #732).
@@ -17,7 +17,7 @@ A change made soon after another one of the same setting is no longer joined to 
 
 A join (Ctrl+J) that Blender refuses no longer removes the later steps of the selected objects: they go only once the join went through. When a join would drop later steps, its question says how many (all the objects together); a script is not asked (#739).
 
-A change of a light, camera, curve, text, armature or other object data that several objects use (Alt+D) is recorded, once, with the first of them by name: before, it was never a step (#780).
+A change of a light, camera, curve, text, armature or other object data that several objects use (Alt+D) is recorded, once, with the first of them by name: before, it was not a step (a mesh's settings only when they were changed on the object that records the mesh). With thousands of objects on one datablock this costs time: with 4,000 of them, switching recording on takes about 0.13 s and a step back about 0.16 s (#780).
 
 Going back over 10 or more steps and then sculpting, painting or changing the mesh in Edit Mode no longer takes the change away: it is recorded after the later steps, and all of them stay. With Global history on, Ctrl+Z after it stays in the same mode with the same object, and redo brings the change back.
 
@@ -41,7 +41,7 @@ History is never dropped (decision 3, #283): the Steps per object preference and
 
 This build was tested headless on Blender 4.2 and 5.0 to 5.3, and in real Blender windows on 5.3 and 4.2: painting in every mode, Multires, Dyntopo, Movie Mode with its renders, the slider and the earlier test rounds. The release rounds on 5.0 to 5.2 in a window are still to come.
 
-Damage in a crash record costs as little as possible (#646): before, one damaged byte lost every unsaved step behind it, and what couldn't be read was cut off. Now only the object whose step is damaged loses its steps from there on (with the objects a join ties to it; a join that was finished before the damage stays whole), the others come back complete (one large operation, such as a deletion of many tied objects, stops as a whole), a message says so, and the damaged record is kept (the newest three of each .blend).
+Damage in a crash record costs as little as possible (#646): before, one damaged byte lost every unsaved step behind it, and what couldn't be read was cut off. Now only the object whose step is damaged loses its steps from there on (with the objects tied to it, such as its parent, its children, what its modifiers point at or what was joined into it; a join that was finished before the damage stays whole), the others come back complete (one large operation, such as a deletion of many tied objects, stops as a whole), a message says so, and the damaged record is kept (the newest three of each .blend).
 
 A crash record that can't be read, because another program holds it or the disk gives an error, is kept (#646): before, it counted as empty and was deleted with every unsaved step in it. Now a message asks you to open the file again, and then the steps come back.
 
