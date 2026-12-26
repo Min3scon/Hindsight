@@ -3,7 +3,8 @@ import glob, os, re, subprocess, sys, tempfile, time, urllib.request
 v, *jobs = sys.argv[1:]
 here = os.path.dirname(os.path.abspath(__file__))
 EXE = {}
-for v in v.split(","):
+vs = v.split(",")
+for v in vs:
     d = tempfile.mkdtemp(); f = os.path.join(d, "b.tar.xz")
     for again in range(3):
         try:
@@ -14,16 +15,17 @@ for v in v.split(","):
     subprocess.run(["tar", "-xf", f, "-C", d], check=True)
     EXE[v] = glob.glob(d + "/blender-*/blender")[0]
 for j in jobs:
+    v = vs[0]
     s, *env = j.split(":")
     base = "HS_TREE=base" in env
-    v = next((x[2:] for x in env if x[:2] == "V="), v); exe = EXE[v]
+    v = next((x[2:] for x in env if x[:2] == "V="), v); exe = EXE.get(v)
     more = [x[2:] for x in env if x[:2] == "A="]
     tree, eng = (os.environ["HS_BASE"], os.environ["HS_BASE_ENG"]) if base else (os.environ["HS_W"], os.environ["HS_ENG"])
     e = dict(os.environ, PYTHONPATH=tree + os.pathsep + eng, HS_W=tree, BLENDER_USER_RESOURCES=tempfile.mkdtemp(), TMPDIR=tempfile.mkdtemp())
     e.update(x.split("=", 1) for x in env)
     p = os.path.join(here, s) if os.path.exists(os.path.join(here, s)) else os.path.join(tree, "tests", s)
     try:
-        r = subprocess.run([exe, "-b", "--python-use-system-env", "--factory-startup", "--python-exit-code", "1", "--python", p, *(["--"] + more if more else [])], env=e, capture_output=True, text=True, errors="replace", timeout=900)
+        r = subprocess.run([sys.executable, p, *more] if v == "bpy" else [exe, "-b", "--python-use-system-env", "--factory-startup", "--python-exit-code", "1", "--python", p, *(["--"] + more if more else [])], env=e, capture_output=True, text=True, errors="replace", timeout=900)
         out, rc = r.stdout + r.stderr, r.returncode
     except subprocess.TimeoutExpired:
         out, rc = "", "TIMEOUT"

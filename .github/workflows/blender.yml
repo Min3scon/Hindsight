@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include: [{"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 0, "args": "4.2.23 test_bl_auto_smooth.py"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 1, "args": "4.5.18 test_bl_auto_smooth.py h965_miss.py:ONE=0 h965_miss.py:ONE=1 h965_miss.py:ONE=0:HS_TREE=base h965_miss.py:ONE=1:HS_TREE=base"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 2, "args": "5.0.1 test_bl_auto_smooth.py h965_miss.py:ONE=0 h965_miss.py:ONE=1 h965_miss.py:ONE=0:HS_TREE=base h965_miss.py:ONE=1:HS_TREE=base"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 3, "args": "5.1.2 test_bl_auto_smooth.py"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 4, "args": "5.2.6 test_bl_auto_smooth.py"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 5, "args": "5.3.1 test_bl_auto_smooth.py h965_miss.py:ONE=0 h965_miss.py:ONE=1 h965_miss.py:ONE=0:HS_TREE=base h965_miss.py:ONE=1:HS_TREE=base"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 6, "args": "5.3.1 as4_hand.py"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 7, "args": "5.3.1,5.0.1,4.5.18 as4_x.py:A=make:AS_X=/tmp/x as4_x.py:AS_X=/tmp/x as4_x.py:AS_X=/tmp/x:V=5.0.1 as4_x.py:AS_X=/tmp/x:V=4.5.18"}]
+        include: [{"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 0, "args": "4.2.23 test_bl_auto_smooth.py"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 1, "args": "4.5.18 test_bl_auto_smooth.py"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 2, "args": "5.0.1 test_bl_auto_smooth.py"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 3, "args": "5.1.2 test_bl_auto_smooth.py"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 4, "args": "5.2.6 test_bl_auto_smooth.py"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 5, "args": "5.3.1 test_bl_auto_smooth.py as4_hand.py:V=bpy"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 6, "args": "5.3.1,5.0.1,4.5.18 as4_x.py:A=make:AS_X=/tmp/x as4_x.py:AS_X=/tmp/x as4_x.py:AS_X=/tmp/x:V=5.0.1 as4_x.py:AS_X=/tmp/x:V=4.5.18"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 7, "args": "5.3.1,5.0.1,4.5.18 as4_x.py:A=make:AS_X=/tmp/x:HS_TREE=base as4_x.py:AS_X=/tmp/x:HS_TREE=base as4_x.py:AS_X=/tmp/x:V=5.0.1:HS_TREE=base as4_x.py:AS_X=/tmp/x:V=4.5.18:HS_TREE=base"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 8, "args": "5.3.1 as4_faults.py:V=bpy:A=0 as4_faults.py:V=bpy:A=1"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 9, "args": "5.3.1 as4_faults.py:V=bpy:A=2 as4_faults.py:V=bpy:A=3"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 10, "args": "5.3.1 as4_faults.py:V=bpy:A=4 as4_faults.py:V=bpy:A=5"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 11, "args": "5.3.1 as4_faults.py:V=bpy:A=6"}]
     env:
       PIP_DISABLE_PIP_VERSION_CHECK: "1"
       PYTHONHASHSEED: "0"
@@ -26,7 +26,7 @@ jobs:
       - uses: actions/checkout@v4
         with: {sparse-checkout: lab, persist-credentials: false}
       - uses: actions/checkout@v4
-        with: {ref: "f11d30d0f86d513b744a79f85c3a2809b1d0f25d", path: product, persist-credentials: false}
+        with: {ref: "86eef03d07cad1849cd1141a3fc8b1d6eda3315a", path: product, persist-credentials: false}
       - uses: actions/checkout@v4
         with: {ref: "2013a30cf537f5fa5ea0449c03f9eccd233b35ae", path: base, persist-credentials: false}
       - uses: actions/setup-python@v5

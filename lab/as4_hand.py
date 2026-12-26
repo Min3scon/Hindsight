@@ -47,7 +47,7 @@ def one(name, saved):
     try:
         O.ed.undo()
     except RuntimeError as e:
-        return "ok (no undo in the background: %s)" % str(e)[:60]
+        return "ok, NO UNDO"
     A.look()
     assert was <= A.which(), ("Ctrl+Z cut", was ^ A.which())
     for k in P:
@@ -62,7 +62,7 @@ for n in ("Array", "Scatter on Surface", "Curve to Tube", "Smooth by Angle"):
         try:
             x = one(n, s)
         except Exception as e:
-            x = "BAD " + repr(e)[:300]
+            x = "BAD " + repr(e)[:200]
         if x:
             r.append((s, x))
     print("RESULT", n, r, flush=True)
