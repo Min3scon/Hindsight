@@ -5,7 +5,7 @@ import bpy
 from .. import idmap
 from . import core
 from .core import refused, _UI_PROPS, _note_ref, set_struct_values, struct_values, to_rna
-from .drivers import animated_paths, driven_sockets, kept, with_current, without_driven
+from .drivers import animated_paths, driven_sockets, evaluated, kept, with_current, without_driven
 from .idprops import anim_of, id_props
 from .keys import (
     ANIMATED, ANIM_KEY, MATA_PREFIX, MATP_PREFIX, MAT_PREFIX, NGA_PREFIX, NG_PREFIX, _ACT_CACHE,
@@ -351,7 +351,7 @@ def capture_tree(nt) -> dict:
                    else driven.get(n.outputs[0].as_pointer()))
             ov = without_driven(_socket_value(n.outputs[0]), idx)
             if ov is not None:
-                rec["out"] = ov
+                rec["out"] = evaluated(nt, f"{pre}outputs[0].default_value", ov) if anim else ov
         items = _node_items(n)                  # D130: zone and switch items (their sockets)
         if items:
             rec["items"] = items

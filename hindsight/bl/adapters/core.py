@@ -8,7 +8,7 @@ from itertools import repeat
 from ...core.types import MISSING
 from .. import idmap, log
 from .drivers import animated_slots, with_current, without_driven
-from .keys import ANIMATED, ANIM_KEY
+from .keys import ANIMATED, ANIM_KEY, Evaluated
 
 
 # ID type (bl_rna identifier) -> ((path, kind, category), ...). kind: "value" or "ref" (ID pointer).
@@ -283,7 +283,7 @@ _MAY_LACK = {"in": [], "extrapolation": ANIMATED, "modified": ANIMATED}      # a
 
 def _without_animated(a, b, path="") -> bool:
     """True if a and b differ outside what an animation sets (ANIMATED, at any depth)."""
-    if a == ANIMATED or b == ANIMATED or same(a, b, path):
+    if a == ANIMATED or b == ANIMATED or type(b) is Evaluated or type(a) is Evaluated and a == b or same(a, b, path):
         return False
     if isinstance(a, dict) and isinstance(b, dict) and a.keys() ^ b.keys() <= _MAY_LACK.keys():
         return any(_without_animated(a.get(k, _MAY_LACK.get(k)), b.get(k, _MAY_LACK.get(k)), path)

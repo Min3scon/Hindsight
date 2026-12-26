@@ -2,7 +2,10 @@
 from __future__ import annotations
 
 import contextlib
-from .keys import ANIMATED
+import math
+
+import bpy
+from .keys import ANIMATED, Evaluated
 
 
 def _fcurves(action, slot) -> list:
@@ -108,6 +111,17 @@ def driven_sockets(nt, anim) -> dict:
                 if p in driven or len(sock.default_value) > len(idx):
                     out.setdefault(sock.as_pointer(), set()).update(idx)
     return out
+
+
+def evaluated(idb, path, v):
+    """#912: v (what is at path now) with the numbers its F-curves give at this frame marked as Blender's own.
+    shortcut: the playing action only, a number an NLA strip gives counts as the person's: read the strips if that cuts steps."""
+    ad, now, out = idb.animation_data, bpy.context.scene.frame_current_final, v if isinstance(v, list) else [v]
+    for f in _fcurves(ad.action, getattr(ad, "action_slot", None)) if ad.action is not None else ():
+        i = f.array_index
+        if f.data_path == path and _live(f) and i < len(out) and type(out[i]) is float and math.isclose(f.evaluate(now), out[i], rel_tol=1e-6, abs_tol=1e-6):
+            out[i] = Evaluated(out[i])
+    return out if isinstance(v, list) else out[0]
 
 
 def animated_paths(idb) -> dict:

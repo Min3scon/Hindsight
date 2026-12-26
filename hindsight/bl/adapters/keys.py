@@ -10,6 +10,11 @@ _RECREATED: set = set()      # D55: collections Hindsight made again (removed wh
 ANIMATED = "~animated"    # stands in for a value an animation or driver sets (never written back)
 
 
+class Evaluated(float):
+    """A number Blender's animation gave (drivers.evaluated): never a change of the person's (#912)."""
+
+
+
 # The parts of an object's record the depsgraph reports changes of (its settings, pose, bones,
 # animation, node groups, particle settings, its data's settings, shape and animation): kept per
 # object until the object or something it depends on changes (datarec.on_update calls
