@@ -781,7 +781,7 @@ def _observe(obj, st: MeshState, full: bool, label: str, mode: str, me=None, dee
     for key in keys:
         new = extra_vals.get(key) if meshio.is_extra(key) else meshio.read_channel(me, key, reuse=True)
         old = st.light.get(key)
-        if new is None and old is None:
+        if new is None and old is None or key == meshio.POSITION_KEY and not st.counts["POINT"]:       # #918: as read_channel
             continue
         if key.startswith(meshio.IMG_PREFIX) and (old is None or new is None or old.size != new.size):
             # no baseline for this image yet, or it was resized: take it as it is, no step

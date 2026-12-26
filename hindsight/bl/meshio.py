@@ -69,6 +69,8 @@ def read_channel(me, key: str, out: np.ndarray | None = None, reuse: bool = Fals
     """Read a channel as a flat native array. None if the attribute does not exist."""
     name, domain, dtype_name = split_key(key)
     attr = me.attributes.get(name)
+    if attr is None and key == POSITION_KEY and not len(me.vertices):
+        return np.empty(0, np.float32)      # #918: without points Blender has this array empty or not at all: one thing
     if attr is None or attr.data_type != dtype_name or attr.domain != domain:
         return None
     native, width, prop = CHANNEL_TYPES[dtype_name]
