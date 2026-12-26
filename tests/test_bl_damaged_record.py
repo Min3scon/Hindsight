@@ -926,6 +926,52 @@ def test_the_parent_of_four_objects_cleared_at_once_comes_back_for_all_or_none()
                 assert free == want, (i, at - start, free)
 
 
+def test_damage_behind_the_steps_of_a_record_never_makes_it_an_empty_one():
+    """Steps, a crash, an opening that recorded a change made without Hindsight, a crash, and a damaged byte in what that
+    opening wrote. In the record beside the file's own (its steps come back), and in the own one while the other has more
+    to offer (it is put away with its steps)."""
+    path, _shapes = two_objects("behind")
+    many = {n: len(runtime.history_of(bpy.data.objects[n]).entries) for n in (R.NAME, OTHER)}
+    with open(persistence.current_journal().path, "rb") as fh:
+        data = fh.read()
+    steps = [data[at:end] for kind, _start, at, end in records(data) if kind == "STEP"]
+    save = data[:next(r[3] for r in records(data) if r[0] == "SAVE")]
+    own, beside = persistence.journal_path(path, False), persistence.journal_path(path, True)
+
+    def write(record, *parts):
+        with open(record, "wb") as fh:
+            fh.write(b"".join(parts))
+
+    write(own + ".tmp")
+    with journal.Journal(own + ".tmp") as j:
+        j.append("META", {"resync": True, "s": "S2", "ties": 1})
+        j.append("STEP", {"hist": "0" * 16, "at": 0, "s": "S2"}, b"outside")
+        j.append("META", {"saved": {"0" * 16: 1}, "s": "S2"})
+        j.append("STEP", {"hist": "1" * 16, "at": 0, "s": "S3"}, b"more")
+    with open(own + ".tmp", "rb") as fh:
+        opening = fh.read()
+    os.remove(own + ".tmp")
+    more = [r for r in records(opening)][-1]
+    for hit in (0, 4, HEAD.size + 14):              # its first bytes, its type, its header
+        for hurt, other, rest in ((beside, own, b""), (own, beside, opening[more[1]:])):
+            persistence._close_journal()
+            for old in glob.glob(glob.escape(own[:-4]) + "-*.hsj"):
+                os.remove(old)
+            bad = bytearray(opening[:more[1]])
+            bad[hit] ^= 1
+            write(hurt, data, bad)
+            write(other, save, rest * 9)
+            R.interrupt(path)
+            persistence.drain_journal_writer()
+            there = b"".join(open(p, "rb").read() for p in glob.glob(os.path.join(os.path.dirname(own), "*.hsj")))
+            assert all(step in there for step in steps), (hit, hurt == own, "a record with steps is gone")
+            if hurt == beside:
+                now = {n: len(runtime.history_of(bpy.data.objects[n]).entries) for n in many}
+                assert now == many, (hit, now, many)
+            else:
+                assert R.notes(), (hit, "nothing said")
+
+
 if __name__ == "__main__":
     try:
         for name, fn in list(globals().items()):
