@@ -1835,15 +1835,31 @@ def resolve_missing_refs() -> None:
     adapters.drop_recreated_orphans()
 
 
+def _numbers(step) -> bool:
+    """Only numbers of an object change in it (a move): they name no datablock, so a jump over it leaves none behind (#793)."""
+    for r in step.records if step else ():
+        if r.adapter != "rna":
+            return False
+        todo = [*r.changes.values()]
+        for v in todo:
+            if type(v) in (list, tuple):
+                todo += v
+            elif isinstance(v, (str, dict)):
+                return False
+    return True
+
+
 def left_behind(moves, first=None):
     """#793: call it before a jump of these (history, position) and its answer after: loose data that came or went, and collections
     and hiding of the objects moved (of all if a scene's history moves), that differ from the record only then are the state now: the jump left them,
     no step cuts what is ahead. No id is given (uid_of): a jump takes away what has one and no step."""
-    moved = [h for h, p in moves if any(e.meta.get("kind") == DATA for e in h.entries[min(h.cursor, p):max(h.cursor, p)])]
+    scenes = _local_scene_ids()
+    moved = [h for h, p in moves if any(h.entries[i].meta.get("kind") == DATA and (not scenes.isdisjoint(h.members) or not _numbers(h.entries[i].step or h.step(i)))
+                                        for i in range(len(h.entries))[min(h.cursor, p):max(h.cursor, p)])]
     if not moved and first is None:
         return lambda: None
     ids = {m for h in moved for m in h.members}
-    only, mine = first or (ids | _local_scene_ids() if _local_scene_ids().isdisjoint(ids) else None, None)
+    only, mine = first or (ids | scenes if scenes.isdisjoint(ids) else None, None)
     found, uid, inv, A = set(), idmap.uid_of, ("scene", adapters.INV_LOOSE), adapters.objects
     with idmap.frame():
         refs = {c: uid(c) or "" for c in bpy.data.collections} | {s.collection: f"scene:{uid(s)}" for s in bpy.data.scenes}
