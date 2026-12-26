@@ -69,9 +69,9 @@ def test_group_from_another_file():
     H.fresh()
     D.node_groups.new("G", "GeometryNodeTree").use_fake_user = True
     O.wm.save_as_mainfile(filepath=LIB)
-    puts = {"auto": auto, "append": from_file(LIB, link=False), "link": from_file(LIB, link=True)}
-    if PACK:
-        puts["pack"] = from_file(LIB, link=True, **PACK)
+    puts = {"append": from_file(LIB, link=False), "link": from_file(LIB, link=True)}
+    if PACK:            # (before 5.0 Shade Auto Smooth is CANCELLED in the bpy module and changes nothing)
+        puts.update(auto=auto, pack=from_file(LIB, link=True, **PACK))
     puts.update({os.path.basename(p): from_file(p, link=True, **PACK) for p in ASSETS if "hair" in p.lower()})
     print("RESULT", bpy.app.version_string, list(puts))
     bad = []
