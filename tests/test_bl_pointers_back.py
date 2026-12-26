@@ -18,6 +18,11 @@ MAKE = {"Curves": lambda: D.hair_curves.new("h"), "Curve": lambda: D.curves.new(
 NESTED = {"CameraDOFSettings": ("Camera", "dof"), "CameraStereoData": ("Camera", "stereo")}
 
 
+def mesh(name):
+    me = D.meshes.new(name); me.from_pydata([(0, 0, 0), (1, 0, 0), (0, 1, 0)], [], [(0, 1, 2)])     # not empty: another matter
+    return me
+
+
 def pointers(t, at=""):
     return [(t, at + p.identifier) for p in getattr(bpy.types, NESTED_TYPE.get((t, at), t)).bl_rna.properties
             if p.type == "POINTER" and p.fixed_type.identifier == "Object" and not p.is_readonly]
@@ -62,10 +67,10 @@ def step(label, fn):
 def make(what):
     for t, p, n in ALL:
         if what == "targets":
-            data = D.curves.new("to", "CURVE") if t in ("Curve", "TextCurve", "SurfaceCurve") else D.meshes.new("to")
+            data = D.curves.new("to", "CURVE") if t in ("Curve", "TextCurve", "SurfaceCurve") else mesh("to")
             ob = D.objects.new("to " + n, data)
         else:
-            ob = D.objects.new(n, MAKE[t]() if t != "Mesh" else D.meshes.new("m"))
+            ob = D.objects.new(n, MAKE[t]() if t != "Mesh" else mesh("m"))
         bpy.context.scene.collection.objects.link(ob)
         if what != "targets":
             if p == "modifier":

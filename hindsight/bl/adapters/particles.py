@@ -96,6 +96,8 @@ def _set_physics_modifier(ob, m, w) -> None:
             if made is not None and made.users == 0:
                 bpy.data.particles.remove(made)
         elif want is None and ps.settings is not None:
+            if pr.get("settings"):
+                ps.settings[idmap.UID_PROP] = pr["settings"]      # made again: what is recorded for these settings later finds them
             set_struct_values(ps.settings, pr.get("values") or {}, ob, f'particle_systems["{ps.name}"].settings.', PART_PREFIX + (pr.get("settings") or ""))
         ps.seed = int(pr.get("seed", ps.seed))
 
