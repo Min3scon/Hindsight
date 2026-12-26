@@ -235,8 +235,9 @@ def drop_changed_refs(ou, changes) -> None:
     d = MISSING_REFS.get(ou)
     if not d:
         return
+    ended = {(aid, q) for aid, p in changes for q in (p, *DEPENDENTS.get(p, ()))}    # #830: a new parent ends the old bone's wait
     for path, (_ref, aid, apath) in list(d.items()):
-        if (aid, apath) in changes:
+        if (aid, apath) in ended:
             d.pop(path, None)
             WANTED.pop((ou, aid, apath), None)
     if not d:

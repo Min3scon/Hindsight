@@ -17,7 +17,7 @@ from tests import t1_ops as T
 from hindsight.core import globaltl
 from hindsight.core import step as stepmod
 from hindsight.core.types import SETTINGS
-from hindsight.bl import datarec, idmap, persistence, runtime
+from hindsight.bl import datarec, idmap, persistence, runtime, warnings
 
 C = bpy.context
 
@@ -576,7 +576,27 @@ def test_a_deleted_armature_comes_back_in_its_pose():
     assert not wrong, f"{len(wrong)} of {n} wrong"
 
 
-for fn in (test_a_deleted_armature_comes_back_in_its_pose,
+def test_a_new_parent_ends_the_wait_for_the_deleted_one():
+    """#830: a child of a deleted armature's bone, given another parent: nothing waits any more, and the armature
+    coming back leaves the new parent's type alone."""
+    rig()
+    L.track_all(); datarec.set_file_tracked(True); L.tick_like("Start")
+    child = bpy.data.objects["Child"]
+    child.location.x = 1; C.view_layer.update(); L.tick_like("Move")
+    uid = idmap.uid_of(bpy.data.objects["Rig"])
+    bpy.data.objects.remove(bpy.data.objects["Rig"]); L.tick_like("Delete")
+    h = runtime.history_of(child)
+    runtime._goto_history(h, h.cursor - 1, True)
+    notes = lambda: [t for _s, t in warnings.everything_notes(C, child) if "refers to" in t]
+    assert child.parent is None and len(notes()) == 1, notes()
+    child.parent = bpy.data.objects["Goal"]; C.view_layer.update(); L.tick_like("Parent")
+    assert not notes(), notes()
+    assert datarec.bring_back(uid) is not None
+    got = child.parent.name, child.parent_type, child.parent_bone
+    assert got == ("Goal", "OBJECT", ""), got
+
+
+for fn in (test_a_deleted_armature_comes_back_in_its_pose, test_a_new_parent_ends_the_wait_for_the_deleted_one,
            test_every_array_a_step_holds_is_read_only, test_a_state_made_from_a_step_leaves_the_step_alone,
            test_objects_deleted_together_keep_their_own_mesh, test_a_mesh_kept_without_its_lists_gets_its_groups,
            test_a_deleted_mesh_is_read_when_the_state_is_not_of_it,
