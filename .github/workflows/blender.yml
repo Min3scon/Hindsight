@@ -6,12 +6,13 @@ permissions:
 jobs:
   part:
     name: ${{ matrix.version }}-part${{ matrix.n }}
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.os }}
+    defaults: {run: {shell: bash}}
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        include: [{"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 0, "args": ""}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 0, "args": ""}]
+        include: [{"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 0, "args": "test", "os": "ubuntu-latest", "whl": "*manylinux*x86_64.whl"}, {"version": "4.5", "bpy": "4.5.*", "py": "3.11", "n": 0, "args": "test", "os": "ubuntu-latest", "whl": "*manylinux*x86_64.whl"}, {"version": "5.0", "bpy": "5.0.*", "py": "3.11", "n": 0, "args": "test", "os": "ubuntu-latest", "whl": "*manylinux*x86_64.whl"}, {"version": "5.1", "bpy": "5.1.*", "py": "3.13", "n": 0, "args": "test", "os": "ubuntu-latest", "whl": "*manylinux*x86_64.whl"}, {"version": "5.2", "bpy": "5.2.*", "py": "3.13", "n": 0, "args": "test", "os": "ubuntu-latest", "whl": "*manylinux*x86_64.whl"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 0, "args": "test", "os": "ubuntu-latest", "whl": "*manylinux*x86_64.whl"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 10, "args": "test", "os": "windows-latest", "whl": "*win_amd64.whl"}, {"version": "4.5", "bpy": "4.5.*", "py": "3.11", "n": 10, "args": "test", "os": "windows-latest", "whl": "*win_amd64.whl"}, {"version": "5.0", "bpy": "5.0.*", "py": "3.11", "n": 10, "args": "test", "os": "windows-latest", "whl": "*win_amd64.whl"}, {"version": "5.1", "bpy": "5.1.*", "py": "3.13", "n": 10, "args": "test", "os": "windows-latest", "whl": "*win_amd64.whl"}, {"version": "5.2", "bpy": "5.2.*", "py": "3.13", "n": 10, "args": "test", "os": "windows-latest", "whl": "*win_amd64.whl"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 10, "args": "test", "os": "windows-latest", "whl": "*win_amd64.whl"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 1, "args": "attack s924_min.py", "os": "ubuntu-latest", "whl": "*manylinux*x86_64.whl"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 2, "args": "attack s924_att.py", "os": "ubuntu-latest", "whl": "*manylinux*x86_64.whl"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 3, "args": "nodes", "os": "ubuntu-latest", "whl": "*manylinux*x86_64.whl"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 4, "args": "faults", "os": "ubuntu-latest", "whl": "*manylinux*x86_64.whl"}, {"version": "4.5", "bpy": "4.5.*", "py": "3.11", "n": 1, "args": "attack s924_min.py", "os": "ubuntu-latest", "whl": "*manylinux*x86_64.whl"}, {"version": "4.5", "bpy": "4.5.*", "py": "3.11", "n": 2, "args": "attack s924_att.py", "os": "ubuntu-latest", "whl": "*manylinux*x86_64.whl"}, {"version": "4.5", "bpy": "4.5.*", "py": "3.11", "n": 3, "args": "nodes", "os": "ubuntu-latest", "whl": "*manylinux*x86_64.whl"}, {"version": "4.5", "bpy": "4.5.*", "py": "3.11", "n": 4, "args": "faults", "os": "ubuntu-latest", "whl": "*manylinux*x86_64.whl"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 1, "args": "attack s924_min.py", "os": "ubuntu-latest", "whl": "*manylinux*x86_64.whl"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 2, "args": "attack s924_att.py", "os": "ubuntu-latest", "whl": "*manylinux*x86_64.whl"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 3, "args": "nodes", "os": "ubuntu-latest", "whl": "*manylinux*x86_64.whl"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 4, "args": "faults", "os": "ubuntu-latest", "whl": "*manylinux*x86_64.whl"}]
     env:
       PIP_DISABLE_PIP_VERSION_CHECK: "1"
       PYTHONHASHSEED: "0"
@@ -26,7 +27,7 @@ jobs:
       - uses: actions/checkout@v4
         with: {sparse-checkout: lab, persist-credentials: false}
       - uses: actions/checkout@v4
-        with: {ref: "cf6cbf3663e8cdd2a6bd0ed2e365a06ff328ee6e", path: product, persist-credentials: false}
+        with: {ref: "d12ea509a2d17fa25eb87be6a0065e3323cf7651", path: product, persist-credentials: false}
       - uses: actions/checkout@v4
         with: {ref: "b825fb8bd928e3bf6a0bff593a7a8c7b177bbcff", path: base, persist-credentials: false}
       - uses: actions/setup-python@v5
@@ -35,17 +36,15 @@ jobs:
       - name: Libraries, bpy and the engine
         run: |
           mkdir -p out
-          sudo apt-get update -q
-          sudo apt-get install -y -q libxi6 libxxf86vm1 libxfixes3 libxrender1 libxkbcommon0 libsm6 libice6 libgl1 libegl1 libgl1-mesa-dri
+          if [ "$RUNNER_OS" = Linux ]; then sudo apt-get update -q; sudo apt-get install -y -q libxi6 libxxf86vm1 libxfixes3 libxrender1 libxkbcommon0 libsm6 libice6 libgl1 libegl1 libgl1-mesa-dri; fi
           python -m pip install -q "bpy==${{ matrix.bpy }}"
           python product/tools/ci/install_deps.py --python python
-          unzip -q product/hindsight/wheels/*manylinux*x86_64.whl -d eng
-          unzip -q base/hindsight/wheels/*manylinux*x86_64.whl -d base-eng
+          python -m zipfile -e product/hindsight/wheels/${{ matrix.whl }} eng
+          python -m zipfile -e base/hindsight/wheels/${{ matrix.whl }} base-eng
       - name: The part
         env:
-          SCRIPT: "l901o_nodes.py"
+          SCRIPT: "l901o_go.py"
           ARGS: ${{ matrix.args }}
-          PYTHONPATH: ${{ github.workspace }}/product:${{ github.workspace }}/eng
         run: |
           set -f -o pipefail
           python "lab/$SCRIPT" $ARGS 2>&1 | tee out/log.txt

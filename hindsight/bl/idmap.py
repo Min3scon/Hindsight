@@ -323,9 +323,10 @@ def _find_linked(ref: str):
         if hit is not None:
             return hit
         for lib in bpy.data.libraries:
-            if lib_path(lib) == path:
-                return col.get((name, lib.filepath))
-        return None
+            if lib_path(lib) == path and (hit := col.get((name, lib.filepath))) is not None:
+                return hit
+        # Blender 5 packs what it takes from its assets into a second library with the same path (Shade Auto Smooth)
+        return next((x for x in col if x.name == name and x.library is not None and lib_path(x.library) == path), None)
     except Exception:
         return None
 
