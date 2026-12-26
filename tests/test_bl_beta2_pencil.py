@@ -25,6 +25,8 @@ def check(place, was, what):
     VISITED.add(place)
     now, shown = look(), dict(SHOWN[min(place, len(SHOWN) - 1)])
     if bpy.app.version >= (4, 3):       # #848: the deleted pencil object of a 4.2 file isn't there at place 1, and
+        if place == 1 and "Stroke" not in now:          # it is said, and is no error
+            assert any("Stroke can't be brought back: its data is gone" in t for _s, t in runtime.load_notes), (what, runtime.load_notes)
         now.pop("Stroke", None); shown.pop("Stroke", None)
         if VISITED & {0, 1} and "Pen" not in now:       # Pen, converted under a new id, not after a place without it
             shown.pop("Pen", None)
@@ -54,13 +56,19 @@ def walks(file):
     mine = [[x for x in h if x != "Changes Outside Hindsight"] for h in was]        # what beta 2 didn't record, after its steps
     assert mine[:3] == [["Add", "Add", "Delete", "Add"], ["Draw", "Move"], ["Move"]] and top >= len(SHOWN) - 1, was
     check(top, was, "opened")
-    for end in (top, 0, top):
+    for at_top in (True, False, True):
+        end = top if at_top else 0
         for place in [*range(top, -1, -1), *range(1, top + 1), 0, top, end]:
             go(place)
             check(place, was, f"before the save at {end}")
         bpy.ops.wm.save_mainfile()
         bpy.ops.wm.open_mainfile(filepath=blend)
         tick()
+        if bpy.app.version >= (4, 3) and "Pen" not in look():       # #848: Pen is really out of the saved file: opening may
+            new = steps()                                           # record that, after every step there was, and nothing else
+            assert len(new) == len(was) and all(
+                n[:len(h)] == h and set(n[len(h):]) <= {"Changes Outside Hindsight"} for n, h in zip(new, was)), (end, was, new)
+            was, top = new, globaltl.global_length(runtime.reg(), runtime._visible_uids())
         check(end, was, f"saved and opened at {end}")
 
 

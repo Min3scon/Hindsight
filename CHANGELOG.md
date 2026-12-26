@@ -21,7 +21,7 @@ Going back over 10 or more steps and then sculpting, painting or changing the me
 
 An armature, light probe, hair curves object or point cloud comes back when the file was saved and opened with the slider before the step that added it, and curves and surfaces come back with the spline order they had: Blender leaves data nothing uses out of a file, and Hindsight now keeps what its steps need (#813).
 
-A Grease Pencil object comes back when the slider goes before the step that added it and forward again, with a click or a drag of the timeline bar, also after its data was purged and after saving and opening, and no later step is cut (#809). After a jump over several places at once a purged one can still be missing (#845). An object's force field comes back with its object (part of #466).
+A Grease Pencil object comes back when the slider goes before the step that added it and forward again, with a click or a drag of the timeline bar, also after its data was purged and after saving and opening, and no later step is cut (#809). After a jump over several places at once a purged one can still be missing (#845). A deleted one of a file recorded in Blender 4.2 can't come back in a newer Blender after saving: the sidebar says so and the slider goes on (#848). An object's force field comes back with its object (part of #466).
 
 A file recorded with Record everything in beta 2 keeps its later steps when a slider, an object's or the scene's, goes back to a step from beta 2: before, the next update or save cut them. With a second scene in such a file, the scene's slider at its start took the scene out of the file: it stays now. An object's custom properties, which beta 2 didn't record, stay as they are at those steps.
 
