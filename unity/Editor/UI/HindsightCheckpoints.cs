@@ -1096,7 +1096,7 @@ namespace Hindsight.Editor
         {
             bool there = false;
             foreach (System.Text.RegularExpressions.Match m in System.Text.RegularExpressions.Regex.Matches(path, @"\.Array\.data\[(\d+)\]"))
-                if (values.TryGetValue(path.Substring(0, m.Index) + ".Array.size", out string size) && !(there = int.TryParse(size, out int had) && int.Parse(m.Groups[1].Value) < had)) return false;
+                if (values.TryGetValue(path.Substring(0, m.Index) + ".Array.size", out string size) && !(there = int.TryParse(size, out int had) && int.TryParse(m.Groups[1].Value, out int at) && at < had)) return false;
             return there;
         }
 

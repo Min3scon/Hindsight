@@ -1803,7 +1803,7 @@ namespace Hindsight.Editor
                     // #822: an array that had more elements gets their places back in a copy that is never applied. From none: Unity does
                     // not report a lost element that was 0 or empty, and a place added after others is a copy of the last one.
                     if (path.EndsWith(".Array.size", StringComparison.Ordinal) && int.TryParse(modification.value, out int had)
-                        && (values.TryGetValue(path, out string left) ? had > int.Parse(left, CultureInfo.InvariantCulture) : longer))
+                        && (values.TryGetValue(path, out string left) ? int.TryParse(left, out int have) && had > have : longer))
                         longer |= HindsightPropertyValues.TryWrite(was ??= new SerializedObject(target), path, "0", null, out _)
                             && HindsightPropertyValues.TryWrite(was, path, modification.value, null, out _);
                     SerializedProperty property = serialized.FindProperty(path) ?? was?.FindProperty(path);
@@ -1827,7 +1827,7 @@ namespace Hindsight.Editor
                 foreach (string path in new List<string>(values.Keys))
                     foreach ((string elements, int size) in shorter)
                         if (path.StartsWith(elements, StringComparison.Ordinal) && ElementIndex(path, elements.Length) >= size) { values.Remove(path); break; }
-            if (replaced.Count == 0 && !longer) return values;
+            if (replaced.Count == 0) return values;
             // After #187's: the sizes above are those of the object that is there now, not of the one put back.
             foreach ((string path, string id) in replaced) PutBack(serialized, values, now, previous, path, id);
             // As Read has them: an object before what is in it, an array's size before its elements.
