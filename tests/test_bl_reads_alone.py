@@ -64,7 +64,7 @@ def everything():
                 continue
             same(want, read(o), "mode")
             bpy.ops.object.mode_set(mode="OBJECT")
-    for o in (obs[0], obs[-1], None):
+    for o in (*obs[:1], *obs[-1:], None):
         C.view_layer.objects.active = o
         same(want, read(), "another active" if o else "none active")
     C.view_layer.objects.active = act
@@ -115,6 +115,7 @@ def blocks(other):
     L.track_all()
     datarec.finish_operation("set up")
     everything()
+    print("RESULT so far", sorted(bad), flush=True)      # (a later file may end the process)
 
 
 def test_as_new():
