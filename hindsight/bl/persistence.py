@@ -904,7 +904,7 @@ def _hold_unused(text) -> None:
         text.pop(KEPT_PROP, None)
         colls = {*idmap.COLLECTIONS, "grease_pencils_v3"} - {"objects", "scenes", "shape_keys", "meshes", "volumes"}
         left = {u: d for c in colls for d in getattr(bpy.data, c, ())
-                if not d.users and (u := idmap.ref_of(d) if d.library else idmap.uid_of(d)) and idmap.find(u) == d}   # not a copy with its id
+                if not d.users and (u := idmap.ref_of(d) if d.library else idmap.uid_of(d)) and (idmap.find(u) or d) == d}   # not a copy with its id
         steps = [e for h in runtime.reg().all() for e in reversed(h.entries)] if left else []
         live = set(steps)
         if any(u in _NAMED and _NAMED[u]() not in live for u in left):      # that step is gone: another may name it

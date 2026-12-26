@@ -467,7 +467,7 @@ def _draw_bring_back(layout, context) -> None:
         adapters, datarec = _mod("adapters"), _mod("datarec")
         seen = set()
         for _p, ref in adapters.missing_refs(obj):
-            if ref in seen or ref in adapters.COLL_NAMES:
+            if ref in seen or ref in adapters.COLL_NAMES or ref.startswith("lib:"):
                 continue
             seen.add(ref)
             op = layout.operator("hindsight.bring_back", text=f"Bring back {datarec.ref_label(ref)}",

@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include: [{"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 0, "args": "4.5.18 as3_plain.py:HOW=assign as3_plain.py:HOW=used as3_plain.py:HOW=used-io h965_miss.py:ONE=0 h965_miss.py:ONE=1 h965_miss.py:ONE=1:HS_TREE=base"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 1, "args": "5.0.1 as3_plain.py:HOW=assign as3_plain.py:HOW=used as3_plain.py:HOW=used-io h965_miss.py:ONE=0 h965_miss.py:ONE=1 h965_miss.py:ONE=1:HS_TREE=base"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 2, "args": "5.3.1 as3_plain.py:HOW=assign as3_plain.py:HOW=used h965_miss.py:ONE=0 h965_miss.py:ONE=1"}]
+        include: [{"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 0, "args": "4.5.18 test_bl_missing_library.py test_bl_missing_library.py:HS_TREE=base test_bl_auto_smooth.py h965_miss.py:ONE=0 h965_miss.py:ONE=1 as3_kinds.py:KIND=mat as3_kinds.py:KIND=mesh as3_kinds.py:KIND=action as3_kinds.py:KIND=object as3_kinds.py:KIND=world as3_kinds.py:KIND=matgroup"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 1, "args": "5.0.1 test_bl_missing_library.py test_bl_missing_library.py:HS_TREE=base test_bl_auto_smooth.py h965_miss.py:ONE=0 h965_miss.py:ONE=1 as3_kinds.py:KIND=mat as3_kinds.py:KIND=mesh as3_kinds.py:KIND=action as3_kinds.py:KIND=object as3_kinds.py:KIND=world as3_kinds.py:KIND=matgroup"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 2, "args": "5.3.1 test_bl_missing_library.py test_bl_missing_library.py:HS_TREE=base test_bl_auto_smooth.py h965_miss.py:ONE=0 h965_miss.py:ONE=1"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 3, "args": "4.2.23 test_bl_missing_library.py test_bl_missing_library.py:HS_TREE=base test_bl_auto_smooth.py h965_miss.py:ONE=0 h965_miss.py:ONE=1"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 4, "args": "5.1.2 test_bl_missing_library.py test_bl_missing_library.py:HS_TREE=base test_bl_auto_smooth.py h965_miss.py:ONE=0 h965_miss.py:ONE=1"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 5, "args": "5.2.6 test_bl_missing_library.py test_bl_missing_library.py:HS_TREE=base test_bl_auto_smooth.py h965_miss.py:ONE=0 h965_miss.py:ONE=1"}]
     env:
       PIP_DISABLE_PIP_VERSION_CHECK: "1"
       PYTHONHASHSEED: "0"
@@ -26,9 +26,9 @@ jobs:
       - uses: actions/checkout@v4
         with: {sparse-checkout: lab, persist-credentials: false}
       - uses: actions/checkout@v4
-        with: {ref: "d6ceca28f0045b622b865ffcd364418f072962cf", path: product, persist-credentials: false}
+        with: {ref: "951fc9c8d98218df10b809e4fdebb323d86a6a74", path: product, persist-credentials: false}
       - uses: actions/checkout@v4
-        with: {ref: "2013a30cf537f5fa5ea0449c03f9eccd233b35ae", path: base, persist-credentials: false}
+        with: {ref: "d6ceca28f0045b622b865ffcd364418f072962cf", path: base, persist-credentials: false}
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.py }}

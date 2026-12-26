@@ -1795,7 +1795,7 @@ def ref_label(ref) -> str:
     name = (_body(ref) or {}).get("name")
     if name:
         return str(name)
-    return adapters.REF_NAMES.get(ref) or "an object"
+    return adapters.REF_NAMES.get(ref) or (ref.split("\x1f")[-1] if "\x1f" in ref else "an object")     # (linked: its name)
 
 
 def sync_missing_refs(idb, st: MeshState, data_keys: dict) -> None:
