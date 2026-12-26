@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include: [{"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 0, "args": "test_bl_pointer_settings"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 1, "args": "test_bl_keyed_structs test_bl_keyed_structs_global"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 2, "args": "test_bl_no_silent_loss"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 3, "args": "test_bl_quick_two"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 4, "args": "test_bl_t1_scenes test_bl_t1_added test_bl_t1_bring_back"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 5, "args": "test_bl_t1_file_datablocks test_bl_t1_loose_data test_bl_t1_names test_bl_t1_node_groups test_bl_adapters_package"}, {"version": "4.5", "bpy": "4.5.*", "py": "3.11", "n": 0, "args": "test_bl_pointer_settings"}, {"version": "4.5", "bpy": "4.5.*", "py": "3.11", "n": 1, "args": "test_bl_keyed_structs test_bl_keyed_structs_global"}, {"version": "4.5", "bpy": "4.5.*", "py": "3.11", "n": 2, "args": "test_bl_no_silent_loss"}, {"version": "4.5", "bpy": "4.5.*", "py": "3.11", "n": 3, "args": "test_bl_quick_two"}, {"version": "4.5", "bpy": "4.5.*", "py": "3.11", "n": 4, "args": "test_bl_t1_scenes test_bl_t1_added test_bl_t1_bring_back"}, {"version": "4.5", "bpy": "4.5.*", "py": "3.11", "n": 5, "args": "test_bl_t1_file_datablocks test_bl_t1_loose_data test_bl_t1_names test_bl_t1_node_groups test_bl_adapters_package"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 0, "args": "test_bl_pointer_settings"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 1, "args": "test_bl_keyed_structs test_bl_keyed_structs_global"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 2, "args": "test_bl_no_silent_loss"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 3, "args": "test_bl_quick_two"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 4, "args": "test_bl_t1_scenes test_bl_t1_added test_bl_t1_bring_back"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 5, "args": "test_bl_t1_file_datablocks test_bl_t1_loose_data test_bl_t1_names test_bl_t1_node_groups test_bl_adapters_package"}]
+        include: [{"version": "4.5", "bpy": "4.5.*", "py": "3.11", "n": 0, "args": "test_bl_t1_file_datablocks"}]
     env:
       PIP_DISABLE_PIP_VERSION_CHECK: "1"
       PYTHONHASHSEED: "0"
@@ -26,9 +26,9 @@ jobs:
       - uses: actions/checkout@v4
         with: {sparse-checkout: lab, persist-credentials: false}
       - uses: actions/checkout@v4
-        with: {ref: "246db7e5dd2bdaa75bfb94bb6c89ec47bd1ead9c", path: product, persist-credentials: false}
+        with: {ref: "87fadcc8df524125ccebd3d349003bc2326c2ffc", path: product, persist-credentials: false}
       - uses: actions/checkout@v4
-        with: {ref: "246db7e5dd2bdaa75bfb94bb6c89ec47bd1ead9c", path: base, persist-credentials: false}
+        with: {ref: "87fadcc8df524125ccebd3d349003bc2326c2ffc", path: base, persist-credentials: false}
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.py }}

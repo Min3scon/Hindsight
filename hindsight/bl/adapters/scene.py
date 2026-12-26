@@ -6,12 +6,11 @@ from ...core.types import MISSING
 from .. import idmap, rigmark
 from . import materials
 from .colls import _write_collection_tree, collection_settings, collection_tree, write_collection_settings
-from ...core.history import is_struct
 from .core import refused, Adapter, _UI_PROPS, animated_paths, kind_on, set_struct_values, struct_values, to_rna
 from .extparts import _upd
 from .idprops import anim_of, id_props, write_anim_of, write_id_props
 from .keys import (
-    COLL_NAMES, COLL_SETTINGS, COMP_TREE, INV_GROUPS, LOOSE_PREFIXES, META_PREFIX, NGA_PREFIX, NG_PREFIX,
+    ANIMATED, COLL_SETTINGS, COMP_TREE, INV_GROUPS, LOOSE_PREFIXES, META_PREFIX, NGA_PREFIX, NG_PREFIX,
     SCENE_NAME, WORLDP_PREFIX, WORLD_PREFIX)
 from .loose import _make_loose_again, _queue_left_action, _queue_loose_removals, _snapshots_back, scene_loose, write_loose
 from .materials import capture_tree, group_owner_map, group_record, write_group, write_material, write_tree
@@ -117,13 +116,17 @@ _SCENE_SKIP = frozenset(_UI_PROPS | {
     "show_subframe", "show_keys_from_selected_only", "wrap_timeline_navigation", "use_nodes"})
 # the scene's settings structs that are part of the project (tool settings, the 3D cursor and the
 # timeline's view aren't: changing a brush or the current frame is never a step)
-def _flat(vals: dict, at: str, out: dict) -> dict:
-    """Values with structs in them as {path: values}: {"scene": ..., "render": ..., "render.bake": ...}."""
-    out[at] = {k: v for k, v in vals.items() if not is_struct(v)}
-    for k, v in vals.items():
-        if is_struct(v):
-            _flat(v, k if at == "scene" else f"{at}.{k}", out)
-    return out
+SCENE_STRUCTS = ("render", "render.image_settings", "render.ffmpeg", "unit_settings", "display_settings",
+                 "view_settings", "eevee", "display", "grease_pencil_settings")
+
+
+def _scene_struct(sc, path):
+    st = sc
+    for part in path.split("."):
+        st = getattr(st, part, None)
+        if st is None:
+            return None
+    return st
 
 
 def _movie_playing() -> bool:
@@ -144,15 +147,23 @@ def _movie_on(sc) -> bool:
 def scene_settings(sc) -> dict:
     """The scene's own settings and its settings structs (render, output, units, colour management,
     EEVEE, Workbench), as {"scene": values, path: values, ...}."""
-    out = _flat(struct_values(sc, _SCENE_SKIP, anim=animated_paths(sc) if sc.animation_data is not None else None), "scene", {})
+    vals = struct_values(sc, _SCENE_SKIP)
+    anim = animated_paths(sc) if sc.animation_data is not None else ()
+    for p in anim:                      # (a Scene has no path_from_id: struct_values can't mark these)
+        if p in vals:
+            vals[p] = ANIMATED
+    out = {"scene": vals}
+    for path in SCENE_STRUCTS:
+        st = _scene_struct(sc, path)
+        if st is not None:
+            out[path] = struct_values(st, anim=anim or None)
     out["anim"] = anim_of(sc)           # D125: the scene's own animation (frame range keys, ...)
-    if (rb := sc.rigidbody_world) is not None:      # (D175: a jump unlinks a collection a scene held, never removes it)
-        COLL_NAMES.update((idmap.ref_of(c), c.name) for c in (rb.collection, rb.constraints) if c is not None)
     vls = {}
     for vl in sc.view_layers:           # D128: passes, overrides, filters, add-ons' view layer data
         r = {"values": struct_values(vl, _VL_SKIP)}
-        if "eevee" in r["values"]:
-            r["eevee"] = r["values"].pop("eevee")
+        ee = getattr(vl, "eevee", None)
+        if ee is not None:
+            r["eevee"] = struct_values(ee)
         r.update(id_props(vl))
         vls[vl.name] = r
     out["view_layers"] = vls
@@ -166,14 +177,11 @@ def write_scene_settings(sc, rec) -> None:
     if not isinstance(rec, dict):
         return
     try:
-        vals = dict(rec.get("scene") or {})
-        for path in sorted(p for p in rec if p not in ("scene", "anim", "view_layers") and is_struct(rec[p])):      # (a struct before those in it)
-            *up, last = path.split(".")
-            at = vals
-            for part in up:
-                at = at.setdefault(part, {})
-            at[last] = dict(rec[path])
-        set_struct_values(sc, vals, sc, "", "settings")
+        set_struct_values(sc, rec.get("scene") or {})
+        for path in SCENE_STRUCTS:
+            st = _scene_struct(sc, path)
+            if st is not None and path in rec:
+                set_struct_values(st, rec[path] or {})
         if isinstance(rec.get("anim"), dict):
             write_anim_of(sc, rec["anim"])
         want = rec.get("view_layers") or {}       # #110: view layers made, deleted or renamed since
@@ -189,7 +197,9 @@ def write_scene_settings(sc, rec) -> None:
             r = (rec.get("view_layers") or {}).get(vl.name)
             if not isinstance(r, dict):
                 continue
-            set_struct_values(vl, {**(r.get("values") or {}), "eevee": r.get("eevee") or {}}, sc, f"{vl.name}.", "settings")
+            set_struct_values(vl, r.get("values") or {})
+            if r.get("eevee") and getattr(vl, "eevee", None) is not None:
+                set_struct_values(vl.eevee, r["eevee"])
             write_id_props(vl, r)
     except Exception as e:
         refused(("scene_settings", str(e)), f"could not restore the scene settings: {e}", e)

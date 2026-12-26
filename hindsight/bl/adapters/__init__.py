@@ -25,7 +25,7 @@ from .colls import (  # noqa: F401
     _COLL_SKIP, _LC_FLAGS, _walk_colls, _write_collection_tree, collection_settings, collection_tree,
     write_collection_settings)
 from .core import (  # noqa: F401
-    ALLOWLIST, Adapter, DEPENDENTS, ENABLED_KINDS, KINDS, MISSING_REFS, NAME_TAKEN, NEAREST, REFUSED, REF_NAMES, UNFOUND, RNAAdapter,
+    ALLOWLIST, Adapter, DEPENDENTS, ENABLED_KINDS, KINDS, MISSING_REFS, NAME_TAKEN, NEAREST, REFUSED, REF_NAMES, RNAAdapter,
     WANTED, _F64, _MATH_SEQ, _PLAIN, _PROPS, _SIMPLE_PATH, _UI_PROPS, _anim_base, _fcurves, _live,
     _note_ref, _props, _split, _without_animated, animated_paths, animated_slots, drop_changed_refs,
     kind_on, missing_refs, name_taken, normalise, note_name, same, set_struct_values, struct_values, to_rna)
@@ -37,7 +37,7 @@ from .geometry import (  # noqa: F401
     _read_geometry, _stroke_sizes, _write_attrs, _write_drawing, _write_gp, _write_hair,
     _write_legacy_frame, _write_points, geometry_of, write_geometry)
 from .idprops import (  # noqa: F401
-    _ID_EMPTY4, _ID_EMPTY5, _NONE, _NO_ANIM, _gn_inputs, _group_json, _hidden, _idp_json,
+    _ID_EMPTY4, _ID_EMPTY5, _MOD_STRUCTS, _NONE, _NO_ANIM, _gn_inputs, _group_json, _hidden, _idp_json,
     _idp_py, _mark_animated, _nested_values, _own_prop, _owns_data, _set_gn_inputs, _set_hidden,
     _set_id_props, _sys_group, _write_group, anim_of, assignment_path, id_props, owned_path, write_anim_of,
     write_id_props)
@@ -73,10 +73,10 @@ from .particles import (  # noqa: F401
     _PART_SKIP, _particles, _physics, _set_physics, _set_physics_modifier, owned_particles,
     particle_owner_map)
 from .scene import (  # noqa: F401
-    SceneAdapter, _SCENE_SKIP, _VL_SKIP, _movie_on, _movie_playing,
+    SCENE_STRUCTS, SceneAdapter, _SCENE_SKIP, _VL_SKIP, _movie_on, _movie_playing, _scene_struct,
     owned_world, scene_groups, scene_settings, write_scene_settings)
 from .settings import (  # noqa: F401
-    DATA_TYPES, _BODY_SKIP, _DATA_SKIP, _ID_SKIP, _OBJ_SETTINGS_SKIP, _RT_SKIP, _id_props,
+    DATA_STRUCTS, _BODY_SKIP, _DATA_SKIP, _ID_SKIP, _OBJ_SETTINGS_SKIP, _RT_SKIP, _id_props,
     _skip_with_runtime, forget_loose_groups, forget_selected_values, settings_of, value_changed,
     write_settings)
 

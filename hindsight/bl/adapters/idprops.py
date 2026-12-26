@@ -7,8 +7,7 @@ from ...core.types import MISSING
 from .. import idmap
 from . import core
 from .animation import action_record, anim_values, write_action, write_anim
-from ...core.history import is_struct
-from .core import refused, to_rna
+from .core import refused, struct_values, to_rna
 from .keys import (
     ACT_PREFIX, ANIMATED, ANIM_KEY, COMP_TREE, DATA_PREFIX, IDPROPS_KEY, INV_GROUPS, INV_LOOSE, MATA_PREFIX,
     MATP_PREFIX, MAT_PREFIX, NGA_PREFIX, NG_PREFIX, PART_PREFIX, REF_KEY, SK_PREFIX, SYSPROPS_KEY,
@@ -352,9 +351,18 @@ def _set_hidden(ob, hidden) -> None:
                 refused()
 
 
-def _nested_values(vals: dict) -> dict:
-    """The structs in a modifier's values, taken out of them."""
-    out = {k: vals.pop(k) for k in list(vals) if is_struct(vals[k])}
-    for k in ("settings", "seed"):       # ("particles" holds these)
-        out.get("particle_system", {}).pop(k, None)
+# Settings a physics modifier keeps in structs of its own (struct_values leaves nested structs out).
+_MOD_STRUCTS = {"CLOTH": ("settings", "collision_settings"), "SOFT_BODY": ("settings",),
+                "FLUID": ("domain_settings", "flow_settings", "effector_settings")}
+
+
+def _nested_values(m) -> dict:
+    out = {}
+    for name in _MOD_STRUCTS.get(m.type, ()):
+        st = getattr(m, name, None)
+        if st is not None:
+            try:
+                out[name] = struct_values(st)
+            except Exception:
+                continue
     return out
