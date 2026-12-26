@@ -62,7 +62,7 @@ SORTS = {"INT": ("value", 1, np.int32), "BOOLEAN": ("value", 1, np.int32), "BYTE
 def add_big():
     hair = D.hair_curves.new("big hair"); hair.add_curves([5] * (BIG // 5))
     both = [hair]
-    if hasattr(bpy.types.PointCloud, "resize"):         # before it a script can't give a cloud points
+    if "resize" in bpy.types.PointCloud.bl_rna.functions:         # before it a script can't give a cloud points
         both.append(D.pointclouds.new("big cloud")); both[1].resize(BIG)
     for d in both:
         for t, (key, width, _) in SORTS.items():
@@ -160,7 +160,7 @@ def test_big_ones_after_a_kill_repacked_and_saved():
 def test_a_cloud_is_never_brought_back_empty():
     """Blender 4.2 can't give a cloud points: there it isn't made again (and that is said)."""
     from hindsight.bl.adapters import objects as O
-    can = hasattr(bpy.types.PointCloud, "resize")
+    can = "resize" in bpy.types.PointCloud.bl_rna.functions
     for n in (0, 5):
         d = O._remake_data({"data_type": "PointCloud", "name": "c", "data_geom": {"n": n, "attrs": {}}})
         assert len(d.points) == n if can or not n else d is None, (n, d)
