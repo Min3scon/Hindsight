@@ -18,7 +18,7 @@ def steps(): return sorted(entries())
 OWN = [False]
 def length():
     if not OWN[0]: return globaltl.global_length(runtime.reg(), runtime._visible_uids())
-    C.view_layer.objects.active = D.objects["e"]; return len(runtime.history_of(D.objects["e"]).entries)
+    C.view_layer.objects.active = D.objects["e"]; return len(getattr(runtime.history_of(D.objects["e"]), "entries", ()))
 def what(e):
     s = e.step or step_from_bytes(e.blob)
     return [s.label, s.kind, [(r.adapter, {k: [str(x)[:150] for x in v] for k, v in r.changes.items()}) for r in s.records or []], [d.key for d in s.deltas]]
