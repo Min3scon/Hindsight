@@ -35,9 +35,11 @@ struct Job<I, O> {
     cv: Condvar,
 }
 
+type Queue<I, O> = Sender<Arc<Job<I, O>>>;
+
 pub struct Lane<I: 'static, O: 'static> {
     work: fn(&I) -> O,
-    to: Mutex<Option<Sender<Arc<Job<I, O>>>>>,
+    to: Mutex<Option<Queue<I, O>>>,
     left: Mutex<Vec<Pin<I>>>, // of jobs dropped while they ran
 }
 
@@ -49,19 +51,30 @@ pub struct Handle<I: 'static, O: 'static> {
 
 impl<I: Sync, O: Send> Lane<I, O> {
     pub const fn new(work: fn(&I) -> O) -> Self {
-        Lane { work, to: Mutex::new(None), left: Mutex::new(Vec::new()) }
+        Lane {
+            work,
+            to: Mutex::new(None),
+            left: Mutex::new(Vec::new()),
+        }
     }
 
     /// Main thread: hands `i` over; the work starts when the jobs before it are done. Without a thread (none could be
     /// started) it is done here and now.
     pub fn start(&'static self, i: I) -> Handle<I, O> {
         self.sweep();
-        let job = Arc::new(Job { st: Mutex::new(St::Waiting(Pin(ManuallyDrop::new(i)))), cv: Condvar::new() });
+        let job = Arc::new(Job {
+            st: Mutex::new(St::Waiting(Pin(ManuallyDrop::new(i)))),
+            cv: Condvar::new(),
+        });
         let mut to = lock(&self.to);
         if to.is_none() {
             let (tx, rx) = channel::<Arc<Job<I, O>>>();
             let run = move || rx.into_iter().for_each(|j| self.run(&j));
-            *to = std::thread::Builder::new().name("hindsight-engine".into()).spawn(run).ok().map(|_| tx);
+            *to = std::thread::Builder::new()
+                .name("hindsight-engine".into())
+                .spawn(run)
+                .ok()
+                .map(|_| tx);
         }
         if !to.as_ref().is_some_and(|tx| tx.send(job.clone()).is_ok()) {
             *to = None;
@@ -110,7 +123,12 @@ impl<I: Sync, O: Send> Handle<I, O> {
     pub fn wait(&self) {
         self.lane.run(&self.job);
         let st = lock(&self.job.st);
-        drop(self.job.cv.wait_while(st, |s| matches!(s, St::Running)).unwrap_or_else(|e| e.into_inner()));
+        drop(
+            self.job
+                .cv
+                .wait_while(st, |s| matches!(s, St::Running))
+                .unwrap_or_else(|e| e.into_inner()),
+        );
     }
 
     /// Main thread: `f` of a done job's result (None: the work panicked). If `f` gives Ok the job is over and what it
@@ -121,7 +139,11 @@ impl<I: Sync, O: Send> Handle<I, O> {
             St::Done(_, o) => f(o.as_ref()),
             _ => return None,
         };
-        let old = if r.is_ok() { replace(&mut *st, St::Gone) } else { St::Gone };
+        let old = if r.is_ok() {
+            replace(&mut *st, St::Gone)
+        } else {
+            St::Gone
+        };
         drop(st);
         free(old);
         self.lane.sweep();
