@@ -904,7 +904,8 @@ def _hold_unused(text) -> None:
         text.pop(KEPT_PROP, None)
         colls = {*idmap.COLLECTIONS, "grease_pencils_v3"} - {"objects", "scenes", "shape_keys", "meshes", "volumes"}
         left = {u: d for c in colls for d in getattr(bpy.data, c, ())
-                if not d.users and d.library is None and (u := idmap.uid_of(d)) and idmap.find(u) == d}   # not a copy with its id
+                if not d.users and (u := idmap.uid_of(d) if d.library is None else getattr(d, "is_linked_packed", False) and idmap.ref_of(d))
+                and idmap.find(u) == d}         # not a copy with its id. Linked data: only what is packed (Blender 5), its file can't go missing
         steps = [e for h in runtime.reg().all() for e in reversed(h.entries)] if left else []
         live = set(steps)
         if any(u in _NAMED and _NAMED[u]() not in live for u in left):      # that step is gone: another may name it
@@ -928,7 +929,7 @@ def _hold_unused(text) -> None:
             extra -= ids
         need = {u: d for u, d in left.items() if u not in extra}
         if need:
-            text[KEPT_PROP] = need
+            text[KEPT_PROP] = {str(i): d for i, d in enumerate(need.values())}      # (a name takes 63 characters, a path more)
         runtime.reg().saved[runtime.UNUSED_KEY] = sorted(left)
     except Exception as e:
         guard.fail("saving", e, "could not keep the data of objects the slider can bring back")
