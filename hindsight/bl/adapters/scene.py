@@ -6,15 +6,16 @@ from ...core.types import MISSING
 from .. import idmap, rigmark
 from . import materials
 from .colls import _write_collection_tree, collection_settings, collection_tree, write_collection_settings
-from .core import refused, Adapter, _UI_PROPS, animated_paths, kind_on, set_struct_values, struct_values, to_rna
+from .core import refused, Adapter, _UI_PROPS, kind_on, set_struct_values, struct_values, to_rna
+from .drivers import animated_paths, without_driven
 from .extparts import _upd
 from .idprops import anim_of, id_props, write_anim_of, write_id_props
 from .keys import (
-    ANIMATED, COLL_SETTINGS, COMP_TREE, INV_GROUPS, LOOSE_PREFIXES, META_PREFIX, NGA_PREFIX, NG_PREFIX,
+    COLL_SETTINGS, COMP_TREE, INV_GROUPS, LOOSE_PREFIXES, META_PREFIX, NGA_PREFIX, NG_PREFIX,
     SCENE_NAME, WORLDP_PREFIX, WORLD_PREFIX)
 from .loose import _make_loose_again, _queue_left_action, _queue_loose_removals, _snapshots_back, scene_loose, write_loose
 from .materials import capture_tree, group_owner_map, group_record, write_group, write_material, write_tree
-from .objects import _recreate_object, _remove_object
+from .objects import _leave_scene, _other_colls, _own_colls, _recreate_object
 
 
 class SceneAdapter(Adapter):
@@ -89,15 +90,17 @@ class SceneAdapter(Adapter):
         if "objects" not in values or values["objects"] is MISSING or recorded is None:
             _snapshots_back(values, recorded, colls=True)
             return
+        from .. import datarec
         want = set(values["objects"])
         # only what capture can list: a linked object, or one with no id yet, isn't this history's to remove
         have = {u: o for o in idb.objects if o.library is None and not rigmark.is_rig(o) and (u := idmap.uid_of(o))}
+        own, unheld = _own_colls(idb), datarec.unheld_before()
         for uid in sorted(set(have) - want):
             _queue_left_action(have[uid], recorded)
-            _remove_object(have[uid])
-        made = []
+            _leave_scene(have[uid], own, unheld)
+        made, others = [], _other_colls(idb) if want - set(have) else ()
         for uid in sorted(want - set(have)):
-            ob = _recreate_object(idb, uid, recorded(f"body:{uid}"), recorded(f"snapshot:{uid}"))
+            ob = _recreate_object(idb, uid, recorded(f"body:{uid}"), recorded(f"snapshot:{uid}"), others)
             if ob is not None:
                 made.append((ob, recorded(f"body:{uid}")))
         for ob, body in made:                       # parents after every object exists
@@ -151,7 +154,7 @@ def scene_settings(sc) -> dict:
     anim = animated_paths(sc) if sc.animation_data is not None else ()
     for p in anim:                      # (a Scene has no path_from_id: struct_values can't mark these)
         if p in vals:
-            vals[p] = ANIMATED
+            vals[p] = without_driven(vals[p], anim[p])
     out = {"scene": vals}
     for path in SCENE_STRUCTS:
         st = _scene_struct(sc, path)
@@ -227,7 +230,7 @@ def owned_world(sc) -> dict:
     return out
 
 
-def scene_groups(sc) -> dict:
+def scene_groups(sc, claim=idmap.claim) -> dict:
     """D133: node groups no recorded object uses (the compositor's on Blender 5, add-ons' custom
     node trees, groups kept for later), recorded with the first recorded scene by name; and 4.2's
     compositor tree, which belongs to the scene."""
@@ -248,7 +251,7 @@ def scene_groups(sc) -> dict:
     for g in bpy.data.node_groups:
         if g.library is not None or g.as_pointer() in used:
             continue
-        gu = idmap.claim(g)
+        gu = claim(g)
         if gu:
             out[NG_PREFIX + gu] = group_record(g, uid)
             out[NGA_PREFIX + gu] = anim_of(g)                # D146
