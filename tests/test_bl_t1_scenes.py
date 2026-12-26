@@ -403,6 +403,37 @@ def test_a_scene_with_linked_objects_is_still_recorded_after_a_jump():
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+def test_new_objects_are_recorded_after_a_jump_over_a_new_scene():
+    """A jump makes the scene (or the view layer) again and reads it at once, before Blender has its layer_collection:
+    that switched off the recording of new and deleted objects for the session."""
+    new = lambda: bpy.data.scenes.new("Made")
+    for acts in ([new], [new, lambda: bpy.data.scenes["Made"].view_layers.new("Second")], [lambda: bpy.context.scene.copy()]):
+        H.fresh()
+        prefs.FORCE["record_scope"] = "EVERYTHING"
+        H.make_mesh(8, name="A")
+        bpy.context.view_layer.update()
+        L.track_all()
+        L.tick_like("set up")
+        for f in acts:
+            s = L.max_seq()
+            f()
+            for sc in bpy.data.scenes:
+                sc.update_tag()
+            bpy.context.view_layer.update()
+            L.tick_like("act")
+            assert L.max_seq() > s, len(acts)
+        for h in list(runtime.reg().histories.values()):
+            for k in (0, len(h.entries)):
+                runtime._goto_history(h, k, True)
+                runtime._tick_once()
+                datarec.tick()
+        assert datarec.adapter_ok("scene"), len(acts)
+        s = L.max_seq()
+        H.make_mesh(8, name="B")
+        L.tick_like("add")
+        assert L.max_seq() > s, len(acts)
+
+
 def test_the_tooltip_names_the_window_layout():
     text = bpy.ops.hindsight.record_file.get_rna_type().description
     assert "the window layout (workspaces, screens)" in text, text
@@ -431,6 +462,7 @@ if __name__ == "__main__":
     H.run(test_blenders_undo_and_redo_of_a_making)
     H.run(test_blenders_undo_and_redo_of_global_jumps_over_a_making_and_a_deletion)
     H.run(test_a_scene_and_its_view_layer_renamed)
+    H.run(test_new_objects_are_recorded_after_a_jump_over_a_new_scene)
     H.run(test_the_tooltip_names_the_window_layout)
     H.run(test_the_window_layout_cant_be_put_back)
     H.run(test_a_jump_leaves_linked_objects_in_the_scene)
