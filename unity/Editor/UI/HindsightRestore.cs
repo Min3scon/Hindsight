@@ -83,6 +83,12 @@ namespace Hindsight.Editor
             if (walkedBack.Count > 0) target = target.With(walkedBack);
             HashSet<string> between = writer.ObjectsBetween(sceneId, fromBranch, from, branch, step);
             between.UnionWith(stays);
+            if (HindsightSceneCapture.refused.Contains(sceneId)) // a change no step holds is in the scene, but not in the state clicked (#858)
+            {
+                current = SceneState.Read(scene, HindsightSceneCapture.GetObjectIdForHistory);
+                between.UnionWith(current.Objects.Keys);
+                between.UnionWith(target.Objects.Keys);
+            }
             HashSet<string> touched = LeaveOut(between, scene);
             var jump = new Jump { scene = sceneId, fromBranch = fromBranch, from = from, toBranch = branch, to = step };
             var made = new Dictionary<string, GameObject>(StringComparer.Ordinal);

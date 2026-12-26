@@ -751,6 +751,7 @@ namespace Hindsight.Editor
         private static void ContinueHistory(Scene scene, string from, string to, EngineStepWriter writer)
         {
             if (writer == null) return;
+            if (refused.Contains(from)) refused.Add(to); // the new file holds that change too (#858)
             bool untitled = from.StartsWith("session:", StringComparison.Ordinal);
             var fresh = new FreshIds(from, to);
             try { writer.Continue(from, to, untitled, fresh); }

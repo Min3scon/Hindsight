@@ -19,7 +19,7 @@ namespace Hindsight.Editor.Tests
     /// <summary>#858, #545: a change that is too big for a step is said, every place keeps its values, and recording goes on.</summary>
     public class RefusedStepTests
     {
-        private const string ScenePath = "Assets/HS858_Refused.unity";
+        private const string ScenePath = "Assets/HS858_Refused.unity", CopyPath = "Assets/HS858_Copy.unity";
         private static readonly Regex NotRecorded = new Regex("(?s)could not record .*not on the timeline"); // LogAssert keeps the pattern, not its RegexOptions
         private static readonly string Huge = new string('x', 5 * 1024 * 1024); // a step holds 4 MiB
         private Scene scene;
@@ -58,6 +58,7 @@ namespace Hindsight.Editor.Tests
             LogAssert.ignoreFailingMessages = false;
             EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
             AssetDatabase.DeleteAsset(ScenePath);
+            AssetDatabase.DeleteAsset(CopyPath);
         }
 
         [UnityTest]
@@ -115,7 +116,7 @@ namespace Hindsight.Editor.Tests
                 AssetDatabase.ImportAsset(ScenePath, ImportAssetOptions.ForceUpdate);
                 EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
                 scene = EditorSceneManager.OpenScene(ScenePath, OpenSceneMode.Single);
-            });
+            }, 2); // closed and opened are steps that change no object
             big = GameObject.Find("HS_Big").GetComponent<HindsightFieldFixture>();
             other = GameObject.Find("HS_Other").transform;
             Assert.AreEqual(Huge.Length, big.waypoints[0].label.Length, "the scene is the file's");
@@ -136,6 +137,54 @@ namespace Hindsight.Editor.Tests
             Assert.AreNotEqual(line, Writer.BranchOf(id), "the next step is on its own branch");
             CollectionAssert.AreEqual(before, Places(line), "the places of the first branch");
             CheckpointTests.AssertSame(CheckpointTests.Live(scene), Here(), "the next step holds the refused change too");
+        }
+
+        [UnityTest]
+        public IEnumerator AfterARefusedChangeEveryPlaceShowsItsOwnValues([Values(false, true)] bool saveAs)
+        {
+            Assert.IsTrue(EditorSceneManager.SaveScene(scene, ScenePath));
+            yield return Quiet();
+            id = HindsightSceneCapture.GetSceneIdForHistory(scene);
+            for (int x = 1; x <= 3; x++) { Move(other, x); yield return Quiet(); }
+            HindsightRestore.Instance.JumpTo(id, Steps - 2);
+            yield return Quiet();
+            int at = Writer.Position(id);
+            yield return Refused(() => Label(big, Huge));
+            if (saveAs)
+            {
+                Assert.IsTrue(EditorSceneManager.SaveScene(scene, CopyPath));
+                yield return Quiet();
+                Assert.AreNotEqual(id, id = HindsightSceneCapture.GetSceneIdForHistory(scene), "the copy has its own history");
+            }
+            foreach (int step in new[] { at + 1, at, at + 2 })
+            {
+                HindsightRestore.Instance.JumpTo(id, step);
+                yield return Quiet();
+                Assert.AreEqual(step, Writer.Position(id), "the position");
+                Assert.AreEqual(1, big.waypoints[0].label.Length, "the text at place " + (step - at));
+                Assert.AreEqual(step - at + 1, other.localPosition.x, "the other object at that place");
+                CheckpointTests.AssertSame(CheckpointTests.Live(scene), Here(), "the scene is that place's state");
+            }
+            yield return NextIsRecorded();
+        }
+
+        [UnityTest]
+        public IEnumerator UndoOfAClickOnAnotherStepBringsTheRefusedChangeBack()
+        {
+            Move(other, 1);
+            yield return Quiet();
+            int at = Writer.Position(id), count = Steps;
+            yield return Refused(() => Label(big, Huge));
+            HindsightRestore.Instance.JumpTo(id, at - 1);
+            yield return Quiet();
+            Assert.AreEqual(1, big.waypoints[0].label.Length, "the text at the step before");
+            LogAssert.ignoreFailingMessages = true; // it may be said again
+            Undo.PerformUndo();
+            yield return Quiet();
+            LogAssert.ignoreFailingMessages = false;
+            Assert.AreEqual(Huge.Length, big.waypoints[0].label.Length, "the change is back");
+            Assert.AreEqual(at, Writer.Position(id), "the position");
+            Assert.AreEqual(count, Steps, "no step nobody made");
         }
 
         [UnityTest]
@@ -180,7 +229,7 @@ namespace Hindsight.Editor.Tests
         }
 
         /// <summary>One change that no step holds: said once, no step, no branch, every place the same, still recording.</summary>
-        private IEnumerator Refused(Action change)
+        private IEnumerator Refused(Action change, int events = 0)
         {
             string line = Writer.BranchOf(id);
             int position = Writer.Position(id), branches = Writer.BranchesOf(id).Count;
@@ -189,9 +238,9 @@ namespace Hindsight.Editor.Tests
             change();
             yield return Quiet();
             Assert.IsTrue(HindsightSceneCapture.IsRecording, "recording goes on");
-            Assert.AreEqual(position, Writer.Position(id), "the position");
+            Assert.AreEqual(position + events, Writer.Position(id), "the position");
             Assert.AreEqual(branches, Writer.BranchesOf(id).Count, "the branches");
-            CollectionAssert.AreEqual(before, Places(line), "the steps and what each place holds");
+            CollectionAssert.AreEqual(before.Concat(Enumerable.Repeat(before.Last(), events)), Places(line), "the steps and what each place holds");
         }
 
         private IEnumerator NextIsRecorded() => Recorded(() => Move(other, 7));
