@@ -966,7 +966,8 @@ def _shared_owner(obj, uid):
     if h is not None and any(e.target == uid for e in h.entries):
         ou = datarec._MESH_OWNER.get(me.as_pointer())       # #837: its steps can be of the mesh it used before
         o, ho = (find_object(ou), _REG.history_for(ou)) if ou not in (None, uid) else (None, None)
-        if o is not None and ho is not None and ou not in _REG.disabled and datarec._mesh_steps(ho.entries, ho.cursor, False):
+        if (o is not None and ho is not None and ho is not h      # in one history each would name the other, for ever
+                and ou not in _REG.disabled and datarec._mesh_steps(ho.entries, ho.cursor, False)):
             return o, ou
         return None                       # obj records this mesh itself
     best = None
