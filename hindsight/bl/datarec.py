@@ -885,7 +885,7 @@ def tick(flush: bool = False) -> None:
         return
     idle = not any_tracked()
     if not idle:
-        adapters.objects.note_unheld()
+        adapters.objects.note_unheld(_rt()._GEN[0])
         check_exclusion()
     marker = _ops_marker()
     # an operator ending adds itself to the list; a list that only got emptied is the undo step a UI
@@ -1898,7 +1898,7 @@ def unheld_before() -> set:
 def jump_written(own: bool = True) -> None:
     """A jump has written every scene: objects no scene holds now go. own: one history moved alone, so an object
     it made again gets the values of its own history's position, not those of the step that made it."""
-    sc = bpy.data.scenes if len(bpy.data.scenes) > 1 else ()
+    sc = bpy.data.scenes if adapters.objects._OWN_PUT and len(bpy.data.scenes) > 1 else ()
     adapters.objects.remove_left([(s, v) for s in sc if type(v := _state(idmap.uid_of(s)).values.get(("scene", "objects"))) in (list, tuple)],
                                  unheld_before() if adapters.objects._LEFT else ())
     made, adapters.objects._MADE = adapters.objects._MADE, set()
@@ -2002,7 +2002,8 @@ def left_behind(moves, first=None, gone=()):
             else:
                 now = {("scene", p): v for f in (adapters.scene_loose, adapters.scene_groups) for p, v in f(idb, uid).items() if p != adapters.keys.COMP_TREE}
                 keys = now.keys() ^ {k for k in was if k[1].startswith(_LOOSE)}
-                if len(bpy.data.scenes) > 1:     # an object's own history, or another scene's, can take it in or out here
+                # an object's own history, or another scene's, can take it in or out here: then the count differs (reading the ids is slow)
+                if len(bpy.data.scenes) > 1 and len(idb.objects) != len(was.get(objs, ())):
                     now[objs] = [x for o in idb.objects if o.library is None and not rigmark.is_rig(o) and (x := uid(o))]
                 keys |= {(i, x) for i in (*invs, objs) if i in now and i in was for x in {*now[i]} ^ {*was[i]}}
             if mine is None and not thing:       # a held drag goes there and back before it settles

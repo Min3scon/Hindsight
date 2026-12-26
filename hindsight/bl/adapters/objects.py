@@ -263,7 +263,7 @@ def _remake_data(body):
 
 _LEFT: set = set()       # ids of the objects a jump took out of a scene, until remove_left
 _MADE: set = set()       # ids of the objects a jump made again, until datarec.jump_written
-_UNHELD, _UNHELD_TOP = set(), [0]       # session_uids of the objects seen while no collection held them; the highest seen
+_UNHELD, _UNHELD_TOP = set(), [0, None]     # session_uids of the objects seen while no collection held them; the highest seen, when
 _OWN_PUT: list = []      # (object, collection, put in or taken out) by its own record, until remove_left
 
 
@@ -271,8 +271,15 @@ def _own_colls(scene) -> set:
     return {scene.collection, *scene.collection.children_recursive}
 
 
-def note_unheld() -> None:
+def _other_colls(scene) -> set:
+    return {c for s in bpy.data.scenes if s != scene for c in _own_colls(s)} - _own_colls(scene)
+
+
+def note_unheld(gen) -> None:
     """Note what is in the file but in no collection before a step links it: going back over that step leaves it there."""
+    if gen == _UNHELD_TOP[1]:       # gen: runtime._GEN. No update since: Blender tells of an object made or removed too
+        return
+    _UNHELD_TOP[1] = gen
     ids = np.empty(len(bpy.data.objects), dtype=np.intc)
     bpy.data.objects.foreach_get("session_uid", ids)
     if (top := int(ids.max(initial=0))) > _UNHELD_TOP[0]:
@@ -293,7 +300,7 @@ def _leave_scene(ob, own, unheld) -> None:
 def remove_left(lists=(), unheld=()) -> None:
     """The jump is written: what it took out of a scene and no collection holds now leaves the file (not unheld).
     lists: (scene, ids of its objects). They decide who holds what, an object's own record only in which collections."""
-    lists = [(s, _own_colls(s), ids) for s, ids in lists] if _OWN_PUT else ()
+    lists = [(s, _own_colls(s), ids) for s, ids in lists]
     for ob, ref, put in sorted(_OWN_PUT, key=lambda x: x[2]):       # back in first, so none leaves its last collection
         c = _coll_from_ref(ref)
         of = [(s, idmap.uid_of(ob) in ids) for s, colls, ids in lists if c in colls]
@@ -318,10 +325,10 @@ def _remove_object(ob) -> None:
     bpy.data.objects.remove(ob, do_unlink=True)      # its data stays (it may come back)
 
 
-def _link_recorded(scene, ob, body) -> None:
+def _link_recorded(scene, ob, body, others=None) -> None:
     """Link ob into the collections it was recorded in (not another scene's), or the scene's own one if none is here."""
     linked = False
-    others = {c for s in bpy.data.scenes if s != scene for c in _own_colls(s)} - _own_colls(scene)
+    others = _other_colls(scene) if others is None else others
     for ref in (body.get("collections") or ()) if isinstance(body, dict) else ():
         c = _coll_from_ref(ref)
         if c is not None and c not in others:
@@ -332,10 +339,10 @@ def _link_recorded(scene, ob, body) -> None:
         scene.collection.objects.link(ob)
 
 
-def _recreate_object(scene, uid, body, snap):
+def _recreate_object(scene, uid, body, snap, others=None):
     ob = idmap.find(uid)
     if isinstance(ob, bpy.types.Object):    # #110: still in the file (a deleted scene left it): linked again
-        _link_recorded(scene, ob, body)
+        _link_recorded(scene, ob, body, others)
         return ob
     if not isinstance(body, dict):
         log.warn("an object can't be brought back: its details weren't recorded")
@@ -365,7 +372,7 @@ def _recreate_object(scene, uid, body, snap):
     _MADE.add(uid)
     idmap.note(ob, uid)
     note_name(ob, body.get("name") or "Object")
-    _link_recorded(scene, ob, body)
+    _link_recorded(scene, ob, body, others)
     ob.matrix_basis = to_rna(body["matrix"])
     if body.get("parent_inverse"):        # kept without a parent too: deleting a parent leaves it (setting one resets it)
         ob.matrix_parent_inverse = to_rna(body["parent_inverse"])

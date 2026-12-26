@@ -114,7 +114,10 @@ def one_act(how, seed, scenes=2, fake=False):
     scenes > 1 and D.scenes.new("Two").collection.children.link(both)
     if how in acts:
         both.objects.link(x); how == "link" or mine.children.link(both)
-    begin(); low = file(); acts.get(how, lambda: mine.objects.link(x))(); wait(); top, was = file(), steps()       # else: X is in no collection
+    z = D.objects.new("Z", None); begin()
+    if how == "late":        # one goes and one comes between two looks: the count stays
+        D.objects.remove(z); x = D.objects.new("X2", None); wait()
+    low = file(); acts.get(how, lambda: mine.objects.link(x))(); wait(); top, was = file(), steps()       # else: X is in no collection
     for shared in (True, False):
         runtime.set_global(C, shared); h = runtime.reg().history_for(idmap.uid_of(C.scene)); n = len(h.entries)
         for i, want in ((0, low), (n, top)) * 2:
@@ -126,7 +129,7 @@ def one_act(how, seed, scenes=2, fake=False):
 def test_what_was_in_the_file_stays_in_it():
     real, bad = uuid.uuid4, []
     for seed in range(1, 9):
-        for a in [(("empty", "mesh", "light")[seed % 3], seed, n, k) for n in (1, 2) for k in (False, True)] + [(h, seed) for h in ("link", "add", "unlink", "delete")]:
+        for a in [(("empty", "mesh", "light")[seed % 3], seed, n, k) for n in (1, 2) for k in (False, True)] + [(h, seed) for h in ("link", "add", "unlink", "delete", "late")]:
             try:
                 one_act(*a)
             except AssertionError as e:

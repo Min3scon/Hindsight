@@ -15,7 +15,7 @@ from .keys import (
     SCENE_NAME, WORLDP_PREFIX, WORLD_PREFIX)
 from .loose import _make_loose_again, _queue_left_action, _queue_loose_removals, _snapshots_back, scene_loose, write_loose
 from .materials import capture_tree, group_owner_map, group_record, write_group, write_material, write_tree
-from .objects import _leave_scene, _own_colls, _recreate_object
+from .objects import _leave_scene, _other_colls, _own_colls, _recreate_object
 
 
 class SceneAdapter(Adapter):
@@ -98,9 +98,9 @@ class SceneAdapter(Adapter):
         for uid in sorted(set(have) - want):
             _queue_left_action(have[uid], recorded)
             _leave_scene(have[uid], own, unheld)
-        made = []
+        made, others = [], _other_colls(idb) if want - set(have) else ()
         for uid in sorted(want - set(have)):
-            ob = _recreate_object(idb, uid, recorded(f"body:{uid}"), recorded(f"snapshot:{uid}"))
+            ob = _recreate_object(idb, uid, recorded(f"body:{uid}"), recorded(f"snapshot:{uid}"), others)
             if ob is not None:
                 made.append((ob, recorded(f"body:{uid}")))
         for ob, body in made:                       # parents after every object exists
