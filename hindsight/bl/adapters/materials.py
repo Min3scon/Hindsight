@@ -4,7 +4,8 @@ from __future__ import annotations
 import bpy
 from .. import idmap
 from . import core
-from .core import refused, _UI_PROPS, _note_ref, animated_paths, set_struct_values, struct_values, to_rna
+from .core import refused, _UI_PROPS, _note_ref, set_struct_values, struct_values, to_rna
+from .drivers import animated_paths, driven_sockets, kept, with_current, without_driven
 from .idprops import anim_of, id_props
 from .keys import (
     ANIMATED, ANIM_KEY, MATA_PREFIX, MATP_PREFIX, MAT_PREFIX, NGA_PREFIX, NG_PREFIX, _ACT_CACHE,
@@ -133,7 +134,7 @@ def group_record(ng, owner=None) -> dict:
     k = ng.session_uid
     if owner is not None:
         _MAT_OWNER_OF[k] = owner
-    rec = _MAT_CACHE.get(k)
+    rec = kept(_MAT_CACHE, k, ng)
     if rec is None:
         rec = _MAT_CACHE[k] = {"tree": capture_tree(ng), "iface": interface_items(ng)}
     return rec
@@ -292,15 +293,15 @@ def material_record(m, owner=None) -> dict:
     k = m.session_uid
     if owner is not None:
         _MAT_OWNER_OF[k] = owner
-    rec = _MAT_CACHE.get(k)
+    nt = getattr(m, "node_tree", None)
+    rec = kept(_MAT_CACHE, k, nt)
     if rec is not None:
         return rec
     vals = struct_values(m, _MAT_SKIP)
-    for p in animated_paths(m):     # (a Material has no path_from_id: struct_values can't mark them)
+    for p, idx in animated_paths(m).items():     # (a Material has no path_from_id: struct_values can't mark them)
         if p in vals:
-            vals[p] = ANIMATED
+            vals[p] = without_driven(vals[p], idx)
     rec = {"values": vals}
-    nt = getattr(m, "node_tree", None)
     if nt is not None:
         rec["tree"] = capture_tree(nt)
         _TREE_MAT[nt.session_uid] = k
@@ -326,23 +327,26 @@ def capture_tree(nt) -> dict:
     nodes = []
     vals = {}
     anim = animated_paths(nt)       # animated values change with the frame: left out
+    driven = driven_sockets(nt, anim)
     for n in nt.nodes:
         nodes.append([n.name, n.bl_idname])
         pre = f'nodes["{bpy.utils.escape_identifier(n.name)}"].' if anim else ""
         rec = {"props": struct_values(n, _NODE_SKIP, anim=anim)}
         ins = []
         for i, sock in enumerate(n.inputs):
-            if anim and f"{pre}inputs[{i}].default_value" in anim:
-                continue
-            v = _socket_value(sock)
+            idx = driven and driven.get(sock.as_pointer())
+            v = without_driven(_socket_value(sock), idx)
+            if anim and (not idx or v == ANIMATED) and f"{pre}inputs[{i}].default_value" in anim:
+                continue                        # (left out in the steps of older files too)
             if v is not None:
                 ins.append([sock.identifier, v])
         if ins:
             rec["in"] = ins
         # shortcut: a keyed Value or RGB node is still read (older files hold it: leaving it out would be a step on opening)
         if n.outputs and n.bl_idname in ("ShaderNodeValue", "ShaderNodeRGB", "ShaderNodeNormal", "CompositorNodeNormal"):
-            keyed = n.bl_idname.endswith("NodeNormal") and anim and f"{pre}outputs[0].default_value" in anim
-            ov = ANIMATED if keyed else _socket_value(n.outputs[0])
+            idx = (anim.get(f"{pre}outputs[0].default_value") if n.bl_idname.endswith("NodeNormal")
+                   else driven.get(n.outputs[0].as_pointer()))
+            ov = without_driven(_socket_value(n.outputs[0]), idx)
             if ov is not None:
                 rec["out"] = ov
         items = _node_items(n)                  # D130: zone and switch items (their sockets)
@@ -452,6 +456,7 @@ def _set_socket(sock, v) -> None:
     if isinstance(v, dict) and "ref" in v:
         v = idmap.find(v["ref"]) if v["ref"] else None
     cur = _socket_value(sock)
+    v = with_current(v, cur)
     if cur == v or (isinstance(v, bpy.types.ID) and sock.default_value == v):
         return
     sock.default_value = to_rna(v) if not isinstance(v, bpy.types.ID) else v

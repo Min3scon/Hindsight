@@ -8,6 +8,8 @@ Record everything now covers almost everything in a file, add-ons' data included
 
 Still to come in this section as their tickets land: the history always inside the .blend (no history folder option; files saved with V1 move in at the next save), Record everything as the default, and every step kept exactly.
 
+Moving a slider cuts far fewer steps: what the move itself leaves behind (a material or text nothing uses any more, an object's place in a scene that is gone, its hiding there) is no longer taken for your change, which cut all steps ahead. Some cases stay open (#793).
+
 The first change of a material, an action or particle settings that several objects use is recorded: before, in a file just opened or just switched on, only the second change became a step, and the first was lost. What changed on a shared material while recording was off is one step once the whole file is switched on again, in the history of an object that recorded it before.
 A colour ramp, a curve (in nodes, modifiers and the view's colour management), a bevel's custom profile, the Normal node's direction and a light's nodes are recorded (#727). A file from an older version opens without a step for them. Still not recorded: a new keyframe in a light's nodes, and Video Editor strips (the notes in the panel say so when the scene has one, #732).
 
@@ -19,9 +21,19 @@ Going back over 10 or more steps and then sculpting, painting or changing the me
 
 A file recorded with Record everything in beta 2 keeps its later steps when a slider, an object's or the scene's, goes back to a step from beta 2: before, the next update or save cut them. With a second scene in such a file, the scene's slider at its start took the scene out of the file: it stays now. An object's custom properties, which beta 2 didn't record, stay as they are at those steps.
 
+A file recorded in an older Blender keeps its later steps when a slider goes back in a newer one: before, the next update or save cut them, because the newer Blender has other settings than the file notes, or reads them differently (#538).
+
 Two different changes made quickly after each other (Location X then Y, two settings of a constraint or modifier, two shape keys) are two steps, with the value in between on the slider; a drag is still one step, also one that moves several settings (#719).
 
 A driver stays when you go back over it and forward again, and the value it took over is what it was at the places before it; files with such steps no longer lose any (#681, #682).
+
+Keyframes come back on Blender 4.5 when the slider shows their step again, and Movie Mode finds its keyframes there when the scene shares its action with an object (#804).
+
+Objects that share one action, and a shape key and its object, keep every keyframe step when the slider goes back and forward (#810).
+
+When the object that a driver reads moves, the driven object no longer gets a step of its own for it, which could throw away its later steps: a Bevel's width, a Value or RGB node, node values that a script drives by name, and Geometry Nodes inputs (#715). In a vector or a colour with one item driven or keyed, what you change in the other items is now a step. A driver whose object was deleted reads it again when the slider brings the object back, and no step is lost (#697). A driver on a material's own value, such as Roughness, is still in no step (#716). A driver that stops working by itself (what it reads became 0 or was deleted) is no step, and what you type over it is; it runs again where the value is the driver's. A driver on a material's nodes that reads the same material comes back with what it reads, and one on a modifier runs again when the modifier comes back. In Blender 4.2 a driver typed into a field (`#frame/9`) comes back as it was: the slider no longer makes a step "Change" that nobody made, nor drops the steps after the driver's (#806). How a driver's curve goes on past its ends (constant or linear, set in the Drivers editor) is recorded and comes back. In Blender 4.2 to 5.1, opening a file with a Geometry Nodes modifier no longer adds a step "Changes Outside Hindsight", which could drop later steps (#797, #442). A damaged record of a driver's curve is refused before any driver is touched.
+
+A custom property changed from 0 to False or from 1 to True (or back) is a step, and the slider gives the right type back, also in a list; opening a file in which Blender below 5.2 saved a Geometry Nodes modifier's False as 0 makes no step (#715).
 
 History is never dropped (decision 3, #283): the Steps per object preference and its 10,000 step cap are gone, and past the memory limit the oldest steps are no longer dropped; a warning shows instead ("Memory limit passed"). Steps go only when you ask (Delete earlier steps, or recording after going back).
 
