@@ -2,12 +2,14 @@
 from __future__ import annotations
 
 import bpy
-import contextlib
 import math
 import struct
+from itertools import repeat
+from ...core.history import is_struct
 from ...core.types import MISSING
 from .. import idmap, log
-from .keys import ANIMATED
+from .drivers import animated_slots, with_current, without_driven
+from .keys import ANIMATED, ANIM_KEY
 
 
 # ID type (bl_rna identifier) -> ((path, kind, category), ...). kind: "value" or "ref" (ID pointer).
@@ -55,66 +57,6 @@ DEPENDENTS: dict = {
 }
 
 
-def _fcurves(action, slot) -> list:
-    if action is None:
-        return []
-    with contextlib.suppress(Exception):
-        from bpy_extras import anim_utils
-        cb = anim_utils.action_get_channelbag_for_slot(action, slot)
-        if cb is not None:
-            return list(cb.fcurves)
-        return []
-    try:                                                    # Blender 4.x: legacy actions
-        return list(action.fcurves)
-    except Exception:
-        return []
-
-
-def _live(f) -> bool:
-    """An F-curve that sets its property: not muted, not in a muted group."""
-    if getattr(f, "mute", False):
-        return False
-    g = getattr(f, "group", None)
-    return not (g is not None and getattr(g, "mute", False))
-
-
-def animated_slots(idb) -> dict:
-    """RNA path -> the array indices an animation, an NLA strip or a driver sets on this datablock
-    (muted F-curves, groups, tracks and strips and muted or invalid drivers set nothing)."""
-    ad = getattr(idb, "animation_data", None)
-    if ad is None:
-        return {}
-    out = {}
-
-    def add(f):
-        out.setdefault(f.data_path, set()).add(int(getattr(f, "array_index", 0)))
-    for f in ad.drivers:
-        drv = getattr(f, "driver", None)
-        if _live(f) and getattr(f, "is_valid", True) and (drv is None or getattr(drv, "is_valid", True)):
-            add(f)
-    if ad.action is not None and getattr(ad, "action_influence", 1.0) > 0.0:
-        for f in _fcurves(ad.action, getattr(ad, "action_slot", None)):
-            if _live(f):
-                add(f)
-    if getattr(ad, "use_nla", True):
-        for track in ad.nla_tracks:
-            if getattr(track, "mute", False):
-                continue
-            for strip in track.strips:
-                if getattr(strip, "mute", False):
-                    continue
-                for f in _fcurves(strip.action, getattr(strip, "action_slot", None)):
-                    if _live(f):
-                        add(f)
-    return out
-
-
-def animated_paths(idb) -> set:
-    """RNA paths an animation, an NLA strip or a driver sets (any index of them) on this datablock.
-    Their values change with the frame, not with the user (Tier 4 records the animation itself)."""
-    return set(animated_slots(idb))
-
-
 def normalise(v):
     """A property value as a JSON value (exact)."""
     t = type(v)
@@ -158,6 +100,7 @@ def to_rna(v):
     return v
 
 
+DRIVERS_WRITTEN = [0]        # how many drivers were put back or changed by a jump
 NEAREST = [0]        # how many values can only be near what was recorded (put_value): no message, its state all the same
 REFUSED = []         # the paths of values Blender didn't take (None: not known which): datarec.write looks what the object really has
 
@@ -225,17 +168,26 @@ def put_each(items, put, failed) -> None:
         items = [item for item, _e in left]
 
 
-def same(a, b) -> bool:
+def _no_slot(k, a, b, path) -> bool:
+    """In how something plays its animation, "" and None are both no slot (#810)."""
+    # a new particle system has a trail count of 0, and Blender opens the file with 1 (#832): a step at every opening
+    return k == "slot" and path.endswith(ANIM_KEY) and not a.get(k) and not b.get(k) or (
+        k == "trail_count" and {a.get(k), b.get(k)} == {0, 1})
+
+
+def same(a, b, path="") -> bool:
     """Exact equality for normalised values: floats bit for bit (so -0.0 differs from 0.0 and a NaN
-    equals the same NaN), lists element by element, everything else by type and value."""
+    equals the same NaN), lists element by element, everything else by type and value.
+    path: where they are recorded (see _no_slot)."""
     if type(a) is not type(b):
         return False
     if isinstance(a, float):
         return a == b != 0.0 or _F64.pack(a) == _F64.pack(b)      # (equal and not zero: the bits are the same)
     if isinstance(a, list):
-        return len(a) == len(b) and all(map(same, a, b))
+        return len(a) == len(b) and all(map(same, a, b, repeat(path)))
     if isinstance(a, dict):
-        return a.keys() == b.keys() and all(same(a[k], b[k]) for k in a)
+        return a.keys() == b.keys() and all(
+            same(a[k], b[k], path) or _no_slot(k, a, b, path) for k in a)
     return a == b
 
 
@@ -324,17 +276,30 @@ class Adapter:
         raise NotImplementedError
 
     def changed(self, path: str, old, new) -> bool:
-        """True if a recorded value differs from the one read now (exact by default)."""
-        return not same(old, new)
+        """True if a recorded value differs from the one read now, outside what an animation or driver sets
+        (a step from before #715 holds the number a driver had set)."""
+        return _without_animated(old, new, path)
 
 
-def _without_animated(a, b) -> bool:
-    """True if a and b differ outside what an animation sets (ANIMATED, whole or per item)."""
-    if a == ANIMATED or b == ANIMATED:
+_MAY_LACK = {"in": [], "extrapolation": ANIMATED, "modified": ANIMATED}      # a record without it: no rows; not known
+
+
+def _without_animated(a, b, path="") -> bool:
+    """True if a and b differ outside what an animation sets (ANIMATED, at any depth)."""
+    if a == ANIMATED or b == ANIMATED or same(a, b, path):
         return False
-    if isinstance(a, list) and isinstance(b, list) and len(a) == len(b) and (ANIMATED in a or ANIMATED in b):
-        return any(not same(x, y) for x, y in zip(a, b) if x != ANIMATED and y != ANIMATED)
-    return not same(a, b)
+    if isinstance(a, dict) and isinstance(b, dict) and a.keys() ^ b.keys() <= _MAY_LACK.keys():
+        return any(_without_animated(a.get(k, _MAY_LACK.get(k)), b.get(k, _MAY_LACK.get(k)), path)
+                   and not _no_slot(k, a, b, path) for k in a.keys() | b.keys())
+    if isinstance(a, list) and isinstance(b, list):
+        if len(a) != len(b):        # a step from before #715 has no row for a node's input with one driven item
+            a, b = ([x for x in rows if not _partly_driven(x)] for rows in (a, b))
+        return len(a) != len(b) or any(map(_without_animated, a, b, repeat(path)))
+    return True
+
+
+def _partly_driven(row) -> bool:
+    return isinstance(row, list) and len(row) == 2 and isinstance(row[1], list) and ANIMATED in row[1]
 
 
 _SIMPLE_PATH: dict = {}      # RNA path -> True when it is one attribute name (no dot, no index)
@@ -343,12 +308,6 @@ _SIMPLE_PATH: dict = {}      # RNA path -> True when it is one attribute name (n
 class RNAAdapter(Adapter):
     """Properties from ALLOWLIST, read and written by RNA path."""
     id = "rna"
-
-    def changed(self, path, old, new) -> bool:
-        # Keying a value, or a driver taking it over, is not a change the user made: it isn't a step
-        return _without_animated(old, new)
-
-    changed.equal_means_unchanged = True    # identical values are never a change (datarec's fast path)
 
     @property
     def id_types(self):
@@ -435,6 +394,13 @@ def _split(idb, path: str):
 _UI_PROPS = frozenset({"rna_type", "show_expanded", "is_override_data_editable", "is_valid", "active",
                        "error_location", "error_rotation", "is_override_data", "show_in_editmode",
                        "show_on_cage", "show_viewport_toggle", "is_active", "set_inverse_pending"})
+# Structs that are worked out, a tool's or a view's, recorded elsewhere, or another item's: never gone into.
+_NO_STRUCT = frozenset("""animation_data animation_visualization collision cursor depsgraph edit_curve edit_format
+    enum_definition grid importer layer_collection library_weak_reference motion_path next_node override_library
+    packed_file paired_output parent parent_group point_cache pose preview prev_node properties rna_type safe_areas
+    selected_studio_light sequence_editor soft_body solver_result textbox_state tool_settings""".split())
+_DEEP_SKIP = _UI_PROPS | {"execution_time", "frame_current", "persistent_uid"}      # in a struct (an image's frame follows the scene's)
+_WITH_POINTERS = {"collision_settings", "dof", "domain_settings", "flow_settings", "grease_pencil", "settings"}      # the only structs whose pointers are recorded (a deleted target)
 _PROPS: dict = {}         # (struct type, skip set, skip prefixes) -> ((identifier, type, is_enum_flag), ...)
 
 
@@ -450,21 +416,27 @@ def _props(st, skip, skip_prefix):
             if ident not in skip and prop.type == "POINTER" and prop.fixed_type.identifier in _CURVE_TYPES:
                 rows.append((ident, "CURVE", False))
                 continue
-            if ident in skip or prop.is_readonly or prop.type == "COLLECTION" or ident.startswith(skip_prefix):
+            if (prop.type == "POINTER" and prop.is_readonly and ident not in skip | _NO_STRUCT and not ident.startswith("active")
+                    and not (prop.is_runtime or prop.is_hidden or "session_uid" in prop.fixed_type.properties)):      # (no ID)
+                rows.append((ident, "STRUCT", prop.fixed_type.identifier == "FieldSettings"))
+                continue
+            if ident in skip or prop.is_readonly or prop.type == "COLLECTION" or ident.startswith(skip_prefix) or skip is _DEEP_SKIP and prop.type == "POINTER":
                 continue
             rows.append((ident, prop.type, bool(getattr(prop, "is_enum_flag", False))))
         rows = _PROPS[key] = tuple(rows)
     return rows
 
 
-def _anim_base(st, anim):
-    """The struct's RNA path prefix when its owner has animated paths, else None."""
+def _anim_base(st, anim, at=None):
+    """The struct's RNA path prefix when its owner has animated paths (at: if it can't tell itself), else None."""
     if not anim:
         return None
+    if isinstance(st, bpy.types.ID):
+        return ""
     try:
-        return st.path_from_id()
+        return st.path_from_id() + "."
     except Exception:
-        return None
+        return at
 
 
 _CURVE_TYPES = {"ColorRamp": 32, "CurveMapping": 32767, "CurveProfile": 511}      # (and the most points Blender takes in one)
@@ -509,23 +481,47 @@ def set_curve_values(cv, want: dict) -> None:
     cv.id_data.update_tag()     # (a point's own values tell the depsgraph nothing)
 
 
-def struct_values(st, skip=_UI_PROPS, skip_prefix: tuple = (), anim=None) -> dict:
+def _value(st, ident):
+    """A setting's value. Blender 4.2 leaves the letters of a text without a font out of a save and an undo, and ends when they are read: then ""."""
+    return "" if ident == "body" and isinstance(st, bpy.types.TextCurve) and not st.body_format else getattr(st, ident)
+
+
+_SAME_VALUE = {"FieldSettings": (("strength", "linear_drag", "guide_minimum"), ("harmonic_damping", "quadratic_drag"), ("flow", "inflow"), ("size", "rest_length")),
+               "ClothSettings": (("goal_spring", "pin_stiffness"),)}
+
+
+def struct_values(st, skip=_UI_PROPS, skip_prefix: tuple = (), anim=None, at=None) -> dict:
     """Every editable value of an RNA struct (a constraint, a modifier, ...) as JSON values. ID
-    pointers become Hindsight ids. Nested structs (but a ramp or a curve) and collections are left out. Values in `anim`
-    (RNA paths an animation or driver sets) are recorded as ANIMATED."""
+    pointers become Hindsight ids (_WITH_POINTERS). Structs in it (_NO_STRUCT aside) are dicts of their own, collections are left out. Values in `anim`
+    (RNA paths an animation or driver sets -> which items) are recorded as ANIMATED."""
     out = {}
-    base = _anim_base(st, anim)
+    base = _anim_base(st, anim, at)
     for ident, ptype, is_flag in _props(st, skip, skip_prefix):
-        if base is not None and f"{base}.{ident}" in anim:
-            out[ident] = ANIMATED
-            continue
         try:
-            v = getattr(st, ident)
+            v = _value(st, ident)
         except Exception:
+            continue
+        if base is not None and base + ident in anim:
+            out[ident] = ANIMATED if is_flag else without_driven(normalise(v), anim[base + ident])
             continue
         if ptype == "CURVE":
             if v is not None:
                 out[ident] = curve_values(v, anim)
+            continue
+        if ptype == "STRUCT":
+            if is_flag and (v is None or v.type == "NONE"):      # no force field yet: turning it on is a change
+                out[ident] = {"type": "NONE"}
+            elif v is not None:
+                once = None if anim else (idmap.frame_cache() or {}).get("structs")      # a commit reads these for the step and for the body
+                if once is not None and (key := (st.as_pointer(), st.bl_rna.identifier, ident)) in once:
+                    out[ident] = dict(once[key])
+                    continue
+                out[ident] = struct_values(v, _UI_PROPS if ident in _WITH_POINTERS and skip is not _DEEP_SKIP else _DEEP_SKIP, (), anim, None if base is None else f"{base}{ident}.")
+                for names in _SAME_VALUE.get(v.bl_rna.identifier, ()) if anim else ():       # one value under more names: keyed as one, keyed as all
+                    if any(out[ident].get(n) == ANIMATED for n in names):
+                        out[ident].update(dict.fromkeys(names, ANIMATED))
+                if once is not None:
+                    once[key] = dict(out[ident])
             continue
         if ptype == "POINTER":
             if v is None or isinstance(v, bpy.types.ID):
@@ -540,23 +536,28 @@ def struct_values(st, skip=_UI_PROPS, skip_prefix: tuple = (), anim=None) -> dic
 
 def set_struct_values(st, values: dict, owner=None, prefix: str = "", apath: str = "constraints") -> None:
     """Set recorded values back on a struct: ID pointers first (other values may depend on them),
-    curves last (the view's curve is there once its switch is on). owner and prefix: the object the struct belongs to and its path there (for D37); apath: the object's
+    then the type (it decides which settings exist), curves and structs last, by name (they are there once their switch is on, display_settings before view_settings). owner and prefix: the object the struct belongs to and its path there (for D37); apath: the object's
     recorded path that writes them again once a missing datablock is back."""
-    items = sorted(values.items(), key=lambda kv: (0 if "ref" in kv[1] else 2) if isinstance(kv[1], dict) else 1)
+    items = sorted(values.items(), key=lambda kv: ((0, "") if "ref" in kv[1] else (3, kv[0])) if isinstance(kv[1], dict) else (1 if kv[0] == "type" else 2, ""))
 
     def put(item):
         ident, v = item
         if ident not in _CURVE_NAMES.get(st.bl_rna.identifier, (ident,)):
             raise KeyError(ident)
-        if v == ANIMATED:
+        if v == ANIMATED or is_struct(v) and not any(r[:2] == (ident, "STRUCT") for r in _props(st, _UI_PROPS, ())):
             return
-        cur = getattr(st, ident)
+        cur = _value(st, ident)
+        if is_struct(v):
+            if cur is not None:
+                set_struct_values(cur, v, owner, f"{prefix}{ident}.", apath)
+            return
         if isinstance(v, dict) and "points" in v:
             if cur is not None:
                 set_curve_values(cur, v)
             return
         if cur is v:
             return                # (most are bools and small numbers)
+        v = with_current(v, cur)
         if isinstance(v, dict) and "ref" in v:
             ref = v["ref"]
             v = idmap.find(ref) if ref else None

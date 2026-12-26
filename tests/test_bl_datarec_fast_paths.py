@@ -5,6 +5,7 @@ Shortcuts under test (hindsight/bl/datarec.py, adapters.py, idmap.py):
   - idmap.frame: lookups by id read bpy.data.objects once per commit instead of once per lookup;
   - adapters.users_collection: one table of every collection's objects per commit;
   - adapters.normalise: vectors and number arrays become lists without a call per item;
+  - struct_values: a struct in a record is read once per commit;
   - _is_scene_uid / _scene_uids_in: only scenes are searched for a scene's id;
   - tick: with nothing recorded it reads nothing, but leaves the same state behind;
   - prime: an owner's mesh state is read once, not twice.
@@ -432,9 +433,33 @@ def test_scene_uids_match_the_plain_check():
 
 
 # ----------------------------------------------------------------------------- whole recordings
+def _struct_ops():
+    """Settings that stand in structs of an object, of its modifiers and of its data."""
+    def op(name, label, fn):
+        return T.Op(f"{label} of {name}", T._sel_then([name], lambda: fn(bpy.data.objects[name])), [name])
+
+    def put(name, path, value):
+        def fn(ob):
+            at, _, last = path.rpartition(".")
+            setattr(ob.path_resolve(at), last, value)
+        return op(name, path, fn)
+
+    def field(ob):
+        bpy.ops.object.forcefield_toggle()
+        ob.field.seed = 7           # (Blender takes it from the clock)
+    return [op("A", "a force field", field),
+            put("A", "field.strength", 2.5), put("A", "field.falloff_power", -0.0),
+            op("B", "cloth", lambda ob: bpy.ops.object.modifier_add(type="CLOTH")),
+            put("B", 'modifiers["Cloth"].settings.mass', 0.7),
+            put("B", 'modifiers["Cloth"].collision_settings.distance_min', 0.02),
+            op("C", "a rigid body", lambda ob: bpy.ops.rigidbody.object_add()),
+            put("C", "rigid_body.mass", 3.0), T.translate("A", (0, 1, 0)), T.duplicate("B"),
+            put("B", 'modifiers["Cloth"].settings.mass', 0.9), T.delete(["A"])]
+
+
 def _sequences():
-    seqs = T.sequences()
-    return [(row, seqs[row]) for row in ("obj.transforms", "obj.parenting", "obj.constraints",
+    seqs = {**T.sequences(), "structs": _struct_ops()}
+    return [(row, seqs[row]) for row in ("obj.transforms", "structs", "obj.parenting", "obj.constraints",
                                           "obj.collections", "obj.addremove", "obj.editsteps")]
 
 
@@ -455,7 +480,7 @@ def test_recordings_are_byte_for_byte_the_plain_ones():
 def test_recordings_with_undo_and_redo_are_the_plain_ones():
     """Blender's undo and redo after operations (the recorder re-reads everything after each): the
     same in both."""
-    for row, ops in _sequences()[:5]:
+    for row, ops in _sequences()[:6]:
         at = set(range(0, len(ops), 3))
         fast = record(ops, plain=False, undo_at=at)
         plain = record(ops, plain=True, undo_at=at)

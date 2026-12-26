@@ -2,13 +2,14 @@
 from __future__ import annotations
 
 import bpy
-from .core import refused, _UI_PROPS, animated_slots, set_struct_values, struct_values
+from .core import refused, _UI_PROPS, set_struct_values, struct_values
+from .drivers import animated_slots
 from .idprops import _group_json, _write_group
 from .keys import ANIMATED, _BONES_CACHE
 from .membership import _write_constraints
 
 
-_BONE_SKIP = frozenset(_UI_PROPS | {"name", "hide", "hide_select", "select", "select_head", "select_tail"})
+_BONE_SKIP = frozenset(_UI_PROPS | {"color", "name", "hide", "hide_select", "select", "select_head", "select_tail"})
 
 
 def bones_of(arm) -> dict:
