@@ -637,6 +637,10 @@ namespace Hindsight.Editor
         /// <summary>The objects a step's payload names.</summary>
         public static List<string> ObjectIds(byte[] payload) => idsOf.GetValue(payload, ParseObjectIds);
 
+        /// <summary>True for a step whose data ends in "also", as JournalStepWriter writes it: no other step ends in a list of texts.</summary>
+        internal static bool NamesMore(byte[] payload)
+            => payload.Length > 2 && payload[payload.Length - 3] == '"' && payload[payload.Length - 2] == ']';
+
         private static List<string> ParseObjectIds(byte[] payload)
         {
             StepView view;
@@ -1355,8 +1359,10 @@ namespace Hindsight.Editor
                 throw new InvalidOperationException("Hindsight has no checkpoint of the scene " + sceneId + ": it was recorded before checkpoints (#196) or not at all.");
             SceneState state = null;
             int from = 0;
-            // A short step forward from the last jump beats decoding the checkpoint between (#179).
-            if (h.Cached != null && h.CachedAt <= step && step - h.CachedAt < Math.Max(1, CheckpointEvery)) { state = h.Cached.Clone(); from = h.CachedAt; }
+            // A short step forward from the last jump beats decoding the checkpoint between (#179). Not over a step that also
+            // names objects: only the checkpoint at that step has their values (#858).
+            if (h.Cached != null && h.CachedAt <= step && step - h.CachedAt < Math.Max(1, CheckpointEvery)
+                && !h.Steps.GetRange(h.CachedAt, step - h.CachedAt).Exists(SceneState.NamesMore)) { state = h.Cached.Clone(); from = h.CachedAt; }
             // A checkpoint still packing is the state at its step (a baseline's can differ from the steps before it), newer
             // than a settled one at the same step.
             if (state == null && packing != null && !h.Checkpoints.Exists(c => c.Step > packing.Checkpoint.Step && c.Step <= step && !c.Damaged))
