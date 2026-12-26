@@ -344,7 +344,7 @@ def find_object(uid: str):
     name = _UID_CACHE.get(uid)
     if name is not None:
         ob = bpy.data.objects.get(name)
-        if ob is not None and ob.library is None and ob.get(UID_PROP) == uid:
+        if ob is not None and ob.type == "MESH" and ob.library is None and ob.get(UID_PROP) == uid:
             return ob
     for ob in bpy.data.objects:
         if ob.type == "MESH" and ob.library is None and ob.get(UID_PROP) == uid:   # never linked data
@@ -1911,11 +1911,11 @@ def _jump(h, pos: int, final: bool, acc: dict | None, at: dict) -> dict:
                     with suspended(), bpy.context.temp_override(object=ob, active_object=ob):
                         bpy.ops.object.mode_set(mode="OBJECT")
             if data_keys and not relink_last:
-                datarec.write(ob, st, data_keys, bool(mesh_keys))
+                ob = datarec.write(ob, st, data_keys, bool(mesh_keys))
                 wrote_data = True
             if not mesh_keys:
                 if relink_last:
-                    datarec.write(ob, st, data_keys)
+                    ob = datarec.write(ob, st, data_keys)
                     wrote_data = True
                 _after_mesh_write(ob)
                 continue

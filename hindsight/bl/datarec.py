@@ -1660,6 +1660,8 @@ def write(idb, st: MeshState, data_keys: dict, shape: bool = False) -> None:
     adapters.REFUSED.clear()
     drivers = adapters.core.DRIVERS_WRITTEN[0]
     with rt.suspended():
+        if isinstance(v := st.values.get(("rna", "data")), str) and "data" in data_keys.get("rna", ()):
+            idb = adapters.with_data(idb, idmap.find(v))
         for aid, paths in items:
             a = adapters.ADAPTERS.get(aid)
             if a is None or not adapter_ok(aid):
@@ -1723,6 +1725,7 @@ def write(idb, st: MeshState, data_keys: dict, shape: bool = False) -> None:
                 bpy.context.view_layer.update()     # an armature object made a moment ago has its pose after this
         for u, ob in new.items():
             baseline(ob, u)
+    return idb          # (another one when its kind of data changed)
 
 
 def last_recorded(uid, aid, path):

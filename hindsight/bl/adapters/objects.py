@@ -278,6 +278,28 @@ def _link_recorded(scene, ob, body) -> None:
         scene.collection.objects.link(ob)
 
 
+def with_data(ob, d):
+    """#966: ob, or (no object takes data of another kind: Object > Convert) ob made again with d, for every user."""
+    if d is None or ob.data is None or d.id_type == ob.data.id_type:
+        return ob
+    if ob.mode != "OBJECT":
+        with bpy.context.temp_override(object=ob, active_object=ob):
+            bpy.ops.object.mode_set(mode="OBJECT")
+    uid, name, chosen, body = idmap.uid_of(ob), ob.name, ob.select_get(), object_body(ob)
+    del ob[idmap.UID_PROP]
+    idmap.unnote(ob)
+    ob.name = name[:50] + " (old)"
+    new = _recreate_object(bpy.context.scene, uid, dict(body, data=idmap.claim(d), materials=[]), None)
+    if ob.parent is not None:
+        new.parent, new.parent_type, new.parent_bone = ob.parent, ob.parent_type, ob.parent_bone
+        new.matrix_parent_inverse = to_rna(body["parent_inverse"])
+    ob.user_remap(new)
+    _remove_object(ob)
+    if chosen:
+        new.select_set(True)
+    return new
+
+
 def _recreate_object(scene, uid, body, snap):
     ob = idmap.find(uid)
     if isinstance(ob, bpy.types.Object):    # #110: still in the file (a deleted scene left it): linked again
