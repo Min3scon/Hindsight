@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include: [{"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 0, "args": ""}, {"version": "4.5", "bpy": "4.5.*", "py": "3.11", "n": 0, "args": ""}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 0, "args": ""}]
+        include: [{"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 0, "args": "20000"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 1, "args": "100000"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 2, "args": "400000"}, {"version": "4.5", "bpy": "4.5.*", "py": "3.11", "n": 0, "args": "20000"}, {"version": "4.5", "bpy": "4.5.*", "py": "3.11", "n": 1, "args": "100000"}, {"version": "4.5", "bpy": "4.5.*", "py": "3.11", "n": 2, "args": "400000"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 0, "args": "20000"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 1, "args": "100000"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 2, "args": "400000"}]
     env:
       PIP_DISABLE_PIP_VERSION_CHECK: "1"
       PYTHONHASHSEED: "0"
@@ -43,7 +43,7 @@ jobs:
           unzip -q base/hindsight/wheels/*manylinux*x86_64.whl -d base-eng
       - name: The part
         env:
-          SCRIPT: "c501j_drag.py"
+          SCRIPT: "c501i_300.py"
           ARGS: ${{ matrix.args }}
           PYTHONPATH: ${{ github.workspace }}/product:${{ github.workspace }}/eng
         run: |
