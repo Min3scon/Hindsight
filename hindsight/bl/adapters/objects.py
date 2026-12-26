@@ -252,6 +252,8 @@ def _remake_data(body):
     make = _REMAKE.get(t)
     if make is None:
         return None
+    if t == "PointCloud" and (body.get("data_geom") or {}).get("n") and not hasattr(bpy.types.PointCloud, "resize"):
+        return None                 # Blender 4.2 can't give a cloud points: said ("can't be brought back"), never an empty one
     vals = body.get("data_values") or {}
     d = make(body.get("data_name") or body.get("name") or "Data", vals)
     if body.get("data"):

@@ -196,14 +196,15 @@ def _curve_sizes(c) -> list:
 
 
 def _write_hair(c, g) -> None:
-    sizes = g.get("sizes") or []
-    if _curve_sizes(c) != sizes:
-        if hasattr(c, "remove_curves"):
-            if len(c.curves):
-                c.remove_curves()
-            if sizes:
-                c.add_curves(sizes)
-        else:                                    # Blender 4.2 can only add curves
+    sizes, now = g.get("sizes") or [], _curve_sizes(c)
+    if now != sizes:
+        if now and hasattr(c, "remove_curves"):
+            c.remove_curves()
+            now = []
+        if now == sizes[:len(now)]:              # Blender 4.2 can only add curves (#831: to a hair made new too)
+            if sizes[len(now):]:
+                c.add_curves(sizes[len(now):])
+        else:
             log.error_once(("hair", "resize"), "hair curves added or removed can't be put back on this Blender version")
             return
     _write_attrs(c, g.get("attrs") or {})

@@ -27,7 +27,7 @@ Materials, a world, and a picture or script a material uses come back when the f
 
 An armature, light probe, hair curves object or point cloud comes back when the file was saved and opened with the slider before the step that added it, and curves and surfaces come back with the spline order they had: Blender leaves data nothing uses out of a file, and Hindsight now keeps what its steps need (#813).
 
-An armature, light probe, hair curves object or point cloud added since the last save also comes back after a crash with the slider before the step that added it: the crash record now holds its data (#831).
+An armature, light probe, hair curves object or point cloud added since the last save also comes back after a crash with the slider before the step that added it: the crash record now holds its data (#831). Large hair and point clouds are kept in a step as arrays, so they take little time and space. Blender 4.2 can't give a point cloud its points back: there Hindsight says that the cloud can't be brought back.
 
 A file recorded with Record everything in beta 2 keeps its later steps when a slider, an object's or the scene's, goes back to a step from beta 2: before, the next update or save cut them. With a second scene in such a file, the scene's slider at its start took the scene out of the file: it stays now. An object's custom properties, which beta 2 didn't record, stay as they are at those steps.
 

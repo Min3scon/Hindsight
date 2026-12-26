@@ -157,10 +157,19 @@ def test_big_ones_after_a_kill_repacked_and_saved():
     played("saved and opened")
 
 
+def test_a_cloud_is_never_brought_back_empty():
+    """Blender 4.2 can't give a cloud points: there it isn't made again (and that is said)."""
+    from hindsight.bl.adapters import objects as O
+    can = hasattr(bpy.types.PointCloud, "resize")
+    for n in (0, 5):
+        d = O._remake_data({"data_type": "PointCloud", "name": "c", "data_geom": {"n": n, "attrs": {}}})
+        assert len(d.points) == n if can or not n else d is None, (n, d)
+
+
 if __name__ == "__main__":
     if "child" in sys.argv:
         work(*sys.argv[sys.argv.index("child") + 1:][:2])
     for t in (test_killed_at_the_start, test_killed_in_the_middle, test_killed_at_the_end,
-              test_big_ones_after_a_kill_repacked_and_saved):
+              test_big_ones_after_a_kill_repacked_and_saved, test_a_cloud_is_never_brought_back_empty):
         H.run(t)
     H.finish()
