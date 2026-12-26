@@ -3,7 +3,7 @@ deleted material, and touching that crashes."""
 import gc, glob, os, re, sys; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import bpy
 import tests.harness as H
-from hindsight.bl.adapters import idprops, materials
+from hindsight.bl.adapters import animation, idprops, materials
 
 D = bpy.data
 
@@ -43,6 +43,70 @@ def test_a_deleted_material_plays_nothing():
     assert not recorded(a.node_tree)        # a strip plays it too
     D.materials.remove(b); gc.collect()
     assert recorded(a.node_tree)
+
+
+def shared_action():
+    """An object and its shape key play a slot each of one action (#810)."""
+    H.fresh()
+    ob = D.objects.new("O", D.meshes.new("O"))
+    bpy.context.collection.objects.link(ob)
+    ob.shape_key_add(name="Basis"); ob.shape_key_add(name="K")
+    ob.keyframe_insert("location", frame=1)
+    k, a = ob.data.shape_keys, ob.animation_data.action
+    ad = k.animation_data_create(); ad.action = a; ad.action_slot = a.slots.new(id_type="KEY", name="K")
+    k.key_blocks["K"].keyframe_insert("value", frame=1)
+    return ob, k, a
+
+
+def players(a):
+    n = [animation.slot_players(a, s) for s in a.slots]
+    assert n == [len(s.users()) for s in a.slots], n        # Blender's own list: right while nothing was deleted
+    return n
+
+
+def test_one_that_does_not_play_the_slot_does_not_count():
+    if "slots" not in bpy.types.Action.bl_rna.properties:       # (4.2)
+        return
+    for way in ("constraint", "bone", "property", "strip", "meta"):
+        ob, k, a = shared_action()
+        p = D.objects.new("P", D.armatures.new("P") if way == "bone" else None)
+        bpy.context.collection.objects.link(p)
+        if way == "property":
+            p["held"] = a
+        elif way in ("strip", "meta"):
+            tr = p.animation_data_create().nla_tracks.new()
+            tr.strips.new("S", 1, a).action_slot = a.slots[0]
+        else:
+            if way == "bone":
+                bpy.context.view_layer.objects.active = p
+                bpy.ops.object.mode_set(mode="EDIT")
+                p.data.edit_bones.new("B").tail = 0, 0, 1
+                bpy.ops.object.mode_set(mode="OBJECT")
+            c = (p.pose.bones["B"] if way == "bone" else p).constraints.new("ACTION")
+            c.action = a; c.action_slot = a.slots[0]
+        if way == "meta":
+            in_metas(p, 2)
+        assert players(a) == [1 if way == "property" else 2, 1], way
+        assert recorded(k), way             # its keys: nobody else plays them
+
+
+def in_metas(ob, depth):
+    """Puts the object's strips into a meta strip, and that one into another."""
+    win = bpy.context.window or bpy.context.window_manager.windows[0]
+    area = win.screen.areas[0]
+    was, area.type = area.type, "NLA_EDITOR"
+    bpy.context.view_layer.objects.active = ob; ob.select_set(True)
+    with bpy.context.temp_override(window=win, area=area, region=[r for r in area.regions if r.type == "WINDOW"][0]):
+        for _ in range(depth):
+            for t in ob.animation_data.nla_tracks:
+                for s in t.strips:
+                    s.select = True
+            bpy.ops.nla.meta_add()
+    area.type = was
+    s, n = ob.animation_data.nla_tracks[0].strips[0], 0
+    while s.type == "META":
+        s, n = s.strips[0], n + 1
+    assert n == depth and s.action
 
 
 def test_a_deleted_node_group_is_not_kept():
