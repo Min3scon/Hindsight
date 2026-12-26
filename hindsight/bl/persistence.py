@@ -127,6 +127,7 @@ MAX_OPEN = 256        # records of one file, one for each Blender that has it op
 _FALLBACK = {"kept": False}
 # this save moves a V1 folder's history into the .blend (dev/FORMAT5_V1.md): on_save_post says so, once
 _MOVED_IN = {"folder": False}
+_PATHS = ["", []]       # #916: the .blend's folder and the file paths in it, before the save
 # #127 review 2: saves started from a save handler while Blender's copy of the step parts was the only one
 _NESTED = [0]
 
@@ -818,6 +819,7 @@ def on_save_pre(*args, turning_off=False) -> None:
     # SAVE record that starts the crash journal again, so recovery never replays a journal onto
     # another save of the file (core.persist.journal_belongs)
     reg.save_id = uuid.uuid4().hex
+    _PATHS[:] = os.path.dirname(_current_blend()), bpy.utils.blend_paths()
     try:
         reg.saved = runtime.saved_prints()          # D46
     except Exception as e:
@@ -1089,6 +1091,8 @@ def on_save_post(*args) -> None:
         drain_journal_writer()
         j.truncate(0)            # everything before this point is in the saved file
         _mark_saved(j, path, getattr(runtime.reg(), "save_id", None))
+        if bpy.utils.blend_paths() != _PATHS[1] and (new := runtime.datarec.after_save(runtime.reg().saved or {}, _PATHS[0])):
+            j.append("META", {"saved": new})
     except Exception as e:
         guard.fail("saving", e, "journal error on save")
     _take_parts_back()

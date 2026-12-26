@@ -3376,7 +3376,7 @@ def _check_outside(ob, u, rec, left, changed, copy, back, same) -> bool:
         outside = _after_all(h, left) or outside
     if tracked:
         st = datarec._state(u)
-        st.values = dict(old)
+        st.values = old = datarec.as_spelled(old, st.values)      # #916
         _restore_missing_refs(u, rec.get("missing"))
         if (old and h is not None and h.cursor < len(h.entries) and h.enabled and not h.held()
                 and not (isinstance(ob, bpy.types.Object) and is_excluded(ob))):

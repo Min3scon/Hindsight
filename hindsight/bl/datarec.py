@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import contextlib
 import marshal
+import os
 import time
 
 import bpy
@@ -2250,6 +2251,30 @@ def rebaseline() -> None:
             st = _state(uid)
             st.values.update(capture(idb))
     _DIRTY.clear()
+
+
+def as_spelled(was, now, before=None):
+    """#916: was, its paths spelled as in now where they name the same file (a save makes them relative). before: the .blend's folder then."""
+    if isinstance(was, dict) and isinstance(now, dict):
+        return {k: as_spelled(v, now.get(k), before) for k, v in was.items()}
+    if type(was) is type(now) is list and len(was) == len(now):
+        return [as_spelled(v, n, before) for v, n in zip(was, now)]
+    if type(was) is type(now) is str and was != now and "//" in (was[:2], now[:2]):
+        a, b = (os.path.normcase(os.path.abspath(bpy.path.abspath(v, start=d))) if v else "" for v, d in ((was, before), (now, None)))
+        return now if a == b or not a and os.path.dirname(b) == b else was      # (4.2 saves an empty path as the drive)
+    return was
+
+
+def after_save(saved: dict, before: str) -> dict:
+    """The notes (runtime.saved_prints) of the objects whose paths this save spelled anew; that is their known state now."""
+    adapters.materials.forget_materials()
+    out = {}
+    for u in tracked_uids() & saved.keys():
+        idb, was = idmap.find(u), _state(u).values
+        new = as_spelled(was, capture(idb), before) if idb is not None and saved[u] else was
+        if new != was:
+            _state(u).values, out[u] = new, {**saved[u], "values": [[*k, v] for k, v in new.items()]}
+    return out
 
 
 def prime() -> None:
