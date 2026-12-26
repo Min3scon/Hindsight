@@ -258,19 +258,51 @@ def _remake_data(body):
     return d
 
 
-def _remove_object(ob) -> None:
+_LEFT: set = set()       # ids of the objects a jump took out of a scene, until remove_left
+_MADE: set = set()       # ids of the objects a jump made again, until datarec.jump_written
+
+
+def _own_colls(scene) -> set:
+    return {scene.collection, *scene.collection.children_recursive}
+
+
+def _leave_scene(ob, own) -> None:
+    """Take ob out of one scene (own: its collections): another may hold it, or take it in later in the same jump."""
+    if len(bpy.data.scenes) == 1 and own.issuperset(ob.users_collection):
+        return _remove_object(ob)
+    _LEFT.add(idmap.uid_of(ob))
+    _object_mode(ob)
+    for c in own.intersection(ob.users_collection):
+        c.objects.unlink(ob)
+
+
+def remove_left() -> None:
+    """The jump is written: what it took out of a scene and no collection holds now leaves the file."""
+    while _LEFT:
+        ob = idmap.find(_LEFT.pop())
+        if ob is not None and not ob.users_collection and not ob.use_fake_user:
+            _remove_object(ob)
+
+
+def _object_mode(ob) -> None:
     with contextlib.suppress(Exception):
         if bpy.context.view_layer.objects.active == ob and ob.mode != "OBJECT":
             bpy.ops.object.mode_set(mode="OBJECT")
+
+
+def _remove_object(ob) -> None:
+    _object_mode(ob)
     bpy.data.objects.remove(ob, do_unlink=True)      # its data stays (it may come back)
 
 
 def _link_recorded(scene, ob, body) -> None:
-    """Link ob into the collections it was recorded in, or the scene's own one if none of them is here."""
+    """Link ob into the collections it was recorded in, or the scene's own one if none of them is here.
+    Another scene's collections are left alone: what it holds is its own history's."""
     linked = False
+    others = {c for s in bpy.data.scenes if s != scene for c in _own_colls(s)} - _own_colls(scene)
     for ref in (body.get("collections") or ()) if isinstance(body, dict) else ():
         c = _coll_from_ref(ref)
-        if c is not None:
+        if c is not None and c not in others:
             if c.objects.get(ob.name) != ob:
                 c.objects.link(ob)
             linked = True
@@ -308,6 +340,7 @@ def _recreate_object(scene, uid, body, snap):
     if picture or ob.type == "ARMATURE":        # (setting it builds an armature's pose)
         ob.data = data
     ob[idmap.UID_PROP] = uid
+    _MADE.add(uid)
     idmap.note(ob, uid)
     note_name(ob, body.get("name") or "Object")
     _link_recorded(scene, ob, body)

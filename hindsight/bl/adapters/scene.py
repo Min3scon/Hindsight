@@ -15,7 +15,7 @@ from .keys import (
     SCENE_NAME, WORLDP_PREFIX, WORLD_PREFIX)
 from .loose import _make_loose_again, _queue_left_action, _queue_loose_removals, _snapshots_back, scene_loose, write_loose
 from .materials import capture_tree, group_owner_map, group_record, write_group, write_material, write_tree
-from .objects import _recreate_object, _remove_object
+from .objects import _leave_scene, _own_colls, _recreate_object
 
 
 class SceneAdapter(Adapter):
@@ -93,9 +93,10 @@ class SceneAdapter(Adapter):
         want = set(values["objects"])
         # only what capture can list: a linked object, or one with no id yet, isn't this history's to remove
         have = {u: o for o in idb.objects if o.library is None and not rigmark.is_rig(o) and (u := idmap.uid_of(o))}
+        own = _own_colls(idb)
         for uid in sorted(set(have) - want):
             _queue_left_action(have[uid], recorded)
-            _remove_object(have[uid])
+            _leave_scene(have[uid], own)
         made = []
         for uid in sorted(want - set(have)):
             ob = _recreate_object(idb, uid, recorded(f"body:{uid}"), recorded(f"snapshot:{uid}"))
