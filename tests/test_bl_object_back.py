@@ -125,7 +125,7 @@ KINDS = (groups, keys, key_driver, key_action, uv_maps, colours, normals, materi
 
 
 # What doesn't come back yet, with its issue. #501: 4.2 has custom normals, but not as an attribute (4.5 does)
-LATER = {key_action: "#506", mesh_action: "#506"}
+LATER = {key_action: "#506"}
 if bpy.app.version < (4, 5):
     LATER[normals] = "#501"
 
