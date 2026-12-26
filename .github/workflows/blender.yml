@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include: [{"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 0, "args": "price many"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 1, "args": "price one"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 2, "args": "trace"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 3, "args": "mut"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 4, "args": "test test_bl_keyed_number"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 5, "args": "both test_bl_driver_back"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 0, "args": "price many"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 1, "args": "price one"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 2, "args": "trace"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 3, "args": "mut"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 4, "args": "test test_bl_keyed_number"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 5, "args": "both test_bl_driver_back"}]
+        include: [{"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 0, "args": "test test_bl_keyed_number test_bl_driver_back test_bl_driver_walk test_bl_keys_back"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 1, "args": "test test_bl_shapekey_points test_bl_t1_anim test_bl_t1_material_slots test_bl_t1_materials"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 2, "args": "test test_bl_jump_silent_change test_bl_no_silent_loss test_bl_quick_two test_bl_evening_rest"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 3, "args": "say"}, {"version": "4.5", "bpy": "4.5.*", "py": "3.11", "n": 0, "args": "test test_bl_keyed_number test_bl_driver_back test_bl_driver_walk test_bl_keys_back"}, {"version": "4.5", "bpy": "4.5.*", "py": "3.11", "n": 1, "args": "test test_bl_shapekey_points test_bl_t1_anim test_bl_t1_material_slots test_bl_t1_materials"}, {"version": "4.5", "bpy": "4.5.*", "py": "3.11", "n": 2, "args": "test test_bl_jump_silent_change test_bl_no_silent_loss test_bl_quick_two test_bl_evening_rest"}, {"version": "4.5", "bpy": "4.5.*", "py": "3.11", "n": 3, "args": "say"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 0, "args": "test test_bl_keyed_number test_bl_driver_back test_bl_driver_walk test_bl_keys_back"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 1, "args": "test test_bl_shapekey_points test_bl_t1_anim test_bl_t1_material_slots test_bl_t1_materials"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 2, "args": "test test_bl_jump_silent_change test_bl_no_silent_loss test_bl_quick_two test_bl_evening_rest"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 3, "args": "say"}]
     env:
       PIP_DISABLE_PIP_VERSION_CHECK: "1"
       PYTHONHASHSEED: "0"
@@ -26,7 +26,7 @@ jobs:
       - uses: actions/checkout@v4
         with: {sparse-checkout: lab, persist-credentials: false}
       - uses: actions/checkout@v4
-        with: {ref: "a9bdc5605ef93f8f9da130eb84a91da7c2a228e6", path: product, persist-credentials: false}
+        with: {ref: "613170d14ec0f376ef06c2b62de52b8d927f614f", path: product, persist-credentials: false}
       - uses: actions/checkout@v4
         with: {ref: "2013a30cf537f5fa5ea0449c03f9eccd233b35ae", path: base, persist-credentials: false}
       - uses: actions/setup-python@v5

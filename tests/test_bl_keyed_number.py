@@ -183,8 +183,8 @@ def test_what_only_the_curve_plays_is_no_step():
 def test_a_number_blender_clamps_is_the_curves():
     """The curves give 20000 and a colour below 0: Blender plays the nearest number it allows."""
     nt = D.materials["Paint"].node_tree
-    nt.nodes.new("ShaderNodeRGB")
-    path = PATH.replace("Value", "RGB")
+    rgb = nt.nodes.new("ShaderNodeRGB").name        # (5.x calls it "Color")
+    path = PATH.replace("Value", rgb)
     nt.keyframe_insert(path, frame=1)
     nt.keyframe_insert(path, frame=20)
     a = nt.animation_data.action
@@ -202,10 +202,10 @@ def test_a_number_blender_clamps_is_the_curves():
         nt.update_tag()
         done()
         assert steps() == before, (frame, steps() - before)
-    now = (out().default_value, tuple(nt.nodes["RGB"].outputs[0].default_value))
+    now = (out().default_value, tuple(nt.nodes[rgb].outputs[0].default_value))
     print("INFO played", now)
     there_and_back()
-    assert (out().default_value, tuple(nt.nodes["RGB"].outputs[0].default_value)) == now
+    assert (out().default_value, tuple(nt.nodes[rgb].outputs[0].default_value)) == now
 
 
 @both
