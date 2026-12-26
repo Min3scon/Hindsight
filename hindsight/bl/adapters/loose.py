@@ -122,7 +122,7 @@ def _take(name, idb, prev, new) -> list:
     return [idb.session_uid, [name, did, _b64(raw), idb.name, bool(idb.use_fake_user)], digest, new]
 
 
-def _file_snapshots(out: dict, inv: list, recorded=None) -> None:
+def _file_snapshots(out: dict, inv: list, recorded=None, claim=idmap.claim) -> None:
     """D154: a record of every file-level datablock, to make it again when going back over its deletion
     (nothing lighter is exact). New datablocks are snapshotted at once and at every operation after;
     those there were at the first read SNAP_READ_MAX per operation, in turn.
@@ -132,7 +132,7 @@ def _file_snapshots(out: dict, inv: list, recorded=None) -> None:
     seen, old, failed = {}, [], []
     # every id first: a snapshot holds the ids of what its datablock uses (a brush's paint curve made with it)
     todo = [(name, idb, u) for name in _SNAP_COLLS for idb in _ids(name)
-            if _snappable(name, idb) and (u := idmap.claim(idb))]
+            if _snappable(name, idb) and (u := claim(idb))]
     for name, idb, _u in todo:
         if name == "collections":   # D175: made again, its objects and child collections map back to the file's
             for x in (*idb.all_objects, *idb.children_recursive):
@@ -334,7 +334,7 @@ def _snapshots_back(values: dict, recorded=None, replace: bool = False, colls: b
             refused(("snap_load", uid, str(e)), f"could not make {rec[3]} again: {e}", e)
 
 
-def scene_loose(sc) -> dict:
+def scene_loose(sc, claim=idmap.claim) -> dict:
     """D151: datablocks no recorded object and no scene uses, recorded with the first recorded scene by
     name: texts, materials and worlds nothing uses, and every other datablock's custom properties and
     add-on data (where any are set). They aren't in the depsgraph: texts and properties are read
@@ -350,14 +350,14 @@ def scene_loose(sc) -> dict:
     for t in bpy.data.texts:
         if t.library is not None or t.name == TEXT_NAME:
             continue
-        tu = idmap.claim(t)
+        tu = claim(t)
         if tu:
             out[TEXT_PREFIX + tu] = {"body": t.as_string(),
                                      "props": {k: core.normalise(getattr(t, k)) for k in _TEXT_PROPS}}
             out[META_PREFIX + tu] = ["tx", t.name, bool(t.use_fake_user), ""]
             inv.append(tu)
     for m in _loose_mats():
-        mu = idmap.claim(m)
+        mu = claim(m)
         if mu:
             world = isinstance(m, bpy.types.World)
             out[(LWORLD_PREFIX if world else LMAT_PREFIX) + mu] = materials.material_record(m, suid)
@@ -373,11 +373,11 @@ def scene_loose(sc) -> dict:
             p = id_props(idb)
             if p is _ID_EMPTY4 or p is _ID_EMPTY5:
                 continue
-            u = idmap.claim(idb)
+            u = claim(idb)
             if u:
                 out[LPROPS_PREFIX + u] = p
     st = runtime._STATES.get(suid)
-    _file_snapshots(out, inv, (lambda k: st.values.get(("scene", k))) if st is not None else None)
+    _file_snapshots(out, inv, (lambda k: st.values.get(("scene", k))) if st is not None else None, claim)
     out[INV_LOOSE] = sorted(inv)
     return out
 
