@@ -741,6 +741,10 @@ def _read_back(obj, st: MeshState) -> None:
     st.removed.clear()
 
 
+# #918: Blender drops these after Edit Mode when they are all 0: no list and such a list are one thing
+NO_LIST = ("sharp_face", "sharp_edge", "material_index", "uv_seam")
+
+
 def _observe(obj, st: MeshState, full: bool, label: str, mode: str, me=None, deep=True):
     """Diff the mesh (or `me`, a copy of it) against the state. Returns an unsaved Step (seq=0) or None.
     With full, every attribute is compared, and the topology too (deep: see meshio.topology_equal)."""
@@ -781,7 +785,7 @@ def _observe(obj, st: MeshState, full: bool, label: str, mode: str, me=None, dee
     for key in keys:
         new = extra_vals.get(key) if meshio.is_extra(key) else meshio.read_channel(me, key, reuse=True)
         old = st.light.get(key)
-        if new is None and old is None:
+        if new is None and old is None or key == meshio.POSITION_KEY and not st.counts["POINT"]:       # #918: no point, no array or an empty one
             continue
         if key.startswith(meshio.IMG_PREFIX) and (old is None or new is None or old.size != new.size):
             # no baseline for this image yet, or it was resized: take it as it is, no step
@@ -799,7 +803,7 @@ def _observe(obj, st: MeshState, full: bool, label: str, mode: str, me=None, dee
             if old.size != new.size:
                 continue
             d = D.diff(key, old, new, (True, True))
-        if d is not None:
+        if d is not None and (len(d.vals) or key.split("|")[0].lstrip(".") not in NO_LIST):
             deltas.append(d)
     meshio.keep_buffers(keys)
     if not deltas:
@@ -1190,8 +1194,9 @@ def commit(obj, label: str | None = None, mode: str | None = None, full: bool = 
         h = _REG.create(uid)
         _journal("META", {"hist": h.uid, "members": list(h.members), "enabled": True,
                           "morph_target": None})
-    if visit:
+    if visit or step.kind == TOPO:      # #918: a mesh without a UV map gets one with the first shape added in Edit Mode
         datarec.take_uvmaps(obj, st, step)
+    if visit:
         _DYN_NATIVE.discard(uid)
     _number(step)
     at = h.cursor
@@ -1691,11 +1696,20 @@ def _scene_history(h) -> bool:
                and isinstance(x := m.get("extra"), dict) and "scene" in x for i in (h.cursor - 1, h.cursor))
 
 
-def _after_mesh_write(ob) -> None:
+def _after_mesh_write(ob, uvmaps: bool) -> None:
     try:
         adapters.after_mesh_write(ob)      # D108: UV map flags, once the UV maps exist again
     except Exception as e:
         log.error_once(("after_mesh_write", str(e)), f"could not finish restoring {ob.name}: {e}", e)
+    # A mesh's first UV map, made in Edit Mode, was a step of its own (files of older versions): the place between
+    # the two has the mesh with the map and the list without it. There, and where the mesh was written (uvmaps),
+    # the mesh says which maps there are; elsewhere the list may be another object's business (a linked duplicate).
+    st = datarec._state(idmap.uid_of(ob))
+    old = st.values.get(datarec.UVMAPS)
+    if uvmaps and old is not None and ob.type == "MESH" and ob.data is not None and not dyntopo_active(ob):
+        new = adapters.group_lists(ob)["uvmaps"]
+        if [u[0] for u in new] != [u[0] for u in old]:
+            st.values[datarec.UVMAPS] = new
 
 
 STOPPED_TEXT = "You can't go {way} past step {n}: a newer Hindsight saved a step there that this version can't read"
@@ -1827,6 +1841,15 @@ def _goto_history(h, pos: int, final: bool, acc: dict | None = None) -> dict:
         raise
 
 
+def _leave_edit(ob):
+    """What has ob's mesh in Edit Mode, taken out of it: ob itself or (D51) a linked duplicate. None: nobody."""
+    editor = ob if ob.mode == "EDIT" else _mesh_editor(ob)
+    if editor is not None:
+        with suspended(), bpy.context.temp_override(object=editor, active_object=editor):
+            bpy.ops.object.mode_set(mode="OBJECT")
+    return editor
+
+
 def _jump(h, pos: int, final: bool, acc: dict | None, at: dict) -> dict:
     """Move one history to pos and write what changed to Blender. With acc (a global jump), the
     move is noted in acc instead of being pushed onto Blender's undo stack on its own."""
@@ -1900,7 +1923,8 @@ def _jump(h, pos: int, final: bool, acc: dict | None, at: dict) -> dict:
             # written (going back, before it goes back to the earlier mesh; going forward, after it uses the later one),
             # unless another object records the later mesh: then they are of the earlier one (#156: Ctrl+L)
             relink_last = False
-            if "data" in data_keys.get("rna", ()):
+            swaps = "data" in data_keys.get("rna", ())
+            if swaps:
                 v = st.values.get(("rna", "data"))
                 if isinstance(v, str) and idmap.find(v) is None:
                     datarec.remake_mesh(h, v, h.cursor < b)     # #160: a mesh nothing used, so Blender didn't save it
@@ -1910,6 +1934,8 @@ def _jump(h, pos: int, final: bool, acc: dict | None, at: dict) -> dict:
                 if ob.mode == "EDIT":       # Blender doesn't change the mesh of an object in Edit Mode
                     with suspended(), bpy.context.temp_override(object=ob, active_object=ob):
                         bpy.ops.object.mode_set(mode="OBJECT")
+            # out of Edit Mode before the lists: leaving it makes a shape key again that the list took away (#987)
+            editor = _leave_edit(ob) if mesh_keys and not swaps else None
             if data_keys and not relink_last:
                 datarec.write(ob, st, data_keys, bool(mesh_keys))
                 wrote_data = True
@@ -1917,13 +1943,12 @@ def _jump(h, pos: int, final: bool, acc: dict | None, at: dict) -> dict:
                 if relink_last:
                     datarec.write(ob, st, data_keys)
                     wrote_data = True
-                _after_mesh_write(ob)
+                # only the list's own step went back, to right after this object's mesh step: the place between them
+                _after_mesh_write(ob, "uvmaps" in data_keys.get("object", ()) and any(
+                    e.target == target and e.meta.get("kind") != DATA for e in h.entries[:h.cursor][-1:]))
                 continue
-            # the mesh can be in Edit Mode through the object itself or (D51) through a linked duplicate
-            editor = ob if ob.mode == "EDIT" else _mesh_editor(ob)
-            if editor is not None:
-                with suspended(), bpy.context.temp_override(object=editor, active_object=editor):
-                    bpy.ops.object.mode_set(mode="OBJECT")
+            if swaps:
+                editor = _leave_edit(ob)
             fp = pushing and ob.mode == "OBJECT" and ob.type == "MESH" and target in datarec.tracked_uids()
             if fp and target not in meshes:
                 meshes[target] = [mesh_fingerprint(ob), None, ob.data.name]     # D205: the mesh written
@@ -1934,7 +1959,7 @@ def _jump(h, pos: int, final: bool, acc: dict | None, at: dict) -> dict:
                 _write_state(ob, merged or st, mesh_keys, final)
             elif final:
                 log.warn(OWNER_EDITED_TEXT.format(obj=ob.name, owner=datarec.mesh_owner_name(ob)))
-            _after_mesh_write(ob)
+            _after_mesh_write(ob, merged is not False)
             if fp:
                 meshes[target][1] = mesh_fingerprint(ob)
             if editor is not None:
