@@ -1637,10 +1637,11 @@ def _after_native_undo() -> None:
 
 _MAIN = threading.main_thread().ident
 _FOREIGN = [False]      # the last frame change was a render's or an export's own: what handlers wrote in it still waits
+_TELLING = [False]      # our own update runs: a handler that changes the frame in it is not answered with another one
 
 
 @persistent
-@guard.guarded("recorder")
+@guard.guarded("frame_change")
 def on_frame_change(_scene=None, depsgraph=None) -> None:
     """#888: a frame change evaluates what is still waiting without telling depsgraph_update_post, so a value or a key
     set right before it is told of here, before any other handler writes: that is nobody's step. Not in playback, a render,
@@ -1652,9 +1653,11 @@ def on_frame_change(_scene=None, depsgraph=None) -> None:
         _FOREIGN[0] = depsgraph != layer.depsgraph
     elif bpy.app.handlers.frame_change_pre[0] is not on_frame_change:
         ensure_handlers()       # another one wrote already: first from the next frame change on
-    elif not (_SUSPEND[0] or _FOREIGN[0] or bpy.app.is_job_running("RENDER") or getattr(bpy.context.screen, "is_animation_playing", False)) \
+    elif not (_SUSPEND[0] or _TELLING[0] or _FOREIGN[0] or bpy.app.is_job_running("RENDER") or getattr(bpy.context.screen, "is_animation_playing", False)) \
             and layer.depsgraph and any(not isinstance(u.id, bpy.types.Scene) for u in layer.depsgraph.updates):
-        layer.update()
+        _TELLING[0] = True
+        try: layer.update()
+        finally: _TELLING[0] = False
 
 
 _HANDLERS = (("depsgraph_update_post", on_depsgraph), ("frame_change_pre", on_frame_change), ("frame_change_post", on_frame_change),

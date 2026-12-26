@@ -3,7 +3,7 @@ a render make none, and a frame change with nothing waiting costs next to nothin
 import os, sys, tempfile, threading, time, types; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import bpy, hindsight
 import tests.harness as H
-from hindsight.bl import adapters, datarec, prefs, runtime
+from hindsight.bl import adapters, datarec, guard, prefs, runtime
 
 C, D = bpy.context, bpy.data
 
@@ -125,6 +125,33 @@ def test_each_handler_stands_once():
     bpy.ops.wm.save_as_mainfile(filepath=path); bpy.ops.wm.open_mainfile(filepath=path); stand(1, "file opened")
 
 
+def test_an_add_on_that_sets_the_frame_in_its_update_handler():
+    """Our own update calls that handler again: once, not until Python's limit (333 times)."""
+    for frames_set in (1, 3):
+        ob = start(); settle(); n = steps(); k = []; hl = bpy.app.handlers.depsgraph_update_post
+        def again(s, *_a):
+            k.append(1)
+            for _ in range(frames_set): s.frame_set(s.frame_current)
+        hl.append(again)
+        try: ob.data.color = (1, 0, 0); C.view_layer.update()
+        finally: hl.remove(again)
+        settle(); assert (len(k) <= 2, steps() - n, tuple(ob.data.color)) == (True, 1, (1, 0, 0)), (len(k), steps() - n, tuple(ob.data.color))
+
+
+def test_an_error_leaves_the_recording_on():
+    def bad(*_a): raise RuntimeError("somebody's handler")
+    ob = start(); hl = bpy.app.handlers.depsgraph_update_post; hl.insert(0, bad); n = steps()
+    try: ob.data.color = (1, 0, 0); C.scene.frame_set(20)
+    finally: hl.remove(bad)
+    settle(); assert steps() == n + 1 and not guard.failed(), (steps() - n, guard.failed())
+    real = runtime.bpy; layer = types.SimpleNamespace(depsgraph=C.view_layer.depsgraph, update=bad)
+    runtime.bpy = types.SimpleNamespace(**{**vars(bpy), "context": types.SimpleNamespace(view_layer=layer, screen=None)})
+    try: ob.data.color = (0, 1, 0); runtime.on_frame_change(C.scene); runtime.on_frame_change(C.scene)
+    finally: runtime.bpy = real
+    said = [f[0] for f in guard.failed()]; guard.reset(); assert said == ["frame_change"], said
+    n = steps(); ob.scale.x = 2; C.scene.frame_set(21); settle(); assert steps() > n, ("after an error", steps() - n)
+
+
 if __name__ == "__main__":
     H.run(test_set_then_frame)
     H.run(test_frames_alone_make_no_step)
@@ -133,4 +160,6 @@ if __name__ == "__main__":
     H.run(test_another_thread_touches_nothing)
     H.run(test_nothing_waiting_evaluates_nothing)
     H.run(test_each_handler_stands_once)
+    H.run(test_an_add_on_that_sets_the_frame_in_its_update_handler)
+    H.run(test_an_error_leaves_the_recording_on)
     H.finish()
