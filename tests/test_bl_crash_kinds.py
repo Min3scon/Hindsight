@@ -2,11 +2,12 @@
 last save comes back with its data (nothing in the file holds it, only the crash record)."""
 import os, pickle, sys, tempfile, time; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import bpy
+import numpy as np
 import tests.harness as H
 from tests import oracle as O
 from tests import t1_gate_lib as L
 from tests import test_bl_crash_objects as T
-from hindsight.core import globaltl
+from hindsight.core import globaltl, step as S
 from hindsight.bl import datarec, persistence, prefs, runtime
 
 C, D, ops = bpy.context, bpy.data, bpy.ops
@@ -53,6 +54,37 @@ def look():
             for ob in C.scene.objects if ob.name in KINDS}
 
 
+BIG = 5000      # attributes of over 4,096 elements stand in the step as arrays, not as a list of numbers
+SORTS = {"INT": ("value", 1, np.int32), "BOOLEAN": ("value", 1, np.int32), "BYTE_COLOR": ("color", 4, np.float32),
+         "FLOAT_VECTOR": ("vector", 3, np.float32)}
+
+
+def add_big():
+    hair = D.hair_curves.new("big hair"); hair.add_curves([5] * (BIG // 5))
+    both = [hair]
+    if hasattr(bpy.types.PointCloud, "resize"):         # before it a script can't give a cloud points
+        both.append(D.pointclouds.new("big cloud")); both[1].resize(BIG)
+    for d in both:
+        for t, (key, width, _) in SORTS.items():
+            v = np.arange(BIG * width) * 7 - 9000       # whole numbers below 0 too
+            v = v / 3 if t == "FLOAT_VECTOR" else v % 2 if t == "BOOLEAN" else v % 256 / 255 if width == 4 else v
+            for name in ("mine " + t, "position")[:1 + (t == "FLOAT_VECTOR")]:
+                a = d.attributes.get(name) or d.attributes.new(name, t, "POINT")
+                a.data.foreach_set(key, v.tolist())
+        C.scene.collection.objects.link(D.objects.new(d.name, d)); tick(); L.tick_like("Add"); tick()
+
+
+def numbers():
+    out = {}
+    for ob in C.scene.objects:
+        for a in ob.data.attributes if ob.name.startswith("big") else ():
+            if a.data_type in SORTS:
+                key, width, sort = SORTS[a.data_type]
+                v = np.zeros(len(a.data) * width, sort); a.data.foreach_get(key, v)
+                out[ob.name, a.name] = (a.domain, a.data_type, v.tobytes())
+    return out
+
+
 def setup():
     H.fresh(); T.SETTINGS.crash_recovery = "INTERRUPTED"; prefs.FORCE["record_scope"] = "EVERYTHING"
 
@@ -60,19 +92,21 @@ def setup():
 def work(place, path):
     setup()         # its own Blender: without this Hindsight is off in it and nothing is in the crash record
     T.opened(path); L.track_all(); datarec.set_file_tracked(True); runtime.set_global(C, True); tick()
-    for name, (add, change) in KINDS.items():
+    if place == "big":
+        add_big()
+    for name, (add, change) in KINDS.items() if place != "big" else ():
         add(); C.object.name = name; tick(); L.tick_like("Add"); tick()
         change(C.object.data); C.object.data.update_tag(); tick(); L.tick_like("Change"); tick()
     top = length()
     with open(path + ".truth", "wb") as f:
-        pickle.dump((top, look()), f)
-    go({"start": 0, "middle": top // 2, "end": top}[place])
+        pickle.dump((top, numbers() if place == "big" else look()), f)
+    go({"start": 0, "big": 0, "middle": top // 2, "end": top}[place])
     persistence.current_journal().flush()
     T.say(path + ".ready")
     time.sleep(100)                  # killed long before; never left behind
 
 
-def killed(place):
+def after_the_kill(place):
     setup()
     path = os.path.join(TMP, place + ".blend")
     bpy.ops.wm.save_as_mainfile(filepath=path)
@@ -83,6 +117,11 @@ def killed(place):
         top, was = pickle.load(f)
     T.opened(path); runtime.set_global(C, True); tick()
     assert length() == top, f"steps {top} -> {length()}"
+    return path, top, was
+
+
+def killed(place):
+    path, top, was = after_the_kill(place)
     for turn in range(2):
         go(0)
         assert not look(), sorted(look())
@@ -98,9 +137,30 @@ def test_killed_in_the_middle(): killed("middle")
 def test_killed_at_the_end(): killed("end")
 
 
+def test_big_ones_after_a_kill_repacked_and_saved():
+    path, top, was = after_the_kill("big")
+
+    def played(when):
+        go(0); assert not numbers(), when
+        go(top); got = numbers()
+        assert length() == top and got == was, (when, length(), top, [k for k in was if got.get(k) != was[k]])
+    played("after the kill")
+    big = [e for h in runtime.reg().all() for e in h.entries if S.has_lists(e.blob or S.step_to_bytes(e.step))]
+    assert len(big) == len({name for name, _ in was}) and len(was) >= 5, (len(big), list(was))
+    for e in big:
+        step = e.step or S.step_from_bytes(e.blob)
+        new = S.recompress(S.step_to_bytes(step, effort=S.QUICK))       # what the packer does with a step at rest
+        assert new and S.has_lists(new) and S.same_step(step, S.step_from_bytes(new)), "packed again"
+        e.blob = new; e.step = None
+    played("packed again")
+    bpy.ops.wm.save_mainfile(); T.opened(path); runtime.set_global(C, True); tick()
+    played("saved and opened")
+
+
 if __name__ == "__main__":
     if "child" in sys.argv:
         work(*sys.argv[sys.argv.index("child") + 1:][:2])
-    for t in (test_killed_at_the_start, test_killed_in_the_middle, test_killed_at_the_end):
+    for t in (test_killed_at_the_start, test_killed_in_the_middle, test_killed_at_the_end,
+              test_big_ones_after_a_kill_repacked_and_saved):
         H.run(t)
     H.finish()
