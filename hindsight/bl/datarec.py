@@ -1908,12 +1908,13 @@ def resolve_missing_refs() -> None:
                 if (ou, aid, apath) not in adapters.WANTED and (idb := idmap.find(ref)) is not None:
                     base, _dot, attr = path.rpartition(".")
                     with contextlib.suppress(Exception):      # a list's place (data.materials[0]) isn't one: written below
-                        setattr(owner.path_resolve(base), attr, idb)
+                        holder = owner.path_resolve(base) if base else owner
+                        setattr(holder, attr, idb)
+                        adapters.value_changed(holder.id_data)      # its record is from before the reference went in, the object's too
                         d.pop(path)
                         put.setdefault(aid, set()).add(apath)
-            if put:
-                adapters._VAL_CACHE.clear()       # read before the reference went in
             if put and st.values:
+                adapters.value_changed(owner)
                 st.values.update({k: v for k, v in capture(owner).items() if k[1] in put.get(k[0], ())})
             todo = {aid: left for aid, ps in todo.items() if (left := {p for p in ps if p not in put.get(aid, ()) or (ou, aid, p) in adapters.WANTED})}
             if not d:

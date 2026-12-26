@@ -94,7 +94,8 @@ class ObjectAdapter(Adapter):
             elif path.startswith(PART_PREFIX) and isinstance(v, dict):     # D137
                 st = idmap.find(path[len(PART_PREFIX):])
                 if st is not None:
-                    write_settings(st, v)
+                    ps = next((p.name for p in idb.particle_systems if p.settings == st), "")
+                    write_settings(st, v, (), idb, f'particle_systems["{ps}"].settings.', path)
         for path, v in values.items():          # D146: the groups' animation, after the groups
             if path.startswith(NGA_PREFIX) and isinstance(v, dict):
                 ng = idmap.find(path[len(NGA_PREFIX):])
@@ -341,7 +342,7 @@ def _recreate_object(scene, uid, body, snap):
     props = dict(body.get("props") or {})
     if "rotation_mode" in props:                 # the mode first: setting it converts the rotation
         set_struct_values(ob, {"rotation_mode": props.pop("rotation_mode")})
-    set_struct_values(ob, props)                 # exact location, rotation, scale and the rest
+    set_struct_values(ob, props, ob, "", SETTINGS_KEY)                 # exact location, rotation, scale and the rest
     if body.get("constraints"):
         _write_constraints(ob, body["constraints"])
     for w in body.get("modifiers") or ():

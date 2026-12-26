@@ -96,7 +96,7 @@ def _set_physics_modifier(ob, m, w) -> None:
             if made is not None and made.users == 0:
                 bpy.data.particles.remove(made)
         elif want is None and ps.settings is not None:
-            set_struct_values(ps.settings, pr.get("values") or {})
+            set_struct_values(ps.settings, pr.get("values") or {}, ob, f'particle_systems["{ps.name}"].settings.', PART_PREFIX + (pr.get("settings") or ""))
         ps.seed = int(pr.get("seed", ps.seed))
 
 
@@ -104,12 +104,12 @@ def _set_physics(ob, phys) -> None:
     if not isinstance(phys, dict):
         return
     if phys.get("collision") and getattr(ob, "collision", None) is not None:
-        set_struct_values(ob.collision, phys["collision"])
+        set_struct_values(ob.collision, phys["collision"], ob, "collision.", "physics")
     f = phys.get("field")
     if f and getattr(ob, "field", None) is not None:
         if "type" in f:                           # the type first: it decides which settings exist
             set_struct_values(ob.field, {"type": f["type"]})
-        set_struct_values(ob.field, f)
+        set_struct_values(ob.field, f, ob, "field.", "physics")
     rb = phys.get("rigid_body")
     if rb:
         try:
@@ -119,6 +119,6 @@ def _set_physics(ob, phys) -> None:
             if ob.rigid_body is not None:
                 if "type" in rb:
                     set_struct_values(ob.rigid_body, {"type": rb["type"]})
-                set_struct_values(ob.rigid_body, rb)
+                set_struct_values(ob.rigid_body, rb, ob, "rigid_body.", "physics")
         except Exception as e:
             log.error_once(("rigid_body", str(e)), f"could not bring back a rigid body: {e}", e)

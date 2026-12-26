@@ -7,11 +7,11 @@ from ...core.types import MISSING
 from .. import idmap
 from . import core
 from .animation import action_record, anim_values, write_action, write_anim
-from .core import refused, struct_values, to_rna
+from .core import _note_ref, refused, struct_values, to_rna
 from .drivers import with_current
 from .keys import (
     ACT_PREFIX, ANIMATED, ANIM_KEY, COMP_TREE, DATA_PREFIX, IDPROPS_KEY, INV_GROUPS, INV_LOOSE, MATA_PREFIX,
-    MATP_PREFIX, MAT_PREFIX, NGA_PREFIX, NG_PREFIX, PART_PREFIX, REF_KEY, SK_PREFIX, SYSPROPS_KEY,
+    MATP_PREFIX, MAT_PREFIX, MOD_PREFIX, NGA_PREFIX, NG_PREFIX, PART_PREFIX, REF_KEY, SK_PREFIX, SYSPROPS_KEY,
     WORLDP_PREFIX, WORLD_PREFIX)
 
 
@@ -302,7 +302,9 @@ def _set_gn_inputs(m, recs) -> None:
                 continue
             v = rec[a]
             if isinstance(v, dict) and "ref" in v:
-                v = idmap.find(v["ref"]) if v["ref"] else None
+                ref = v["ref"]
+                v = idmap.find(ref) if ref else None
+                _note_ref(m.id_data, f'modifiers["{m.name}"].properties.inputs.{ident}.{a}', ref, v, "object", MOD_PREFIX + m.name)
             try:
                 v = with_current(v, getattr(x, a))
                 setattr(x, a, to_rna(v) if not isinstance(v, bpy.types.ID) else v)
