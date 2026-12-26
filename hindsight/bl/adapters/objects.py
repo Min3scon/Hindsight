@@ -285,6 +285,8 @@ def _recreate_object(scene, uid, body, snap):
         refused(path=uid)       # as below: the next look makes no step of it
         return None
     data = idmap.find(body["data"]) if body.get("data") else None
+    if data is not None and data.id_type == "GREASEPENCIL" and bpy.app.version >= (4, 3):
+        data = None     # #848: a 4.2 pencil no object used opens as an annotation, which no object can have
     if data is None and body.get("type") == "MESH" and snap is not None:
         from .. import datarec
         data = datarec.make_mesh(body.get("data_name") or body.get("name") or "Mesh", body.get("data"), snap,
