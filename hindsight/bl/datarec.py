@@ -53,9 +53,10 @@ def _settle_time() -> float:
 _PASSIVE_PREFIXES = ("VIEW3D_OT_rotate", "VIEW3D_OT_move", "VIEW3D_OT_zoom", "VIEW3D_OT_navigate",
                      "VIEW3D_OT_view", "VIEW3D_OT_fly", "VIEW3D_OT_walk", "VIEW3D_OT_ndof",
                      "SCREEN_OT_", "WM_OT_", "UI_OT_", "IMAGE_OT_view", "NODE_OT_view",
-                     "GRAPH_OT_view", "ACTION_OT_view", "ANIM_OT_change_frame")
+                     "GRAPH_OT_view", "ACTION_OT_view", "ANIM_OT_change_frame",
+                     "RENDER_OT_render")      # it runs as long as the render does, and the person goes on working
 
-_LOOSE = (*adapters.keys.LOOSE_PREFIXES, adapters.INV_LOOSE, "@lx:", adapters.keys.SNAP_PREFIX, adapters.keys.DNA_PREFIX)
+_LOOSE = (*adapters.keys.LOOSE_PREFIXES, adapters.INV_LOOSE, adapters.INV_GROUPS, adapters.keys.NG_PREFIX, adapters.keys.NGA_PREFIX, "@lx:", adapters.keys.SNAP_PREFIX, adapters.keys.DNA_PREFIX)
 _DIRTY: dict = {}            # uid -> time of the last update seen
 _BODIES: dict = {}           # object uid -> its latest body, packed (see _body): to bring it back if deleted
 _BODY_DIRTY: set = set()     # object uids whose body must be read again
@@ -1724,6 +1725,15 @@ def write(idb, st: MeshState, data_keys: dict, shape: bool = False) -> None:
             baseline(ob, u)
 
 
+def last_recorded(uid, aid, path):
+    """The value a deleted object had last: its state's, or its own newest step's (a file opened after the deletion has no state)."""
+    if (aid, path) in _state(uid).values:
+        return _state(uid).values[(aid, path)]
+    h = _rt().reg().history_for(uid)
+    steps = (h.step(i) for i in range(h.cursor - 1, -1, -1) if h.entries[i].target == uid) if h else ()
+    return next((r.changes[path][1] for s in steps if s for r in s.records if r.adapter == aid and path in r.changes), None)
+
+
 def find_deleted(uid):
     """(scene, body, mesh snapshot) of the newest recorded deletion of uid at or before a scene
     history's cursor, or None."""
@@ -1926,17 +1936,31 @@ def crossed(moves) -> list:
                                        for i in range(len(h.entries))[min(h.cursor, p):max(h.cursor, p)])]
 
 
-def left_behind(moves, first=None):
-    """#793: call it before a jump of these (history, position) and its answer after: loose data that came or went, and collections
+_UNUSED: set = set()           # #838: ids of the loose data (node groups too) our own jumps left unused
+
+
+def left_changed() -> set:
+    """#838: the scenes whose record gives something our jumps left unused another name or Fake User than it has now: Blender tells nobody."""
+    return {u for u in (_local_scene_ids() & tracked_uids() if _UNUSED else ()) for x in _UNUSED
+            if (m := _state(u).values.get(("scene", adapters.keys.META_PREFIX + x))) and (d := idmap.find(x)) and [d.name, bool(d.use_fake_user)] != m[1:3]}
+
+
+def reach(moved) -> set | None:
+    """The ids left_behind compares after a jump of these histories; None: all."""
+    scenes, ids = _local_scene_ids(), {m for h in moved for m in h.members}
+    return ids | scenes if scenes.isdisjoint(ids) else None
+
+
+def left_behind(moves, first=None, gone=()):
+    """#793: call it before a jump of these (history, position) and its answer after: loose data (node groups too, #875) that came or went, and collections
     and hiding of the objects moved (of all if a scene's history moves), that differ from the record only then are the state now: the jump left them,
-    no step cuts what is ahead. No id is given (uid_of): a jump takes away what has one and no step."""
-    scenes = _local_scene_ids()
+    no step cuts what is ahead. gone: ids somebody else took away since. No id is given (uid_of): a jump takes away what has one and no step."""
     moved = crossed(moves)
     if not moved and first is None:
         return lambda: None
-    ids = {m for h in moved for m in h.members}
-    only, mine = first or (ids | scenes if scenes.isdisjoint(ids) else None, None)
-    found, uid, inv, A = set(), idmap.uid_of, ("scene", adapters.INV_LOOSE), adapters.objects
+    only, mine = first or (reach(moved), None)
+    mine is None and adapters.loose.forget_kept()
+    found, uid, invs, A = set(), idmap.uid_of, [("scene", i) for i in (adapters.INV_LOOSE, adapters.INV_GROUPS)], adapters.objects
     with idmap.frame():
         refs = {c: uid(c) or "" for c in bpy.data.collections} | {s.collection: f"scene:{uid(s)}" for s in bpy.data.scenes}
         for u in tracked_uids() if only is None else tracked_uids() & only:
@@ -1947,18 +1971,25 @@ def left_behind(moves, first=None):
                 now = {("object", "hide"): A._hidden(idb), ("object", "collections"): sorted(refs[c] for c in A.users_collection(idb))}
                 keys = {k for k in now if was.get(k, now[k]) != now[k]}
             else:
-                now = {("scene", p): v for p, v in adapters.scene_loose(idb, uid).items()}
-                keys = now.keys() ^ {k for k, v in was.items() if k[1].startswith(_LOOSE) and not (k[1][:4] == "@lx:" and v[0] == "ng")}
-                keys |= {*now[inv]} ^ {*was[inv]} if inv in now and inv in was else set()
+                now = {("scene", p): v for f in (adapters.scene_loose, adapters.scene_groups) for p, v in f(idb, uid).items() if p != adapters.keys.COMP_TREE}
+                keys = now.keys() ^ {k for k in was if k[1].startswith(_LOOSE)}
+                keys |= {(i, x) for i in invs if i in now and i in was for x in {*now[i]} ^ {*was[i]}}
+            if mine is None and not thing:       # a held drag goes there and back before it settles
+                adapters.loose._KEPT.update({k[1][len(adapters.keys.META_PREFIX):]: True for k, v in was.items() if k[1].startswith(adapters.keys.META_PREFIX) and v[0] == "lm" and v[2]})
+            keys = {k for k in keys if k[1].rpartition(":")[2] not in gone}
             found |= {(thing and u, k) for k in keys}
             rest = {k for k in keys if (thing and u, k) not in mine} if mine is not None else set()
+            for i, x in [k for k in rest if k[0] in invs and k[1] not in now[k[0]] and idmap.find(k[1])]:      # in use again, not gone
+                m = was.get(("scene", adapters.keys.META_PREFIX + x))      # (none for an action: no jump takes its Fake User off)
+                adapters.loose._KEPT[x] = bool(m and m[2])
             for k in rest - now.keys():
                 was.pop(k, None)        # (an id of the inventory is no key)
-            if ids := {k for k in rest if isinstance(k, str)}:
-                was[inv] = sorted({*was[inv]} ^ ids)
+            for i, x in [k for k in rest if k[0] in invs]:
+                was[i] = sorted({*was[i]} ^ {x})
+                (_UNUSED.add if x in now[i] else _UNUSED.discard)(x)
             was.update({k: now[k] for k in rest & now.keys()})
     adapters.forget_loose_data()        # what was read here is kept: a rename right after would be two steps, its name and its record
-    return lambda: left_behind((), (only, found))
+    return lambda only=only, gone=(): left_behind((), (only, found), gone)
 
 
 def _recorded(st: MeshState, aid: str, path: str):
@@ -2380,6 +2411,8 @@ def forget() -> None:
     _SWITCHES.clear()
     _RECENT.clear()
     _LEFT.clear()
+    _UNUSED.clear()
+    adapters.loose._KEPT.clear()
     _CLOCK.update(last=None, gap=0.0, batch=None)
     adapters.forget_materials()
     adapters.loose.forget_snapshots()

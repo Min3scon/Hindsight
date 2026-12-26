@@ -900,10 +900,9 @@ def _hold_unused(text) -> None:
     volume's empty file path as another one, #816)."""
     if _PROTECT["embed"]:
         return
-    from .adapters import loose
     try:
         text.pop(KEPT_PROP, None)
-        colls = {*loose._DATA_COLLS, "grease_pencils", "grease_pencils_v3"} - {"meshes", "volumes"}
+        colls = {*idmap.COLLECTIONS, "grease_pencils_v3"} - {"objects", "scenes", "shape_keys", "meshes", "volumes"}
         left = {u: d for c in colls for d in getattr(bpy.data, c, ())
                 if not d.users and d.library is None and (u := idmap.uid_of(d)) and idmap.find(u) == d}   # not a copy with its id
         steps = [e for h in runtime.reg().all() for e in reversed(h.entries)] if left else []
@@ -930,6 +929,7 @@ def _hold_unused(text) -> None:
         need = {u: d for u, d in left.items() if u not in extra}
         if need:
             text[KEPT_PROP] = need
+        runtime.reg().saved[runtime.UNUSED_KEY] = sorted(left)
     except Exception as e:
         guard.fail("saving", e, "could not keep the data of objects the slider can bring back")
 

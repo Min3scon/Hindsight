@@ -103,11 +103,13 @@ def group_owner_map() -> dict:
     if fc is not None and "ng_owner" in fc:
         return fc["ng_owner"]
     from .. import datarec
-    users = []
-    for u in datarec.tracked_uids():
-        ob = idmap.find(u)
-        if isinstance(ob, bpy.types.Object):
-            users.append((ob.name, u, ob))
+    users, seen, new, tracked = [], set(), {*bpy.data.node_groups}, datarec.tracked_uids()
+    while new:                       # up from the groups to the objects that use one, not every object's modifiers and materials
+        seen |= new
+        new = {x for s in bpy.data.user_map(subset=new).values() for x in s
+               if not isinstance(x, (bpy.types.Scene, bpy.types.Collection))} - seen
+        users += [(ob.name, u, ob) for ob in new if isinstance(ob, bpy.types.Object) and (u := idmap.uid_of(ob)) in tracked and idmap.find(u) == ob]
+        new = {x for x in new if not isinstance(x, bpy.types.Object)}
     out = {}
     for _n, u, ob in sorted(users, key=lambda t: t[0]):
         for g in groups_of(ob):
