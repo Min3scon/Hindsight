@@ -254,7 +254,7 @@ def test_what_was_purged_or_no_step_names_leaves():
     for how in ("purged", "cut"):
         low, _top, _look = begin("two materials", True)
         go(low)
-        save_open(how)
+        save_open(how); save_open(how)      # the second one is where Blender left them out
         assert {"One", "Two"} <= set(D.materials.keys()), how
         if how == "purged":
             D.orphans_purge()
