@@ -9,7 +9,7 @@ from .keys import ANIMATED, _BONES_CACHE
 from .membership import _write_constraints
 
 
-_BONE_SKIP = frozenset(_UI_PROPS | {"name", "hide", "hide_select", "select", "select_head", "select_tail"})
+_BONE_SKIP = frozenset(_UI_PROPS | {"color", "name", "hide", "hide_select", "select", "select_head", "select_tail"})
 
 
 def bones_of(arm) -> dict:

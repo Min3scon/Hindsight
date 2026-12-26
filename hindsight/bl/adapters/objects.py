@@ -28,7 +28,7 @@ from .loose import _recorded_loose, queue_left
 from .meshlists import mesh_lists, write_mesh_lists
 from .modifiers import modifier_values, write_modifiers
 from .particles import _particles, _physics, _set_physics, _set_physics_modifier
-from .settings import DATA_STRUCTS, _BODY_SKIP, _DATA_SKIP, _id_props, write_settings
+from .settings import DATA_TYPES, _BODY_SKIP, _DATA_SKIP, _id_props, write_settings
 
 
 class ObjectAdapter(Adapter):
@@ -54,7 +54,7 @@ class ObjectAdapter(Adapter):
         out.update(_ext_part(idb))             # D117 to D137: kept until a dependency changes
         d = idb.data
         if (d is not None and d.bl_rna.identifier in _GEOM_TYPES and d.library is None and idb.mode != "EDIT"
-                and d.bl_rna.identifier in DATA_STRUCTS and _owns_data(idb, d)):
+                and d.bl_rna.identifier in DATA_TYPES and _owns_data(idb, d)):
             # not kept with the rest: a point cloud's resize doesn't tell the depsgraph (D134)
             _put(out, DATA_PREFIX + GEOM, "the shape", geometry_of, d)      # D121, D131
         if idb.data is not None and hasattr(idb.data, "materials"):
@@ -147,7 +147,7 @@ class ObjectAdapter(Adapter):
         if dv and idb.data is not None and idb.data.library is None:
             write_id_props(idb.data, dv)
             if DATA_VALUES in dv and dv[DATA_VALUES] is not MISSING:
-                write_settings(idb.data, dv[DATA_VALUES], DATA_STRUCTS.get(idb.data.bl_rna.identifier) or ())
+                write_settings(idb.data, dv[DATA_VALUES])
             if GEOM in dv and dv[GEOM] is not MISSING and idb.mode != "EDIT":
                 write_geometry(idb.data, dv[GEOM])          # after the settings (lattice resolution)
         if SETTINGS_KEY in values and values[SETTINGS_KEY] is not MISSING:
@@ -194,8 +194,8 @@ def object_body(ob) -> dict:
         "hide": [bool(ob.hide_viewport), bool(ob.hide_render), bool(ob.hide_select)],
         "props": struct_values(ob, _BODY_SKIP),
         "constraints": [{"type": c.type, "name": c.name, "values": struct_values(c)} for c in ob.constraints],
-        "modifiers": [{"type": m.type, "name": m.name, "values": struct_values(m), "custom": _id_props(m),
-                       "gn": _gn_inputs(m), "nested": _nested_values(m), "particles": _particles(m)}
+        "modifiers": [{"type": m.type, "name": m.name, "values": (v := struct_values(m)), "custom": _id_props(m),
+                       "gn": _gn_inputs(m), "nested": _nested_values(v), "particles": _particles(m)}
                       for m in ob.modifiers],
         "physics": _physics(ob),
         "slots": [[s.link, idmap.ref_of(s.material) if s.material is not None else None] for s in ob.material_slots],
@@ -233,7 +233,7 @@ def _data_body(d) -> dict:
     if d is None or d.library is not None or d.bl_rna.identifier not in _REMAKE:
         return {}
     t = d.bl_rna.identifier
-    out = {"data_type": t, "data_values": settings.settings_of(d, _DATA_SKIP, DATA_STRUCTS.get(t) or ()),
+    out = {"data_type": t, "data_values": settings.settings_of(d, _DATA_SKIP),
            "data_props": id_props(d)}
     geo = geometry_of(d)
     if geo is not None:
@@ -251,7 +251,7 @@ def _remake_data(body):
     if body.get("data"):
         d[idmap.UID_PROP] = body["data"]
         idmap.note(d, body["data"])
-    write_settings(d, vals, DATA_STRUCTS.get(t) or ())
+    write_settings(d, vals)
     write_id_props(d, body.get("data_props") or {})
     if body.get("data_geom"):
         write_geometry(d, body["data_geom"])

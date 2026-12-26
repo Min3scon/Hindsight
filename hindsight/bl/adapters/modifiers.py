@@ -30,7 +30,7 @@ def modifier_values(ob) -> dict:
             vals = rec["values"]
             if m.type == "BEVEL" and any(f"{m.path_from_id()}.{k}" in driven for k in ("width", "width_pct")):
                 vals["width"] = vals["width_pct"] = ANIMATED        # one number in Blender under two names
-            nested = _nested_values(m)
+            nested = _nested_values(vals)
             if nested:
                 rec["nested"] = nested
             gn = _gn_inputs(m)
