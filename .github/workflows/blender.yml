@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include: [{"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 0, "args": "1 80"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 1, "args": "2 80"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 2, "args": "3 80"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 3, "args": "4 80"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 4, "args": "5 80"}]
+        include: [{"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 0, "args": "6 80"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 1, "args": "7 80"}]
     env:
       PIP_DISABLE_PIP_VERSION_CHECK: "1"
       PYTHONHASHSEED: "0"
