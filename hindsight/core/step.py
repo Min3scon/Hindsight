@@ -258,6 +258,15 @@ def step_from_bytes(b) -> Step:
                 before=before, after=after, extra=extra, records=records)
 
 
+def ids_in(e) -> set:
+    """The ids of data in the records of an entry's step, a packed one's not read: a save may ask it of all steps."""
+    s = e.step                  # first: the packer sets the blob, then takes the step
+    if s is None and not _N.step_info(_plain(e.blob))[-1]:
+        return set()            # no records: a mesh step isn't unpacked for this
+    b = records_to_bytes(s.records or []) if s is not None else _N.step_decode(_plain(e.blob))[13] or b""
+    return {x for x in set(b.decode().split('"')) if len(x) == 16}      # (and other texts that long, harmless)
+
+
 def version_of(b) -> int:
     """3 for format 3 blobs, 1 for formats 1 and 2, 0 if not a step (the container; the encoding: is_unknown)."""
     magic = bytes(memoryview(b)[:4])

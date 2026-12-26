@@ -5,11 +5,12 @@ import bpy
 import contextlib
 from ...core.types import MISSING
 from .. import idmap, log
-from . import settings
+from . import core, settings
 from .animation import write_action, write_anim
-from .bones import write_bones, write_pose
+from .bones import pose_values, write_bones, write_pose
 from .core import (
-    Adapter, _note_ref, animated_paths, kind_on, note_name, refused, set_struct_values, struct_values, to_rna)
+    Adapter, _note_ref, kind_on, note_name, refused, set_struct_values, struct_values, to_rna)
+from .drivers import animated_paths
 from .extparts import _FAILED, _ext_part, _part, _put, _upd
 from .geometry import _GEOM_TYPES, geometry_of, write_geometry
 from .idprops import (
@@ -23,9 +24,9 @@ from .materials import (
     _owned_refs, material_props, material_slots, owned_materials, write_group, write_material,
     write_material_slots)
 from .membership import _coll_from_ref, _coll_ref, _write_constraints, users_collection
-from .loose import queue_left
+from .loose import _recorded_loose, queue_left
 from .meshlists import mesh_lists, write_mesh_lists
-from .modifiers import modifier_values, write_modifiers
+from .modifiers import MOD_PREFIX, modifier_values, write_modifiers
 from .particles import _particles, _physics, _set_physics, _set_physics_modifier
 from .settings import DATA_STRUCTS, _BODY_SKIP, _DATA_SKIP, _id_props, write_settings
 
@@ -74,8 +75,10 @@ class ObjectAdapter(Adapter):
         # custom properties are read every time: ob["name"] = value doesn't tell the depsgraph
         _upd(out, "custom properties", id_props, idb,
              animated_paths(idb) if idb.animation_data is not None else None)   # D114
-        d = idb.data
-        if d is not None and d.library is None and _owns_data(idb, d):
+        if _EXT_CACHE[idb.session_uid][1] and not (     # it records its data (_ext_part asked just now)
+                idb.type in ("GREASEPENCIL", "GPENCIL") and d.users > 1 + bool(d.use_fake_user)
+                and not hasattr(bpy.data, "grease_pencils_v3")     # 4.3 to 4.5: scene_loose doesn't read those
+                and _recorded_loose() is not None):     # #780: a shared one's are the scene's (scene_loose)
             props = _part("the data's custom properties", id_props, d,
                           animated_paths(d) if getattr(d, "animation_data", None) is not None else None)
             for k, v in (props if props is not _FAILED else {}).items():
@@ -201,7 +204,13 @@ def object_body(ob) -> dict:
         "sys": _group_json(_sys_group(ob)),     # D114: Blender 5 keeps add-ons' data apart
         **_data_body(data),                     # D122: other data, to make it again when it's gone
         **_anim_body(ob),                       # D135: its animation, and its action if it's the only user
+        **_pose_body(ob),                       # #830
     }
+
+
+def _pose_body(ob) -> dict:
+    r = _part("the pose", pose_values, ob) if ob.type == "ARMATURE" else None
+    return {"pose": r} if r and r is not _FAILED else {}
 
 
 def _anim_body(ob) -> dict:
@@ -282,6 +291,7 @@ def _recreate_object(scene, uid, body, snap):
         return ob
     if not isinstance(body, dict):
         log.warn("an object can't be brought back: its details weren't recorded")
+        refused(path=uid)       # as below: the next look makes no step of it
         return None
     data = idmap.find(body["data"]) if body.get("data") else None
     if data is None and body.get("type") == "MESH" and snap is not None:
@@ -295,7 +305,9 @@ def _recreate_object(scene, uid, body, snap):
             refused(("remake", str(e)), f"could not make {body.get('name')}'s data again: {e}", e)
             data = None
     if data is None and body.get("type") not in ("EMPTY",):
-        log.warn(f"{body.get('name')} can't be brought back: its data is gone")
+        from .. import persistence
+        persistence._warn_once(f"{body.get('name')} can't be brought back: its data is gone")
+        refused(path=uid)       # the next look makes no step of it; a path of its own: the line above has said it
         return None
     ob = bpy.data.objects.new(body.get("name") or "Object", data)
     ob[idmap.UID_PROP] = uid
@@ -320,7 +332,7 @@ def _recreate_object(scene, uid, body, snap):
         try:
             m = ob.modifiers.new(w["name"], w["type"])
             m.name = w["name"]
-            set_struct_values(m, w.get("values") or {}, ob, f'modifiers["{m.name}"].')
+            set_struct_values(m, w.get("values") or {}, ob, f'modifiers["{m.name}"].', MOD_PREFIX + m.name)
             _set_id_props(m, w.get("custom"))
             _set_gn_inputs(m, w.get("gn"))
             _set_physics_modifier(ob, m, w)
@@ -342,6 +354,11 @@ def _recreate_object(scene, uid, body, snap):
     _write_group(ob, body.get("custom") or {})
     if body.get("sys"):
         _write_group(_sys_group(ob, create=True), body["sys"])
+    if body.get("pose"):
+        ob.data = data                          # #830: this gives a new armature object its pose bones at once
+        write_pose(ob, body["pose"])            # before the animation: drivers need the bones' constraints and properties
+        if any(n[2] == POSE_KEY for n in core.MISSING_REFS.get(uid, {}).values()):
+            core.WANTED[uid, "object", POSE_KEY] = body["pose"]     # its target comes later: a file just opened has no state of it
     if isinstance(body.get("anim"), dict):
         write_anim_of(ob, body["anim"])         # D135
     return ob
