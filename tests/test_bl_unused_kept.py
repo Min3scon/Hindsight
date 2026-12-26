@@ -103,7 +103,17 @@ def test_a_scene_step_made_while_the_object_stands_back_keeps_it():
     assert there() == (True, 0) and steps() == was, there()
 
 
+def test_global_history_keeps_an_asset_mark():
+    H.fresh(); bpy.ops.mesh.primitive_cube_add(); mats = bpy.context.object.data.materials
+    prefs.FORCE["record_scope"] = "EVERYTHING"; bpy.context.scene.hindsight.use_global = True; datarec.set_file_tracked(True); done("Start")
+    mats.append(bpy.data.materials.new("Kept")); done("Use"); bpy.data.materials["Kept"].asset_mark(); done("Mark"); mats.clear(); done("Clear")
+    end, was = runtime.scrub_info(bpy.context)["len"], steps()
+    for p in (*range(end - 1, -1, -1), *range(1, end + 1)): runtime.goto(bpy.context, p); done()
+    assert there() == (True, 0) and bpy.data.materials["Kept"].asset_data and steps() == was, there()
+
+
 for fn in (test_a_material_kept_with_a_fake_user, test_one_held_drag_there_and_back, test_cleared_or_deleted_at_the_start_wins, test_an_action_kept_with_a_fake_user,
-           test_global_history_takes_a_kept_material_away_before_its_making, test_a_scene_step_made_while_the_object_stands_back_keeps_it):
+           test_global_history_takes_a_kept_material_away_before_its_making, test_a_scene_step_made_while_the_object_stands_back_keeps_it,
+           test_global_history_keeps_an_asset_mark):
     H.run(fn)
 H.finish()
