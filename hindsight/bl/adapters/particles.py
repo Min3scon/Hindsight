@@ -9,7 +9,8 @@ from .keys import PART_PREFIX
 from .settings import _ID_SKIP
 
 
-_PART_SKIP = frozenset(_UI_PROPS | _ID_SKIP | {"active_texture_index", "active_instanceweight_index"})
+# material_slot is `material` by name, looked up on the ACTIVE object before 5.0: read there it changes with the selection
+_PART_SKIP = frozenset(_UI_PROPS | _ID_SKIP | {"active_texture_index", "active_instanceweight_index", "material_slot"})
 
 
 def particle_owner_map() -> dict:

@@ -94,7 +94,7 @@ class ObjectAdapter(Adapter):
             elif path.startswith(PART_PREFIX) and isinstance(v, dict):     # D137
                 st = idmap.find(path[len(PART_PREFIX):])
                 if st is not None:
-                    write_settings(st, v)
+                    write_settings(st, {i: x for i, x in v.items() if i != "material_slot"})      # (in older recordings: see _PART_SKIP)
         for path, v in values.items():          # D146: the groups' animation, after the groups
             if path.startswith(NGA_PREFIX) and isinstance(v, dict):
                 ng = idmap.find(path[len(NGA_PREFIX):])
