@@ -79,11 +79,14 @@ def run(name):
             bpy.ops.wm.open_mainfile(filepath=blend)
             look()
             now = steps()
-            new = [h.entries[-1].meta.get("label") for h in runtime.reg().histories.values() if len(now.get(h.uid, ())) > len(want.get(h.uid, ()))]
-            assert new in ([], [runtime.OUTSIDE_LABEL]), (name, tl, r, "open", want, now)
+            new = [(h.uid, e.meta.get("kind"), e.meta.get("label")) for h in runtime.reg().histories.values()
+                   for e in h.entries if e.seq not in want.get(h.uid, ())]
+            # (#901, not on Windows: one step a history and kind, the way back once more)
+            assert len({*new}) == len(new) and {x[2] for x in new} <= {runtime.OUTSIDE_LABEL}, (name, tl, r, "open", new, want, now)
+            assert not new or sys.platform != "win32", (name, tl, r, "open", new)
             assert sum(map(len, now.values())) == sum(map(len, want.values())) + len(new), (name, tl, r, "open", want, now)
             assert all(now[u][:len(v)] == v for u, v in want.items()), (name, tl, r, "open", want, now)
-            if new:      # Linux and macOS: the opening makes one step of its own; everything after it is checked the same
+            if new:      # Linux and macOS: the opening makes steps of its own; everything after it is checked the same
                 print("KNOWN #901:", name, tl, r, new)
             assert values() == zero, (name, tl, r, "0 after save and open", zero, values())
             goto(tl, True, want)
