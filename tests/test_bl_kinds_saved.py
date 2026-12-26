@@ -319,6 +319,14 @@ def test_data_only_a_property_uses():
 
 
 def test_kept_as_long_as_one_step_names_it():
+    was_s, ps.READ_S = ps.READ_S, float("inf")      # every step is read, however slow the computer is
+    try:
+        kept_as_long_as_one_step_names_it()
+    finally:
+        ps.READ_S = was_s
+
+
+def kept_as_long_as_one_step_names_it():
     for last_first in (False, True):
         low, top = points_at(False)
         ob, d = D.objects["Cube"], D.curves["Held"]
