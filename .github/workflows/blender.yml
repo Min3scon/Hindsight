@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include: [{"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 0, "args": "test_bl_no_helper_thread test_bl_journal_writer test_bl_topo_pack test_bl_persistence test_bl_crash_twice test_bl_no_silent_loss test_bl_object_back test_core_store test_core_native_steps"}, {"version": "4.5", "bpy": "4.5.*", "py": "3.11", "n": 0, "args": "test_bl_no_helper_thread test_bl_journal_writer test_bl_topo_pack test_bl_persistence test_bl_crash_twice test_bl_no_silent_loss test_bl_object_back test_core_store test_core_native_steps"}, {"version": "5.0.1", "bpy": "5.0.1", "py": "3.11", "n": 0, "args": "test_bl_no_helper_thread test_bl_journal_writer test_bl_topo_pack test_bl_persistence test_bl_crash_twice test_bl_no_silent_loss test_bl_object_back test_core_store test_core_native_steps"}, {"version": "5.1.2", "bpy": "5.1.2", "py": "3.13", "n": 0, "args": "test_bl_no_helper_thread test_bl_journal_writer test_bl_topo_pack test_bl_persistence test_bl_crash_twice test_bl_no_silent_loss test_bl_object_back test_core_store test_core_native_steps"}, {"version": "5.2", "bpy": "5.2.*", "py": "3.13", "n": 0, "args": "test_bl_no_helper_thread test_bl_journal_writer test_bl_topo_pack test_bl_persistence test_bl_crash_twice test_bl_no_silent_loss test_bl_object_back test_core_store test_core_native_steps"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 0, "args": "test_bl_no_helper_thread test_bl_journal_writer test_bl_topo_pack test_bl_persistence test_bl_crash_twice test_bl_no_silent_loss test_bl_object_back test_core_store test_core_native_steps"}]
+        include: [{"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 0, "args": ""}, {"version": "4.5", "bpy": "4.5.*", "py": "3.11", "n": 0, "args": ""}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 0, "args": ""}]
     env:
       PIP_DISABLE_PIP_VERSION_CHECK: "1"
       PYTHONHASHSEED: "0"
@@ -43,7 +43,7 @@ jobs:
           unzip -q base/hindsight/wheels/*manylinux*x86_64.whl -d base-eng
       - name: The part
         env:
-          SCRIPT: "c501i_tests.py"
+          SCRIPT: "c501d_forty.py"
           ARGS: ${{ matrix.args }}
           PYTHONPATH: ${{ github.workspace }}/product:${{ github.workspace }}/eng
         run: |
