@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.IO.Compression;
+using System.Linq;
 using System.Text;
 using System.Threading.Tasks;
 using UnityEditor;
@@ -199,7 +200,9 @@ namespace Hindsight.Editor
             {
                 if (string.IsNullOrEmpty(entry.objectId)) continue;
                 Objects.TryGetValue(entry.objectId, out RecordedObject old);
-                if (old != null && old.State != null) ChildrenOf(old.State.parentId).Remove(entry.objectId);
+                // Not moved: its index also counts siblings that aren't recorded, the list here doesn't (#928).
+                bool stays = old?.State != null && entry.change != "deleted" && entry.after != null && (old.State.parentId ?? "") == (entry.after.parentId ?? "") && old.State.siblingIndex == entry.after.siblingIndex;
+                if (old != null && old.State != null && !stays) ChildrenOf(old.State.parentId).Remove(entry.objectId);
                 if (entry.change == "deleted") { Objects.Remove(entry.objectId); continue; }
                 var values = old == null || entry.change == "created"
                     ? new Dictionary<string, Dictionary<string, string>>(StringComparer.Ordinal)
@@ -221,7 +224,7 @@ namespace Hindsight.Editor
                     }
                 var record = new RecordedObject { State = entry.after ?? (old != null ? old.State : null), Values = values };
                 Objects[entry.objectId] = record;
-                if (entry.objectId == HindsightSceneCapture.SceneSettingsId || record.State == null) continue;
+                if (entry.objectId == HindsightSceneCapture.SceneSettingsId || record.State == null || stays) continue;
                 placed.Add(record);
                 placedIds.Add(entry.objectId);
             }
@@ -1086,9 +1089,18 @@ namespace Hindsight.Editor
                     Dictionary<string, string> setPaths = null;
                     set?.TryGetValue(component.Key, out setPaths);
                     foreach (string path in new List<string>(component.Value.Keys))
-                        if (component.Value[path].Length == 0 || (setPaths != null && setPaths.ContainsKey(path))) component.Value.Remove(path);
+                        if ((component.Value[path].Length == 0 && !WasThere(component.Value, path)) || (setPaths != null && setPaths.ContainsKey(path))) component.Value.Remove(path);
                 }
             return back;
+        }
+
+        /// <summary>An element below every known size of the arrays it is in was there: its "" is an empty text, not a value nobody knows (#822).</summary>
+        internal static bool WasThere(Dictionary<string, string> values, string path)
+        {
+            bool there = false;
+            foreach (System.Text.RegularExpressions.Match m in System.Text.RegularExpressions.Regex.Matches(path, @"\.Array\.data\[(\d+)\]"))
+                if (values.TryGetValue(path.Substring(0, m.Index) + ".Array.size", out string size) && !(there = int.TryParse(size, out int had) && int.TryParse(m.Groups[1].Value, out int at) && at < had)) return false;
+            return there;
         }
 
         [Serializable] private sealed class AssetsView { public AssetChange[] assets; }
@@ -1598,6 +1610,7 @@ namespace Hindsight.Editor
                 }
                 changed.Add(new KeyValuePair<string, RecordedObject>(id, wanted));
             }
+            GameObject ParentOf(SceneObjectState state) => Find(state.parentId) ?? (live ? HindsightSceneCapture.FindUnrecorded(state.parentId, Scene) : null);
             void SetParent(Transform child, Transform to)
             {
                 if (live) Undo.SetTransformParent(child, to, UndoName);
@@ -1611,7 +1624,7 @@ namespace Hindsight.Editor
                 GameObject gameObject = Find(pair.Key);
                 HashSet<string> keys = SyncComponents(gameObject, old != null ? old.State.componentTypes : null, pair.Value.State.componentTypes);
                 if (keys != null) remade[pair.Key] = keys;
-                GameObject parent = Find(pair.Value.State.parentId);
+                GameObject parent = ParentOf(pair.Value.State);
                 Transform parentTransform = parent != null ? parent.transform : null;
                 if (gameObject.transform.parent != parentTransform)
                 {
@@ -1619,7 +1632,7 @@ namespace Hindsight.Editor
                     if (parentTransform != null && parentTransform.IsChildOf(gameObject.transform))
                         foreach (KeyValuePair<string, RecordedObject> other in changed)
                         {
-                            GameObject child = Find(other.Key), its = Find(other.Value.State.parentId);
+                            GameObject child = Find(other.Key), its = ParentOf(other.Value.State);
                             if (child.transform.parent != null && child.transform.parent != (its != null ? its.transform : null)) SetParent(child.transform, null);
                         }
                     SetParent(gameObject.transform, parentTransform);
@@ -1689,17 +1702,32 @@ namespace Hindsight.Editor
                 if (!target.Children.TryGetValue(parentId, out List<string> wanted)) continue;
                 // Children already in the recorded order are not set again: each set rebuilds Unity's hierarchy.
                 if (built.Children.TryGetValue(parentId, out List<string> had) && InOrder(had, wanted, fresh)) continue;
-                int index = 0;
-                foreach (string id in wanted)
+                // The ones out of order are moved, each once (Unity's undo mixes up two moves of one object), to their recorded place
+                // between their neighbours. The others, and every sibling that isn't recorded, are never touched (#928).
+                Transform above = wanted.ConvertAll(Find).Find(g => g != null)?.transform.parent;
+                List<string> kids = wanted.FindAll(id => Find(id) != null && Find(id).transform.parent == above);
+                List<int> at = kids.ConvertAll(id => Find(id).transform.GetSiblingIndex()), ends = new List<int>();
+                HashSet<int> stay = new HashSet<int>(), moving = new HashSet<int>(at);
+                // Of two rows as long, the one with as many unrecorded siblings before it as recorded stays: moving the other brings both back.
+                List<int> sorted = at.OrderBy(x => x).ToList();
+                var fits = new HashSet<int>(at.Where((x, n) => x - sorted.BinarySearch(x) == target.Objects[kids[n]].State.siblingIndex - n));
+                var below = new Dictionary<int, int>(); // the longest rising row of those that were here stays
+                foreach (int i in at.Where((x, n) => Old(kids[n])?.State is SceneObjectState was && (was.parentId ?? string.Empty) == parentId))
+                { int n = ~ends.BinarySearch(i); below[i] = n > 0 ? ends[n - 1] : -1; if (n == ends.Count) ends.Add(i); else if (fits.Contains(i) || !fits.Contains(ends[n])) ends[n] = i; }
+                for (int i = ends.Count > 0 ? ends[ends.Count - 1] : -1; i >= 0; i = below[i]) { stay.Add(i); moving.Remove(i); }
+                if (moving.Count == 0) continue;
+                List<int> now = Enumerable.Range(0, Math.Max(above != null ? above.childCount : Scene.rootCount, at.Max() + 1)).ToList(), row = now.FindAll(x => !moving.Contains(x));
+                for (int k = 0; k < kids.Count; k++)
                 {
-                    GameObject child = Find(id);
-                    if (child == null) continue;
-                    if (child.transform.GetSiblingIndex() != index)
-                    {
-                        if (live) Undo.SetSiblingIndex(child.transform, index, UndoName);
-                        else child.transform.SetSiblingIndex(index);
-                    }
-                    index++;
+                    if (stay.Contains(at[k])) continue;
+                    Transform child = Find(kids[k]).transform;
+                    int next = at.FindIndex(k, stay.Contains), was = now.IndexOf(at[k]), low = k == 0 ? 0 : row.IndexOf(at[k - 1]) + 1;
+                    int index = Math.Min(next < 0 ? row.Count : row.IndexOf(at[next]), Math.Max(low, target.Objects[kids[k]].State.siblingIndex));
+                    row.Insert(index, at[k]); now.RemoveAt(was);
+                    now.Insert(index = index == 0 ? 0 : now.IndexOf(row[index - 1]) + 1, at[k]);
+                    if (index == was) continue;
+                    if (live) Undo.SetSiblingIndex(child, index, UndoName);
+                    else child.SetSiblingIndex(index);
                 }
             }
             built = target.Clone();
@@ -1717,24 +1745,49 @@ namespace Hindsight.Editor
                 // A Transform's position, rotation and scale were set from the object's state.
                 if (target is Transform && (pair.Key.StartsWith("m_LocalPosition.", StringComparison.Ordinal)
                     || pair.Key.StartsWith("m_LocalRotation.", StringComparison.Ordinal) || pair.Key.StartsWith("m_LocalScale.", StringComparison.Ordinal))) continue;
-                string now = before != null ? (before.TryGetValue(pair.Key, out string had) ? had : null)
-                    : current.TryGetValue(pair.Key, out string value) ? HindsightPropertyValues.ForHistory(value, IdOf) : string.Empty;
+                string now = before != null ? (before.TryGetValue(pair.Key, out string had) && (had.Length > 0 || !EngineStepWriter.WasThere(values, pair.Key) || EngineStepWriter.WasThere(before, pair.Key)) ? had : null)
+                    : current.TryGetValue(pair.Key, out string value) ? HindsightPropertyValues.ForHistory(value, IdOf) : null; // a place not there yet is not empty: it comes as a copy
                 if (!string.Equals(now, pair.Value, StringComparison.Ordinal)) paths.Add(pair.Key);
             }
             if (paths.Count == 0) return;
+            // A managed reference that changes type (#743) gets a new object with its type's own values: made before any size in
+            // it is set, and written whole.
+            bool IsType(string path) => values[path]?.StartsWith("type:", StringComparison.Ordinal) == true;
+            var made = new HashSet<string>(paths.FindAll(IsType), StringComparer.Ordinal);
+            bool InMade(string path)
+            {
+                for (int dot = path.IndexOf('.'); dot >= 0; dot = path.IndexOf('.', dot + 1)) if (made.Contains(path.Substring(0, dot))) return true;
+                return false;
+            }
+            if (made.Count > 0)
+            {
+                var changed = new HashSet<string>(paths, StringComparer.Ordinal);
+                paths = new List<string>(values.Keys).FindAll(path => changed.Contains(path) || InMade(path));
+            }
             paths.Sort((a, b) =>
             {
-                bool sa = a.EndsWith(".Array.size", StringComparison.Ordinal), sb = b.EndsWith(".Array.size", StringComparison.Ordinal);
+                bool sa = IsType(a) || a.EndsWith(".Array.size", StringComparison.Ordinal), sb = IsType(b) || b.EndsWith(".Array.size", StringComparison.Ordinal);
                 return sa != sb ? (sa ? -1 : 1) : a.Length.CompareTo(b.Length);
             });
             using (var serialized = new SerializedObject(target))
             {
-                foreach (string path in paths)
-                    if (HindsightPropertyValues.TryWrite(serialized, path, values[path], Find, out bool structural) && structural)
+                // FindProperty counts an array's elements from the first on, each time: many values go in one walk, after types and sizes.
+                int alone = paths.Count <= 32 ? paths.Count : paths.FindIndex(path => !IsType(path) && !path.EndsWith(".Array.size", StringComparison.Ordinal));
+                if (alone < 0) alone = paths.Count;
+                foreach (string path in paths.GetRange(0, alone))
+                    if (HindsightPropertyValues.TryWrite(serialized, path, values[path], Find, out bool structural) && structural
+                        && !path.EndsWith(".Array.size", StringComparison.Ordinal)) // a size shows in this SerializedObject at once
                     {
                         Apply(serialized);
                         serialized.Update();
                     }
+                var rest = new HashSet<string>(paths.GetRange(alone, paths.Count - alone), StringComparer.Ordinal);
+                SerializedProperty at = serialized.GetIterator();
+                for (bool enter = true; rest.Count > 0 && at.Next(enter);)
+                {
+                    HindsightPropertyValues.ValueOf(at, out enter);
+                    if (rest.Remove(at.propertyPath)) HindsightPropertyValues.TryWrite(at, values[at.propertyPath], Find, out _);
+                }
                 Apply(serialized);
             }
         }

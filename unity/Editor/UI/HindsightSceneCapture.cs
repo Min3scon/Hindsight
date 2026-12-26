@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
@@ -342,6 +343,10 @@ namespace Hindsight.Editor
         internal static GameObject FindLive(string objectId, Scene scene)
             => objectId != null && knownObjects.TryGetValue(objectId, out ObjectSnapshot known) && known.Target != null && known.Target.scene == scene ? known.Target : null;
 
+        /// <summary>The parent of a recorded object, when it isn't recorded itself (#928).</summary>
+        internal static GameObject FindUnrecorded(string objectId, Scene scene)
+            => string.IsNullOrEmpty(objectId) ? null : objectIds.Where(p => p.Value == objectId).Select(p => SessionId.Find(p.Key)).OfType<GameObject>().FirstOrDefault(g => g != null && g.scene == scene);
+
         /// <summary>Commits the operation being gathered now, so a jump never takes it in.</summary>
         internal static void CommitNow()
         {
@@ -361,7 +366,7 @@ namespace Hindsight.Editor
                 {
                     var gameObject = SessionId.Find(id) as GameObject;
                     bool live = gameObject != null && IsCaptureScene(gameObject.scene);
-                    if (live && HindsightRecordFilter.Excludes(gameObject)) continue;
+                    if (live && (HindsightRecordFilter.Excludes(gameObject) || PassedBy(gameObject))) continue;
                     leftOut.Remove(id);
                     if (live) included.Add(id);
                 }
@@ -462,6 +467,7 @@ namespace Hindsight.Editor
             Timed(() =>
             {
                 string sceneId = SceneIdOf(scene);
+                var left = new HashSet<string>(StringComparer.Ordinal); // parents that lost a child: the siblings there moved up
                 var live = new Dictionary<string, GameObject>(StringComparer.Ordinal);
                 foreach (string id in ids)
                 {
@@ -470,6 +476,7 @@ namespace Hindsight.Editor
                     if (gameObject != null) { Bind(gameObject, id); live[id] = gameObject; }
                     else if (knownObjects.TryGetValue(id, out ObjectSnapshot old))
                     {
+                        left.Add(ParentKey(old));
                         ForgetValues(old);
                         RemoveKnown(old);
                         objectIds.Remove(old.InstanceId);
@@ -482,6 +489,7 @@ namespace Hindsight.Editor
                     knownObjects.TryGetValue(pair.Key, out ObjectSnapshot old);
                     if (old != null) ForgetValues(old);
                     ObjectSnapshot snapshot = CaptureSnapshot(pair.Value, sceneId, old, old == null);
+                    if (old != null && ParentKey(old) != ParentKey(snapshot)) left.Add(ParentKey(old));
                     SetKnown(snapshot);
                     ForgetValues(snapshot);
                     adoptedCounts[SessionId.Of(pair.Value)] = EditorUtility.GetDirtyCount(pair.Value);
@@ -502,6 +510,7 @@ namespace Hindsight.Editor
                         || !knownObjects.TryGetValue(siblingId, out ObjectSnapshot known) || known.Target != sibling) continue;
                     known.SiblingIndex = sibling.transform.GetSiblingIndex();
                 }
+                TakeInOrder(left);
                 knownRootCounts[SessionId.Of(scene)] = scene.rootCount;
             });
         }
@@ -881,7 +890,7 @@ namespace Hindsight.Editor
                     SessionId id = SessionId.Of(pair.Key);
                     bool known = lastValues.ContainsKey(id);
                     if (known && !newOperation) continue;
-                    Dictionary<string, string> before = ValuesBefore(pair.Key, pair.Value);
+                    Dictionary<string, string> before = ValuesBefore(pair.Key, pair.Value, LostBytes / byTarget.Count);
                     if (newOperation) overrides[id] = before;
                     if (!known) Store(id, before);
                 }
@@ -959,7 +968,7 @@ namespace Hindsight.Editor
                 case ObjectChangeKind.ChangeGameObjectStructureHierarchy:
                     // Children may have been added, removed or changed (a prefab applied or reverted).
                     stream.GetChangeGameObjectStructureHierarchyEvent(i, out var hierarchy);
-                    if (IsCaptureScene(hierarchy.scene)) { createdRoots.Add(SessionId.Of(hierarchy)); restructuredRoots.Add(SessionId.Of(hierarchy)); }
+                    if (IsCaptureScene(hierarchy.scene) && !PassedBy(SessionId.Find(SessionId.Of(hierarchy)) as GameObject)) { createdRoots.Add(SessionId.Of(hierarchy)); restructuredRoots.Add(SessionId.Of(hierarchy)); }
                     break;
                 case ObjectChangeKind.ChangeGameObjectParent:
                     stream.GetChangeGameObjectParentEvent(i, out var parent);
@@ -968,7 +977,7 @@ namespace Hindsight.Editor
                 case ObjectChangeKind.UpdatePrefabInstances:
                     stream.GetUpdatePrefabInstancesEvent(i, out var prefabs);
                     if (!IsCaptureScene(prefabs.scene)) break;
-                    foreach (SessionId id in SessionId.InstancesOf(prefabs)) { createdRoots.Add(id); restructuredRoots.Add(id); }
+                    foreach (SessionId id in SessionId.InstancesOf(prefabs)) if (!PassedBy(SessionId.Find(id) as GameObject)) { createdRoots.Add(id); restructuredRoots.Add(id); }
                     break;
                 case ObjectChangeKind.ChangeChildrenOrder:
                     // Every sibling may have moved; Compare keeps the ones whose index changed.
@@ -1338,7 +1347,7 @@ namespace Hindsight.Editor
                     if (created.Contains(id)) continue;
                     var gameObject = SessionId.Find(id) as GameObject;
                     if (gameObject == null || !IsCaptureScene(gameObject.scene)) continue;
-                    if (HindsightRecordFilter.Excludes(gameObject)) { leftOut.Add(id); continue; }
+                    if (HindsightRecordFilter.Excludes(gameObject) || PassedBy(gameObject)) { leftOut.Add(id); continue; }
                     string sceneId = SceneIdOf(gameObject.scene);
                     if (!knownObjects.TryGetValue(GetObjectId(gameObject, sceneId), out ObjectSnapshot before))
                     {
@@ -1789,26 +1798,127 @@ namespace Hindsight.Editor
             }
         }
 
-        private static Dictionary<string, string> ValuesBefore(UnityEngine.Object target, List<PropertyModification> previous)
+        // shortcut: elements an array lost that would fill half of the journal's 4 MiB payload are not recorded, the smaller array is:
+        // a payload past it stops the recording. Upgrade when a step can span records (#198).
+        private const int LostBytes = 2 << 20;
+
+        private static Dictionary<string, string> ValuesBefore(UnityEngine.Object target, List<PropertyModification> previous, int room)
         {
             Dictionary<string, string> values = HindsightPropertyValues.Read(target);
             var shorter = new List<(string Elements, int Size)>();
-            using (var serialized = new SerializedObject(target))
-                foreach (PropertyModification modification in previous)
-                    if (values.ContainsKey(modification.propertyPath)
-                        && HindsightPropertyValues.TryReadPrevious(serialized, modification, out string value))
+            var replaced = new List<(string Path, string Id)>();
+            using var serialized = new SerializedObject(target);
+            SerializedObject was = null;
+            bool longer = false;
+            // Elements of one array are of one type, except what managed references hold: one FindProperty, which counts from the first on, serves all.
+            bool managed = previous.Exists(m => m.propertyPath.StartsWith(Managed, StringComparison.Ordinal))
+                || System.Linq.Enumerable.Any(values.Values, v => v.StartsWith("type:", StringComparison.Ordinal));
+            Dictionary<string, List<string>> holders = managed ? Holders(serialized) : null;
+            var places = new Dictionary<string, SerializedProperty>(StringComparer.Ordinal);
+            foreach (PropertyModification modification in previous)
+                foreach (string path in ReadPaths(holders, values, modification.propertyPath))
+                {
+                    // #822: an array that had more elements gets their places back in a copy that is never applied. From none: Unity does
+                    // not report a lost element that was 0 or empty, and a place added after others is a copy of the last one.
+                    if (room > 0 && path.EndsWith(".Array.size", StringComparison.Ordinal) && int.TryParse(modification.value, out int had)
+                        && (values.TryGetValue(path, out string left) ? int.TryParse(left, out int have) && had > have : longer))
+                        longer |= HindsightPropertyValues.TryWrite(was ??= new SerializedObject(target), path, "0", null, out _)
+                            && HindsightPropertyValues.TryWrite(was, path, modification.value, null, out _);
+                    string place = managed ? path : System.Text.RegularExpressions.Regex.Replace(path, @"\[\d+\]", "[]");
+                    if (!places.TryGetValue(place, out SerializedProperty property) || property == null) places[place] = property = serialized.FindProperty(path) ?? was?.FindProperty(path);
+                    if (property != null && property.propertyType == SerializedPropertyType.ManagedReference
+                        && modification.value != property.managedReferenceId.ToString(CultureInfo.InvariantCulture)) replaced.Add((path, modification.value));
+                    if ((longer || values.ContainsKey(path)) && HindsightPropertyValues.TryReadPrevious(property, modification, out string value))
                     {
-                        values[modification.propertyPath] = value;
-                        if (modification.propertyPath.EndsWith(".Array.size", StringComparison.Ordinal) && int.TryParse(value, out int size))
-                            shorter.Add((modification.propertyPath.Substring(0, modification.propertyPath.Length - 4) + "data[", size));
+                        values[path] = value;
+                        if (path.EndsWith(".Array.size", StringComparison.Ordinal) && int.TryParse(value, out int size))
+                            shorter.Add((path.Substring(0, path.Length - 4) + "data[", size));
                     }
+                }
+            if (longer) // what Unity did not report is as the new places have it
+            {
+                foreach (KeyValuePair<string, string> pair in HindsightPropertyValues.Read(was)) if (!values.ContainsKey(pair.Key)) values[pair.Key] = pair.Value;
+                Dictionary<string, string> left = HindsightPropertyValues.Read(target);
+                foreach (KeyValuePair<string, string> pair in values)
+                    if ((!left.TryGetValue(pair.Key, out string value) || value != pair.Value) && room > 0)
+                        room -= 60 + target.GetType().FullName.Length + System.Text.Encoding.UTF8.GetByteCount(pair.Key + pair.Value + value);
+            }
+            was?.Dispose();
+            if (longer && room <= 0) return ValuesBefore(target, previous, 0);
+            // Before #187's: an object that moved down the list (#784) is still found at its new place.
+            Dictionary<string, string> now = replaced.Count == 0 ? null : new Dictionary<string, string>(values, StringComparer.Ordinal);
             // #187: the elements an array grew by were not there before, so the step records their values (a list element's
             // m_Active, say), and a jump forward writes them instead of leaving a new element's defaults.
             if (shorter.Count > 0)
                 foreach (string path in new List<string>(values.Keys))
                     foreach ((string elements, int size) in shorter)
                         if (path.StartsWith(elements, StringComparison.Ordinal) && ElementIndex(path, elements.Length) >= size) { values.Remove(path); break; }
-            return values;
+            if (replaced.Count == 0) return values;
+            // After #187's: the sizes above are those of the object that is there now, not of the one put back.
+            foreach ((string path, string id) in replaced) PutBack(holders, values, now, previous, path, id);
+            // As Read has them: an object before what is in it, an array's size before its elements.
+            return System.Linq.Enumerable.ToDictionary(System.Linq.Enumerable.OrderBy(values, p => p.Key.Length), p => p.Key, p => p.Value, StringComparer.Ordinal);
+        }
+
+        private const string Managed = "managedReferences[";
+
+        /// <summary>The paths Read has for one Unity reports: a value inside a managed reference is reported once, by the
+        /// object's ID, and read under every field that holds the object. None for a report of the object's type alone.</summary>
+        private static List<string> ReadPaths(Dictionary<string, List<string>> holders, Dictionary<string, string> values, string reported)
+        {
+            if (!reported.StartsWith(Managed, StringComparison.Ordinal)) return new List<string> { reported };
+            int end = reported.IndexOf(']');
+            string id = end < 0 ? null : reported.Substring(Managed.Length, end - Managed.Length), rest = reported.Substring(end + 1);
+            return rest.Length == 0 ? new List<string>() : Holders(holders, values, id).ConvertAll(path => path + rest);
+        }
+
+        private static List<string> Holders(Dictionary<string, List<string>> holders, Dictionary<string, string> values, string id)
+            => holders == null || !holders.TryGetValue(id, out List<string> paths) ? new List<string>()
+                : paths.FindAll(path => values.TryGetValue(path, out string value) && value.StartsWith("type:", StringComparison.Ordinal));
+
+        /// <summary>Every managed reference's ID with the fields that hold it, from one walk.</summary>
+        private static Dictionary<string, List<string>> Holders(SerializedObject serialized)
+        {
+            var holders = new Dictionary<string, List<string>>(StringComparer.Ordinal);
+            SerializedProperty at = serialized.GetIterator();
+            for (bool enter = true; at.Next(enter);)
+            {
+                HindsightPropertyValues.ValueOf(at, out enter);
+                if (at.propertyType != SerializedPropertyType.ManagedReference) continue;
+                string id = at.managedReferenceId.ToString(CultureInfo.InvariantCulture);
+                if (!holders.TryGetValue(id, out List<string> paths)) holders[id] = paths = new List<string>();
+                paths.Add(at.propertyPath);
+            }
+            return holders;
+        }
+
+        private sealed class Held : ScriptableObject { [SerializeReference] public object value; }
+
+        /// <summary>The object a field held before another took its place: as another field still holds it, or as Unity
+        /// reports it when none does. Then its type is made again on an object of our own, to read each value by its field's type.</summary>
+        private static void PutBack(Dictionary<string, List<string>> holders, Dictionary<string, string> values, Dictionary<string, string> now, List<PropertyModification> previous, string path, string id)
+        {
+            bool In(string key, string top) => key == top || key.StartsWith(top + ".", StringComparison.Ordinal);
+            foreach (string key in new List<string>(values.Keys)) if (In(key, path)) values.Remove(key);
+            if (id == UnityEngine.Serialization.ManagedReferenceUtility.RefIdNull.ToString(CultureInfo.InvariantCulture)) { values[path] = "type:"; return; }
+            string from = Holders(holders, now, id).Find(_ => true), root = Managed + id + "]";
+            if (from != null) foreach (KeyValuePair<string, string> pair in now) if (In(pair.Key, from)) values[path + pair.Key.Substring(from.Length)] = pair.Value;
+            string type = previous.Find(m => m.propertyPath == root)?.value;
+            if (from != null || type == null) return;
+            values[path] = "type:" + type;
+            List<PropertyModification> others = previous.FindAll(m => !m.propertyPath.StartsWith(root, StringComparison.Ordinal)); // no endless loop
+            Held held = ScriptableObject.CreateInstance<Held>();
+            using (var old = new SerializedObject(held))
+                if (HindsightPropertyValues.TryWrite(old, "value", values[path], null, out _) && old.ApplyModifiedPropertiesWithoutUndo())
+                    foreach (PropertyModification part in previous.FindAll(m => In(m.propertyPath, root) && m.propertyPath != root))
+                    {
+                        string rest = part.propertyPath.Substring(root.Length);
+                        SerializedProperty property = old.FindProperty("value" + rest);
+                        if (property?.propertyType == SerializedPropertyType.ManagedReference) PutBack(holders, values, now, others, path + rest, part.value);
+                        else if (HindsightPropertyValues.TryReadPrevious(property, part, out string value)) values[path + rest] = value;
+                        if (rest.EndsWith(".Array.size", StringComparison.Ordinal)) HindsightPropertyValues.TryWrite(old, "value" + rest, part.value, null, out _);
+                    }
+            UnityEngine.Object.DestroyImmediate(held);
         }
 
         private static int ElementIndex(string path, int from)
@@ -1879,6 +1989,10 @@ namespace Hindsight.Editor
             visit(gameObject, objectId, parentId);
             for (int i = 0; i < transform.childCount; i++) WalkIds(transform.GetChild(i), sceneId, objectId, visit);
         }
+
+        /// <summary>Below a hidden object or hidden itself, and never recorded: only an object reported as made there is a new one (#928).</summary>
+        private static bool PassedBy(GameObject g) => g != null && Hidden(g.transform) && !(objectIds.TryGetValue(SessionId.Of(g), out string id) && knownObjects.ContainsKey(id));
+        private static bool Hidden(Transform t) => t != null && ((t.gameObject.hideFlags & HideFlags.HideInHierarchy) != 0 || Hidden(t.parent));
 
         private static void Walk(Transform transform, Action<GameObject> visit)
         {

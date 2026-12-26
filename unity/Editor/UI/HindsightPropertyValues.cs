@@ -26,28 +26,29 @@ namespace Hindsight.Editor
 
         public static Dictionary<string, string> Read(UnityEngine.Object target)
         {
+            using (var serialized = new SerializedObject(target)) return Read(serialized);
+        }
+
+        public static Dictionary<string, string> Read(SerializedObject serialized)
+        {
             var values = new Dictionary<string, string>(StringComparer.Ordinal);
-            using (var serialized = new SerializedObject(target))
+            SerializedProperty property = serialized.GetIterator();
+            bool enter = true;
+            while (property.Next(enter))
             {
-                SerializedProperty property = serialized.GetIterator();
-                bool enter = true;
-                while (property.Next(enter))
-                {
-                    enter = false;
-                    if (property.depth == 0 && Skipped.Contains(property.name)) continue;
-                    string value = ValueOf(property, out enter);
-                    if (value != null) values[property.propertyPath] = value;
-                }
+                enter = false;
+                if (property.depth == 0 && Skipped.Contains(property.name)) continue;
+                string value = ValueOf(property, out enter);
+                if (value != null) values[property.propertyPath] = value;
             }
             return values;
         }
 
         /// <summary>The value a property had before a change, from Unity's record of the change, in the
         /// format <see cref="Read"/> uses. False when the path or its type isn't one Read records.</summary>
-        public static bool TryReadPrevious(SerializedObject serialized, PropertyModification previous, out string value)
+        public static bool TryReadPrevious(SerializedProperty property, PropertyModification previous, out string value)
         {
             value = null;
-            SerializedProperty property = serialized.FindProperty(previous.propertyPath);
             if (property == null) return false;
             string text = previous.value ?? string.Empty;
             switch (property.propertyType)
@@ -86,7 +87,7 @@ namespace Hindsight.Editor
             }
         }
 
-        private static string ValueOf(SerializedProperty property, out bool enterChildren)
+        internal static string ValueOf(SerializedProperty property, out bool enterChildren)
         {
             enterChildren = false;
             switch (property.propertyType)
@@ -130,7 +131,13 @@ namespace Hindsight.Editor
                 array.arraySize = size;
                 return structural = true;
             }
-            SerializedProperty property = serialized.FindProperty(path);
+            return TryWrite(serialized.FindProperty(path), value, sceneObject, out structural);
+        }
+
+        /// <summary>The same for a place already found; an array's size goes by its path.</summary>
+        public static bool TryWrite(SerializedProperty property, string value, Func<string, GameObject> sceneObject, out bool structural)
+        {
+            structural = false;
             if (property == null || value == null) return false;
             switch (property.propertyType)
             {

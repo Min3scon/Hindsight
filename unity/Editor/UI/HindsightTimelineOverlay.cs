@@ -108,6 +108,7 @@ namespace Hindsight.Editor
             float trackWidth = Mathf.Max(0, rect.width - padding - label.width - labelGap - countGap - rightInset - countWidth);
             var track = new Rect(label.xMax + labelGap, rect.y + 7, trackWidth, 10);
             var countLabel = new Rect(track.xMax + countGap, rect.y + 3, countWidth, 18);
+            var grab = new Rect(label.xMax, track.y - 1, countLabel.x - label.xMax, track.height + 2);   // the gaps beside the track too (#651)
             int visibleSegments = GetVisibleSegmentCount(recordCount, track.width);
             int changesPerSegment = visibleSegments > 0
                 ? Mathf.Max(1, Mathf.CeilToInt(recordCount / (float)visibleSegments))
@@ -116,7 +117,7 @@ namespace Hindsight.Editor
             int controlId = GUIUtility.GetControlID(FocusType.Passive, track);
             Event currentEvent = Event.current;
             if (recordCount > 0 && currentEvent.type == EventType.MouseDown
-                && currentEvent.button == 0 && track.Contains(currentEvent.mousePosition))
+                && currentEvent.button == 0 && grab.Contains(currentEvent.mousePosition))
             {
                 int step = StepAtPosition(track, recordCount, currentEvent.mousePosition.x);
                 if (HindsightTimelineReplay.IsPreviewing)

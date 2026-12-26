@@ -87,5 +87,6 @@ namespace Hindsight.Editor
         public HindsightColours colours;
         /// <summary>The first-run notice was shown in this project (<see cref="HindsightWelcome"/>); not a setting.</summary>
         [HideInInspector] public bool welcomed;
+        [HideInInspector] public bool globalHistory;     // the timeline window's Global history tick, as it was left (#652)
     }
 }

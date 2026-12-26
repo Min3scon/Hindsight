@@ -17,6 +17,13 @@ New:
 - Unity: Undo and Redo move the position in the timeline and change nothing else in it, however fast the keys are pressed (#522). Pressed quickly they could add steps nobody made, and a click in the timeline after that could take an object out of the scene. The same holds for a drag that is undone right away and for a change made straight after an undo.
 - Unity: dragging an object onto another in the Hierarchy is one step (#522). A second one could follow for an object that only moved up or down with it.
 - Unity: a click in the timeline before or after a step that only changed the order in the Hierarchy puts the order back (#522). It stayed as it was.
+- Unity: a value changed inside an object that a `[SerializeReference]` field holds is a step (#743). It made none, and the next click in the
+  timeline lost it. A field that was given another object, or none, gets back the one it held, with all its values and lists.
+- Unity: an object that is hidden in the Hierarchy, as tools and packages make them, stays when you click a step (#928). After a
+  change of order, a click on the step before removed it. Hindsight doesn't record such objects and now leaves them alone.
+  What is made below one is recorded, as before. Undo of a click on a step that moved or deleted an object no longer adds a step.
+- Unity: an array or a list that got shorter comes back with the values its elements had when the slider goes back (#822, #784). They came
+  back as zeros or empty. This also helps histories recorded before; a value the old file does not hold still comes back wrong.
 - Movie Mode keeps a camera on the whole model. While Movie Mode is on, Hindsight adds its own camera and places it so every step of the timelapse is in frame. Your own camera isn't moved, and it is the scene camera again when Movie Mode goes off.
 - Lighting when the scene has none: three sun lamps around the model, added only while the scene has no light of its own, and taken out again with Movie Mode.
 - Use this view points the Movie Mode camera from the direction your viewport looks. Frame the model places it again after the model has changed.
@@ -90,6 +97,8 @@ Fixed:
 
 - Unity: going to a step asks before it writes back an asset version this computer didn't record, or deletes an asset whose deletion it didn't record. Only the content of ordinary pictures and sounds is written back unasked, not their import settings. One yes covers the whole history for everyday kinds such as prefabs and materials. A file another program changed in the meantime is left as it is. A folder linked into Assets takes back only what this computer recorded there. Record turned on during a compile starts once the compile ends.
 - Unity: going to a step no longer loses a change to an asset that was made outside Unity and not imported yet, for example with Auto Refresh off. It becomes a step of its own first, called Changed Outside This Scene. If the same asset was also edited in Unity, both versions are kept, also after a script reload. A file that can't be read is left as it is and named, and so is every other asset a jump leaves out. An asset that a jump back deletes keeps its steps in a history from another computer too, so going forward makes it again (#423, #540).
+- Unity: the whole knob of the history slider can be grabbed when it stands at the start or at the newest step (#651). Its outer half did not take the mouse. The bar in the Scene view takes a press just beside its ends too.
+- Unity: the Global history tick is kept for the project, so the timeline opens as it was left after closing the window or Unity. Tools > Hindsight > Global history always opens a closed timeline with it on (#652).
 - Record everything: an object hidden, shown again and then deleted came back hidden when you went back over the delete. It comes back as it was.
 - Record everything: dragging a value in a panel (an add-on's slider too) is one step, even when the viewport redraws slowly or right after another operation.
 - Record everything records keys and drivers on the inputs inside a node group.
