@@ -1667,7 +1667,7 @@ def write(idb, st: MeshState, data_keys: dict, shape: bool = False) -> None:
         with rt.suspended():
             was = idmap.find(v)
             d = was
-            if idb.data != was or isinstance(last_recorded(idmap.uid_of(idb), "object", _SHAPE[1]), dict):
+            if idb.data != was or _SHAPE[1] in data_keys.get("object", ()):
                 d = adapters.data_as_recorded(was, st.values)       # (else older versions didn't record the curve's shape)
             idb = adapters.with_data(idb, d)
             if d != was:        # new data holds nothing yet: all of its own is written, not only what differs

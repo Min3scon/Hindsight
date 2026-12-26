@@ -306,6 +306,9 @@ def with_data(ob, d):
     if ob.mode != "OBJECT":
         with bpy.context.temp_override(object=ob, active_object=ob):
             bpy.ops.object.mode_set(mode="OBJECT")
+    layers = [vl for s in bpy.data.scenes for vl in s.view_layers if vl.objects.get(ob.name) == ob]
+    active = [vl for vl in layers if vl.objects.active == ob]
+    chosen = [vl for vl in layers if ob.select_get(view_layer=vl)]
     uid, name, body = idmap.uid_of(ob), ob.name, object_body(ob)
     del ob[idmap.UID_PROP]
     idmap.unnote(ob)
@@ -314,10 +317,14 @@ def with_data(ob, d):
     if ob.parent is not None:
         new.parent, new.parent_type, new.parent_bone = ob.parent, ob.parent_type, ob.parent_bone
         new.matrix_parent_inverse = to_rna(body["parent_inverse"])
-    for c in tuple(new.users_collection):       # in none: user_remap puts it where ob is, selected and active as ob is
+    for c in tuple(new.users_collection):       # in none: 5.x's user_remap would put it in each of ob's twice
         c.objects.unlink(new)
     ob.user_remap(new)
     _remove_object(ob)
+    for vl in chosen:
+        new.select_set(True, view_layer=vl)
+    for vl in active:
+        vl.objects.active = new
     return new
 
 
