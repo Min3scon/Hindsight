@@ -322,8 +322,8 @@ def enabled_kinds():
     return None if kinds is None else {k.lower() for k in kinds}
 
 
-def capture(idb) -> dict:
-    """(adapter, path) -> value for every adapter that handles this datablock and is switched on."""
+def capture(idb, only=()) -> dict:
+    """(adapter, path) -> value for every adapter (or only these) that handles this datablock and is switched on."""
     fc = idmap.frame_cache()
     if fc is None:
         adapters.ENABLED_KINDS[0] = enabled_kinds()
@@ -339,7 +339,7 @@ def capture(idb) -> dict:
             ads = fc[key] = adapters.for_datablock(idb)
     out = {}
     for a in ads:
-        if not adapter_ok(a.id):
+        if not adapter_ok(a.id) or only and a.id not in only:
             continue
         try:
             vals = a.capture(idb)
@@ -998,11 +998,28 @@ def _fast_diff_ok() -> bool:
     return True
 
 
-def _diff(old: dict, new: dict) -> dict:
+_LEFT: dict = {}     # datablock -> {key: what a driver of it that broke by itself left there}
+
+
+def _driver_broke(uid: str, st, changes: dict, hidden: dict) -> None:
+    """Whose a value is, the record says: ANIMATED the driver's, a number the person's. A driver that breaks by itself or
+    runs again is no step, another value than it left is. (A number no driver gave back is of a file from before #715.)"""
+    for k, (a, b) in hidden.items():
+        left = _LEFT.setdefault(uid, {})
+        was, now = (repr(v).count(adapters.ANIMATED) for v in (a, b))
+        if k in left and now <= was and adapters.ADAPTERS[k[0]].changed(k[1], left[k], b):
+            changes[k], left[k] = (a, b), a
+        elif k in left or now < was:
+            left[k] = b
+            if now > was:
+                st.values[k] = b
+
+
+def _diff(old: dict, new: dict, hidden: dict | None = None) -> dict:
     """(adapter, path) -> (old, new) for every value that differs (MISSING on a side it lacks). An
     adapter that is switched off (after an error) is left out: its values aren't read any more,
-    which isn't a removal."""
-    out, hidden = {}, {}
+    which isn't a removal. hidden: gets the differences that are only a driver's or an animation's."""
+    out, hidden = {}, {} if hidden is None else hidden
     failed = set()
     exact = _fast_diff_ok()
     dumps = marshal.dumps
@@ -1038,7 +1055,8 @@ def _diff(old: dict, new: dict) -> dict:
         (out if changed else hidden)[k] = (a, b)
     if any(_plays(k[1]) for k in out.keys() - _moves_only(out)):       # (another object records the action now: no change)
         # #681, #682: a value that a driver or a keyframe takes over or gives back goes with the step that does it
-        out.update((k, ch) for k, ch in hidden.items() if not adapters.same(*ch))
+        out.update((k, ch) for k, ch in hidden.items() if not adapters.same(*ch, k[1]))
+        hidden.clear()
     if failed:
         out = {k: v for k, v in out.items() if k[0] not in failed}
     return out
@@ -1046,7 +1064,7 @@ def _diff(old: dict, new: dict) -> dict:
 
 def _plays(path: str) -> bool:
     """A recorded value that says what is animated: the drivers and the action played, or an action's keys."""
-    return path.startswith(adapters.ACT_PREFIX) or adapters.assignment_path(path)
+    return path.startswith((adapters.ACT_PREFIX, adapters.WORLDP_PREFIX)) or adapters.assignment_path(path)
 
 
 def _data_diff(old: dict, new: dict) -> dict:
@@ -1214,17 +1232,22 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
                 refresh_bodies(idb)
             if mesh_step is None:
                 return
+        hidden = {}
         if gone:
             changes = {k: (v, MISSING) for k, v in st.values.items() if not k[1].startswith("body:")}
             new = {}
         else:
             new = capture(idb)
-            changes = {} if fast and _same_values(st.values, new) else _diff(st.values, new)
-        if (is_scene and changes and settled and not made and uid not in late
+            changes = {} if fast and _same_values(st.values, new) else _diff(st.values, new, hidden)
+        if (is_scene and (changes or hidden) and settled and not made and uid not in late
                 and (_RECENT.keys() - {uid}) & set(targets) and not _brings(changes)):
             late.add(uid)            # #731: nothing another step points at: after the drag it joins,
             targets.append(uid)      # else the drag would get a second step
             return
+        _driver_broke(uid, st, changes, hidden)      # (once for each commit: it notes what the driver left)
+        if label == rt.OUTSIDE_LABEL and not any(_plays(k[1]) for k in changes):
+            # #715: just opened, Blender calls a broken driver valid until it has run it: the value stays as saved
+            changes = {k: (a, b if a is MISSING else adapters.drivers.with_current(b, a)) for k, (a, b) in changes.items()}
         if changes and not (made or gone):
             _owner_moves(st, changes)         # (made or deleted: everything comes or goes with it)
         if changes:
@@ -1460,8 +1483,9 @@ def _settings(old, new, at: tuple, out: set) -> None:
     """#719: adds to `out` the settings that differ, looked for inside a value that holds several (a constraint stack,
     a material). Three numbers are three axes. A colour, a curve's point and a custom property are one setting: a drag
     on a colour wheel moves now one channel, now another. shortcut: other pairs and fours of numbers are one setting
-    too; tell them apart by RNA subtype if two of them typed at once must be two steps."""
-    if _same_value(old, new):
+    too; tell them apart by RNA subtype if two of them typed at once must be two steps. What a driver sets (#715) is
+    none of them."""
+    if _same_value(old, new) or old == adapters.ANIMATED or new == adapters.ANIMATED:
         return
     custom = "idprops" in at or "sysprops" in at
     if custom:       # an add-on's group is stored by the first move of one of its sliders
@@ -1470,7 +1494,7 @@ def _settings(old, new, at: tuple, out: set) -> None:
         for k in old.keys() | new.keys():
             _settings(old.get(k, MISSING), new.get(k, MISSING), (*at, k), out)
     elif isinstance(old, (list, tuple)) and isinstance(new, (list, tuple)) and len(old) == len(new) and not (
-            all(type(x) is float for x in new)
+            all(type(x) is float or x == adapters.ANIMATED for x in new)
             and (len(new) != 3 and "rotation" not in str(at[-1]) or "color" in str(at[-1]) or custom)):
         for i, (o, n) in enumerate(zip(old, new)):
             if type(o) is not int or o != n:     # (a million whole numbers, one of them changed)
@@ -1571,6 +1595,54 @@ NOT_SHOWN_TEXT = "Could not show this step on '{}': it stays as it was. No step 
 NOT_ALL_SHOWN_TEXT = "Could not show all of this step on '{}': what is missing stays as it was. No step is lost."
 
 
+_PLAYED: dict = {}      # datablock whose keyframes or drivers this jump wrote -> its recorded values, did it write a driver?
+
+
+def let_drivers_run() -> None:
+    """The end of a jump that wrote keyframes or drivers. A step made before #681 or #715 doesn't hold the value its
+    driver took over: what the driver left is no change the person made, so the value goes back to the last one
+    recorded. Blender runs a broken driver once before it calls it invalid, and that writes 0 (#715): first let it,
+    once for all of them. One that broke by itself runs again where the value is the driver's."""
+    again = []
+    for uid, left in _LEFT.items():
+        st = _rt()._STATES.get(uid)
+        if st is not None:
+            _PLAYED[uid] = (st, True)
+            again += [idmap.find(u) for k in left if adapters.ANIMATED in repr(st.values.get(k))
+                      for u in (uid, k[1].rpartition(":")[2])]      # (a material is recorded with the object)
+    played = list(_PLAYED.items())
+    _PLAYED.clear()
+    ran = False
+    with _rt().suspended():
+        for x in again:
+            again += filter(None, (getattr(x, n, None) for n in ("data", "shape_keys", "node_tree", "world")))
+            for f in getattr(getattr(x, "animation_data", None), "drivers", ()):
+                if not f.driver.is_valid:       # (Blender tries it again only when it is set)
+                    f.driver.expression = f.driver.expression
+        for uid, (st, driver) in played:
+            if driver and not ran:      # (only then: else 4.2 plays the keyframes over them)
+                ran = True
+                with contextlib.suppress(Exception):
+                    bpy.context.view_layer.update()
+                for c in (adapters._VAL_CACHE, adapters._MAT_CACHE, adapters._OBMAT_CACHE, adapters._EXT_CACHE, adapters._BONES_CACHE, adapters._GEOM_CACHE):
+                    c.clear()       # (write() has read them since #729: 4.2 tells nobody what a broken driver wrote)
+            idb = idmap.find(uid)
+            if idb is None:
+                continue
+            back, left = {}, _LEFT.get(uid, {})
+            aids = {"rna", "object", *(k[0] for k in left)}
+            new = capture(idb, aids)
+            left.update((k, new.get(k) if adapters.ANIMATED in repr(st.values.get(k)) else adapters.ANIMATED) for k in left)
+            for (aid, p), (a, b) in _diff(st.values, new).items():
+                if aid in aids and MISSING not in (a, b):
+                    back.setdefault(aid, {})[p] = a
+            for aid, vals in back.items():
+                try:
+                    adapters.ADAPTERS[aid].write(idb, vals, lambda path, aid=aid: _recorded(st, aid, path))
+                except Exception as e:
+                    _adapter_failed(aid, e, "apply")
+
+
 def write(idb, st: MeshState, data_keys: dict, shape: bool = False) -> None:
     """Write the recorded values of the given paths back to the datablock."""
     rt = _rt()
@@ -1579,8 +1651,8 @@ def write(idb, st: MeshState, data_keys: dict, shape: bool = False) -> None:
         items.sort(key=lambda kv: kv[0] != "rna")   # #163: the data first: the slots, shape keys, ... are of it
     failed = {}         # adapter -> the paths Blender refused (None: not known which), empty: it set the nearest (#653)
     whole = False       # did one fail as a whole?
-    driven = adapters.animated_slots(idb) if any(_plays(p) for ps in data_keys.values() for p in ps) else {}
     adapters.REFUSED.clear()
+    drivers = adapters.core.DRIVERS_WRITTEN[0]
     with rt.suspended():
         for aid, paths in items:
             a = adapters.ADAPTERS.get(aid)
@@ -1596,15 +1668,14 @@ def write(idb, st: MeshState, data_keys: dict, shape: bool = False) -> None:
             else:
                 if (len(adapters.REFUSED), adapters.NEAREST[0]) != before:
                     failed[aid] = set(adapters.REFUSED[before[0]:])
-        if driven and adapter_ok("rna"):
-            # A step made before #681 doesn't hold the value its driver took over: what the driver left is no change
-            # the person made, so the value goes back to the last one recorded
-            now = adapters.animated_slots(idb)
-            back = {p: st.values[("rna", p)] for p, i in driven.items() if i != now.get(p) and ("rna", p) in st.values}
-            try:
-                adapters.ADAPTERS["rna"].write(idb, back)
-            except Exception as e:
-                _adapter_failed("rna", e, "apply")
+        if any(_plays(p) for ps in data_keys.values() for p in ps):
+            uid = idmap.uid_of(idb)
+            _PLAYED[uid] = (st, adapters.core.DRIVERS_WRITTEN[0] != drivers or _PLAYED.get(uid, (0, False))[1])
+        if any(not f.driver.is_valid for f in getattr(getattr(idb, "animation_data", None), "drivers", ())):
+            keyed = adapters.animated_slots(idb)        # (a keyframe under the broken driver plays: it is not tried again)
+            for k in [(aid, p) for aid, ps in data_keys.items() for p in ps if p not in keyed]:     # (4.2: its modifier was gone)
+                if adapters.ANIMATED in repr(st.values.get(k)):
+                    _LEFT.setdefault(idmap.uid_of(idb), {}).setdefault(k, adapters.ANIMATED)
     with contextlib.suppress(Exception):
         idb.update_tag()
     sync_taken_names()
@@ -1804,6 +1875,7 @@ def resolve_missing_refs() -> None:
     """D37: an object a restore couldn't refer to is back (the global history brought it back): put
     the recorded references in now, so Blender matches the history again. D55: then collections
     Hindsight made again that the jump took out and left empty are removed."""
+    let_drivers_run()
     resolve_taken_names()
     _sync_hidden_keys()
     if adapters.flush_loose_removals():       # D152: datablocks the jump went back over the making of
@@ -1833,6 +1905,7 @@ def resolve_missing_refs() -> None:
             write(owner, st, todo)
         elif owner is None:
             adapters.MISSING_REFS.pop(ou, None)
+    let_drivers_run()
     adapters.drop_recreated_orphans()
 
 
@@ -2097,7 +2170,7 @@ def _records_match(step, uid, diff: dict, inverse: bool) -> bool:
     for k, (o, n) in want.items():
         do, dn = diff[k]
         for x, y in ((o, do), (n, dn)):
-            if (x is MISSING) != (y is MISSING) or (x is not MISSING and not adapters.same(x, y)):
+            if (x is MISSING) != (y is MISSING) or (x is not MISSING and not adapters.same(x, y, k[1])):
                 return False
     return True
 
@@ -2254,6 +2327,7 @@ def forget() -> None:
     _WALKS.clear()
     _SWITCHES.clear()
     _RECENT.clear()
+    _LEFT.clear()
     _CLOCK.update(last=None, gap=0.0, batch=None)
     adapters.forget_materials()
     adapters.loose.forget_snapshots()

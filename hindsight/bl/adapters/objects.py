@@ -9,7 +9,8 @@ from . import settings
 from .animation import write_action, write_anim
 from .bones import write_bones, write_pose
 from .core import (
-    Adapter, _note_ref, animated_paths, kind_on, note_name, refused, set_struct_values, struct_values, to_rna)
+    Adapter, _note_ref, kind_on, note_name, refused, set_struct_values, struct_values, to_rna)
+from .drivers import animated_paths
 from .extparts import _FAILED, _ext_part, _part, _put, _upd
 from .geometry import _GEOM_TYPES, geometry_of, write_geometry
 from .idprops import (
