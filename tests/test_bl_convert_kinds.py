@@ -200,7 +200,63 @@ def test_a_converted_mesh_gone_from_the_file_is_told():
     assert told and steps() == was, (told, steps(), was)
 
 
+def shape():
+    d = D.objects["Thing"].data
+    if d.id_type == "MESH": return d.name, [[round(c, 4) for c in v.co] for v in d.vertices]
+    return d.name, [(s.type, [[round(c, 4) for c in q.co] for q in (*s.points, *s.bezier_points)]) for s in d.splines]
+
+
+def nothing_put_away(*where):
+    left = [d.name for d in (*D.objects, *D.curves, *D.meshes) if "(old)" in d.name]
+    assert not left, (*where, "left in the file", left)
+
+
+def test_converted_there_and_back():
+    """Two changes of kind in one history: a jump over both wrote the mesh of the place it came from, and took the last curve's shape for the first one's."""
+    circle, edit = bpy.ops.curve.primitive_bezier_circle_add, lambda: setattr(D.objects["Thing"].data.vertices[0].co, "x", 3.0)
+    for add, *acts in ((circle, ("MESH", edit, "CURVE")), (circle, ("MESH", "CURVE")), (bpy.ops.mesh.primitive_plane_add, (edit, "CURVE", "MESH"))):
+        seen = []       # the shape before each act, so at each place of its own history
+        def then(act): return lambda: (seen.append(shape()), act() if callable(act) else convert(act))
+        was, low, top = record(("Add", lambda: named(add)), *((f"Act {i}", then(act)) for i, act in enumerate(acts[0]))); seen.append(shape()); n = len(seen) - 1
+        for own in (True, False):
+            runtime.set_global(C, not own); C.view_layer.objects.active = D.objects["Thing"]
+            for place in (0, 1, 2, n, 0, n, *range(n, -1, -1), *range(n + 1)):
+                if own: runtime.goto(C, place)
+                else: runtime.global_goto(C, top - n + place)
+                tick(); same_steps(was, acts, "own" if own else "Global", place); nothing_put_away(acts, place)
+                assert shape() == seen[place], (acts, "own" if own else "Global", place, shape(), seen[place])
+
+
+def test_a_converted_object_keeps_its_place_under_its_parent():
+    """with_data makes the object again: the parent's inverse too, and nothing it put away stays. From Edit Mode as well."""
+    def parent():
+        t = D.objects["Thing"]; bpy.ops.object.empty_add(location=(5, 1, 0)); e = C.object; C.view_layer.update()
+        t.parent, t.matrix_parent_inverse = e, e.matrix_world.inverted()
+    def at(): C.view_layer.update(); return [round(c, 4) for r in D.objects["Thing"].matrix_world for c in r]
+    was, low, top = record(("Add", lambda: named(bpy.ops.curve.primitive_bezier_circle_add)), ("Parent", parent), ("Convert", lambda: convert("MESH"))); want = at()
+    for place in (top - 1, top, top - 1, top):
+        runtime.global_goto(C, place); tick(); same_steps(was, place); nothing_put_away(place); assert at() == want, (place, at(), want)
+    C.view_layer.objects.active = D.objects["Thing"]; bpy.ops.object.mode_set(mode="EDIT")
+    runtime.global_goto(C, top - 1); tick(); ob = D.objects["Thing"]
+    assert (ob.type, ob.mode) == ("CURVE", "OBJECT") and at() == want, (ob.type, ob.mode, at(), want)
+    same_steps(was, "from Edit Mode")
+
+
+def test_what_a_text_was_turned_into_is_put_away_without_its_id():
+    was, low, top = record(("Add", lambda: named(bpy.ops.object.text_add)), ("Convert", lambda: convert("CURVE"))); real, looked = datarec.adapters.data_as_recorded, []
+    def look_at_it(d, values):
+        uid, new = idmap.uid_of(d), real(d, values)
+        if new != d: looked.append((d.session_uid in idmap.given(True), idmap.find(uid) == new))
+        return new
+    datarec.adapters.data_as_recorded = look_at_it
+    try:
+        for place in (top - 1, top): runtime.global_goto(C, place); tick(); same_steps(was, place); nothing_put_away(place)
+    finally: datarec.adapters.data_as_recorded = real
+    assert len(looked) == 2 and set(looked) == {(False, True)}, ("(its id is still told of, the id is the new data's)", looked)
+
+
 if __name__ == "__main__":
-    for t in (test_a_modifier_keeps_its_object_whichever_is_made_first, test_a_text_turned_into_a_curve_keeps_its_id_in_files, test_a_converted_mesh_gone_from_the_file_is_told, test_saved_before_it_and_opened, test_a_text_converted_to_a_mesh_and_to_a_curve, test_what_points_at_it_still_does, test_a_curve_converted_to_a_mesh, test_a_metaball_converted_to_a_mesh, test_a_grease_pencil_converted_to_a_mesh):
+    for t in (test_converted_there_and_back, test_a_converted_object_keeps_its_place_under_its_parent, test_what_a_text_was_turned_into_is_put_away_without_its_id,
+              test_a_modifier_keeps_its_object_whichever_is_made_first, test_a_text_turned_into_a_curve_keeps_its_id_in_files, test_a_converted_mesh_gone_from_the_file_is_told, test_saved_before_it_and_opened, test_a_text_converted_to_a_mesh_and_to_a_curve, test_what_points_at_it_still_does, test_a_curve_converted_to_a_mesh, test_a_metaball_converted_to_a_mesh, test_a_grease_pencil_converted_to_a_mesh):
         H.run(t)
     H.finish()
