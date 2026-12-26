@@ -382,6 +382,68 @@ def test_an_error_that_is_over_is_not_named_and_a_shared_mesh_stops_both():
     assert not guard.failed() and not guard.waiting(), guard.failed()
 
 
+def saved(path, copy=False):
+    """Save, and say whether the file holds an id of ours."""
+    bpy.ops.wm.save_as_mainfile(filepath=path, copy=copy, compress=False)
+    runtime._tick_once()
+    with open(path, "rb") as f:
+        return b"_hindsight_uid" in f.read()
+
+
+def test_a_first_stroke_that_waits_keeps_its_id_through_a_save():
+    path = os.path.join(tempfile.mkdtemp(), "a.blend")
+    for copy in (False, True):
+        a, b = scene("A", "B")           # B is only looked at in Sculpt Mode
+        uid = runtime.obj_uid(a)
+        H.enter(a, "SCULPT")
+        with mock.patch.object(runtime, "_commit", boom):
+            stroke(a, 1)
+            H.enter(a, "OBJECT")
+            runtime._tick_once()
+            assert not saved(path, copy), "an id in a file without steps"
+            assert guard.waiting(), "nothing says that A's stroke waits"
+        assert runtime.obj_uid(a) == uid and runtime.obj_uid(b) is None, (runtime.obj_uid(a), uid, runtime.obj_uid(b))
+        later()
+        assert steps(a) == 1 and not guard.waiting() and not guard.failed(), (steps(a), guard.waiting(), guard.failed())
+
+
+def test_a_first_paint_stroke_in_an_image_editor_waits_through_a_save():
+    ob, = scene("Blob")
+    prefs.FORCE.update(record_texture_painting=True)
+    mat = bpy.data.materials.new("Paint")
+    mat.use_nodes = True
+    ob.data.materials.append(mat)
+    img = mat.node_tree.nodes.new("ShaderNodeTexImage").image = bpy.data.images.new("Tex", 32, 32)
+    H.enter(ob, "OBJECT")
+    with mock.patch.object(runtime, "_paint_target", lambda: (ob, False)):
+        runtime._tick_once()
+        with mock.patch.object(runtime, "_image_stroke_running", lambda: True):
+            runtime._tick_once()
+        img.pixels[0:4] = 1.0, 0.0, 0.0, 1.0
+        img.update()
+        with mock.patch.object(runtime, "commit", boom):
+            runtime._tick_once()
+            saved(os.path.join(tempfile.mkdtemp(), "a.blend"))
+        later()
+        assert steps(ob) == 1, steps(ob)
+
+
+def test_an_id_whose_change_came_to_nothing_leaves_at_the_next_save():
+    path = os.path.join(tempfile.mkdtemp(), "a.blend")
+    a, = scene("A")
+    uid = runtime.obj_uid(a)
+    with mock.patch.object(runtime, "_commit", boom):
+        runtime._DIRTY[uid] = runtime.time.time()          # marked, and the mesh is as it was
+        runtime._STROKE_SEEN.add(uid)
+        runtime._tick_once()
+        H.enter(a, "OBJECT")
+        runtime._tick_once()
+        assert not saved(path) and runtime.obj_uid(a) == uid, runtime.obj_uid(a)
+    later()
+    assert steps(a) == 0 and not runtime._DIRTY and not runtime._LEAVING, (steps(a), runtime._DIRTY, runtime._LEAVING)
+    assert not saved(path) and runtime.obj_uid(a) is None, runtime.obj_uid(a)
+
+
 for name, fn in list(globals().items()):
     if name.startswith("test_"):
         H.run(fn)

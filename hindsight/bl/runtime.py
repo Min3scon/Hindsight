@@ -311,6 +311,9 @@ def ids_in_use() -> set:
     off, of the object whose mode is being recorded now (its next stroke is compared with the state kept under
     that id), and, once something is recorded, the ids recorded data refers to."""
     used = set(_REG.everything) | set(_REG.disabled)
+    used.update(_DIRTY, _LEAVING)       # a change that waits after an error: without its id nothing finds it again
+    if _PAINTING[0]:
+        used.add(_PAINTING[0][0])       # and one painted in an Image Editor
     for h in _REG.histories.values():
         used.update(h.members)
     if _REG.everything or _REG.disabled or any(h.entries for h in _REG.histories.values()):
