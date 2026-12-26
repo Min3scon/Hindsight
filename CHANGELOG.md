@@ -17,7 +17,7 @@ A join (Ctrl+J) that Blender refuses no longer removes the later steps of the se
 
 Going back over 10 or more steps and then sculpting, painting or changing the mesh in Edit Mode no longer takes the change away: it is recorded after the later steps, and all of them stay. With Global history on, Ctrl+Z after it stays in the same mode with the same object, and redo brings the change back.
 
-Materials, a world, and a picture or script a material uses come back when the file was saved and opened with the slider before the step that added them (part of #838).
+Materials, a world, and a picture or script a material uses come back when the file was saved and opened with the slider before the step that added them. With an object's own history also a modifier's node group, an image empty's picture and an instance's collection (part of #838).
 
 An armature, light probe, hair curves object or point cloud comes back when the file was saved and opened with the slider before the step that added it, and curves and surfaces come back with the spline order they had: Blender leaves data nothing uses out of a file, and Hindsight now keeps what its steps need (#813).
 
