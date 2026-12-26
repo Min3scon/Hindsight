@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include: [{"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 0, "args": "product test_bl_material_keys"}, {"version": "5.2", "bpy": "5.2.*", "py": "3.13", "n": 0, "args": "product test_bl_material_keys"}, {"version": "5.1.1", "bpy": "5.1.1", "py": "3.13", "n": 0, "args": "product test_bl_material_keys"}, {"version": "5.0.1", "bpy": "5.0.1", "py": "3.11", "n": 0, "args": "product test_bl_material_keys"}, {"version": "4.5", "bpy": "4.5.*", "py": "3.11", "n": 0, "args": "product test_bl_material_keys"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 0, "args": "product test_bl_material_keys"}]
+        include: [{"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 0, "args": ""}]
     env:
       PIP_DISABLE_PIP_VERSION_CHECK: "1"
       PYTHONHASHSEED: "0"
@@ -43,7 +43,7 @@ jobs:
           unzip -q base/hindsight/wheels/*manylinux*x86_64.whl -d base-eng
       - name: The part
         env:
-          SCRIPT: "g886_files.py"
+          SCRIPT: "f886e_lab.py"
           ARGS: ${{ matrix.args }}
           PYTHONPATH: ${{ github.workspace }}/product:${{ github.workspace }}/eng
         run: |
