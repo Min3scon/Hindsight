@@ -275,6 +275,15 @@ def _other_colls(scene) -> set:
     return {c for s in bpy.data.scenes if s != scene for c in _own_colls(s)} - _own_colls(scene)
 
 
+def holds_others(scene, ids) -> bool:
+    """Whether the scene's objects aren't exactly those with these ids. By session_uid: reading every object's id is slow."""
+    now = np.empty(len(scene.objects), dtype=np.intc)
+    if len(now) != len(ids):
+        return True
+    scene.objects.foreach_get("session_uid", now)
+    return not {*ids}.issubset(map(idmap._session.get, now.tolist()))      # an object without an id, linked or not, has None
+
+
 def note_unheld(gen) -> None:
     """Note what is in the file but in no collection before a step links it: going back over that step leaves it there."""
     if gen == _UNHELD_TOP[1]:       # gen: runtime._GEN. No update since: Blender tells of an object made or removed too

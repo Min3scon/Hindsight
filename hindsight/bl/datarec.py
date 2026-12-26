@@ -2002,8 +2002,8 @@ def left_behind(moves, first=None, gone=()):
             else:
                 now = {("scene", p): v for f in (adapters.scene_loose, adapters.scene_groups) for p, v in f(idb, uid).items() if p != adapters.keys.COMP_TREE}
                 keys = now.keys() ^ {k for k in was if k[1].startswith(_LOOSE)}
-                # an object's own history, or another scene's, can take it in or out here: then the count differs (reading the ids is slow)
-                if len(bpy.data.scenes) > 1 and len(idb.objects) != len(was.get(objs, ())):
+                # an object's own history, or another scene's, can take it in or out here: one out and one in too
+                if len(bpy.data.scenes) > 1 and A.holds_others(idb, was.get(objs, ())):
                     now[objs] = [x for o in idb.objects if o.library is None and not rigmark.is_rig(o) and (x := uid(o))]
                 keys |= {(i, x) for i in (*invs, objs) if i in now and i in was for x in {*now[i]} ^ {*was[i]}}
             if mine is None and not thing:       # a held drag goes there and back before it settles

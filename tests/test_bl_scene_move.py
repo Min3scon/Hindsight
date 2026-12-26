@@ -148,6 +148,45 @@ def test_no_slider_loses_it_or_touches_the_steps():
         uuid.uuid4 = real
 
 
+def swap(held, one_tick, seed):
+    """Two scenes hold a collection (itself, nested, or one of them only an instance of it): an object goes out and another comes in, so the count stays."""
+    empty_file(seed); C, D = bpy.context, bpy.data
+    two, both, sub = D.scenes.new("Two"), D.collections.new("Both"), D.collections.new("Sub")
+    C.scene.collection.children.link(both)
+    if held == "instance":
+        e = D.objects.new("Inst", None); e.instance_type = "COLLECTION"; e.instance_collection = both; two.collection.objects.link(e)
+    else:
+        two.collection.children.link(sub if held == "nested" else both); held == "nested" and sub.children.link(both)
+    both.objects.link(D.objects.new("A", None)); begin()
+    D.objects.remove(D.objects["A"]); one_tick or wait(); both.objects.link(D.objects.new("N", None)); wait()
+    was, there = steps(), where()
+
+    def shared(top):
+        runtime.set_global(C, True); runtime.goto(C, len(globaltl.global_groups(runtime.reg(), runtime._visible_uids())) if top else 0); wait()
+        same(steps(), was, f"{held} {one_tick} shared {top}"); top and same(where(), there, f"{held} {one_tick}")
+        runtime.set_global(C, False)
+    for start in (True, False):
+        for u in [idmap.uid_of(x) for x in D.scenes]:
+            shared(start); h = runtime.reg().history_for(u); n = len(h.entries) if h else 0
+            for i in (0, n, n // 2, n) if n else ():
+                runtime._goto_history(h, i, True); wait(); same(steps(), was, f"{held} {one_tick} own slider {i} of {n}")
+    shared(True)
+
+
+def test_one_object_out_and_one_in_is_seen():
+    real, bad = uuid.uuid4, []
+    try:
+        for seed, a in enumerate([(h, t) for h in ("itself", "nested", "instance") for t in (False, True)], 1):
+            try:
+                swap(*a, seed)
+            except AssertionError as e:
+                bad.append(str(e)[:330])
+    finally:
+        uuid.uuid4 = real
+    assert not bad, f"{len(bad)} wrong: " + "\n".join(bad)
+
+
 H.run(test_what_was_in_the_file_stays_in_it)
+H.run(test_one_object_out_and_one_in_is_seen)
 H.run(test_no_slider_loses_it_or_touches_the_steps)
 H.finish()
