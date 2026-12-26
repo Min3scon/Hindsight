@@ -141,17 +141,26 @@ namespace Hindsight.Editor.Tests
                 window.rootVisualElement.Add(bar);
                 for (int i = 0; i < 5; i++) yield return null;
                 Assert.Greater(bar.worldBound.width, 340, "wide enough for the bar's full layout");
-                void Press(float x)
+                void Press(float x, float y = 12)
                 {
                     foreach (EventType type in new[] { EventType.MouseDown, EventType.MouseUp })
-                        window.SendEvent(new Event { type = type, mousePosition = new Vector2(x, bar.worldBound.y + 12), button = 0, clickCount = 1 });
+                        window.SendEvent(new Event { type = type, mousePosition = new Vector2(x, bar.worldBound.y + y), button = 0, clickCount = 1 });
+                }
+                IEnumerator Reaches(int step, string what)   // the preview walks there over several updates
+                {
+                    double end = EditorApplication.timeSinceStartup + 20;
+                    while (HindsightTimelineReplay.SelectedStep != step && EditorApplication.timeSinceStartup < end) yield return null;
+                    Assert.AreEqual(step, HindsightTimelineReplay.SelectedStep, what);
                 }
                 // After the track: a gap of 6, the count, 15 more. Before it: 5, the button (76 wide in the preview), a gap of 8.
-                Press(bar.worldBound.xMax - 15 - (HindsightSettings.Preferences.showPosition ? 94 : 74) - 3);
+                float pastTheEnd = bar.worldBound.xMax - 15 - (HindsightSettings.Preferences.showPosition ? 94 : 74) - 3;
+                Press(pastTheEnd);
                 Assert.IsTrue(HindsightTimelineReplay.IsPreviewing, "a press just past the track's end takes the bar");
                 Assert.AreEqual(steps, HindsightTimelineReplay.SelectedStep, "past the end is the end");
                 Press(bar.worldBound.x + 5 + 76 + 5);
-                yield return WaitUntil(() => HindsightTimelineReplay.SelectedStep == 0, "before the start is the start");   // the preview walks there over several updates
+                yield return Reaches(0, "before the start is the start");
+                Press(pastTheEnd, 6.5f);
+                yield return Reaches(steps, "the playhead's top pixel, above the track, takes the bar");
             }
             finally
             {

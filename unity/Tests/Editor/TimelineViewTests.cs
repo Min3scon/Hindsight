@@ -120,6 +120,46 @@ namespace Hindsight.Editor.Tests
             }
         }
 
+        [UnityTest]
+        public IEnumerator EveryPixelOfTheTrackIsTheStepDrawnThere()   // #651: pressed, moved to and released
+        {
+            var window = ScriptableObject.CreateInstance<EditorWindow>();
+            try
+            {
+                window.ShowPopup();
+                window.rootVisualElement.Add(view);
+                foreach (float width in new[] { 240f, 420f, 900f })
+                {
+                    window.position = new Rect(20, 50, width, 300);
+                    for (int i = 0; i < 300 && Mathf.Abs(view.worldBound.width - width) > 1; i++) yield return null;
+                    yield return null;
+                    Rect track = view.Scrubber.Track.worldBound, ruler = view.Q("ruler").worldBound;
+                    Assert.AreEqual(width, view.worldBound.width, 1f, "the window has its size");
+                    Assert.AreEqual(ruler.x, track.x, 0.01f, "step 0 is drawn under its label");
+                    Assert.AreEqual(ruler.xMax, track.xMax, 0.01f, "the last step is drawn under its label");
+                    void Send(EventType type, float x, string what)
+                    {
+                        window.SendEvent(new Event { type = type, mousePosition = new Vector2(x, track.center.y), button = 0, clickCount = 1 });
+                        float knob = track.x + track.width * view.Scrubber.Handle.style.left.value.value / 100;
+                        Assert.AreEqual(Mathf.Clamp(x, track.x, track.xMax), knob, track.width / 20 + 0.01f, what + " at " + x + ", window " + width);
+                    }
+                    for (float x = track.x - 8.5f; x < track.xMax + 9; x++)
+                    {
+                        Send(EventType.MouseDown, x, "pressed");
+                        Assert.IsTrue(vm.Dragging, "pressed at " + x + ", window " + width);
+                        Send(EventType.MouseDrag, track.x + track.xMax - x, "moved");
+                        Send(EventType.MouseUp, x, "released");
+                        source.Jumps.Clear();
+                    }
+                }
+            }
+            finally
+            {
+                view.RemoveFromHierarchy();
+                window.Close();
+            }
+        }
+
         [Test]
         public void StepRowClick_JumpsThere()
         {

@@ -179,7 +179,12 @@ namespace Hindsight.Editor.Timeline
         }
 
         [MenuItem(HindsightHelp.ToolsMenu + TimelineTexts.GlobalToggle, false, 1)]
-        private static void ToolsGlobal() => RunFromTools(TimelineMessageAction.UseGlobal);
+        private static void ToolsGlobal()
+        {
+            if (!Array.Exists(Resources.FindObjectsOfTypeAll<HindsightTimelineWindow>(), w => w.view != null))
+                HindsightSettings.Preferences.globalHistory = false;   // no window shows the tick, so the item turns it on, never off
+            RunFromTools(TimelineMessageAction.UseGlobal);
+        }
 
         [MenuItem(HindsightHelp.ToolsMenu + TimelineTexts.GoToStep, false, 2)]
         private static void ToolsGoTo() => RunFromTools(TimelineMessageAction.GoToStep);
