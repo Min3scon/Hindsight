@@ -439,6 +439,7 @@ _NO_STRUCT = frozenset("""animation_data animation_visualization collision curso
     packed_file paired_output parent parent_group point_cache pose preview prev_node properties rna_type safe_areas
     selected_studio_light sequence_editor soft_body solver_result textbox_state tool_settings""".split())
 _DEEP_SKIP = _UI_PROPS | {"execution_time", "frame_current", "persistent_uid"}      # in a struct (an image's frame follows the scene's)
+_WITH_POINTERS = {"collision_settings", "dof", "domain_settings", "flow_settings", "settings"}      # the only structs whose pointers are recorded (a deleted target)
 _PROPS: dict = {}         # (struct type, skip set, skip prefixes) -> ((identifier, type, is_enum_flag), ...)
 
 
@@ -458,7 +459,7 @@ def _props(st, skip, skip_prefix):
                     and not (prop.is_runtime or prop.is_hidden or "session_uid" in prop.fixed_type.properties)):      # (no ID)
                 rows.append((ident, "STRUCT", prop.fixed_type.identifier == "FieldSettings"))
                 continue
-            if ident in skip or prop.is_readonly or prop.type == "COLLECTION" or ident.startswith(skip_prefix):
+            if ident in skip or prop.is_readonly or prop.type == "COLLECTION" or ident.startswith(skip_prefix) or skip is _DEEP_SKIP and prop.type == "POINTER":
                 continue
             rows.append((ident, prop.type, bool(getattr(prop, "is_enum_flag", False))))
         rows = _PROPS[key] = tuple(rows)
@@ -525,7 +526,7 @@ _SAME_VALUE = {"FieldSettings": (("strength", "linear_drag", "guide_minimum"), (
 
 def struct_values(st, skip=_UI_PROPS, skip_prefix: tuple = (), anim=None, at=None) -> dict:
     """Every editable value of an RNA struct (a constraint, a modifier, ...) as JSON values. ID
-    pointers become Hindsight ids. Structs in it (_NO_STRUCT aside) are dicts of their own, collections are left out. Values in `anim`
+    pointers become Hindsight ids (_WITH_POINTERS). Structs in it (_NO_STRUCT aside) are dicts of their own, collections are left out. Values in `anim`
     (RNA paths an animation or driver sets) are recorded as ANIMATED."""
     out = {}
     base = _anim_base(st, anim, at)
@@ -545,7 +546,7 @@ def struct_values(st, skip=_UI_PROPS, skip_prefix: tuple = (), anim=None, at=Non
             if is_flag and (v is None or v.type == "NONE"):      # no force field yet: turning it on is a change
                 out[ident] = {"type": "NONE"}
             elif v is not None:
-                out[ident] = struct_values(v, _DEEP_SKIP, (), anim, None if base is None else f"{base}{ident}.")
+                out[ident] = struct_values(v, _UI_PROPS if ident in _WITH_POINTERS and skip is not _DEEP_SKIP else _DEEP_SKIP, (), anim, None if base is None else f"{base}{ident}.")
                 for names in _SAME_VALUE.get(v.bl_rna.identifier, ()) if anim else ():       # one value under more names: keyed as one, keyed as all
                     if any(out[ident].get(n) == ANIMATED for n in names):
                         out[ident].update(dict.fromkeys(names, ANIMATED))

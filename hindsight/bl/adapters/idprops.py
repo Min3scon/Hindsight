@@ -355,6 +355,5 @@ def _set_hidden(ob, hidden) -> None:
 def _nested_values(vals: dict) -> dict:
     """The structs in a modifier's values, taken out of them."""
     out = {k: vals.pop(k) for k in list(vals) if is_struct(vals[k])}
-    for k in ("settings", "seed"):       # ("particles" holds these)
-        out.get("particle_system", {}).pop(k, None)
+    out.get("particle_system", {}).pop("seed", None)       # ("particles" holds it)
     return out
