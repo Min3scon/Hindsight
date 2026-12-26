@@ -170,7 +170,9 @@ def put_each(items, put, failed) -> None:
 
 def _no_slot(k, a, b, path) -> bool:
     """In how something plays its animation, "" and None are both no slot (#810)."""
-    return k == "slot" and path.endswith(ANIM_KEY) and not a.get(k) and not b.get(k)
+    # a new particle system has a trail count of 0, and Blender opens the file with 1 (#832): a step at every opening
+    return k == "slot" and path.endswith(ANIM_KEY) and not a.get(k) and not b.get(k) or (
+        k == "trail_count" and {a.get(k), b.get(k)} == {0, 1})
 
 
 def same(a, b, path="") -> bool:

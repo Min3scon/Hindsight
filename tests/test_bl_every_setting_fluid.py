@@ -3,4 +3,4 @@ import os
 import runpy
 
 os.environ["RT_GROUPS"] = "fluid"
-runpy.run_path(os.path.join(os.path.dirname(os.path.abspath(__file__)), "test_bl_every_setting.py"))
+runpy.run_path(os.path.join(os.path.dirname(os.path.abspath(__file__)), "test_bl_every_setting.py"), run_name="__main__")
