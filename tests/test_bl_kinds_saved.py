@@ -8,6 +8,7 @@ from tests import t1_gate_lib as L
 from hindsight.core import globaltl
 from hindsight.bl import cleanup, datarec, idmap, persistence as ps, runtime
 from hindsight.core.step import ids_in
+ps.READ_S = float("inf")      # every save reads every step, however slow the computer is; one test below sets it to 0
 
 C, D = bpy.context, bpy.data
 OLD = bpy.app.version < (4, 3)

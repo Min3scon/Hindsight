@@ -9,7 +9,8 @@ from . import settings
 from .animation import write_action, write_anim
 from .bones import write_bones, write_pose
 from .core import (
-    Adapter, _note_ref, animated_paths, kind_on, note_name, refused, set_struct_values, struct_values, to_rna)
+    Adapter, _note_ref, kind_on, note_name, refused, set_struct_values, struct_values, to_rna)
+from .drivers import animated_paths
 from .extparts import _FAILED, _ext_part, _part, _put, _upd
 from .geometry import _GEOM_TYPES, geometry_of, write_geometry
 from .idprops import (
@@ -23,7 +24,7 @@ from .materials import (
     _owned_refs, material_props, material_slots, owned_materials, write_group, write_material,
     write_material_slots)
 from .membership import _coll_from_ref, _coll_ref, _write_constraints, users_collection
-from .loose import queue_left
+from .loose import _recorded_loose, queue_left
 from .meshlists import mesh_lists, write_mesh_lists
 from .modifiers import modifier_values, write_modifiers
 from .particles import _particles, _physics, _set_physics, _set_physics_modifier
@@ -74,8 +75,10 @@ class ObjectAdapter(Adapter):
         # custom properties are read every time: ob["name"] = value doesn't tell the depsgraph
         _upd(out, "custom properties", id_props, idb,
              animated_paths(idb) if idb.animation_data is not None else None)   # D114
-        d = idb.data
-        if d is not None and d.library is None and _owns_data(idb, d):
+        if _EXT_CACHE[idb.session_uid][1] and not (     # it records its data (_ext_part asked just now)
+                idb.type in ("GREASEPENCIL", "GPENCIL") and d.users > 1 + bool(d.use_fake_user)
+                and not hasattr(bpy.data, "grease_pencils_v3")     # 4.3 to 4.5: scene_loose doesn't read those
+                and _recorded_loose() is not None):     # #780: a shared one's are the scene's (scene_loose)
             props = _part("the data's custom properties", id_props, d,
                           animated_paths(d) if getattr(d, "animation_data", None) is not None else None)
             for k, v in (props if props is not _FAILED else {}).items():
