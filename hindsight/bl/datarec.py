@@ -1837,16 +1837,7 @@ def resolve_missing_refs() -> None:
 
 def _numbers(step) -> bool:
     """Only numbers of an object change in it (a move): they name no datablock, so a jump over it leaves none behind (#793)."""
-    for r in step.records if step else ():
-        if r.adapter != "rna":
-            return False
-        todo = [*r.changes.values()]
-        for v in todo:
-            if type(v) in (list, tuple):
-                todo += v
-            elif isinstance(v, (str, dict)):
-                return False
-    return True
+    return step is None or all(r.adapter == "rna" and not {*repr([*r.changes.values()])} & {"'", '"', "{"} for r in step.records)
 
 
 def left_behind(moves, first=None):
