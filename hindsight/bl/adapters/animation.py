@@ -3,7 +3,8 @@ from __future__ import annotations
 
 import bpy
 from .. import idmap
-from .core import refused, _UI_PROPS, _fcurves, set_struct_values, struct_values
+from .core import DRIVERS_WRITTEN, refused, _UI_PROPS, set_struct_values, struct_values
+from .drivers import _fcurves
 from .keys import ACT_PREFIX, _ACT_CACHE
 
 
@@ -57,7 +58,10 @@ def _set_keys(fc, r) -> None:
 def _driver_values(fc) -> dict:
     d = fc.driver
     out = {"path": fc.data_path, "index": int(fc.array_index), "mute": bool(fc.mute),
-           "type": d.type, "expression": d.expression, "use_self": bool(d.use_self), "keys": _keys_of(fc)}
+           "type": d.type, "expression": d.expression, "use_self": bool(d.use_self), "keys": _keys_of(fc),
+           "extrapolation": fc.extrapolation}
+    if len(fc.modifiers):       # (only that it has some: the one driver_add makes in 4.2 stays then)
+        out["modified"] = True
     out["vars"] = [{"name": v.name, "type": v.type,
                     "targets": [dict(struct_values(t, _TARGET_SKIP), id_type=t.id_type) for t in v.targets]}
                    for v in d.variables]
@@ -104,6 +108,8 @@ def anim_values(ob):
 
 
 def _write_drivers(ob, ad, want: list) -> None:
+    if any(w.get("extrapolation", "LINEAR") not in ("CONSTANT", "LINEAR") for w in want):      # before one is removed
+        return refused(("driver", "extrapolation"), "could not restore drivers: a curve's extrapolation is no known one")
     if [(_d["path"], _d["index"]) for _d in want] != [(f.data_path, f.array_index) for f in ad.drivers]:
         for fc in list(ad.drivers):
             ad.drivers.remove(fc)
@@ -118,18 +124,26 @@ def _write_drivers(ob, ad, want: list) -> None:
                     continue
             if isinstance(fc, list):
                 fc = fc[0]
+            k = w.get("keys") or {}
+            if k.get("co"):     # #806: 4.2's driver_add makes another curve than typing does. (CONSTANT makes the end handles flat)
+                flat = all(k["handle_left"][i] == k["handle_right"][i] == k["co"][i] for i in (1, -1))
+                fc.extrapolation = w.get("extrapolation") or ("CONSTANT" if flat else "LINEAR")      # (older: guessed)
+                for m in list(fc.modifiers) if not w.get("modified") else ():
+                    fc.modifiers.remove(m)
     by = {(f.data_path, f.array_index): f for f in ad.drivers}
     for w in want:
         fc = by.get((w["path"], w["index"]))
         if fc is None:
             continue
         cur = _driver_values(fc)
-        if cur == w:
+        if {**cur, **w} == cur:
             continue
         d = fc.driver
+        fc.extrapolation = w.get("extrapolation", fc.extrapolation)
         fc.mute = w.get("mute", False)
         d.type = w["type"]
         d.expression = w.get("expression", "")
+        DRIVERS_WRITTEN[0] += 1
         d.use_self = w.get("use_self", False)
         while len(d.variables):
             d.variables.remove(d.variables[0])
