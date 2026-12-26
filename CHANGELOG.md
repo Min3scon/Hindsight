@@ -27,6 +27,12 @@ History is never dropped (decision 3, #283): the Steps per object preference and
 
 This build was tested headless on Blender 4.2 and 5.0 to 5.3, and in real Blender windows on 5.3 and 4.2: painting in every mode, Multires, Dyntopo, Movie Mode with its renders, the slider and the earlier test rounds. The release rounds on 5.0 to 5.2 in a window are still to come.
 
+Damage in a crash record costs as little as possible (#646): before, one damaged byte lost every unsaved step behind it, and what couldn't be read was cut off. Now only the object whose step is damaged loses its steps from there on (with the objects tied to it, such as its parent, its children, what its modifiers point at or what was joined into it; a join that was finished before the damage stays whole), the others come back complete (one large operation, such as a deletion of many tied objects, stops as a whole), a message says so, and the damaged record is kept (the newest three of each .blend).
+
+A crash record that can't be read, because another program holds it or the disk gives an error, is kept (#646): before, it counted as empty and was deleted with every unsaved step in it. Now a message asks you to open the file again, and then the steps come back.
+
+Deleting many objects at once (about ten or more) whose meshes have the objects' names is recorded whole (#646): before, recording could stop halfway, so that deletion was only partly in the history and moves of the objects left behind made no step.
+
 New:
 
 - Movie Mode keeps a camera on the whole model. While Movie Mode is on, Hindsight adds its own camera and places it so every step of the timelapse is in frame. Your own camera isn't moved, and it is the scene camera again when Movie Mode goes off.

@@ -360,8 +360,11 @@ def find(uid: str):
                 idb = col.get(hit[1])
         else:
             idb = col.get(hit[1]) if col is not None else None
-        if idb is not None and idb.library is None and idb.get(UID_PROP) == uid:
-            return idb
+        try:
+            if idb is not None and idb.library is None and idb.get(UID_PROP) == uid:
+                return idb
+        except ReferenceError:
+            pass                    # removed since the frame's index was made
     for c in COLLECTIONS:
         col = getattr(bpy.data, c, None)
         if col is None:
