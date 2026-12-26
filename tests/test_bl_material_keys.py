@@ -126,18 +126,19 @@ def test_a_nodes_key_changed_while_its_material_changes_owner_is_a_step():
 def test_a_jump_makes_no_step_of_what_it_did_itself():
     """Steps really pushed while walking: a step that cuts others hides in the number of steps."""
     A = lambda: D.objects["A"]
-    two = lambda x, p, put: [("First key", lambda: x().keyframe_insert(p, frame=1)), ("Second key", lambda: (put(0.75), x().keyframe_insert(p, frame=20)))]
-    own, place = two(PAINT, "metallic", lambda v: put("metallic", v)), two(A, "location", lambda v: setattr(A().location, "x", v))
+    two = lambda x, p, i, put: [("First key", lambda: (put(0.5), x().keyframe_insert(p, index=i, frame=1))), ("Second key", lambda: (put(2), x().keyframe_insert(p, index=i, frame=20)))]
+    own, place = two(PAINT, "roughness", -1, lambda v: put("roughness", v / 2)), two(A, "location", 2, lambda v: move("A", v)())
+    slot = [("Slot emptied", lambda: A().data.materials.clear()), ("Slot filled", lambda: A().data.materials.append(PAINT()))]
     cases = {
         "material deleted": [*own, ("Deleted", lambda: D.materials.remove(PAINT()))],
         "object's animation cleared": [*place, ("Cleared", lambda: A().animation_data_clear())],
         "object's key moved, its handles left": [*place, ("Key moved", lambda: setattr(curves(A())[0].keyframe_points[0].co, "y", 0.66))],
-        "slot emptied and filled": [*own, ("Slot emptied", lambda: A().data.materials.clear()), ("Slot filled", lambda: A().data.materials.append(PAINT()))]}
+        "slot emptied and filled": [*own, *slot]}
     push, bad = History.push, []
     for glob, (case, does) in itertools.product((False, True), cases.items()):
         s, _path = start("metallic", glob, True)
         first = s.at()
-        for label, do in [*does, ("Move A", move("A", 1))]:       # (not s.do: it reads Paint, which one case deletes)
+        for label, do in [*does, ("Move A", lambda: setattr(A().location, "x", 1))]:       # (not s.do: it reads Paint, which one case deletes)
             do()
             T.done(label)
             runtime._tick_once(); datarec.tick()
