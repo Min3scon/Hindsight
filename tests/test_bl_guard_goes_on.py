@@ -1,7 +1,7 @@
 """One error in any part of the recorder's tick: it is said, the recording goes on, and nothing done meanwhile is lost."""
-import os, sys; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+import os, sys, tempfile; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from unittest import mock
-import bpy
+import bmesh, bpy
 import tests.harness as H
 from hindsight.bl import adapters, datarec, guard, multires, prefs, runtime
 
@@ -96,32 +96,156 @@ def test_edit_mode_visit_is_recorded_at_the_next_try():
     assert steps(ob) == n + 1 and not runtime._LEAVING, (steps(ob), n, runtime._LEAVING)
 
 
-def test_a_kind_that_fails_for_one_object_goes_on_for_the_others():
-    obs = scene("Bad", "Good")
+def tracked(*names):
+    obs = scene(*names)
     prefs.FORCE["record_scope"] = "EVERYTHING"
     for ob in obs:
         H.enter(ob, "OBJECT")
         datarec.set_tracked(ob, True)
-    bad, good = obs
-    n, real = [steps(o) for o in obs], adapters.ADAPTERS["rna"].capture
+    op()
+    return obs
 
-    def op():
-        bpy.context.view_layer.update()
-        datarec.finish_operation("Move")
 
-    with mock.patch.object(adapters.ADAPTERS["rna"], "capture", lambda o: boom() if o == bad else real(o)):
+def op():
+    bpy.context.view_layer.update()
+    datarec.finish_operation("Change")
+
+
+def total():
+    return sum(len(h.entries) for h in runtime.reg().all())
+
+
+def pull(ob):
+    if ob.mode == "EDIT":
+        bm = bmesh.from_edit_mesh(ob.data)
+        next(iter(bm.verts)).co.x += 1.0
+        bmesh.update_edit_mesh(ob.data)
+    else:
+        ob.data.vertices[0].co.x += 1.0
+        ob.data.update()
+
+
+def test_each_adapter_fails_once():
+    """What is done while it fails, and after it, gives the steps it gives without an error."""
+    rows = (("rna", lambda ob: setattr(ob, "location", ob.location * 2 + type(ob.location)((1, 1, 1))), adapters.ADAPTERS["rna"], "capture"),
+            ("object", lambda ob: ob.constraints.new("COPY_LOCATION"), adapters.ADAPTERS["object"], "capture"),
+            ("scene", lambda ob: bpy.context.collection.objects.link(bpy.data.objects.new("New", None)), adapters.ADAPTERS["scene"], "capture"),
+            ("object_mesh", pull, datarec, "_mesh_step"), ("commit", pull, datarec, "_commit"),
+            ("edit_steps", pull, runtime, "commit_edit"))
+    bad = []
+    for name, act, where, attr in rows:
+        got = []
+        for error in (False, True):
+            ob, = tracked("Blob")
+            if name == "edit_steps":
+                H.enter(ob, "EDIT")
+                runtime._tick_once()
+            had = total()
+            for plant in (error, False):
+                act(ob)
+                with mock.patch.object(where, attr, boom if plant else getattr(where, attr)):
+                    op()
+                later()
+                datarec.tick()          # (the timer tries again, nobody else)
+            got.append(total() - had)
+        if got[0] < 2 or got[0] != got[1]:
+            bad.append((name, "steps without and with an error", got))
+    assert not bad, bad
+
+
+def test_a_texture_stroke_and_a_dyntopo_visit():
+    ob, = scene("Blob")
+    prefs.FORCE.update(record_texture_painting=True, record_dyntopo=True)
+    mat = bpy.data.materials.new("Paint")
+    mat.use_nodes = True
+    ob.data.materials.append(mat)
+    img = mat.node_tree.nodes.new("ShaderNodeTexImage").image = bpy.data.images.new("Tex", 32, 32)
+    H.enter(ob, "TEXTURE_PAINT")
+    runtime._tick_once()
+    n = steps(ob)
+    with mock.patch.object(runtime, "_image_stroke_running", lambda: True):
+        runtime._tick_once()
+    img.pixels[0:4] = 1.0, 0.0, 0.0, 1.0
+    img.update()
+    with mock.patch.object(runtime, "commit", boom):
+        runtime._tick_once()
+    later()
+    assert steps(ob) == n + 1, ("texture stroke", steps(ob), n)
+    H.enter(ob, "SCULPT")
+    runtime._tick_once()
+    n = steps(ob)
+    bpy.ops.sculpt.dynamic_topology_toggle()
+    H.fake_stroke(ob, 3)
+    runtime.commit(ob)
+    assert runtime._PAUSED, "no visit"
+    bpy.ops.sculpt.dynamic_topology_toggle()
+    with mock.patch.object(runtime, "commit", boom):
+        runtime._tick_once()
+    later()
+    assert steps(ob) == n + 1 and not runtime._PAUSED, ("dyntopo visit", steps(ob), n)
+
+
+def failing_rna(bad):
+    real = adapters.ADAPTERS["rna"].capture
+    return mock.patch.object(adapters.ADAPTERS["rna"], "capture", lambda o: boom() if getattr(o, "name", "") == bad else real(o))
+
+
+def test_a_first_read_that_fails_makes_no_step():
+    ob, = scene("Bad")
+    prefs.FORCE["record_scope"] = "EVERYTHING"
+    H.enter(ob, "OBJECT")
+    with failing_rna("Bad"):
+        datarec.set_tracked(ob, True)
+        op()
+    later()
+    datarec.tick()
+    n = steps(ob)
+    ob.location.y = 2.0
+    op()
+    assert [e.label for e in runtime.history_of(ob).entries[n:]] == ["Change"] and n == 0, n
+
+
+def test_always_failing_stops_only_its_own_history_and_is_in_the_file():
+    bad, good = obs = tracked("Bad", "Good")
+    C, n = bpy.context, [steps(o) for o in obs]
+    path = os.path.join(tempfile.mkdtemp(), "a.blend")
+    with failing_rna("Bad"):
         for x in (1, 2):
             bad.location.y = good.location.y = x
             op()
         assert [steps(o) for o in obs] == [n[0], n[1] + 2], [steps(o) for o in obs]
-        if hasattr(guard, "waiting"):
-            assert runtime.commit_waiting() and "'Bad'" in runtime._TOLD[0], "the jump goes over it"
+        for whole in (False, True):
+            C.scene.hindsight.use_global = whole
+            C.view_layer.objects.active = good
+            runtime.goto(C, 0)
+            assert (good.location.y, bad.location.y) == (0.0, 2.0), (whole, good.location.y, bad.location.y)
+            drag = []
+            for pos, final in ((1, False), (2, False), (99, True)):
+                runtime.goto(C, min(pos, len(runtime._groups(runtime._visible_uids())) if whole else steps(good)), final, drag)
+            assert (good.location.y, bad.location.y) == (2.0, 2.0), (whole, "drag", good.location.y, bad.location.y)
+            assert not whole or "'Bad'" in runtime._TOLD[0], runtime._TOLD
+        C.scene.hindsight.use_global = False
+        C.view_layer.objects.active = bad
+        runtime._TOLD[0] = ""
+        runtime.goto(C, 0)
+        assert bad.location.y == 2.0 and "'Bad'" in runtime._TOLD[0] and "Collection Filtering" in runtime._TOLD[0], runtime._TOLD
+        runtime._TOLD[0] = ""
+        bpy.ops.wm.save_as_mainfile(filepath=path, copy=True)
+        assert "'Bad'" in runtime._TOLD[0], "saved without a word"
     runtime.commit_waiting()
-    assert steps(bad) == n[0] + 1, "its move is lost"
+    assert [steps(o) for o in obs] == [n[0] + 1, n[1] + 2], ("its move is lost", [steps(o) for o in obs])
+    bpy.ops.wm.open_mainfile(filepath=path)
+    for _ in range(3):
+        runtime._tick_once()
+        datarec.tick()
+    op()
+    bad = bpy.data.objects["Bad"]
+    print("RESULT after opening: y", bad.location.y, "steps", steps(bad), "before", n[0], runtime._TOLD[0])
+    assert bad.location.y == 2.0
 
 
-for fn in (test_a_kind_that_fails_for_one_object_goes_on_for_the_others, test_an_error_in_each_part_once, test_the_object_that_always_fails_is_named_and_the_other_recorded,
-           test_edit_mode_visit_is_recorded_at_the_next_try):
-    H.run(fn)
+for name, fn in list(globals().items()):
+    if name.startswith("test_"):
+        H.run(fn)
 print("PRODUCT", guard.__file__)
 H.finish()

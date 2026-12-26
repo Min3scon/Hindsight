@@ -1774,6 +1774,8 @@ DAMAGED_TEXT = "You can't go {way} past step {n}: the mesh saved in the step the
 
 NO_MEMORY_TEXT = "There wasn't enough memory to go past step {n}. Nothing is lost: close something and try again"
 NOT_YET_TEXT = "{} still fails. The history doesn't move over a change that isn't recorded: it is tried again by itself"
+STAYS_TEXT = ("{} still fails, so it stays as it is and its history doesn't move; it is tried again by itself. If it never "
+              "works: leave it out with Collection Filtering, or delete it and make it anew")
 WAITS_TEXT = "There isn't enough memory to record your change yet. Close something: it is tried again by itself"
 # D221: a Multires snapshot is a mesh datablock, not arrays
 History.adds_up = staticmethod(lambda counts, arrays: arrays.keys() == {multires.MR_KEY} or meshio.adds_up(counts, arrays))
@@ -2037,17 +2039,29 @@ def stroke_running() -> bool:
     return False
 
 
-def commit_waiting() -> bool | None:
-    """#107: a change the timer hasn't recorded yet becomes a step now, before a jump or a save. True when one
-    still waits for memory (datarec.flush_pending), or can't be recorded because of an error (the sidebar says it)."""
+def _stopped() -> dict:
+    """{history: what fails}: a change that can't be recorded stops its object's history and those that write the
+    same mesh; an error in the recorder itself stops all."""
+    out = {}
+    for u, what in guard.failing().items():
+        me = getattr(_find_any(u), "data", None) if u else None
+        out.update({h: what for h in _REG.all() if u is None or u in h.members
+                    or me is not None and any(getattr(_find_any(m), "data", None) == me for m in h.members)})
+    return out
+
+
+def commit_waiting(h=None) -> bool | None:
+    """#107: a change the timer hasn't recorded yet becomes a step now, before a jump (of h; None: Global) or a save.
+    True: no jump, because one still waits for memory (datarec.flush_pending) or one of h's own fails (it is said)."""
     if guard.hurry():       # what failed before is tried once more
         _tick_once()
         end_paused(now=True)
     _commit_dirty(0.0)
-    waits, left = datarec.flush_pending(), guard.waiting(changes=True)
-    if left:
-        tell(NOT_YET_TEXT.format(", ".join(left)))
-    return bool(waits or left)
+    waits, left = datarec.flush_pending(), guard.failing()
+    stop = None in left or h is not None and h in _stopped()
+    if left and (stop or h is None):
+        tell((NOT_YET_TEXT if None in left else STAYS_TEXT).format(", ".join(sorted(set(left.values())))))
+    return bool(waits or stop)
 
 
 def _left(moves, final, compared):
@@ -2081,13 +2095,13 @@ def goto(context, pos: int, final: bool = True, compared: bool | list = False, f
     if drag:                                 # is somebody else's (an add-on's timer): recorded as ever, then read anew (#793)
         context.view_layer.update()
         had, there = dict(*compared[1:]), _untold()
-        if datarec._DIRTY and any(compared[:1]) or compared[1:] and had.keys() != there.keys():
+        if datarec._DIRTY.keys() - guard.failing().keys() and any(compared[:1]) or compared[1:] and had.keys() != there.keys():
             if compared[0]:
                 compared[0](datarec._local_scene_ids(), {had[i] for i in had.keys() - there.keys()})
             compared[:] = [None]             # (hide_set tells of the scene alone: every object is compared)
             datarec._DIRTY.update(dict.fromkeys(datarec.tracked_uids(), datarec._now()))
     # #107: so is a change still waiting to settle (a filter); later in the bar's drag only what its own jumps left waits (#793)
-    if not (drag and any(compared[:1])) and commit_waiting():
+    if not (drag and any(compared[:1])) and commit_waiting(None if use_global(context) else h):
         return
     if use_global(context):
         global_goto(context, pos, final, compared, failed)
@@ -2099,7 +2113,7 @@ def goto(context, pos: int, final: bool = True, compared: bool | list = False, f
         # before this jump takes the datablock off its list (not where it would cut steps ahead)
         if not (drag and any(compared[:1])) and (new := {u for u in datarec.left_changed() if (s := reg().history_for(u)) is None or s.cursor == len(s.entries)}):
             datarec._DIRTY.update(dict.fromkeys(new, datarec._now()))
-            if commit_waiting():
+            if commit_waiting(h):
                 return
         held = _leave_edit_for_push(context, final)
         settle = _left(() if final else [(h, pos)], final, compared)      # (a jump on its own: _goto_history reads)
@@ -2108,7 +2122,8 @@ def goto(context, pos: int, final: bool = True, compared: bool | list = False, f
         _reenter_edit(context, held)
     if drag and not final:
         context.view_layer.update()
-        datarec._DIRTY.clear()
+        for u in datarec._DIRTY.keys() - guard.failing().keys():     # what fails stays marked
+            del datarec._DIRTY[u]
         compared[1:] = [_untold()]
     tag_redraw_all()
 
@@ -2282,9 +2297,11 @@ def _position(vis, groups) -> int:
 def global_goto(context, g: int, final: bool = True, compared: bool = False, failed: set | None = None) -> None:
     """Move the global timeline to position g. Steps are undone and redone across histories in
     step-number order (globaltl.transition), and the whole jump is one entry on Blender's undo.
-    failed: a history whose move fails is put in it and the others go on (#628); without it the jump ends there."""
+    failed: a history whose move fails is put in it and the others go on (#628); without it the jump ends there.
+    A history whose object's change can't be recorded stays where it is (_stopped)."""
     if _PAUSED:
         end_paused(now=True)                 # D153
+    stay = _stopped()
     vis = _visible_uids()
     if not compared:
         bridge_paused([h for h in list(_REG.histories.values()) if not vis.isdisjoint(h.members)])
@@ -2295,7 +2312,7 @@ def global_goto(context, g: int, final: bool = True, compared: bool = False, fai
     # the whole scene before the jump (objects it brings back or removes must not count on the wrong
     # side), for Blender's undo of a final jump only: R057, a drag doesn't read it at every event
     pre = _recorded_values() if final and not IN_HANDLER[0] else None
-    moves = list(globaltl.transition(_REG, g, vis, groups, _plan_index(groups)))
+    moves = [m for m in globaltl.transition(_REG, g, vis, groups, _plan_index(groups)) if _REG.histories.get(m[0]) not in stay]
     settle = _left([(_REG.histories[x], cur) for x, cur in moves if x in _REG.histories], final, compared)
     for hid, cur in moves:
         h = _REG.histories.get(hid)
@@ -2873,7 +2890,7 @@ def show_recovered(seqs: set) -> None:
         finally:
             for h in ahead():           # only these: another one can wait since the file was saved (#628)
                 h.waits = False         # from here on it is Hindsight's own playback, never a change (#572)
-        saved, failed = {h: h.cursor for h in ahead()}, set()       # each history on its own: one that fails costs no other (#628)
+        saved, failed = {h: h.cursor for h in ahead()}, set(_stopped())       # each history on its own: one that fails costs no other (#628)
         if use_global(context) and not any(h.held() for h in saved):
             groups = _groups(_visible_uids())
             try:

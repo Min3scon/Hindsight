@@ -95,10 +95,16 @@ def hurry():
     return bool(_TRIES)
 
 
-def waiting(changes=False):
-    """What failed at its last try, in words. changes: only what a person may have done, no start of a recording."""
-    return sorted({what for p, (_n, t, what) in _TRIES.items()
-                   if t and not (changes and p[0] in ("enter", "baseline", "images"))})
+def waiting():
+    """What failed at its last try, in words."""
+    return sorted({what for _n, t, what in _TRIES.values() if t})
+
+
+def failing():
+    """{datablock, or None for a part of the recorder itself: what failed at its last try}: only what a person may
+    have changed, no start of a recording."""
+    return {None if isinstance(p, str) else p[1]: what for p, (_n, t, what) in _TRIES.items()
+            if t and p[0] not in ("enter", "baseline", "images")}
 
 
 def failed():
