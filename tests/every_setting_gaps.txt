@@ -129,7 +129,6 @@
 750 5.0+ Mesh. radial_symmetry
 751 4.2+ Armature. use_mirror_x
 751 4.2+ Bone. hide hide_select
-751 4.2+ Bone.color. palette
 751 4.2+ Bone.color.custom. normal show_colored_constraints
 751 4.2+ PoseBone. bbone_curveinx bbone_curveinz bbone_curveoutx bbone_curveoutz bbone_easein bbone_easeout bbone_rollin bbone_rollout bbone_scalein bbone_scaleout custom_shape_rotation_euler custom_shape_scale_xyz custom_shape_translation custom_shape_wire_width ik_linear_weight ik_max_x ik_max_y ik_max_z ik_min_x ik_min_y ik_min_z ik_rotation_weight ik_stiffness_x ik_stiffness_y ik_stiffness_z ik_stretch lock_ik_x lock_ik_y lock_ik_z lock_location lock_rotation lock_rotation_w lock_rotations_4d lock_scale use_custom_shape_bone_size use_ik_limit_x use_ik_limit_y use_ik_limit_z use_ik_linear_control use_ik_rotation_control
 751 4.2+ PoseBone.color. palette

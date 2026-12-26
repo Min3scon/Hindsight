@@ -169,7 +169,9 @@ def put_each(items, put, failed) -> None:
 
 def _no_slot(k, a, b, path) -> bool:
     """In how something plays its animation, "" and None are both no slot (#810)."""
-    return k == "slot" and path.endswith(ANIM_KEY) and not a.get(k) and not b.get(k)
+    # a new particle system has a trail count of 0, and Blender opens the file with 1 (#832): a step at every opening
+    return k == "slot" and path.endswith(ANIM_KEY) and not a.get(k) and not b.get(k) or (
+        k == "trail_count" and {a.get(k), b.get(k)} == {0, 1})
 
 
 def same(a, b, path="") -> bool:
@@ -502,7 +504,7 @@ def struct_values(st, skip=_UI_PROPS, skip_prefix: tuple = (), anim=None) -> dic
         if is_flag:
             out[ident] = sorted(v)
             continue
-        out[ident] = 1 if v == 0 and ident == "trail_count" else normalise(v)      # new particles have 0, Blender makes it 1 in every file it reads (#891)
+        out[ident] = normalise(v)
     return out
 
 
@@ -525,8 +527,6 @@ def set_struct_values(st, values: dict, owner=None, prefix: str = "", apath: str
             return
         if cur is v:
             return                # (most are bools and small numbers)
-        if ident == "trail_count":
-            cur = cur or 1            # as struct_values reads it
         v = with_current(v, cur)
         if isinstance(v, dict) and "ref" in v:
             ref = v["ref"]
