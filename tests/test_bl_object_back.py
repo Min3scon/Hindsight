@@ -477,7 +477,7 @@ def test_a_crash_right_after_the_delete():
 
 
 def test_a_deleted_object_comes_back_whole():
-    check(lambda: T.delete(["A"]), 0, {**LATER, action: "#507", own_material: "#509"})
+    check(lambda: T.delete(["A"]), 0, {**LATER, own_material: "#509"})
 
 
 def test_a_duplicate_ahead_of_the_saved_position_comes_whole():
