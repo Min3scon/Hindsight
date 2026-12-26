@@ -11,7 +11,7 @@ import bpy
 import numpy as np
 from bpy.app.handlers import persistent
 
-from ..core import delta as D, globaltl, store, topopack
+from ..core import delta as D, globaltl, persist, store, topopack
 from ..core.delta import view_bits
 from ..core.history import History, MeshState, known
 from ..core.registry import Registry, new_uid
@@ -242,9 +242,10 @@ class suspended:
         _SUSPEND[0] -= 1
 
 
-# A Python thread beside operators under temp_override crashes Blender up to 5.0 (#448): a step holding meshes (#497)
-# is written on the main thread there.
-MESH_STEPS_ON_MAIN = bpy.app.version < (5, 1, 0)
+# A Python thread beside operators under temp_override crashes Blender up to 5.0 (#448, #481: its
+# PyC_IsInterpreterActive takes any thread's Python for its own): no thread of ours there. Saving's own threads
+# (persist._encode_raw) are safe: the main thread waits for them.
+NO_THREADS = bpy.app.version < (5, 1, 0)
 
 
 def step_payload(entry):
@@ -259,7 +260,8 @@ def step_payload(entry):
         from ..core.step import step_to_bytes  # local: tests patch core.step.step_to_bytes
         return step_to_bytes(st, JOURNAL_CODEC, 0)
     fn.size = entry.nbytes()
-    fn.on_main = MESH_STEPS_ON_MAIN and st is not None and bool((st.extra or {}).get("_snapshots"))
+    fn.op, fn.step = persist._group(entry), st
+    fn.on_main = NO_THREADS
     return fn
 
 
@@ -1534,7 +1536,7 @@ def pack_idle_states(wait: bool = False) -> int:
             if job is not None and st.finish_pack(job, topopack.pack_all(job)):
                 done += 1
         return done
-    if not _PACKING:
+    if not _PACKING and not NO_THREADS:        # shortcut: up to 5.0 it stays unpacked in memory; engine threads (PR #377) cure it
         for uid, st in _STATES.items():
             job = _pack_job(st)
             if job is not None:
@@ -1547,9 +1549,31 @@ def pack_idle_states(wait: bool = False) -> int:
     return done
 
 
+_REST = [None, 0.0]              # what _at_rest saw last, and since when it is the same
+
+
+def _at_rest(p) -> bool:
+    """#481: for TOPO_PACK_IDLE_S nothing was recorded or changed, no operator ran, no view moved, nothing played."""
+    wm = bpy.context.window_manager
+    seen = [p._last_submit, p._last_activity, _GEN[0], len(wm.operators), wm.operators[-1].as_pointer() if wm.operators else 0]
+    for win in wm.windows:
+        seen += [op.bl_idname for op in getattr(win, "modal_operators", ())]
+        seen += [win.scene.frame_current, win.workspace.as_pointer()]
+        for a in win.screen.areas:
+            seen.append(a.ui_type)
+            if a.type == "VIEW_3D" and a.spaces.active.region_3d is not None:
+                seen += [v for row in a.spaces.active.region_3d.view_matrix for v in row]
+    now = time.monotonic()
+    if seen != _REST[0]:
+        _REST[:] = seen, now
+    return now - _REST[1] >= TOPO_PACK_IDLE_S
+
+
 def _maybe_pack() -> None:
     p = packer
     idle = p._user_idle_for() if p is not None else TOPO_PACK_IDLE_S
+    if NO_THREADS and p is not None and p.pending() and _at_rest(p) and not _DIRTY and not stroke_running():
+        p._run(once=True)                      # one step (up to 0.2 s at 1M points), then look again
     if _PACKING or (idle >= TOPO_PACK_IDLE_S and not _DIRTY and not stroke_running()):
         pack_idle_states()
 
@@ -1839,6 +1863,7 @@ def _jump(h, pos: int, final: bool, acc: dict | None, at: dict) -> dict:
             _goto_history(h, p, final, acc)
         changes = _goto_history(h, pos, final, acc)
         if own:
+            datarec.let_drivers_run()
             if acc["wrote"] and final and not IN_HANDLER[0] and acc["object_mode"] and datarec.push_undo():
                 datarec.note_jump(acc["hists"], acc["vb"], acc["va"], acc["meshes"])
             datarec.resolve_missing_refs()
@@ -1938,6 +1963,8 @@ def _jump(h, pos: int, final: bool, acc: dict | None, at: dict) -> dict:
             if relink_last:
                 datarec.write(ob, st, data_keys, True)
                 wrote_data = True
+    if acc is None:
+        datarec.let_drivers_run()       # (before the jump goes onto Blender's undo stack)
     why = _refused(h, pos) or (NO_MEMORY_TEXT.format(n=h.cursor) if h.cursor != pos else "")
     if why:
         tell(why)
@@ -3059,7 +3086,10 @@ def _saved_or_dropped(rec, u, left) -> dict:
         if e.target == u and e.meta.get("label") == OUTSIDE_LABEL and _take(left, [e]):
             for r in getattr(h.step(i), "records", ()):
                 old.update({k: known(old[k], a, p) for p, (a, _b) in r.changes.items() if (k := (r.adapter, p)) in old})
-    return old
+    if not any(isinstance(v, dict) and v.get("custom") for v in old.values()):     # (looking the object up takes time)
+        return old
+    ob = idmap.find(u) or find_object(u)
+    return {k: adapters.as_in_file(ob, k[1], v) for k, v in old.items()}
 
 
 def _to_the_end(ob, u, h, st, left) -> bool:
@@ -3749,7 +3779,7 @@ def register() -> None:
         bpy.app.timers.register(tick, first_interval=0.5, persistent=True)
     global packer
     try:
-        packer = Packer()
+        packer = Packer(threaded=not NO_THREADS)
     except Exception as e:
         log.warn(f"background packing unavailable, packing inline: {e}")
         packer = None

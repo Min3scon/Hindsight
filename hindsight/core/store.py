@@ -23,6 +23,7 @@ _NUDGE = object()      # wakes the worker to look at its idle work again
 
 QUIET_S = 0.3         # pack only once no new step has arrived for this long (the main thread is
                       # busy right after a commit; packing then would compete with it for Python)
+WAITING_MAX = [512 << 20]      # without a thread: bytes of steps that may wait unpacked before one is packed at once
 IDLE_S = 1.0          # recompress only after the packer has been idle this long
 USER_IDLE_S = 5.0     # and nothing was recorded or jumped to for this long (note_activity): the
                       # strong setting costs 3 to 50 ms of one core per step, which belongs to the
@@ -54,12 +55,14 @@ class Packer:
     The worker only touches numpy + codec. The swap is atomic for readers:
     entry.blob is set first, then entry.step = None, so Entry.load() always finds one.
     Recompression replaces entry.blob with a smaller blob that decodes to the same bytes.
+    threaded=False (Blender up to 5.0, #481): no thread and no recompression; runtime._maybe_pack packs a step at a time.
     """
 
-    def __init__(self, recompress_idle: bool = True):
+    def __init__(self, recompress_idle: bool = True, threaded: bool = True):
         self._q = queue.SimpleQueue()
         self._cond = threading.Condition()
         self._pending = 0
+        self._waiting = 0                # bytes of the steps in _q
         self._inflight = set()           # id(entry) queued and not yet processed
         self._stopped = False
         self.errors = 0
@@ -67,13 +70,14 @@ class Packer:
         self.packed = 0
         self.recompressed = 0
         self._strong = collections.deque()   # weak refs to packed entries not yet recompressed
-        self._recompress = recompress_idle
+        self._recompress = recompress_idle and threaded
         self._wake = threading.Event()        # set on stop, ends a pause early
         self._last_submit = 0.0
         self._last_activity = float("-inf")   # note_activity: the user recorded or jumped
         self._hurry = 0                       # drains waiting: pack right away
-        self._thread = threading.Thread(target=self._run, name="HindsightPacker", daemon=True)
-        self._thread.start()
+        self._thread = threading.Thread(target=self._run, name="HindsightPacker", daemon=True) if threaded else None
+        if threaded:
+            self._thread.start()
 
     def queue_recompress(self, entries) -> None:
         """Offer packed entries (for example after loading a file) for idle-time recompression."""
@@ -97,7 +101,7 @@ class Packer:
     def submit(self, entry, codec: str) -> None:
         if entry.step is None:
             return
-        if self._stopped or not self._thread.is_alive():
+        if self._stopped or (self._thread and not self._thread.is_alive()):
             entry.pack(codec)
             return
         with self._cond:
@@ -105,14 +109,20 @@ class Packer:
                 return
             self._inflight.add(id(entry))
             self._pending += 1
+            size = entry.nbytes()
+            self._waiting += size
         self._last_submit = time.monotonic()
-        self._q.put((entry, codec))
+        self._q.put((entry, codec, size))
+        while self._thread is None and self._waiting > WAITING_MAX[0]:
+            self._run(once=True)
 
     def pending(self) -> int:
         with self._cond:
             return self._pending
 
     def drain(self, timeout: float | None = None) -> None:
+        while self._thread is None and self._pending:
+            self._run(once=True)
         with self._cond:
             self._hurry += 1
             try:
@@ -126,13 +136,14 @@ class Packer:
         self._stopped = True
         self._wake.set()
         self._q.put(_STOP)
-        self._thread.join(timeout=10.0)
+        if self._thread:
+            self._thread.join(timeout=10.0)
 
     # worker thread ---------------------------------------------------------
-    def _run(self) -> None:
-        while True:
+    def _run(self, once: bool = False) -> None:
+        for _ in range(1 if once else 1 << 62):
             try:
-                item = self._q.get(timeout=self._idle_wait())
+                item = self._q.get(timeout=0 if once else self._idle_wait())
             except queue.Empty:
                 if self._user_idle_for() >= USER_IDLE_S:
                     self._recompress_one()
@@ -141,8 +152,8 @@ class Packer:
                 return
             if item is _NUDGE:
                 continue
-            entry, codec = item
-            while not self._stopped and not self._hurry and time.monotonic() - self._last_submit < QUIET_S:
+            entry, codec, size = item
+            while not once and not self._stopped and not self._hurry and time.monotonic() - self._last_submit < QUIET_S:
                 time.sleep(0.05)
             try:
                 step = entry.step
@@ -161,6 +172,7 @@ class Packer:
                 with self._cond:
                     self._inflight.discard(id(entry))
                     self._pending -= 1
+                    self._waiting -= size
                     if self._pending == 0:
                         self._cond.notify_all()
 
