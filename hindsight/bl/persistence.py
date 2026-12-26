@@ -1493,6 +1493,7 @@ def _take_branches(reg, steps: dict) -> set:
     file's steps to that place, and what the session made there replaces them, as it did then. In the background the scene
     stays as it was saved and they wait (#496). Returns the steps left out: the mesh can't go back (not there, or changed
     without Hindsight: more than its `steps` now)."""
+    from . import datarec
     left, reg.replay_report = set(), {"stopped": {}}
     for h in reg.all():
         if h.branch is None:
@@ -1504,10 +1505,13 @@ def _take_branches(reg, steps: dict) -> set:
             continue
         h.branch = None
         try:
+            datarec.LOADING[0] = True       # Blender's undo starts after the load handlers, from what is there then
             if go:
                 runtime._goto_history(h, at, True)
         except Exception as e:
             guard.fail("loading", e, "could not go back to where the interrupted session went on")
+        finally:
+            datarec.LOADING[0] = False
         if go and h.cursor == at:
             h.branch = branch
             h.take_branch()

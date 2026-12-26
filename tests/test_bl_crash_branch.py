@@ -7,7 +7,7 @@ import pickle
 
 import bpy
 import tests.harness as H
-from hindsight.bl import persistence, runtime
+from hindsight.bl import datarec, persistence, runtime
 from hindsight.core import journal, persist
 from tests import test_bl_first_crash as F
 from tests import test_bl_recovery as R
@@ -191,6 +191,23 @@ def back(path, want=None):
 
 def test_a_stroke_after_the_slider_went_back():
     back(crashes("once", "sA sA sA sA save 0 sA"))
+
+
+def test_opening_the_file_pushes_nothing_onto_blenders_undo():
+    """With a file from the command line there is no undo stack yet while it loads: a push ends Blender."""
+    path = crashes("no_push", "sA sA save 0 sA")
+    pushed, goto = [], runtime._goto_history
+
+    def going(*a):
+        pushed.append(datarec.push_undo())
+        return goto(*a)
+    runtime._goto_history, datarec.PUSH_IN_BACKGROUND[0] = going, True
+    try:
+        opened(path)
+        assert pushed == [False], pushed
+        assert datarec.push_undo(), "a jump after it goes onto Blender's undo as ever"
+    finally:
+        runtime._goto_history, datarec.PUSH_IN_BACKGROUND[0] = goto, False
 
 
 def test_the_same_with_global_history_after_a_first_crash():

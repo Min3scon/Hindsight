@@ -1983,17 +1983,18 @@ def _recorded(st: MeshState, aid: str, path: str):
 
 
 PUSH_IN_BACKGROUND = [False]   # tests: act as if each jump went onto Blender's undo stack
+LOADING = [False]              # a load handler moves a mesh: with a file from the command line there is no undo stack yet, a push ends Blender
 JUMPS_MAX = 512                # jumps remembered (Blender keeps at most 256 undo steps)
 
 
 def can_push() -> bool:
-    return not bpy.app.background or PUSH_IN_BACKGROUND[0]
+    return not LOADING[0] and (not bpy.app.background or PUSH_IN_BACKGROUND[0])
 
 
 def push_undo(message: str = "Hindsight jump") -> bool:
     """Put the state after a jump on Blender's undo stack (Object Mode only)."""
-    if bpy.app.background:
-        return PUSH_IN_BACKGROUND[0]
+    if bpy.app.background or LOADING[0]:
+        return can_push()
     try:
         wm = bpy.context.window_manager
         win = wm.windows[0]
