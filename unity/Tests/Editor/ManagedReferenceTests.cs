@@ -18,11 +18,11 @@ namespace Hindsight.Editor.Tests
     /// <summary>A change inside an object a [SerializeReference] field holds is one step, with the values it had.</summary>
     public class ManagedReferenceTests
     {
-        private const string Folder = "Assets/HsManagedReferences";
-        private static IHistoryJumps Jumps => HindsightRestore.Instance;
-        private static EngineStepWriter Own => (EngineStepWriter)HindsightSceneCapture.DefaultWriter;
-        private static string Id => HindsightSceneCapture.GetSceneIdForHistory(SceneManager.GetActiveScene());
-        private static HindsightReferenceFixture Holder => SceneManager.GetActiveScene().GetRootGameObjects()
+        internal const string Folder = "Assets/HsManagedReferences";
+        internal static IHistoryJumps Jumps => HindsightRestore.Instance;
+        internal static EngineStepWriter Own => (EngineStepWriter)HindsightSceneCapture.DefaultWriter;
+        internal static string Id => HindsightSceneCapture.GetSceneIdForHistory(SceneManager.GetActiveScene());
+        internal static HindsightReferenceFixture Holder => SceneManager.GetActiveScene().GetRootGameObjects()
             .Select(g => g.GetComponent<HindsightReferenceFixture>()).First(c => c != null);
 
         [SetUp] public void MakeFolder() { if (!AssetDatabase.IsValidFolder(Folder)) AssetDatabase.CreateFolder("Assets", "HsManagedReferences"); }
@@ -33,8 +33,8 @@ namespace Hindsight.Editor.Tests
             AssetDatabase.DeleteAsset(Folder);
         }
 
-        private static string State() => string.Join("\n", HindsightPropertyValues.Read(Holder)
-            .Where(p => p.Key == "a" || p.Key == "b" || p.Key.StartsWith("a.") || p.Key.StartsWith("b.") || p.Key.StartsWith("list"))
+        internal static string State() => string.Join("\n", HindsightPropertyValues.Read(Holder)
+            .Where(p => !p.Key.StartsWith("m_"))
             .Select(p => p.Key + "=" + (p.Value.StartsWith("ref:") ? Named(p.Key) : p.Value)).OrderBy(l => l, StringComparer.Ordinal));
 
         // Session IDs change when the scene is opened again, names don't.
@@ -46,13 +46,13 @@ namespace Hindsight.Editor.Tests
         private static string Kind(int step) { using (var history = new HindsightSceneHistory(Own, Id)) return history.ReadAt(step).Kind; }
 
         /// <summary>One edit as the Inspector makes it, in an Undo group of its own.</summary>
-        private static void Edit(string path, Action<SerializedProperty> set)
+        internal static void Edit(string path, Action<SerializedProperty> set)
         {
             Undo.IncrementCurrentGroup();
             using (var serialized = new SerializedObject(Holder)) { set(serialized.FindProperty(path)); serialized.ApplyModifiedProperties(); }
         }
 
-        private static IEnumerator Settle(int from)
+        internal static IEnumerator Settle(int from)
         {
             double end = EditorApplication.timeSinceStartup + 6;
             while (Jumps.Position(Id) == from && EditorApplication.timeSinceStartup < end) yield return null;
@@ -144,7 +144,7 @@ namespace Hindsight.Editor.Tests
             if (then) { Jumps.JumpTo(id, from); Assert.AreEqual(start, State(), "slider to the start"); }
         }
 
-        private static void Slide(string id, int at, string before, string after, string what)
+        internal static void Slide(string id, int at, string before, string after, string what)
         {
             Jumps.JumpTo(id, at);
             Assert.AreEqual(before, State(), what + " back");
