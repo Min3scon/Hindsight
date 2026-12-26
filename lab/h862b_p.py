@@ -63,7 +63,7 @@ for w, p in (("back_over_delete", top - 1), ("to_start", low), ("to_end_minus1",
     timed(w, lambda: (runtime.goto(C, p), tick(), settle()))
     if w == PROF:
         pr.disable(); import io; b = io.StringIO(); pstats.Stats(pr, stream=b).sort_stats("tottime").print_stats(14); print("\n".join("RESULT PROF " + TREE + " " + x[-110:] for x in b.getvalue().splitlines()[6:] if x.strip()))
-    print("RESULT", V, TREE, "THERE", w, "place", p, "of", glen(), "expected", want and p > low, "strokes", [sum(len(getattr(f, "strokes", None) or f.drawing.strokes) for l in o.data.layers for f in l.frames) if o.data else "NO DATA" for o in C.scene.objects if o.type in ("GPENCIL", "GREASEPENCIL")])
+    print("RESULT", V, TREE, "THERE", w, "place", p, "of", glen(), "expected", want and p > low, "strokes", [sum(len(f.strokes if OLD else f.drawing.strokes) for l in o.data.layers for f in l.frames) if o.data else "NO DATA" for o in C.scene.objects if o.type in ("GPENCIL", "GREASEPENCIL")])
 print("RESULT", V, TREE, "STEPS", top, glen(), "GP there", any(o.type in ("GPENCIL", "GREASEPENCIL") for o in C.scene.objects))
 try:
     import resource; print("RESULT", V, TREE, "maxrss_MB", "ms", resource.getrusage(resource.RUSAGE_SELF).ru_maxrss // 1024)
