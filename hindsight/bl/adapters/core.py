@@ -523,7 +523,8 @@ def set_struct_values(st, values: dict, owner=None, prefix: str = "", apath: str
         if isinstance(v, dict) and "ref" in v:
             ref = v["ref"]
             v = idmap.find(ref) if ref else None
-            _note_ref(owner, prefix + ident, ref, v, "object", apath)
+            _note_ref(owner, prefix + ident, ref, v, "object",      # (a modifier's waits with the modifier)
+                      "mod:" + prefix[11:].rsplit('"]', 1)[0] if prefix.startswith('modifiers["') else apath)
             if cur == v:
                 return            # unchanged: no write (Blender reports some writes as errors)
         elif isinstance(v, list) and getattr(st.bl_rna.properties.get(ident), "is_enum_flag", False):
@@ -533,6 +534,14 @@ def set_struct_values(st, values: dict, owner=None, prefix: str = "", apath: str
         elif same(cur := normalise(cur), v):
             return
         put_value(st, ident, v, cur)
+        if isinstance(v, bpy.types.Object) and getattr(st, ident) is None:
+            # #966: Object > Convert leaves a modifier its object, now of a kind Blender refuses here: by way of a stand-in
+            for coll, kind in ((bpy.data.meshes, ()), (bpy.data.curves, ("CURVE",))):
+                ob = bpy.data.objects.new("hs", d := coll.new("hs", *kind))
+                if getattr(st, ident) is None:
+                    setattr(st, ident, ob)
+                ob.user_remap(v)
+                coll.remove(d)          # (and ob with it)
     put_each(items, put, lambda _item, _e: refused())
 
 

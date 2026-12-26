@@ -344,7 +344,7 @@ def find_object(uid: str):
     name = _UID_CACHE.get(uid)
     if name is not None:
         ob = bpy.data.objects.get(name)
-        if ob is not None and ob.library is None and ob.get(UID_PROP) == uid:
+        if ob is not None and ob.type == "MESH" and ob.library is None and ob.get(UID_PROP) == uid:
             return ob
     for ob in bpy.data.objects:
         if ob.type == "MESH" and ob.library is None and ob.get(UID_PROP) == uid:   # never linked data
@@ -1937,11 +1937,11 @@ def _jump(h, pos: int, final: bool, acc: dict | None, at: dict) -> dict:
             # out of Edit Mode before the lists: leaving it makes a shape key again that the list took away (#987)
             editor = _leave_edit(ob) if mesh_keys and not swaps else None
             if data_keys and not relink_last:
-                datarec.write(ob, st, data_keys, bool(mesh_keys))
+                ob = datarec.write(ob, st, data_keys, bool(mesh_keys))
                 wrote_data = True
             if not mesh_keys:
                 if relink_last:
-                    datarec.write(ob, st, data_keys)
+                    ob = datarec.write(ob, st, data_keys)
                     wrote_data = True
                 # only the list's own step went back, to right after this object's mesh step: the place between them
                 _after_mesh_write(ob, "uvmaps" in data_keys.get("object", ()) and any(
@@ -1954,6 +1954,10 @@ def _jump(h, pos: int, final: bool, acc: dict | None, at: dict) -> dict:
                 meshes[target] = [mesh_fingerprint(ob), None, ob.data.name]     # D205: the mesh written
             if ob.type == "MESH":
                 _DYN_WANT[target] = _dyn_at(h, pos)
+            if mesh_keys and ob.type != "MESH":     # #966: the mesh Convert made is gone from the file: told, not an error
+                if final:
+                    tell(datarec.NOT_ALL_SHOWN_TEXT.format(ob.name))
+                continue
             merged = _owner_merge(ob, target, st, mesh_keys, at["held"].get(target))
             if merged is not False:
                 _write_state(ob, merged or st, mesh_keys, final)

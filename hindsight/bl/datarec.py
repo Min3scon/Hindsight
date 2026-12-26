@@ -1093,12 +1093,17 @@ def _moves_only(changes: dict) -> list:
     old, new = ({m for row in v[:-1] for m in row[1:] if m} if v is not MISSING else set()
                 for v in changes.get(("object", "slots"), (MISSING, MISSING)))
     slotted = old ^ new
+    # #966: a text's own data turned into a curve (Object > Convert): the curve's shape comes with it, not with an owner
+    turned = len({"body" in v for v in changes.get(("object", adapters.DATA_PREFIX + adapters.DATA_VALUES), ())
+                  if isinstance(v, dict)}) == 2
     return [k for k, (a, b) in changes.items()
             if (a is MISSING or b is MISSING) and adapters.owned_path(k[0], k[1])
+            and not (turned and k == _SHAPE)
             and not (assigned and k[1].startswith(adapters.ACT_PREFIX))
             and not (k[1].startswith(_MAT_PATHS) and k[1].split(":", 1)[1].split("|", 1)[0] in slotted)]
 
 
+_SHAPE = ("object", adapters.DATA_PREFIX + adapters.GEOM)
 _MAT_PATHS = (adapters.MAT_PREFIX, adapters.MATP_PREFIX, adapters.MATA_PREFIX)
 
 
@@ -1347,6 +1352,8 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
             extra["mesh"] = LEFT if keeps and mesh_step is not None else "changed"
             if not keeps and idb.data is not None and _MESH_OF.get(uid) == idb.data.as_pointer():
                 extra["mesh"] = READ        # D230: its state is of the mesh it uses now, the next one leaves it
+            if isinstance(was, str) and not isinstance(me, bpy.types.Mesh) and isinstance(idb.data, bpy.types.Mesh):
+                extra["mesh_made"] = idmap.uid_of(idb.data)     # #966: Object > Convert made it: no step holds it whole
             if isinstance(me, bpy.types.Mesh) and (keeps or not me.users):
                 # #160: that state, for a load (prime), and the mesh for remake_mesh when nothing uses it (Blender
                 # won't save it)
@@ -1657,6 +1664,22 @@ def let_drivers_run() -> None:
 def write(idb, st: MeshState, data_keys: dict, shape: bool = False) -> None:
     """Write the recorded values of the given paths back to the datablock."""
     rt = _rt()
+    if (isinstance(v := st.values.get(("rna", "data")), str) and isinstance(idb, bpy.types.Object)
+            and ("data" in data_keys.get("rna", ()) or "data.values" in data_keys.get("object", ()))):
+        with rt.suspended():
+            was = idmap.find(v)
+            d = was
+            if idb.data != was or _SHAPE[1] in data_keys.get("object", ()):
+                d = adapters.data_as_recorded(was, st.values)       # (else older versions didn't record the curve's shape)
+            idb = adapters.with_data(idb, d)
+            if d != was:        # new data holds nothing yet: all of its own is written, not only what differs
+                for o in [o for o in bpy.data.objects if o.data == was]:        # Convert turned every user's data
+                    adapters.with_data(o, d)
+                idmap.unnote(was)       # its new id is nobody's: the crash record would tell it of the file's data
+                if was.users == was.use_fake_user:
+                    bpy.data.curves.remove(was)
+                data_keys = dict(data_keys, object={*data_keys.get("object", ()), *(
+                    p for a, p in st.values if a == "object" and (p == "slots" or p.startswith("data.")))})
     items = list(data_keys.items())
     if "data" in data_keys.get("rna", ()):
         items.sort(key=lambda kv: kv[0] != "rna")   # #163: the data first: the slots, shape keys, ... are of it
@@ -1728,6 +1751,7 @@ def write(idb, st: MeshState, data_keys: dict, shape: bool = False) -> None:
                 bpy.context.view_layer.update()     # an armature object made a moment ago has its pose after this
         for u, ob in new.items():
             baseline(ob, u)
+    return idb          # (another one when its kind of data changed)
 
 
 def last_recorded(uid, aid, path):

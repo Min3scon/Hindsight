@@ -174,7 +174,11 @@ def _objects_index():
 
 def unnote(idb) -> None:
     with contextlib.suppress(Exception):
-        _let_go(idb.session_uid)
+        s = idb.session_uid
+        u = _session.get(s)
+        _let_go(s)
+        if _owns.get(u) == s:       # nor does it own the id: given() would tell the crash record so
+            del _owns[u], _owner[u]
 
 
 def restore_after_undo() -> int:
