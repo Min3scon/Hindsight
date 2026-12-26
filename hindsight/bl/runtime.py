@@ -3303,6 +3303,8 @@ def _check_outside(ob, u, rec, left, changed, copy, back, same) -> bool:
             raise ValueError("no note of its mesh that can be read")
         rec, changed = {k: v for k, v in (rec or {}).items() if k != "mesh"} if isinstance(rec, dict) else {}, False
     old, outside = _saved_or_dropped(rec, u, left), False
+    now = datarec._state(u).values      # below 5.2 a file holds True in a Geometry Nodes modifier as 1: no change (#715)
+    old = old and {k: now[k] if k[1].startswith("mod:") and now.get(k) == v else v for k, v in old.items()}
     if fp is not None and h is not None:
         if changed and _mesh_steps_elsewhere(ob):
             ensure_state(ob, refresh=ob.mode != "EDIT")

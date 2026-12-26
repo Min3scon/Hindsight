@@ -175,6 +175,9 @@ def test_an_old_records_empty_slot_is_no_change_beside_another():
     step = NS(records=[NS(target="u", adapter="object", changes={"anim": (other[0], old)})])
     assert datarec._records_match(step, "u", {a: (other[0], now)}, False)
     assert not datarec._records_match(step, "u", {a: other}, False)
+    # a record from before #715 beside it: its driver has no "extrapolation"
+    old, now = {**old, "drivers": [{"path": "x"}]}, {**now, "drivers": [{"path": "x", "extrapolation": "CONSTANT"}]}
+    assert not datarec._diff({a: old}, {a: now})
 
 
 if __name__ == "__main__":

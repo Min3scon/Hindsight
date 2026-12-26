@@ -285,8 +285,6 @@ def _without_animated(a, b, path="") -> bool:
     """True if a and b differ outside what an animation sets (ANIMATED, at any depth)."""
     if a == ANIMATED or b == ANIMATED or same(a, b, path):
         return False
-    if {type(a), type(b)} == {bool, int} and bpy.app.version < (5, 2):
-        return a != b       # those two save a custom True as 1: opening the file is no change
     if isinstance(a, dict) and isinstance(b, dict) and a.keys() ^ b.keys() <= _MAY_LACK.keys():
         return any(_without_animated(a.get(k, _MAY_LACK.get(k)), b.get(k, _MAY_LACK.get(k)), path)
                    and not _no_slot(k, a, b, path) for k in a.keys() | b.keys())
