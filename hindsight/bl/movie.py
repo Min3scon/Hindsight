@@ -5,6 +5,7 @@ Movie Mode only plays history back, it never changes it: no step is ever recorde
 import contextlib
 import inspect
 import math
+import threading
 
 import bpy
 
@@ -169,9 +170,61 @@ def follow_new_steps() -> None:
 
 @guard.guarded("movie")      # #113: not persistent, so loading a file takes it away (start() puts it back)
 def on_frame_change(scene, depsgraph=None) -> None:
-    sh = _props(scene)
-    if not _active(sh):
+    if not _active(_props(scene)):
         return  # off (or no global history): playback paused, keyframes stay
+    if threading.current_thread() is threading.main_thread():
+        return _show_frame(scene, depsgraph)
+    shown = _PICTURE[0]
+    if shown is not None:
+        if scene.name in shown:
+            return      # motion blur looks around the picture's frame; the window then waits for EEVEE, not for us
+        shown.add(scene.name)
+    # a render's own thread: Blender's lists (objects, notices, timers) have no lock, so the main thread does it
+    done = threading.Event()
+    _ASKED.append((scene, depsgraph, done))
+    if not done.wait(WAIT):
+        try:
+            _ASKED.pop()
+        except IndexError:
+            done.wait()             # the main thread is at it
+        else:                       # it may be waiting for this render to end (Blender closes): go on
+            _LATE.append(str(scene.frame_current))
+            runtime.tell(LATE_TEXT.format(_LATE[-1]))
+
+
+def on_render_pre(*_args) -> None:
+    _PICTURE[0] = set()
+
+
+def render_ended() -> None:
+    """camrig's timer, when no render runs."""
+    _PICTURE[0] = None
+    if _LATE:
+        runtime.tell(LATE_TEXT.format(", ".join(_LATE)))    # again: nobody may have looked while it rendered
+        _LATE.clear()
+
+
+_PICTURE = [None]       # the scenes that show their step in the picture being rendered; None: no render
+_LATE = []      # the frames given up in this render
+_ASKED = []     # the frame a render waits for, until the main thread takes it
+WAIT = 2.0      # seconds without a sign of life from the main thread
+LATE_TEXT = "Blender's window was busy while frame {} rendered: that picture can show the step before it. Render it again"
+
+
+def answer() -> None:
+    """camrig's timer, in the main thread: show the frame a render waits for."""
+    while _ASKED:
+        with contextlib.suppress(IndexError):       # given up just now
+            scene, depsgraph, done = _ASKED.pop()
+            try:
+                _show_frame(scene, depsgraph)
+            finally:
+                done.set()
+
+
+@guard.guarded("movie", where="on_frame_change")
+def _show_frame(scene, depsgraph) -> None:
+    sh = _props(scene)
     frame = scene.frame_current
     if scene.frame_subframe and _SHOWN.get("frame") in (frame, frame + 1) and \
             _SHOWN.get("histories") == _histories_now():
@@ -306,6 +359,7 @@ def start() -> None:
     nothing while Movie Mode is off, and undo can switch it back on without telling anyone."""
     if on_frame_change not in bpy.app.handlers.frame_change_post:
         bpy.app.handlers.frame_change_post.append(on_frame_change)
+        bpy.app.handlers.render_pre.append(on_render_pre)
     with contextlib.suppress(ImportError):
         from . import camrig
         camrig.start()
@@ -340,4 +394,6 @@ def unregister():
         if fn is on_frame_change or getattr(fn, "__name__", "") == "on_frame_change" and \
                 getattr(fn, "__module__", "") == __name__:
             hl.remove(fn)
+    while on_render_pre in bpy.app.handlers.render_pre:
+        bpy.app.handlers.render_pre.remove(on_render_pre)
     reg.unregister_classes(classes)
