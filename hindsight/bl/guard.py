@@ -38,7 +38,7 @@ LABELS = {
 SOFT = {"saving", "loading", "registration"}
 
 # What records: one hard step never switches it off.
-KEEP_ON = {"recorder", "undo_sync", "datarec", "dupsep"}
+KEEP_ON = {"recorder", "undo_sync", "datarec", "dupsep", *(n for n in LABELS if n.startswith("adapter:"))}
 RETRY_S = 5.0     # a part that keeps failing is tried again after 0.1 s, 0.2 s ... and at last every RETRY_S seconds
 FAILED = object()
 
@@ -62,24 +62,43 @@ def ok(name):
 def attempt(part, fn, *args, since=0.0, what=None, name="recorder", **kwargs):
     """Run one part of the recording by itself: fn's result, or FAILED. After an error the other parts go on, and
     this one is tried again after a while, at once when something changed after the error (since: when)."""
-    n, last, _what = _TRIES.get(part, (0, 0.0, None))
-    if n and since <= last and 0 <= time.time() - last < min(0.05 * 2 ** n, RETRY_S):
+    if not due(part, since):
         return FAILED
+    was = _TRIES.get(part)
     try:
         out = fn(*args, **kwargs)
     except Exception as exc:
-        what = what or LABELS[name]
-        _TRIES[part] = min(n + 1, 10), time.time(), what
-        fail(name, exc, part if isinstance(part, str) else part[0], what)
+        again(part, exc, name, what)
         return FAILED
-    if n:
+    if was is not None and _TRIES.get(part) is was:
         del _TRIES[part]
     return out
 
 
-def waiting():
-    """What failed and is still to be tried again, in words."""
-    return sorted({what for _n, _t, what in _TRIES.values()})
+def due(part, since=0.0):
+    """Is part to be tried now? Not while it waits after an error, unless something changed since."""
+    n, last, _what = _TRIES.get(part, (0, 0.0, None))
+    return not n or since > last or not 0 <= time.time() - last < min(0.05 * 2 ** n, RETRY_S)
+
+
+def again(part, exc, name, what=None):
+    """part raised exc: say it, and note when it is tried again."""
+    what = what or LABELS[name]
+    _TRIES[part] = min(_TRIES.get(part, (0,))[0] + 1, 10), time.time(), what
+    fail(name, exc, part if isinstance(part, str) else part[0], what)
+
+
+def hurry():
+    """Whatever waits after an error is tried at the next chance (before a jump). False: nothing does."""
+    for part, (n, _t, what) in _TRIES.items():
+        _TRIES[part] = n, 0.0, what
+    return bool(_TRIES)
+
+
+def waiting(changes=False):
+    """What failed at its last try, in words. changes: only what a person may have done, no start of a recording."""
+    return sorted({what for p, (_n, t, what) in _TRIES.items()
+                   if t and not (changes and p[0] in ("enter", "baseline", "images"))})
 
 
 def failed():
@@ -103,13 +122,15 @@ def fail(name, exc, where="", what=None):
             from . import runtime
             runtime.tell((GOES_ON_TEXT if name in KEEP_ON else LOST_TEXT).format(label))
     log.error_once((name, where, text), f"{label} failed{(' in ' + where) if where else ''}: {text}", exc)
+    if where == "apply":        # a jump that can't put a value back: recording goes on
+        return
     if name in SOFT or name in KEEP_ON:
         new = name not in _FAILED
         _FAILED[name] = (time.time(), text)
         if new:
             _redraw()
         return
-    if name in _FAILED or where == "apply":     # a jump that can't put a value back: recording goes on
+    if name in _FAILED:
         return
     _FAILED[name] = (time.time(), text)
     log.warn(f"{label} is switched off for this session. Run Self-check in the Undo History tab to retry.")

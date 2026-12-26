@@ -180,7 +180,7 @@ def _draw_problems(layout, context, units=None):
         wrap(box, context, "Switched off after an error: " + ", ".join(off) + ".", 'ERROR', units)
     if on:
         wrap(box, context, "An error in: " + ", ".join(on) + ". Recording goes on and tries it again. A change made there "
-             "may not be on the timeline.", 'ERROR', units)
+             "may not be on the timeline" + (", so the slider doesn't move yet." if guard.waiting(changes=True) else "."), 'ERROR', units)
     if soft:
         wrap(box, context, "Last error: " + ", ".join(soft) + ". Your history is safe in memory.", 'INFO', units)
     col = box.column(align=True)

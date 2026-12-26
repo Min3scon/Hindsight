@@ -283,9 +283,9 @@ def run_checks(retry_failed=True):
                 finally:
                     SETTINGS.truncation_threshold = thr
         with contextlib.suppress(Exception):
-            # data recorded again from now on: what changed while it was off isn't one big step
-            from . import datarec
-            datarec.rebaseline()
+            # what an error kept from being recorded is tried again now
+            from . import runtime
+            runtime.commit_waiting()
         log.info("Self-check switched these back on: " + ", ".join(names))
     results = []
     for fn in CHECKS:

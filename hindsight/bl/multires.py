@@ -279,18 +279,13 @@ def flush() -> None:
     if not _ENDING:
         return
     from . import runtime
-    err = None
     for uid in list(_ENDING):
         _ENDING.discard(uid)
         ob = runtime.find_object(uid)
         if ob is not None and ob.mode != "SCULPT" and active(ob):
-            try:
-                end_visit(ob)
-            except Exception as e:     # the others' visits are recorded; this one is tried again
-                _ENDING.add(uid)
-                err = e
-    if err is not None:
-        raise err
+            if runtime.guard.attempt(("multires", uid), end_visit, ob,
+                                     what=runtime.RECORDING_TEXT.format(ob.name)) is runtime.guard.FAILED:
+                _ENDING.add(uid)       # the others' visits are recorded; this one is tried again
 
 
 def end_visit(obj, label: str = "Multires Sculpt"):

@@ -113,7 +113,6 @@ def end_paused(now: bool = False) -> None:
     """D153: a paused Dyntopo visit that has ended (Dyntopo off, Sculpt Mode left) becomes its step; with now
     (before a jump or a save), also one still going on: its mesh is written back first, and the rest of the
     visit is the next step."""
-    err = None
     for uid in list(_PAUSED):
         ob = find_object(uid)
         if ob is None:
@@ -125,16 +124,10 @@ def end_paused(now: bool = False) -> None:
         if stroke_running():
             continue
         # straight from Sculpt Mode to Edit Mode: the visit is its own step, before the edit's
-        try:
-            commit(ob, label=DYNTOPO_VISIT_LABEL, mode="SCULPT", full=True, _pause_end=True, _edit=ob.mode == "EDIT",
-                   _undo=not now)
-        except Exception as e:     # still paused: tried again, and the others' visits are recorded
-            err = e
-            continue
-        if uid not in _UNDONE:
-            _PAUSED.discard(uid)
-    if err is not None:
-        raise err
+        if guard.attempt(("paused", uid), commit, ob, label=DYNTOPO_VISIT_LABEL, mode="SCULPT", full=True,
+                         _pause_end=True, _edit=ob.mode == "EDIT", _undo=not now, since=time.time() if now else 0.0,
+                         what=RECORDING_TEXT.format(ob.name)) is not guard.FAILED and uid not in _UNDONE:
+            _PAUSED.discard(uid)       # (after an error still paused: tried again)
 
 
 def _mode_recorded(mode) -> bool:
@@ -1532,8 +1525,8 @@ def _tick_once() -> bool:
 
 
 def _commit_dirty(wait: float) -> None:
-    """One object that fails doesn't keep the others from being recorded. wait 0 (before a jump) raises its error then."""
-    now, err = time.time(), None
+    """One object that fails doesn't keep the others from being recorded. wait 0 (before a jump): it is tried now."""
+    now = time.time()
     for uid, t in list(_DIRTY.items()):
         if uid in _LEAVING:
             continue        # recorded by _leave, in the mode it was made in
@@ -1546,15 +1539,8 @@ def _commit_dirty(wait: float) -> None:
                 _DIRTY.pop(uid, None)
                 _STROKE_SEEN.discard(uid)
                 continue
-            if wait:
-                guard.attempt(("commit", uid), commit, ob, _undo=True, since=t, what=RECORDING_TEXT.format(ob.name))
-                continue
-            try:
-                commit(ob, _undo=True)
-            except Exception as e:
-                err = e
-    if err is not None:
-        raise err
+            guard.attempt(("commit", uid), commit, ob, _undo=True, since=t if wait else time.time(),
+                          what=RECORDING_TEXT.format(ob.name))
 
 
 # R069: a baseline's topology (edge and corner indices: about 50 MB at 1M vertices) is packed on a helper
@@ -1787,6 +1773,7 @@ DAMAGED_TEXT = "You can't go {way} past step {n}: the mesh saved in the step the
 
 
 NO_MEMORY_TEXT = "There wasn't enough memory to go past step {n}. Nothing is lost: close something and try again"
+NOT_YET_TEXT = "{} still fails. The history doesn't move over a change that isn't recorded: it is tried again by itself"
 WAITS_TEXT = "There isn't enough memory to record your change yet. Close something: it is tried again by itself"
 # D221: a Multires snapshot is a mesh datablock, not arrays
 History.adds_up = staticmethod(lambda counts, arrays: arrays.keys() == {multires.MR_KEY} or meshio.adds_up(counts, arrays))
@@ -2052,9 +2039,15 @@ def stroke_running() -> bool:
 
 def commit_waiting() -> bool | None:
     """#107: a change the timer hasn't recorded yet becomes a step now, before a jump or a save. True when one
-    still waits for memory (datarec.flush_pending)."""
+    still waits for memory (datarec.flush_pending), or can't be recorded because of an error (the sidebar says it)."""
+    if guard.hurry():       # what failed before is tried once more
+        _tick_once()
+        end_paused(now=True)
     _commit_dirty(0.0)
-    return datarec.flush_pending()
+    waits, left = datarec.flush_pending(), guard.waiting(changes=True)
+    if left:
+        tell(NOT_YET_TEXT.format(", ".join(left)))
+    return bool(waits or left)
 
 
 def _left(moves, final, compared):
