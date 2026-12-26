@@ -523,7 +523,8 @@ def set_struct_values(st, values: dict, owner=None, prefix: str = "", apath: str
         if isinstance(v, dict) and "ref" in v:
             ref = v["ref"]
             v = idmap.find(ref) if ref else None
-            _note_ref(owner, prefix + ident, ref, v, "object", apath)
+            _note_ref(owner, prefix + ident, ref, v, "object",      # (a modifier's waits with the modifier)
+                      "mod:" + prefix[11:].rsplit('"]', 1)[0] if prefix.startswith('modifiers["') else apath)
             if cur == v:
                 return            # unchanged: no write (Blender reports some writes as errors)
         elif isinstance(v, list) and getattr(st.bl_rna.properties.get(ident), "is_enum_flag", False):

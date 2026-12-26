@@ -1,11 +1,13 @@
 import os, sys; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 """#966: Object > Convert puts data of another kind on the same object. The Global slider goes back over it and
 forward again: the object has the kind it had at every place, and the same steps are there."""
+import itertools, tempfile
+
 import bpy
 
 import tests.harness as H
-from hindsight.core import globaltl
-from hindsight.bl import datarec, runtime
+from hindsight.core import globaltl, registry
+from hindsight.bl import datarec, dupsep, idmap, runtime
 from tests import t1_gate_lib as L
 
 C, D = bpy.context, bpy.data
@@ -55,7 +57,6 @@ def around():
 
 def test_saved_before_it_and_opened():
     """At the start nothing uses the mesh Convert made: Blender would leave it out of the file."""
-    import tempfile
     H.fresh()
     L.track_all(); datarec.set_file_tracked(True); runtime.set_global(C, True)
     tick(); L.tick_like("Start"); tick()
@@ -131,7 +132,71 @@ def test_what_points_at_it_still_does():
     walk(bpy.ops.mesh.primitive_plane_add, "CURVE", around)
 
 
+def record(*acts):
+    """The acts one after the other, each its own step. Returns the steps and the places before the first and after the last."""
+    H.fresh(); L.track_all(); datarec.set_file_tracked(True); runtime.set_global(C, True)
+    tick(); L.tick_like("Start"); tick(); low = globaltl.global_length(runtime.reg(), runtime._visible_uids())
+    for label, run in acts:
+        run(); tick(); L.tick_like(label); tick()
+    return steps(), low, globaltl.global_length(runtime.reg(), runtime._visible_uids())
+
+
+def named(add, name="Thing"):
+    add(); C.object.name = name
+
+
+def convert(target):
+    for o in C.scene.objects: o.select_set(o.name == "Thing")
+    C.view_layer.objects.active = D.objects["Thing"]; bpy.ops.object.convert(target=target); C.object.name = "Thing"
+
+
+def same_steps(was, *where):
+    datarec.commit(label="Change", uids=None, mesh=True, settled=True); tick(); now = steps()
+    assert now == was, (*where, "gone", [x for x in was if x not in now], "made", [x for x in now if x not in was])
+
+
+def test_a_modifier_keeps_its_object_whichever_is_made_first():
+    """The ids decide which of the two a jump makes first: both ways."""
+    makers = [(m, m.new_uid) for m in (registry, idmap, runtime, dupsep)]
+    plane, circle = bpy.ops.mesh.primitive_plane_add, bpy.ops.curve.primitive_bezier_circle_add
+    def cutter(kind): named(bpy.ops.mesh.primitive_cube_add, "Cut"); C.object.modifiers.new('A "Mod"]', kind).object = D.objects["Thing"]
+    try:
+        for up, (add, kind, target) in itertools.product((True, False), ((plane, "BOOLEAN", None), (plane, "BOOLEAN", "CURVE"), (circle, "CURVE", "MESH"))):
+            n = itertools.count(1)
+            for m, _f in makers: m.new_uid = lambda: f"{next(n) if up else 2 ** 60 - next(n):016x}"
+            was, low, top = record(("Add", lambda: named(add)), ("Cutter", lambda: cutter(kind)), *([("Convert", lambda: convert(target))] if target else ()),
+                                   ("Move", lambda: setattr(D.objects["Thing"].location, "x", 2.0)))
+            for place in (low, top, low, low + 2, top, low + 1, top):
+                runtime.global_goto(C, place); tick(); same_steps(was, up, kind, target, place)
+                assert place < low + 2 or D.objects["Cut"].modifiers[0].object == D.objects["Thing"], (up, kind, target, place)
+    finally:
+        for m, f in makers: m.new_uid = f
+
+
+def test_a_text_turned_into_a_curve_keeps_its_id_in_files():
+    """The data a jump put away got an id of its own, and the crash record gave that to the file's curve."""
+    was, low, top = record(("Add", lambda: named(bpy.ops.object.text_add)), ("Convert", lambda: convert("CURVE")), ("Edit", lambda: setattr(D.objects["Thing"].data, "resolution_u", 5)))
+    path = os.path.join(tempfile.mkdtemp(), "a.blend")
+    bpy.ops.wm.save_as_mainfile(filepath=path); bpy.ops.wm.open_mainfile(filepath=path); tick(); tick()
+    for place in (low, top, low): runtime.global_goto(C, place); tick()
+    for _ in range(2):
+        bpy.ops.wm.save_mainfile(); bpy.ops.wm.open_mainfile(filepath=path); tick(); tick()
+    for place in (top, low, top):
+        runtime.global_goto(C, place); tick(); same_steps(was, place)
+    assert D.objects["Thing"].type == "CURVE" and D.objects["Thing"].data.resolution_u == 5
+
+
+def test_a_converted_mesh_gone_from_the_file_is_told():
+    was, low, top = record(("Add", lambda: named(bpy.ops.curve.primitive_bezier_circle_add)), ("Convert", lambda: convert("MESH")), ("Edit", lambda: setattr(D.objects["Thing"].data.vertices[0].co, "x", 3.0)))
+    mesh = D.objects["Thing"].data; runtime.global_goto(C, low + 1); D.meshes.remove(mesh)
+    told, tell = [], runtime.tell
+    runtime.tell = told.append
+    try: runtime.global_goto(C, top)
+    finally: runtime.tell = tell
+    assert told and steps() == was, (told, steps(), was)
+
+
 if __name__ == "__main__":
-    for t in (test_saved_before_it_and_opened, test_a_text_converted_to_a_mesh_and_to_a_curve, test_what_points_at_it_still_does, test_a_curve_converted_to_a_mesh, test_a_metaball_converted_to_a_mesh, test_a_grease_pencil_converted_to_a_mesh):
+    for t in (test_a_modifier_keeps_its_object_whichever_is_made_first, test_a_text_turned_into_a_curve_keeps_its_id_in_files, test_a_converted_mesh_gone_from_the_file_is_told, test_saved_before_it_and_opened, test_a_text_converted_to_a_mesh_and_to_a_curve, test_what_points_at_it_still_does, test_a_curve_converted_to_a_mesh, test_a_metaball_converted_to_a_mesh, test_a_grease_pencil_converted_to_a_mesh):
         H.run(t)
     H.finish()
