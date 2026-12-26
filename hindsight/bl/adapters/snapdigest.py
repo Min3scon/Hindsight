@@ -8,6 +8,7 @@ import re
 import numpy as np
 
 _DINFO: dict = {}          # DNA id -> _dna_info of that DNA block
+_SAME: dict = {}           # (DNA id, hash of a big snapshot's own bytes) -> its _digest, the last 8
 # D156: written, but given again when the datablock is read (a file opened, a snapshot loaded); and every
 # padding field (`_pad...`, D158: 5.0 writes an action channel bag's as it was in memory)
 _ID_RUNTIME = (b"recalc", b"recalc_after_undo_push", b"session_uid")
@@ -160,4 +161,13 @@ def _dna_of(raw: bytes, blocks: list) -> tuple:
 def _dna_digest(raw: bytes, blocks: list) -> tuple:
     """(DNA block, its id, _digest) of a snapshot written with its DNA."""
     dna, did, info = _dna_of(raw, blocks)
-    return dna, did, _digest(raw, blocks, info)
+    own = [b for b in blocks if b[1] not in _NOT_OWN]
+    if len(own) < 1000:
+        return dna, did, _digest(raw, blocks, info)
+    # #809: 5,000 pencil strokes are 10,000 blocks, read four times in one jump: the same bytes have the same digest
+    key = did, hashlib.blake2b(memoryview(raw)[own[0][0]:own[-1][0] + own[-1][2]]).digest()
+    if key not in _SAME:
+        _SAME[key] = _digest(raw, blocks, info)
+        if len(_SAME) > 8:
+            del _SAME[next(iter(_SAME))]
+    return dna, did, _SAME[key]

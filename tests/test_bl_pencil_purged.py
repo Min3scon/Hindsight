@@ -135,7 +135,36 @@ def test_purged_annotation_in_the_session():
     session(NOTE)
 
 
+def test_a_drawing_changed_between_two_reads_has_its_own_digest():
+    """A big snapshot's digest is kept by its bytes: one moved point (4.3 on: a letter of a text, a drawing is few
+    blocks there) is another digest, the point back is the first one, each the same as read without the kept ones."""
+    from hindsight.bl import multires
+    from hindsight.bl.adapters import snapdigest as S
+    H.fresh()
+    if OLD:
+        idb = D.grease_pencils.new("Many")
+        f = idb.layers.new("L").frames.new(1)
+        for _ in range(1200):
+            f.strokes.new().points.add(2)
+        put = lambda v: setattr(f.strokes[600].points[1], "co", (v, 0, 0))
+    else:
+        idb = D.texts.new("Many")
+        put = lambda v: idb.from_string("\n".join(f"line {i} {v if i == 600 else 0}" for i in range(1200)))
+    S._SAME.clear()
+    got = []
+    for v in (1, 1, 2, 1):
+        put(v)
+        raw = multires.snapshot_bytes(idb)
+        blocks = multires.blend_blocks(raw)
+        _dna, _did, d = S._dna_digest(raw, blocks)
+        assert d == S._digest(raw, blocks, S._dna_of(raw, blocks)[2]), v
+        got.append(d)
+    assert S._SAME, "the snapshot is too small to be kept"
+    assert got[0] == got[1] == got[3] != got[2], got
+
+
 if __name__ == "__main__":
+    H.run(test_a_drawing_changed_between_two_reads_has_its_own_digest)
     # shortcut: 4.3 to 4.5 keep no copy of an object's unused pencil data (grease_pencils_v3), take them in when they do
     if not hasattr(D, "grease_pencils_v3"):
         H.run(test_purged_pencil_in_the_session)
