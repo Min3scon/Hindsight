@@ -5,7 +5,7 @@ import bpy
 import contextlib
 from ...core.types import MISSING
 from .. import idmap, log
-from . import settings
+from . import core, settings
 from .animation import write_action, write_anim
 from .bones import pose_values, write_bones, write_pose
 from .core import (
@@ -357,6 +357,8 @@ def _recreate_object(scene, uid, body, snap):
     if body.get("pose"):
         ob.data = data                          # #830: this gives a new armature object its pose bones at once
         write_pose(ob, body["pose"])            # before the animation: drivers need the bones' constraints and properties
+        if any(n[2] == POSE_KEY for n in core.MISSING_REFS.get(uid, {}).values()):
+            core.WANTED[uid, "object", POSE_KEY] = body["pose"]     # its target comes later: a file just opened has no state of it
     if isinstance(body.get("anim"), dict):
         write_anim_of(ob, body["anim"])         # D135
     return ob

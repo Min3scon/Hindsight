@@ -554,9 +554,12 @@ def test_a_deleted_armature_comes_back_in_its_pose():
                 if way == "saved":
                     path = os.path.join(tempfile.mkdtemp(prefix="hs_pose_"), "pose.blend")
                     bpy.ops.wm.save_as_mainfile(filepath=path); bpy.ops.wm.open_mainfile(filepath=path)
+                    if pose is pose_action:
+                        steps = length()        # #876: opening makes a step for the deleted object's action
                 if way == "own":
-                    h = runtime.reg().history_for(idmap.uid_of(C.scene))
-                    runtime._goto_history(h, h.cursor - 1, True)
+                    for o in (C.scene, bpy.data.objects["A"], bpy.data.objects["Child"]):   # each has its own step of it
+                        h = runtime.reg().history_for(idmap.uid_of(o))
+                        runtime._goto_history(h, h.cursor - 1, True)
                 elif way == "bring back":
                     if case == "goal too":
                         continue
