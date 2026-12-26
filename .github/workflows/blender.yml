@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include: [{"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 0, "args": "price 1000 200"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 1, "args": "test test_bl_t1_real_undo test_bl_one_door test_bl_history_held_once test_bl_crash_waits test_bl_recovery test_bl_paused_work"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 0, "args": "price 1000 200"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 1, "args": "test test_bl_t1_real_undo test_bl_one_door test_bl_history_held_once test_bl_crash_waits test_bl_recovery test_bl_paused_work"}]
+        include: [{"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 0, "args": "eve own 101 3"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 1, "args": "eve own 104 3"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 2, "args": "eve own 107 3"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 3, "args": "eve own 110 3"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 4, "args": "eve global 101 3"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 5, "args": "eve global 104 3"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 6, "args": "eve global 107 3"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 7, "args": "eve global 110 3"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 8, "args": "silent"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 9, "args": "price 1000 200"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 10, "args": "test test_bl_t1_perf test_bl_jump_silent_change test_bl_evening_rest test_bl_t1_real_undo test_bl_one_door test_bl_history_held_once test_bl_crash_waits test_bl_recovery test_bl_paused_work"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 0, "args": "eve own 101 3"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 1, "args": "eve own 104 3"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 2, "args": "eve own 107 3"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 3, "args": "eve own 110 3"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 4, "args": "eve global 101 3"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 5, "args": "eve global 104 3"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 6, "args": "eve global 107 3"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 7, "args": "eve global 110 3"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 8, "args": "silent"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 9, "args": "price 1000 200"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 10, "args": "test test_bl_t1_perf test_bl_jump_silent_change test_bl_evening_rest test_bl_t1_real_undo test_bl_one_door test_bl_history_held_once test_bl_crash_waits test_bl_recovery test_bl_paused_work"}]
     env:
       PIP_DISABLE_PIP_VERSION_CHECK: "1"
       PYTHONHASHSEED: "0"
@@ -26,7 +26,7 @@ jobs:
       - uses: actions/checkout@v4
         with: {sparse-checkout: lab, persist-credentials: false}
       - uses: actions/checkout@v4
-        with: {ref: "7a6e506d1772035e018137835ab6374981c90873", path: product, persist-credentials: false}
+        with: {ref: "8d68e5c841fa62e7bafcbc141e063c75c46a433c", path: product, persist-credentials: false}
       - uses: actions/checkout@v4
         with: {ref: "3c26ed9a110ae795ccac8e76242fcebcb66beb17", path: base, persist-credentials: false}
       - uses: actions/setup-python@v5
