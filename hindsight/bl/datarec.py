@@ -1931,16 +1931,20 @@ def left_changed() -> set:
             if (m := _state(u).values.get(("scene", adapters.keys.META_PREFIX + x))) and (d := idmap.find(x)) and [d.name, bool(d.use_fake_user)] != m[1:3]}
 
 
+def reach(moved) -> set | None:
+    """The ids left_behind compares after a jump of these histories; None: all."""
+    scenes, ids = _local_scene_ids(), {m for h in moved for m in h.members}
+    return ids | scenes if scenes.isdisjoint(ids) else None
+
+
 def left_behind(moves, first=None, gone=()):
     """#793: call it before a jump of these (history, position) and its answer after: loose data (node groups too, #875) that came or went, and collections
     and hiding of the objects moved (of all if a scene's history moves), that differ from the record only then are the state now: the jump left them,
     no step cuts what is ahead. gone: ids somebody else took away since. No id is given (uid_of): a jump takes away what has one and no step."""
-    scenes = _local_scene_ids()
     moved = crossed(moves)
     if not moved and first is None:
         return lambda: None
-    ids = {m for h in moved for m in h.members}
-    only, mine = first or (ids | scenes if scenes.isdisjoint(ids) else None, None)
+    only, mine = first or (reach(moved), None)
     found, uid, invs, A = set(), idmap.uid_of, [("scene", i) for i in (adapters.INV_LOOSE, adapters.INV_GROUPS)], adapters.objects
     with idmap.frame():
         refs = {c: uid(c) or "" for c in bpy.data.collections} | {s.collection: f"scene:{uid(s)}" for s in bpy.data.scenes}

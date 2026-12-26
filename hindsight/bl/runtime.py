@@ -1993,10 +1993,17 @@ def commit_waiting() -> bool | None:
 
 
 def _left(moves, final, compared):
-    """#793: datarec.left_behind for a jump. The timeline bar's drag (compared is its list) reads once, before the
-    first jump over more than plain numbers, and settles at the release: what it crossed, there and back too, belongs to the whole drag."""
-    if isinstance(compared, list) and not any(compared[:1]) and not final:
-        compared[:] = [datarec.left_behind((), (None, None)) if datarec.crossed(moves) else None]
+    """#793: datarec.left_behind for a jump. The timeline bar's drag (compared is its list) reads each history's
+    objects once, before its first jump of it over more than plain numbers, and settles at the release: what it crossed, there and back too, belongs to the whole drag."""
+    if isinstance(compared, list) and (any(compared[:1]) or not final):
+        was, read = any(compared[:1]) and compared[0], compared[0].read if any(compared[:1]) else set()
+        ids = datarec.reach(moved) if read is not None and (moved := datarec.crossed(moves)) else set()
+        if ids is None or ids - read:
+            new = datarec.left_behind((), (ids and ids - read, None))
+            compared[:1] = [lambda *x: (was and was(*x), x and was or new(*x))]      # (x: the scenes alone, which the first one read)
+            compared[0].read = ids and ids | read
+        elif not was:
+            compared[:] = [None]
     return compared[0] if final and isinstance(compared, list) and any(compared[:1]) else datarec.left_behind(moves if final else ())
 
 
