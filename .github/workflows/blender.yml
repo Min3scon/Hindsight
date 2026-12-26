@@ -6,13 +6,12 @@ permissions:
 jobs:
   part:
     name: ${{ matrix.version }}-part${{ matrix.n }}
-    runs-on: ${{ matrix.os }}
-    defaults: {run: {shell: bash}}
+    runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        include: [{"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 0, "args": "cross", "os": "ubuntu-latest", "whl": "*manylinux*x86_64.whl"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 0, "args": "cross", "os": "ubuntu-latest", "whl": "*manylinux*x86_64.whl"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 10, "args": "cross", "os": "windows-latest", "whl": "*win_amd64.whl"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 10, "args": "cross", "os": "windows-latest", "whl": "*win_amd64.whl"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 20, "args": "cross", "os": "macos-latest", "whl": "*macosx_11*arm64.whl"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 20, "args": "cross", "os": "macos-latest", "whl": "*macosx_11*arm64.whl"}]
+        include: [{"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 0, "args": "hand"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 1, "args": "price plain"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 2, "args": "price modifier"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 3, "args": "test test_bl_other_slashes test_bl_reopen_unused test_bl_reopen_reads test_bl_evening_rest test_bl_jump_silent_change test_bl_no_silent_loss test_bl_quick_two"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 4, "args": "test test_bl_every_setting"}, {"version": "4.5", "bpy": "4.5.*", "py": "3.11", "n": 0, "args": "hand"}, {"version": "4.5", "bpy": "4.5.*", "py": "3.11", "n": 1, "args": "price plain"}, {"version": "4.5", "bpy": "4.5.*", "py": "3.11", "n": 2, "args": "price modifier"}, {"version": "4.5", "bpy": "4.5.*", "py": "3.11", "n": 3, "args": "test test_bl_other_slashes test_bl_reopen_unused test_bl_reopen_reads test_bl_evening_rest test_bl_jump_silent_change test_bl_no_silent_loss test_bl_quick_two"}, {"version": "4.5", "bpy": "4.5.*", "py": "3.11", "n": 4, "args": "test test_bl_every_setting"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 0, "args": "hand"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 1, "args": "price plain"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 2, "args": "price modifier"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 3, "args": "test test_bl_other_slashes test_bl_reopen_unused test_bl_reopen_reads test_bl_evening_rest test_bl_jump_silent_change test_bl_no_silent_loss test_bl_quick_two"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 4, "args": "test test_bl_every_setting"}]
     env:
       PIP_DISABLE_PIP_VERSION_CHECK: "1"
       PYTHONHASHSEED: "0"
@@ -27,7 +26,7 @@ jobs:
       - uses: actions/checkout@v4
         with: {sparse-checkout: lab, persist-credentials: false}
       - uses: actions/checkout@v4
-        with: {ref: "4712fc36a6420278119b27be680472fedb1ab362", path: product, persist-credentials: false}
+        with: {ref: "d7d00bf77a49d7616d3d08daeb0e17ffbbdc646e", path: product, persist-credentials: false}
       - uses: actions/checkout@v4
         with: {ref: "6d6edd61651a642290c8fa64f1088660cdec85f9", path: base, persist-credentials: false}
       - uses: actions/setup-python@v5
@@ -36,15 +35,17 @@ jobs:
       - name: Libraries, bpy and the engine
         run: |
           mkdir -p out
-          if [ "$RUNNER_OS" = Linux ]; then sudo apt-get update -q; sudo apt-get install -y -q libxi6 libxxf86vm1 libxfixes3 libxrender1 libxkbcommon0 libsm6 libice6 libgl1 libegl1; fi
+          sudo apt-get update -q
+          sudo apt-get install -y -q libxi6 libxxf86vm1 libxfixes3 libxrender1 libxkbcommon0 libsm6 libice6 libgl1 libegl1 libgl1-mesa-dri
           python -m pip install -q "bpy==${{ matrix.bpy }}"
           python product/tools/ci/install_deps.py --python python
-          python -m zipfile -e product/hindsight/wheels/${{ matrix.whl }} eng
-          python -m zipfile -e base/hindsight/wheels/${{ matrix.whl }} base-eng
+          unzip -q product/hindsight/wheels/*manylinux*x86_64.whl -d eng
+          unzip -q base/hindsight/wheels/*manylinux*x86_64.whl -d base-eng
       - name: The part
         env:
           SCRIPT: "l901d_go.py"
           ARGS: ${{ matrix.args }}
+          PYTHONPATH: ${{ github.workspace }}/product:${{ github.workspace }}/eng
         run: |
           set -f -o pipefail
           python "lab/$SCRIPT" $ARGS 2>&1 | tee out/log.txt

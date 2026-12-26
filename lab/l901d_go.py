@@ -12,7 +12,7 @@ def one(tag, f, *args):
     return r.returncode
 mode, *rest = sys.argv[1:]
 if mode == "cross":
-    shutil.copy(W + "/tests/test_bl_other_slashes.py", B + "/tests"); one("without", "l901d_open.py"); sys.exit(one("with", "l901d_open.py"))
+    shutil.copy(W + "/tests/test_bl_other_slashes.py", B + "/tests"); one("without", "l901d_open.py", *rest); sys.exit(one("with", "l901d_open.py", *rest))
 if mode == "test":
     red = [f for f in rest if one("with", f + ".py")]
     for f in red: one("without", f + ".py")
