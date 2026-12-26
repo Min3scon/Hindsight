@@ -11,7 +11,7 @@ from hindsight.bl import datarec, runtime
 from hindsight.core.types import SETTINGS
 C, D = bpy.context, bpy.data
 OLD = bpy.app.version < (4, 3)
-LINK = "annotation" if hasattr(bpy.types.Scene, "annotation") else "grease_pencil"
+LINK = "annotation" if hasattr(C.scene, "annotation") else "grease_pencil"
 
 
 def tick():
