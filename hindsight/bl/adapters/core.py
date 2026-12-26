@@ -481,6 +481,11 @@ def set_curve_values(cv, want: dict) -> None:
     cv.id_data.update_tag()     # (a point's own values tell the depsgraph nothing)
 
 
+def _value(st, ident):
+    """A setting's value. Blender 4.2 leaves the letters of a text without a font out of a save and an undo, and ends when they are read: then ""."""
+    return "" if ident == "body" and isinstance(st, bpy.types.TextCurve) and not st.body_format else getattr(st, ident)
+
+
 _SAME_VALUE = {"FieldSettings": (("strength", "linear_drag", "guide_minimum"), ("harmonic_damping", "quadratic_drag"), ("flow", "inflow"), ("size", "rest_length")),
                "ClothSettings": (("goal_spring", "pin_stiffness"),)}
 
@@ -493,7 +498,7 @@ def struct_values(st, skip=_UI_PROPS, skip_prefix: tuple = (), anim=None, at=Non
     base = _anim_base(st, anim, at)
     for ident, ptype, is_flag in _props(st, skip, skip_prefix):
         try:
-            v = getattr(st, ident)
+            v = _value(st, ident)
         except Exception:
             continue
         if base is not None and base + ident in anim:
@@ -541,7 +546,7 @@ def set_struct_values(st, values: dict, owner=None, prefix: str = "", apath: str
             raise KeyError(ident)
         if v == ANIMATED or is_struct(v) and not any(r[:2] == (ident, "STRUCT") for r in _props(st, _UI_PROPS, ())):
             return
-        cur = getattr(st, ident)
+        cur = _value(st, ident)
         if is_struct(v):
             if cur is not None:
                 set_struct_values(cur, v, owner, f"{prefix}{ident}.", apath)

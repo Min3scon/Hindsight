@@ -153,7 +153,7 @@ def scene():
     sc, vl, v = C.scene, C.view_layer, ".view_layers[0]"
     sc.world, co = D.worlds.new("W"), D.collections.new("Co")
     sc.collection.children.link(co), sc.timeline_markers.new("Mk", frame=3), vl.aovs.add(), vl.lightgroups.add()
-    vl.freestyle_settings.linesets.new("Ls"), bpy.ops.rigidbody.world_add()
+    vl.freestyle_settings.linesets.new("Ls"), sc.rigidbody_world or bpy.ops.rigidbody.world_add()
     sc.render.use_freestyle = sc.render.use_multiview = True
     return [(sc, ""), (sc, v), (sc.world, ""), (co, ""), (sc, ".timeline_markers[0]"), (sc, v + ".aovs[0]"), (sc, v + ".lightgroups[0]"),
             (sc, v + ".freestyle_settings.linesets[0]"), (sc, ".render.views[0]")]

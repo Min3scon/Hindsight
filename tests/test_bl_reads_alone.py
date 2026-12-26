@@ -13,6 +13,7 @@ from hindsight.bl import adapters as A, datarec
 
 C, D = bpy.context, bpy.data
 bad = {}                      # setting -> what it changed with
+NO_FONT = "TextCurve.font" if bpy.app.version < (4, 5) else ""      # Blender 4.2 loses the letters of a text without a font at a save: test_a_text_without_a_font
 PATHS = (".filepath", ".cache_directory")      # #916: the first save makes them relative
 
 
@@ -44,6 +45,8 @@ def other_values():
     """Every setting that the blocks have at another value, where Blender takes one."""
     for get in made:
         for name, path, i in list(E.walk(get)):
+            if name == NO_FONT:
+                continue
             try:
                 E.put(get(path), i, E.others(get(path), i)[0])
             except (IndexError, KeyError, AttributeError, StopIteration):      # (another kind has other settings)
@@ -97,7 +100,7 @@ def everything():
 
 
 SC, made = [None], []
-groups = os.environ.get("RT_GROUPS", " ".join(E.GROUPS)).split()
+groups = os.environ.get("RT_GROUPS", " ".join(g for g in E.GROUPS if g != "fluid")).split()      # (a fluid ends the process: test_bl_every_setting_fluid.py)
 
 
 def blocks(other):
@@ -126,6 +129,34 @@ def test_with_other_values():
     blocks(True)
 
 
+def test_a_text_without_a_font():
+    """Reading or writing its letters after a file load or Ctrl+Z ended Blender 4.2, which keeps none of them."""
+    for how in ("load", "undo"):
+        H.fresh()
+        c = E.text()[0][0]
+        c.font, SC[0] = None, C.scene
+        E.settle()
+        L.track_all()
+        datarec.finish_operation("set up")
+        want = read()
+        with tempfile.TemporaryDirectory() as d:
+            if how == "load":
+                bpy.ops.wm.save_as_mainfile(filepath=os.path.join(d, "a.blend"))
+                bpy.ops.wm.open_mainfile(filepath=os.path.join(d, "a.blend"))
+            else:
+                bpy.ops.ed.undo_push(message="a")
+                D.curves["Fo"].resolution_u = 5
+                bpy.ops.ed.undo_push(message="b")
+                bpy.ops.ed.undo()
+        o, SC[0] = C.scene.objects["Fo"], C.scene
+        now = read(o)["Fo"]
+        assert now.keys() == want["Fo"].keys(), how
+        for a in A.for_datablock(o):
+            a.write(o, {p: v for (i, p), v in want["Fo"].items() if i == a.id})
+        assert o.data.body_format and o.data.body == "abc", how      # the slider brings the letters back
+        print("RESULT no font", how, "ok", flush=True)
+
+
 def test_nothing_differed():
     print("RESULT", bpy.app.version_string, groups, len(bad), "differ", flush=True)
     for n, how in sorted(bad.items()):
@@ -137,4 +168,5 @@ if __name__ == "__main__":
     H.run(test_as_new)
     H.run(test_with_other_values)
     H.run(test_nothing_differed)
+    H.run(test_a_text_without_a_font)
     H.finish()
