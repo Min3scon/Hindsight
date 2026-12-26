@@ -20,7 +20,7 @@ namespace Hindsight.Editor.Tests
     public class RefusedStepTests
     {
         private const string ScenePath = "Assets/HS858_Refused.unity";
-        private static readonly Regex NotRecorded = new Regex("could not record .*not on the timeline", RegexOptions.Singleline);
+        private static readonly Regex NotRecorded = new Regex("(?s)could not record .*not on the timeline"); // LogAssert keeps the pattern, not its RegexOptions
         private static readonly string Huge = new string('x', 5 * 1024 * 1024); // a step holds 4 MiB
         private Scene scene;
         private string id;
