@@ -530,7 +530,7 @@ def rig_state():
 
 
 def test_a_deleted_armature_comes_back_in_its_pose():
-    """#830: with Global and its own history, brought back by its name, saved and opened between; posed before recording
+    """#830: with Global (over the delete twice) and its own history, saved and opened between (Bring Back: #877); posed before recording
     or in a step, with an action, deleted alone or together with what a bone's constraint points at."""
     import hindsight
     print("RESULT product", hindsight.__file__, bpy.app.version_string, flush=True)
@@ -538,7 +538,7 @@ def test_a_deleted_armature_comes_back_in_its_pose():
     wrong, n = {}, 0
     for pose in (pose_bones, pose_action):
         for case in ("in a step", "before recording", "goal too"):
-            for way in ("global", "own", "bring back", "saved"):
+            for way in ("global", "own", "saved"):
                 rig()
                 if case == "before recording":
                     pose()
@@ -546,7 +546,7 @@ def test_a_deleted_armature_comes_back_in_its_pose():
                 L.tick_like("Start")
                 if case != "before recording":
                     pose(); C.view_layer.update(); L.tick_like("Pose")
-                was, top, uid = rig_state(), length(), idmap.uid_of(bpy.data.objects["Rig"])
+                was, top = rig_state(), length()
                 for name in ("Rig", "Goal")[:1 + (case == "goal too")]:
                     bpy.data.objects.remove(bpy.data.objects[name])
                 L.tick_like("Delete")
@@ -560,13 +560,9 @@ def test_a_deleted_armature_comes_back_in_its_pose():
                     for o in (C.scene, bpy.data.objects["A"], bpy.data.objects["Child"]):   # each has its own step of it
                         h = runtime.reg().history_for(idmap.uid_of(o))
                         runtime._goto_history(h, h.cursor - 1, True)
-                elif way == "bring back":
-                    if case == "goal too":
-                        continue
-                    datarec.bring_back(uid)
-                    steps += 1
                 else:
-                    runtime.goto(C, top)
+                    for place in (top, top + 1, top):       # no operation ends after the delete: #879
+                        runtime.goto(C, place); runtime._tick_once(); datarec.tick()
                 n += 1
                 got = rig_state()
                 if got != was:
