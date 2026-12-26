@@ -2010,8 +2010,15 @@ def goto(context, pos: int, final: bool = True, compared: bool | list = False, f
     h = history_of(_ctx_active(context))
     if h is not None and not compared and not use_global(context):
         bridge_paused([h])                   # so is what was changed while paused: the jump writes over it
+    drag = isinstance(compared, list)        # the bar's drag: what its own jumps did is told at their end, so what is told here
+    if drag:                                 # is somebody else's (an add-on's timer): recorded as ever, then read anew (#793)
+        context.view_layer.update()
+        if datarec._DIRTY and any(compared):
+            compared[0](datarec._local_scene_ids())
+            compared[:] = [None]             # (hide_set tells of the scene alone: every object is compared)
+            datarec._DIRTY.update(dict.fromkeys(datarec.tracked_uids(), datarec._now()))
     # #107: so is a change still waiting to settle (a filter); later in the bar's drag only what its own jumps left waits (#793)
-    if not (isinstance(compared, list) and any(compared)) and commit_waiting():
+    if not (drag and any(compared)) and commit_waiting():
         return
     if use_global(context):
         global_goto(context, pos, final, compared, failed)
@@ -2024,6 +2031,9 @@ def goto(context, pos: int, final: bool = True, compared: bool | list = False, f
         _goto_history(h, pos, final)
         settle()
         _reenter_edit(context, held)
+    if drag and not final:
+        context.view_layer.update()
+        datarec._DIRTY.clear()
     tag_redraw_all()
 
 
