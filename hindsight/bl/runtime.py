@@ -3062,7 +3062,9 @@ def _saved_or_dropped(rec, u, left) -> dict:
         if e.target == u and e.meta.get("label") == OUTSIDE_LABEL and _take(left, [e]):
             for r in getattr(h.step(i), "records", ()):
                 old.update({k: known(old[k], a, p) for p, (a, _b) in r.changes.items() if (k := (r.adapter, p)) in old})
-    ob = (idmap.find(u) or find_object(u)) if old else None
+    if not any(isinstance(v, dict) and v.get("custom") for v in old.values()):     # (looking the object up takes time)
+        return old
+    ob = idmap.find(u) or find_object(u)
     return {k: adapters.as_in_file(ob, k[1], v) for k, v in old.items()}
 
 
