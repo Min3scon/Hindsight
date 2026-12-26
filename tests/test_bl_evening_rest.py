@@ -265,7 +265,7 @@ def test_drag_over_moves_reads_nothing():
             act(f)
         bpy.context.scene.hindsight.use_global = True
         real, calls = datarec.left_behind, []
-        datarec.left_behind = lambda moves, first=None: (calls.append(1) if first == (None, None) else None, real(moves, first))[1]
+        datarec.left_behind = lambda moves, first=None, gone=(): (calls.append(1) if first == (None, None) else None, real(moves, first, gone))[1]
         try:
             bar(way(0))
         finally:
@@ -316,7 +316,8 @@ def said(word):
 def test_changed_by_somebody_else_during_a_drag():
     """an add-on's timer while the bar is held: a step at the bar's place, as at any time, never written over by the next frame"""
     changes = {"9.125": lambda: setattr(D.objects["O"], "location", (9.125, 0, 0)), "0.8125": lambda: setattr(D.materials["M"], "roughness", 0.8125),
-               "'hide'": lambda: D.objects["S"].hide_set(True)}
+               "'hide'": lambda: D.objects["S"].hide_set(True), "Zz": lambda: D.texts.new("Zz"),      # (Blender tells nobody of these three)
+               "Zm": lambda: setattr(D.materials.new("Zm"), "use_fake_user", True), "gone": lambda: D.texts.remove(D.texts["Q"])}
     bad = []
     for word, change in changes.items():
         for others, cancel in ((True, False), (True, True), (False, False), (False, True))[:4 if word != "'hide'" else 1]:
@@ -326,6 +327,7 @@ def test_changed_by_somebody_else_during_a_drag():
             o = H.make_mesh(8, name="O")
             H.make_mesh(8, name="S")
             o.data.materials.append(D.materials.new("M"))
+            D.texts.new("Q")
             bpy.context.view_layer.update()
             L.track_all()
             datarec.finish_operation("set up")
@@ -336,7 +338,11 @@ def test_changed_by_somebody_else_during_a_drag():
             had, n = said(word), sum(map(len, steps().values()))
             bar(way(0), cancel, change)
             got = said(word) - had, sum(map(len, steps().values())) - n
-            if got != ((1, 1) if word == "'hide'" else (1, -3 if others else -2)):       # (what is ahead of a change is cut, as ever)
+            if word in ("Zz", "Zm", "gone"):
+                ok = got[1] == 1 and (word == "gone" or got[0] >= 1)
+            else:
+                ok = got == ((1, 1) if word == "'hide'" else (1, -3 if others else -2))       # (what is ahead of a change is cut, as ever)
+            if not ok:
                 bad.append((word, others, cancel, got))
     assert not bad, bad
 

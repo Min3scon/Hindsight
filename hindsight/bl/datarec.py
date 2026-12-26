@@ -1922,10 +1922,10 @@ def crossed(moves) -> list:
                                        for i in range(len(h.entries))[min(h.cursor, p):max(h.cursor, p)])]
 
 
-def left_behind(moves, first=None):
+def left_behind(moves, first=None, gone=()):
     """#793: call it before a jump of these (history, position) and its answer after: loose data (node groups too, #875) that came or went, and collections
     and hiding of the objects moved (of all if a scene's history moves), that differ from the record only then are the state now: the jump left them,
-    no step cuts what is ahead. No id is given (uid_of): a jump takes away what has one and no step."""
+    no step cuts what is ahead. gone: ids somebody else took away since. No id is given (uid_of): a jump takes away what has one and no step."""
     scenes = _local_scene_ids()
     moved = crossed(moves)
     if not moved and first is None:
@@ -1946,6 +1946,7 @@ def left_behind(moves, first=None):
                 now = {("scene", p): v for f in (adapters.scene_loose, adapters.scene_groups) for p, v in f(idb, uid).items() if p != adapters.keys.COMP_TREE}
                 keys = now.keys() ^ {k for k in was if k[1].startswith(_LOOSE)}
                 keys |= {(i, x) for i in invs if i in now and i in was for x in {*now[i]} ^ {*was[i]}}
+            keys = {k for k in keys if k[1].rpartition(":")[2] not in gone}
             found |= {(thing and u, k) for k in keys}
             rest = {k for k in keys if (thing and u, k) not in mine} if mine is not None else set()
             for k in rest - now.keys():
@@ -1954,7 +1955,7 @@ def left_behind(moves, first=None):
                 was[i] = sorted({*was[i]} ^ {x})
             was.update({k: now[k] for k in rest & now.keys()})
     adapters.forget_loose_data()        # what was read here is kept: a rename right after would be two steps, its name and its record
-    return lambda only=only: left_behind((), (only, found))
+    return lambda only=only, gone=(): left_behind((), (only, found), gone)
 
 
 def _recorded(st: MeshState, aid: str, path: str):
