@@ -124,9 +124,9 @@ KINDS = (groups, keys, key_driver, key_action, uv_maps, colours, normals, materi
          properties, parent, collections, action, mesh_action)
 
 
-# What doesn't come back yet, with its issue. #501: Blender 4.2 has custom normals, but not as an attribute
+# What doesn't come back yet, with its issue. #501: 4.2 has custom normals, but not as an attribute (4.5 does)
 LATER = {key_action: "#506", mesh_action: "#506"}
-if bpy.app.version < (5, 0):
+if bpy.app.version < (4, 5):
     LATER[normals] = "#501"
 
 
@@ -477,7 +477,7 @@ def test_a_crash_right_after_the_delete():
 
 
 def test_a_deleted_object_comes_back_whole():
-    check(lambda: T.delete(["A"]), 0, {**LATER, action: "#507", own_material: "#509"})
+    check(lambda: T.delete(["A"]), 0, LATER)
 
 
 def test_a_duplicate_ahead_of_the_saved_position_comes_whole():
