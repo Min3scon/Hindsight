@@ -1701,7 +1701,7 @@ def on_load_post(*args) -> None:
                     _report_replay(reg)
                 elif hurt and not any(r[0] == "SAVE" for r in recs):
                     _note("WARNING", CRASH_UNREAD_TEXT.format(folder=journal_dir()))    # whose steps, nobody can say
-                elif _made_since_save(recs, getattr(reg, "save_id", None)):
+                elif any(r[0] not in ("CURSOR", "META") for r in _made_since_save(recs, getattr(reg, "save_id", None))):
                     _warn_once(OTHER_SAVE_45_TEXT if _J["beside"] else OTHER_SAVE_TEXT)
                     j = _start_new(path, j)
             except Exception as e:
