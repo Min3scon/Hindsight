@@ -1,0 +1,145 @@
+"""#972: a scene a script makes or deletes (no operator ends, Blender sends no update) is one step when it happens. It
+used to wait for the next commit: a slider drag or Ctrl+Z then made a step nobody made."""
+import os, sys; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+import tempfile
+
+import bpy
+import tests.harness as H
+from tests import t1_gate_lib as L, t1_ops as T
+from tests.t1_real_undo import RealUndo
+from tests.test_bl_evening_rest import CLOCK, bar, look
+from hindsight.bl import datarec, prefs, runtime
+
+KINDS = ("NEW", "EMPTY", "LINK_COPY", "FULL_COPY")
+
+
+def check(what, ok):
+    assert ok, what
+
+
+def steps():
+    return {(h.uid, e.seq): h.step(i).label for h in runtime.reg().histories.values() for i, e in enumerate(h.entries)}
+
+
+def length():
+    return runtime.scrub_info(bpy.context)["len"]
+
+
+def act(f):
+    """(the labels of the steps f made, how many it cut)"""
+    was = steps()
+    f()
+    look()
+    now = steps()
+    return sorted({now[k] for k in now if k not in was}), len([k for k in was if k not in now])
+
+
+def start(wide=True):
+    H.fresh()
+    prefs.FORCE["record_scope"] = "EVERYTHING"
+    H.make_mesh(8, name="O")
+    L.track_all()
+    datarec.finish_operation("set up")
+    look()
+    bpy.context.scene.hindsight.use_global = wide
+    for _ in range(3):
+        move()
+
+
+def move():
+    T.translate("O", (1, 0, 0)).run()
+    datarec.finish_operation("Move")
+    look()
+
+
+def show(name):
+    bpy.context.window.scene = bpy.data.scenes[name]
+
+
+def drag():
+    n = length()
+    bar([n, n - 1, n])
+
+
+def test_every_kind_is_one_step_at_once():
+    for wide in (True, False):
+        for kind in KINDS:
+            start(wide)
+            first, n = bpy.context.scene.name, length()
+            check(f"{kind} global={wide}: one step, at once", act(lambda: bpy.ops.scene.new(type=kind)) == (["New Scene"], 0))
+            check(f"{kind} global={wide}: the slider makes and cuts nothing", (act(lambda: show(first)), act(drag)) == (([], 0),) * 2)
+            check(f"{kind} global={wide}: at most one place on the bar", length() - n in ((1,) if wide else (0, 1)))
+
+
+def test_two_scenes_are_two_steps():
+    start()
+    n = length()
+    check("the first", act(lambda: bpy.data.scenes.new("A")) == (["New Scene"], 0))
+    check("the second", act(lambda: bpy.data.scenes.new("B")) == (["New Scene"], 0))
+    check("two places", length() == n + 2)
+    bar([n + 2, n + 1])
+    look()
+    check("back one: only the second is gone", "A" in bpy.data.scenes and "B" not in bpy.data.scenes)
+    bar([n + 1, n])
+    look()
+    check("back two: both are gone", "A" not in bpy.data.scenes)
+    check("forward: both are there, no step made or cut", act(lambda: bar([n, n + 2])) == ([], 0) and "A" in bpy.data.scenes and "B" in bpy.data.scenes)
+
+
+def test_deleted_by_a_script():
+    start()
+    act(lambda: bpy.data.scenes.new("A"))
+    check("one step, at once", act(lambda: bpy.data.scenes.remove(bpy.data.scenes["A"])) == (["Delete Scene"], 0))
+    check("the slider makes and cuts nothing", act(drag) == ([], 0))
+
+
+def test_ctrl_z_makes_no_step():
+    for kind in KINDS:
+        start()
+        u, first = RealUndo(), bpy.context.scene.name
+        try:
+            check(f"{kind}: one step", act(lambda: (bpy.ops.scene.new(type=kind), bpy.ops.ed.undo_push(message="New Scene"))) == (["New Scene"], 0))
+            bpy.ops.ed.undo_push(message="Edit")
+            check(f"{kind}: Ctrl+Z, the scene still there", act(lambda: bpy.ops.ed.undo()) == ([], 0) and len(bpy.data.scenes) == 2)
+            check(f"{kind}: Ctrl+Z takes it away", act(lambda: bpy.ops.ed.undo()) == ([], 0) and [s.name for s in bpy.data.scenes] == [first])
+            check(f"{kind}: Ctrl+Shift+Z", act(lambda: bpy.ops.ed.redo()) == ([], 0) and len(bpy.data.scenes) == 2)
+        finally:
+            u.close()
+
+
+def test_made_while_the_slider_stands_in_the_past():
+    start()
+    n = length()
+    bar([n, 1])
+    look()
+    check("one step", act(lambda: bpy.data.scenes.new("A"))[0] == ["New Scene"])
+    check("the slider makes and cuts nothing", act(drag) == ([], 0) and "A" in bpy.data.scenes)
+
+
+def test_save_and_open_and_a_scene_at_once():
+    start()
+    act(lambda: bpy.data.scenes.new("A"))
+    p = os.path.join(tempfile.mkdtemp(), "a.blend")
+    bpy.ops.wm.save_as_mainfile(filepath=p)
+    was = sorted(steps().values())
+    bpy.ops.wm.open_mainfile(filepath=p)
+    look()
+    check("opening makes and cuts nothing", sorted(steps().values()) == was)
+    check("a scene right after opening is one step", act(lambda: bpy.data.scenes.new("B")) == (["New Scene"], 0))
+
+
+def test_switched_off_and_on():
+    start()
+    prefs.FORCE["record_scope"] = "SCULPT"
+    check("off: no step", act(lambda: bpy.data.scenes.new("A")) == ([], 0))
+    prefs.FORCE["record_scope"] = "EVERYTHING"
+    look()
+    check("the next one is a step", act(lambda: bpy.data.scenes.new("B"))[0] == ["New Scene"])
+
+
+if __name__ == "__main__":
+    datarec._now = lambda: CLOCK[0]
+    for t in (test_every_kind_is_one_step_at_once, test_two_scenes_are_two_steps, test_deleted_by_a_script, test_ctrl_z_makes_no_step,
+              test_made_while_the_slider_stands_in_the_past, test_save_and_open_and_a_scene_at_once, test_switched_off_and_on):
+        H.run(t)
+    H.finish()
