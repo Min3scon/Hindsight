@@ -1807,7 +1807,8 @@ def _crossings(h, pos: int, states: dict, movers, at: dict):
         if not datarec.is_switch(es[i].meta):       # #966: Object > Convert: mesh steps beside it are of a mesh used only there
             yield cross(i + 1 if fwd else i)
             if (ob := find_object(es[i].target)) is not None:
-                states[es[i].target] = ensure_state(ob)
+                st = states[es[i].target] = ensure_state(ob)    # (no step holds the shape of a curve it came from or left)
+                st.values.update(kv for kv in datarec.capture(ob, ("object",)).items() if kv[0][1].startswith(adapters.DATA_PREFIX))
             continue
         step = h.step(i) if h.cursor == (i if fwd else i + 1) else None
         if step is None:
