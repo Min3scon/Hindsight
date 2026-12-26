@@ -1,6 +1,6 @@
 """#888: a key or a value set right before the frame changes, with no update in between, is a step; playback, scrubbing and
 a render make none, and a frame change with nothing waiting costs next to nothing."""
-import os, sys, time; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+import os, sys, tempfile, threading, time; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import bpy
 import tests.harness as H
 from hindsight.bl import adapters, datarec, prefs, runtime
@@ -56,7 +56,58 @@ def test_frames_alone_make_no_step():
     ms = time.perf_counter() - t; print(f"RESULT a frame change with nothing waiting: {ms:.4f} ms"); assert ms < 0.5, ms
 
 
+def writes(ob, where, first=False):
+    """An add-on's own handler that writes a value on every frame."""
+    def w(s, *_a): ob.location.y = s.frame_current * 0.1
+    hl = getattr(bpy.app.handlers, where); hl.insert(0 if first else len(hl), w)
+    return lambda: hl.remove(w)
+
+
+def counted(fn):
+    """How often the scene is evaluated and told of in fn."""
+    n = []; hl = bpy.app.handlers.depsgraph_update_post; f = lambda *_a: n.append(threading.get_ident()); hl.append(f)
+    try: fn()
+    finally: hl.remove(f)
+    return len(n)
+
+
+def frames(a, b):
+    for i in range(a, b): C.scene.frame_set(i)
+
+
+def test_what_an_add_on_writes_is_no_step():
+    ob = start(); other = D.objects.new("Other", None); C.scene.collection.objects.link(other); settle(); settle(); n = steps()
+    off = writes(other, "frame_change_pre", first=True)
+    try:
+        c = counted(lambda: frames(2, 12)); settle()
+        assert (steps() - n, c) == (0, 0), (steps() - n, c)
+        assert bpy.app.handlers.frame_change_pre[0] is runtime.on_frame_change, "not first again"
+        ob.data.color = (1, 0, 0); C.scene.frame_set(20); settle()
+        assert steps() == n + 1, ("beside it a person's value", steps() - n)
+    finally: off()
+
+
+def test_a_frame_change_of_another_depsgraph():
+    """An export (or a render without a job) goes through the frames in a depsgraph of its own."""
+    ob = start(); other = D.objects.new("Other", None); C.scene.collection.objects.link(other); settle(); settle()
+    off = writes(other, "frame_change_post"); path = os.path.join(tempfile.mkdtemp(), "x.abc")
+    try: c = counted(lambda: bpy.ops.wm.alembic_export(filepath=path, start=1, end=10))
+    finally: off()
+    assert c <= 2, ("evaluated", c)
+    settle(); n = steps(); ob.data.color = (0, 1, 0); C.scene.frame_set(30); settle()
+    assert steps() == n + 1, ("a person's value after it", steps() - n)
+
+
+def test_another_thread_touches_nothing():
+    ob = start(); ob.data.color = (0, 0, 1); n = []
+    def job(): n.append(counted(lambda: runtime.on_frame_change(C.scene, None)))
+    t = threading.Thread(target=job); t.start(); t.join(); assert n == [0], n
+
+
 if __name__ == "__main__":
     H.run(test_set_then_frame)
     H.run(test_frames_alone_make_no_step)
+    H.run(test_what_an_add_on_writes_is_no_step)
+    H.run(test_a_frame_change_of_another_depsgraph)
+    H.run(test_another_thread_touches_nothing)
     H.finish()

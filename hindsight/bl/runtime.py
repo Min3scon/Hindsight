@@ -5,6 +5,7 @@ import contextlib
 import os
 import struct
 import sys
+import threading
 import time
 
 import bpy
@@ -1464,6 +1465,7 @@ def _on_depsgraph(scene, depsgraph=None) -> None:
 
 @guard.guarded("recorder")
 def _tick_once() -> bool:
+    _FOREIGN[0] = False
     check_mode_transition()
     painting = _watch_image_paint()
     multires.flush()
@@ -1633,19 +1635,30 @@ def _after_native_undo() -> None:
             commit_edit(obj, "Edit")
 
 
+_MAIN = threading.main_thread().ident
+_FOREIGN = [False]      # the last frame change was a render's or an export's own: what handlers wrote in it still waits
+
+
 @persistent
 @guard.guarded("recorder")
-def on_frame_change(*_a) -> None:
+def on_frame_change(_scene=None, depsgraph=None) -> None:
     """#888: a frame change evaluates what is still waiting without telling depsgraph_update_post, so a value or a key
-    set right before it is told of here, first. Not in playback, a render or Hindsight's own jump."""
-    if _SUSPEND[0] or bpy.app.is_job_running("RENDER") or getattr(bpy.context.screen, "is_animation_playing", False):
+    set right before it is told of here, before any other handler writes: that is nobody's step. Not in playback, a render,
+    an export or Hindsight's own jump. Blender hands over a depsgraph only after the change: then it is noted whose it was."""
+    if threading.get_ident() != _MAIN:      # a render or export job's own thread: nothing of Blender may be touched there
         return
     layer = bpy.context.view_layer
-    if layer.depsgraph and any(not isinstance(u.id, bpy.types.Scene) for u in layer.depsgraph.updates):
+    if depsgraph is not None:
+        _FOREIGN[0] = depsgraph != layer.depsgraph
+    elif bpy.app.handlers.frame_change_pre[0] is not on_frame_change:
+        ensure_handlers()       # another one wrote already: first from the next frame change on
+    elif not (_SUSPEND[0] or _FOREIGN[0] or bpy.app.is_job_running("RENDER") or getattr(bpy.context.screen, "is_animation_playing", False)) \
+            and layer.depsgraph and any(not isinstance(u.id, bpy.types.Scene) for u in layer.depsgraph.updates):
         layer.update()
 
 
-_HANDLERS = (("depsgraph_update_post", on_depsgraph), ("frame_change_pre", on_frame_change), ("undo_post", on_undo), ("redo_post", on_redo))
+_HANDLERS = (("depsgraph_update_post", on_depsgraph), ("frame_change_pre", on_frame_change), ("frame_change_post", on_frame_change),
+             ("undo_post", on_undo), ("redo_post", on_redo))
 
 
 def ensure_handlers() -> list:
@@ -1657,6 +1670,8 @@ def ensure_handlers() -> list:
         if fn not in hl:
             hl.append(fn)
             added.append(name)
+    if (hl := bpy.app.handlers.frame_change_pre)[0] is not on_frame_change:
+        hl.sort(key=lambda fn: fn is not on_frame_change)
     return added
 
 
