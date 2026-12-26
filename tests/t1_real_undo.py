@@ -40,6 +40,7 @@ class RealUndo:
         self.at = len(self.stack) - 1
 
     def _push_jump(self, message="Hindsight jump"):
+        datarec.mark_jump()
         self.push(message)
         return True
 

@@ -80,7 +80,7 @@ def run(d):
                 o = idmap.find(h.uid)
                 hs_[getattr(o, "name", h.uid[:6])] = f"{h.cursor}/{len(h.entries)}"
             act = bpy.context.view_layer.objects.active
-            jumps = [{"hists": {getattr(idmap.find(k), "name", k[:6]): v for k, v in j["hists"].items()},
+            jumps = [{"hists": {getattr(idmap.find(k), "name", k[:6]): [c for c, _e in v] for k, v in j["hists"].items()},
                       "undone": j["undone"]} for j in datarec._JUMPS]
             e = ob("E")
             print(f"[dbg] {where}: g={gpos()} active={getattr(act, 'name', None)}/{getattr(act, 'mode', None)} "

@@ -723,6 +723,9 @@ def _writes_anything(path: str) -> bool:
 _UNSAVED: list = []      # (datablock, id) left out of one save, put back after it (see _default_ids_off)
 
 
+_MARKS: list = []        # (scene, its number for Blender's undo, datarec.mark_jump): no save holds it, put back like them
+
+
 def _default_ids_off() -> list:
     """D29: in a file where nothing is recorded (this runs only when _writes_anything is False), every id is
     left out of the save. The ones the default (#10) gave out are put back after it by _default_ids_back (the
@@ -751,6 +754,9 @@ def _default_ids_back(*_a) -> None:
     for idb, u in _UNSAVED:
         idb[idmap.UID_PROP] = u
     _UNSAVED.clear()
+    for sc, n in _MARKS:
+        sc.hindsight.undo_mark = n
+    _MARKS.clear()
 
 
 def drop_default_settings() -> int:
@@ -758,6 +764,7 @@ def drop_default_settings() -> int:
     recorder). If none of them was changed, take them off again before saving, so a file only keeps
     settings someone actually set."""
     n = 0
+    _MARKS.clear()
     for sc in bpy.data.scenes:
         if sc.library is not None:
             continue
@@ -766,6 +773,9 @@ def drop_default_settings() -> int:
         if stored is None or "hindsight" not in stored.keys():
             continue
         p = sc.hindsight
+        if p.undo_mark:
+            _MARKS.append((sc, p.undo_mark))
+            p.property_unset("undo_mark")
         from .cleanup import _movie_fcurves          # layered actions (Blender 5) and older ones
         keyed = bool(_movie_fcurves(sc))
         default = not keyed and all(

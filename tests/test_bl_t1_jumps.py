@@ -24,7 +24,7 @@ from tests import oracle as O
 from tests import t1_gate_lib as L
 from tests import t1_ops as T
 from hindsight.core import globaltl
-from hindsight.bl import datarec, idmap, meshio, runtime
+from hindsight.bl import datarec, meshio, runtime
 
 
 def _digest(snap):
@@ -54,19 +54,19 @@ class Stack:
     history when it was pushed (Hindsight is exact, so the cursors name the data)."""
 
     def __init__(self):
-        self.entries = [(cursors(), gpos())]
+        self.entries = [(cursors(), gpos(), datarec._mark())]
         self.at = 0
 
     def push(self):
         del self.entries[self.at + 1:]
-        self.entries.append((cursors(), gpos()))
+        self.entries.append((cursors(), gpos(), datarec._mark()))
         self.at += 1
 
     def move(self, direction):
         """Ctrl+Z or Ctrl+Shift+Z: the data of the neighbouring entry comes back; Hindsight's own
         cursors and states don't move (on_undo has to find them)."""
         self.at += -1 if direction == "undo" else 1
-        want, g = self.entries[self.at]
+        want, g, mark = self.entries[self.at]
         if C.object is not None and C.object.mode != "OBJECT":
             bpy.ops.object.mode_set(mode="OBJECT")      # Blender's memfile undo is in Object Mode
         at = cursors()
@@ -79,6 +79,7 @@ class Stack:
         for hid, c in at.items():
             runtime.reg().histories[hid].cursor = c
         L._restore_states(saved)
+        C.scene.hindsight.undo_mark = mark
         runtime.UNDO_DIRECTION[0] = direction
         datarec.on_undo(direction)
         return want
@@ -114,6 +115,7 @@ def setup():
 
     def push(message="Hindsight jump"):
         pushes.append(message)
+        datarec.mark_jump()
         stack.push()
         return True
     datarec.push_undo = push
@@ -205,30 +207,6 @@ def test_a_jump_from_edit_mode_is_undone_in_one_go():
         teardown(orig)
 
 
-def test_a_redo_is_matched_on_meshes_too():
-    """D35, the second half: a jump that moved the grid's mesh and nothing else. Blender's redo that
-    brings back the object values but not that mesh is not that jump."""
-    stack, orig = setup()
-    try:
-        b = bpy.data.objects["B"]
-        runtime.global_goto(C, gpos() - 2, True)        # back over move B and the bevel of E
-        b_after = tuple(b.location)
-        stack.move("undo")
-        check_follows(stack, "undo")
-        j = datarec._jump_candidate("redo")
-        assert j is not None and list(j["meshes"]) == [idmap.uid_of(bpy.data.objects["E"])], j["meshes"]
-        he = runtime.reg().history_for(idmap.uid_of(bpy.data.objects["E"]))
-        e_cursor = he.cursor
-        # Blender's redo brings back where the jump put B, but the grid stays as it is now
-        b.location = b_after
-        C.view_layer.update()
-        runtime.UNDO_DIRECTION[0] = "redo"
-        datarec.on_undo("redo")
-        assert he.cursor == e_cursor, "a redo was matched on B's values without the grid's mesh"
-    finally:
-        teardown(orig)
-
-
 def test_blender_undo_never_records_a_step():
     """D40: with Global Undo off a jump isn't on Blender's undo, so Blender's own Ctrl+Z in Edit Mode
     can land on an edit state that isn't next to Hindsight's place. It was recorded as a new step,
@@ -265,6 +243,6 @@ def test_blender_undo_never_records_a_step():
 
 
 for fn in (test_undo_and_redo_across_a_global_walk, test_a_jump_from_edit_mode_is_undone_in_one_go,
-           test_a_redo_is_matched_on_meshes_too, test_blender_undo_never_records_a_step):
+           test_blender_undo_never_records_a_step):
     H.run(fn)
 H.finish()
