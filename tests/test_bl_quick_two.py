@@ -909,7 +909,7 @@ def test_an_error_that_never_ends():
     after = [b - a for a, b in zip(first, steps_of("B", "One"))]
     print(f"RESULT {bpy.app.version_string[:3]} an error that never ends: tries {len(hits)}, own {own}, then {after}: {told}", flush=True)
     assert own == [0, 3] and after == [1, 3], (own, after)
-    assert told == guard.LOST_TEXT.format(runtime.RECORDING_TEXT.format("B")), told
+    assert told == guard.GOES_ON_TEXT.format(runtime.RECORDING_TEXT.format("B")), told
     assert places(ob, first[0], lambda: plain(ob.location.x)) == [0, 5]
 
 
