@@ -1832,6 +1832,15 @@ def _goto_history(h, pos: int, final: bool, acc: dict | None = None) -> dict:
         raise
 
 
+def _leave_edit(ob):
+    """What has ob's mesh in Edit Mode, taken out of it: ob itself or (D51) a linked duplicate. None: nobody."""
+    editor = ob if ob.mode == "EDIT" else _mesh_editor(ob)
+    if editor is not None:
+        with suspended(), bpy.context.temp_override(object=editor, active_object=editor):
+            bpy.ops.object.mode_set(mode="OBJECT")
+    return editor
+
+
 def _jump(h, pos: int, final: bool, acc: dict | None, at: dict) -> dict:
     """Move one history to pos and write what changed to Blender. With acc (a global jump), the
     move is noted in acc instead of being pushed onto Blender's undo stack on its own."""
@@ -1905,7 +1914,8 @@ def _jump(h, pos: int, final: bool, acc: dict | None, at: dict) -> dict:
             # written (going back, before it goes back to the earlier mesh; going forward, after it uses the later one),
             # unless another object records the later mesh: then they are of the earlier one (#156: Ctrl+L)
             relink_last = False
-            if "data" in data_keys.get("rna", ()):
+            swaps = "data" in data_keys.get("rna", ())
+            if swaps:
                 v = st.values.get(("rna", "data"))
                 if isinstance(v, str) and idmap.find(v) is None:
                     datarec.remake_mesh(h, v, h.cursor < b)     # #160: a mesh nothing used, so Blender didn't save it
@@ -1915,6 +1925,8 @@ def _jump(h, pos: int, final: bool, acc: dict | None, at: dict) -> dict:
                 if ob.mode == "EDIT":       # Blender doesn't change the mesh of an object in Edit Mode
                     with suspended(), bpy.context.temp_override(object=ob, active_object=ob):
                         bpy.ops.object.mode_set(mode="OBJECT")
+            # out of Edit Mode before the lists: leaving it makes a shape key again that the list took away (#987)
+            editor = _leave_edit(ob) if mesh_keys and not swaps else None
             if data_keys and not relink_last:
                 datarec.write(ob, st, data_keys, bool(mesh_keys))
                 wrote_data = True
@@ -1924,11 +1936,8 @@ def _jump(h, pos: int, final: bool, acc: dict | None, at: dict) -> dict:
                     wrote_data = True
                 _after_mesh_write(ob)
                 continue
-            # the mesh can be in Edit Mode through the object itself or (D51) through a linked duplicate
-            editor = ob if ob.mode == "EDIT" else _mesh_editor(ob)
-            if editor is not None:
-                with suspended(), bpy.context.temp_override(object=editor, active_object=editor):
-                    bpy.ops.object.mode_set(mode="OBJECT")
+            if swaps:
+                editor = _leave_edit(ob)
             fp = pushing and ob.mode == "OBJECT" and ob.type == "MESH" and target in datarec.tracked_uids()
             if fp and target not in meshes:
                 meshes[target] = [mesh_fingerprint(ob), None, ob.data.name]     # D205: the mesh written
