@@ -1157,6 +1157,13 @@ def commit(label: str = "Change", uids=None, mesh: bool = True, settled: bool = 
         return _commit(label, uids, mesh, settled)
 
 
+def commit_unseen() -> None:
+    """What a script changed without telling Blender (no update_tag) is a step before the save: the save notes what is
+    there as known, and no step would ever hold it. Not with steps ahead: recording would cut them."""
+    reg = _rt().reg()
+    commit(uids=[u for u in tracked_uids() if (h := reg.history_for(u)) is None or h.cursor == len(h.entries)], mesh=False)
+
+
 def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
     rt = _rt()
     targets = list(uids) if uids is not None else list(_DIRTY)
