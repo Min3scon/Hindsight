@@ -79,7 +79,7 @@ def run(name):
             bpy.ops.wm.open_mainfile(filepath=blend)
             look()
             now = steps()
-            new = [h.entries[-1].label for h in runtime.reg().histories.values() if len(now.get(h.uid, ())) > len(want.get(h.uid, ()))]
+            new = [h.entries[-1].meta.get("label") for h in runtime.reg().histories.values() if len(now.get(h.uid, ())) > len(want.get(h.uid, ()))]
             assert new in ([], [runtime.OUTSIDE_LABEL]), (name, tl, r, "open", want, now)
             assert sum(map(len, now.values())) == sum(map(len, want.values())) + len(new), (name, tl, r, "open", want, now)
             assert all(now[u][:len(v)] == v for u, v in want.items()), (name, tl, r, "open", want, now)
