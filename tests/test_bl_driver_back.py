@@ -249,8 +249,7 @@ def rows(only=None):
 
 # Not right yet, and no better before #681: the rows that start so -> their issue. They run too, and one that is right fails
 # the test until it is off this list
-KNOWN = {"source_goes, ": 697}
-KNOWN.update({"keyed, ": 694, "life, light": 695} if bpy.app.version[:2] == (4, 2) else {"keyed, light": 696})
+KNOWN = {"keyed, ": 694} if bpy.app.version[:2] == (4, 2) else {"keyed, light": 696}
 
 
 def right(what):

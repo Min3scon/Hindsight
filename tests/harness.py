@@ -32,6 +32,11 @@ from hindsight.core.types import SETTINGS  # noqa: E402
 _registered = [False]
 
 
+def grease_pencils():
+    """bpy.data's Grease Pencils an object can use (4.3 to 4.5: beside grease_pencils, which holds annotations)."""
+    return getattr(bpy.data, "grease_pencils_v3", bpy.data.grease_pencils)
+
+
 def fresh(register=True):
     """Factory settings, empty scene. register=False leaves Hindsight off (the replay oracle runs
     the same operations without it)."""

@@ -8,6 +8,11 @@ Record everything now covers almost everything in a file, add-ons' data included
 
 Still to come in this section as their tickets land: the history always inside the .blend (no history folder option; files saved with V1 move in at the next save), Record everything as the default, and every step kept exactly.
 
+Opening a file that was made on another system no longer adds a step "Changes Outside Hindsight", and moving the slider in it adds no step either: Blender writes the file's paths with its own slashes as it opens it, and that counted as a change. Slashes you change yourself are still a step (#901). The same for a computer with another number of processor cores: Blender counts them itself while Threads is on Auto-Detect (#971).
+Moving a slider cuts far fewer steps: what the move itself leaves behind (a material or text nothing uses any more, an object's place in a scene that is gone, its hiding there) is no longer taken for your change, which cut all steps ahead. The same when you drag the timeline bar; what an add-on changes while you hold it is still recorded. And after Blender ended without saving: in 4.2, with a point cloud and a Grease Pencil added since the last save, moving the slider of the reopened file to the start and the end cut steps, and no longer does. Some cases stay open (#793).
+
+Opening a file with unused data kept by a fake user (a mesh, a brush, a material) no longer makes Blender crash, at once or a while later (#868).
+Deleting a material whose nodes have keyframes no longer crashes Blender 4.4 and newer a moment later (#899).
 The first change of a material, an action or particle settings that several objects use is recorded: before, in a file just opened or just switched on, only the second change became a step, and the first was lost. What changed on a shared material while recording was off is one step once the whole file is switched on again, in the history of an object that recorded it before.
 A colour ramp, a curve (in nodes, modifiers and the view's colour management), a bevel's custom profile, the Normal node's direction and a light's nodes are recorded (#727). A file from an older version opens without a step for them. Still not recorded: a new keyframe in a light's nodes, and Video Editor strips (the notes in the panel say so when the scene has one, #732).
 
@@ -15,7 +20,15 @@ A change made soon after another one of the same setting is no longer joined to 
 
 A join (Ctrl+J) that Blender refuses no longer removes the later steps of the selected objects: they go only once the join went through. When a join would drop later steps, its question says how many (all the objects together); a script is not asked (#739).
 
+A change of a light, camera, curve, text, armature or other object data that several objects use (Alt+D) is recorded, once, with the first of them by name: before, it was not a step (a mesh's settings only when they were changed on the object that records the mesh). With thousands of objects on one datablock this costs time: with 4,000 of them, switching recording on takes about 0.13 s and a step back about 0.16 s (#780).
+
 Going back over 10 or more steps and then sculpting, painting or changing the mesh in Edit Mode no longer takes the change away: it is recorded after the later steps, and all of them stay. With Global history on, Ctrl+Z after it stays in the same mode with the same object, and redo brings the change back.
+
+An object with Geometry Nodes, or with a node group in its material, comes back when the Global slider goes to a place before the object was added and forward again. It was lost, with every step after that place.
+
+Materials, a world, and a picture or script a material uses come back when the file was saved and opened with the slider before the step that added them. With an object's own history also a modifier's node group, an image empty's picture and an instance's collection. An empty with a picture also comes back in the Global history (part of #838).
+
+An armature, light probe, hair curves object or point cloud comes back when the file was saved and opened with the slider before the step that added it, and curves and surfaces come back with the spline order they had: Blender leaves data nothing uses out of a file, and Hindsight now keeps what its steps need (#813).
 
 A file recorded with Record everything in beta 2 keeps its later steps when a slider, an object's or the scene's, goes back to a step from beta 2: before, the next update or save cut them. With a second scene in such a file, the scene's slider at its start took the scene out of the file: it stays now. An object's custom properties, which beta 2 didn't record, stay as they are at those steps.
 
@@ -23,9 +36,23 @@ Two different changes made quickly after each other (Location X then Y, two sett
 
 A driver stays when you go back over it and forward again, and the value it took over is what it was at the places before it; files with such steps no longer lose any (#681, #682).
 
+Keyframes come back on Blender 4.5 when the slider shows their step again, and Movie Mode finds its keyframes there when the scene shares its action with an object (#804).
+
+Objects that share one action, and a shape key and its object, keep every keyframe step when the slider goes back and forward (#810).
+
+When the object that a driver reads moves, the driven object no longer gets a step of its own for it, which could throw away its later steps: a Bevel's width, a Value or RGB node, node values that a script drives by name, and Geometry Nodes inputs (#715). In a vector or a colour with one item driven or keyed, what you change in the other items is now a step. A driver whose object was deleted reads it again when the slider brings the object back, and no step is lost (#697). A driver on a material's own value, such as Roughness, is still in no step (#716). A driver that stops working by itself (what it reads became 0 or was deleted) is no step, and what you type over it is; it runs again where the value is the driver's. A driver on a material's nodes that reads the same material comes back with what it reads, and one on a modifier runs again when the modifier comes back. In Blender 4.2 a driver typed into a field (`#frame/9`) comes back as it was: the slider no longer makes a step "Change" that nobody made, nor drops the steps after the driver's (#806). How a driver's curve goes on past its ends (constant or linear, set in the Drivers editor) is recorded and comes back. In Blender 4.2 to 5.1, opening a file with a Geometry Nodes modifier no longer adds a step "Changes Outside Hindsight", which could drop later steps (#797, #442). A damaged record of a driver's curve is refused before any driver is touched.
+
+A custom property changed from 0 to False or from 1 to True (or back) is a step, and the slider gives the right type back, also in a list; opening a file in which Blender below 5.2 saved a Geometry Nodes modifier's False as 0 makes no step (#715).
+
 History is never dropped (decision 3, #283): the Steps per object preference and its 10,000 step cap are gone, and past the memory limit the oldest steps are no longer dropped; a warning shows instead ("Memory limit passed"). Steps go only when you ask (Delete earlier steps, or recording after going back).
 
 This build was tested headless on Blender 4.2 and 5.0 to 5.3, and in real Blender windows on 5.3 and 4.2: painting in every mode, Multires, Dyntopo, Movie Mode with its renders, the slider and the earlier test rounds. The release rounds on 5.0 to 5.2 in a window are still to come.
+
+Damage in a crash record costs as little as possible (#646): before, one damaged byte lost every unsaved step behind it, and what couldn't be read was cut off. Now only the object whose step is damaged loses its steps from there on (with the objects tied to it, such as its parent, its children, what its modifiers point at or what was joined into it; a join that was finished before the damage stays whole), the others come back complete (one large operation, such as a deletion of many tied objects, stops as a whole), a message says so, and the damaged record is kept (the newest three of each .blend).
+
+A crash record that can't be read, because another program holds it or the disk gives an error, is kept (#646): before, it counted as empty and was deleted with every unsaved step in it. Now a message asks you to open the file again, and then the steps come back.
+
+Deleting many objects at once (about ten or more) whose meshes have the objects' names is recorded whole (#646): before, recording could stop halfway, so that deletion was only partly in the history and moves of the objects left behind made no step.
 
 New:
 
@@ -162,7 +189,7 @@ Fixed:
 - Record everything: when only some items of a value are keyed (only X of Location), the others are recorded. Muted keys and drivers no longer stop a value from being recorded, and adding a keyframe makes no step.
 - An object the global history deleted and brings back keeps its physics and particle settings: cloth, soft body, fluid, collision, particles, force field and rigid body. Dynamic Paint surfaces and baked caches still don't come back.
 - An object the global history deleted and brings back keeps its Geometry Nodes inputs on Blender 5.2 and 5.3, and on every version its object inputs and other custom properties that point to something.
-- A deleted object, or a duplicate, that comes back after the file was saved and opened again has its vertex groups, weights, shape keys, UV map order, active colours and custom properties, not only its shape (#497). A step saved by an older build never held these: such an object comes back with its shape only. Not back yet: a material that only the deleted object used (#509). Deleting or duplicating an object with a big mesh no longer waits for the crash journal on Blender 5.1 and later: that is written in the background, as for other big steps (up to 5.0 Blender itself can crash when a script works meanwhile, so it waits there, #448), and the memory estimate counts these meshes. What a step holds is read-only from the moment it is recorded, so nothing can change an earlier step in place.
+- A deleted object, or a duplicate, that comes back after the file was saved and opened again has its vertex groups, weights, shape keys, UV map order, active colours and custom properties, not only its shape (#497). A step saved by an older build never held these: such an object comes back with its shape only. The keyframes on its mesh's own properties come back too (#506); those on its shape keys don't yet. Not back yet: a material that only the deleted object used (#509). Deleting or duplicating an object with a big mesh no longer waits for the crash journal on Blender 5.1 and later: that is written in the background, as for other big steps (up to 5.0 Blender itself can crash when a script works meanwhile, so it waits there, #448), and the memory estimate counts these meshes. What a step holds is read-only from the moment it is recorded, so nothing can change an earlier step in place.
 - Putting constraints back when one of them can't be made again no longer gives the others the wrong settings.
 - Ctrl+S right after a stroke, a move or an edit saves its step too. Before, a save in the same moment left the last step out of the file's history (#572).
 - After a crash, a change that another add-on makes before the steps that were brought back are shown goes after them. Before, it replaced them.
