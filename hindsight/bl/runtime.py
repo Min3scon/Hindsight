@@ -242,9 +242,12 @@ class suspended:
         _SUSPEND[0] -= 1
 
 
-# A Python thread beside operators under temp_override crashes Blender up to 5.0 (#448, #481: its
-# PyC_IsInterpreterActive takes any thread's Python for its own): no thread of ours there. Saving's own threads
-# (persist._encode_raw) are safe: the main thread waits for them.
+# A Python thread beside operators under temp_override crashes Blender up to 5.0 (#448): a step holding meshes (#497)
+# is written on the main thread there.
+MESH_STEPS_ON_MAIN = bpy.app.version < (5, 1, 0)
+# #481: any Python thread of ours can crash it there (its PyC_IsInterpreterActive takes that thread's Python for its
+# own), so there is none: the engine's threads, which hold no Python, make the blobs (persistence.write_ready,
+# Packer.pack_ready). Saving's own threads (persist._encode_raw) are safe: the main thread waits for them.
 NO_THREADS = bpy.app.version < (5, 1, 0)
 
 
@@ -254,14 +257,14 @@ def step_payload(entry):
     thread), and `.on_main` where that thread isn't safe. The step is taken now: the packer may pack the entry meanwhile."""
     st, blob = entry.step, entry.blob
 
-    def fn():
+    def fn(**later):
+        from ..core.step import Made, step_to_bytes  # local: tests patch core.step.step_to_bytes
         if blob is not None:
-            return blob
-        from ..core.step import step_to_bytes  # local: tests patch core.step.step_to_bytes
-        return step_to_bytes(st, JOURNAL_CODEC, 0)
+            return Made(blob) if later else blob
+        return step_to_bytes(st, JOURNAL_CODEC, 0, **later)
     fn.size = entry.nbytes()
     fn.op, fn.step = persist._group(entry), st
-    fn.on_main = NO_THREADS
+    fn.on_main = MESH_STEPS_ON_MAIN and st is not None and bool((st.extra or {}).get("_snapshots"))
     return fn
 
 
@@ -1465,6 +1468,8 @@ def _on_depsgraph(scene, depsgraph=None) -> None:
 
 @guard.guarded("recorder")
 def _tick_once() -> bool:
+    from . import persistence
+    persistence.write_ready()                    # #481
     check_mode_transition()
     painting = _watch_image_paint()
     multires.flush()
@@ -1536,7 +1541,7 @@ def pack_idle_states(wait: bool = False) -> int:
             if job is not None and st.finish_pack(job, topopack.pack_all(job)):
                 done += 1
         return done
-    if not _PACKING and not NO_THREADS:        # shortcut: up to 5.0 it stays unpacked in memory; engine threads (PR #377) cure it
+    if not _PACKING and not NO_THREADS:        # up to 5.0 (#481) it stays unpacked in memory: 1 to 3 %
         for uid, st in _STATES.items():
             job = _pack_job(st)
             if job is not None:
@@ -1549,31 +1554,11 @@ def pack_idle_states(wait: bool = False) -> int:
     return done
 
 
-_REST = [None, 0.0]              # what _at_rest saw last, and since when it is the same
-
-
-def _at_rest(p) -> bool:
-    """#481: for TOPO_PACK_IDLE_S nothing was recorded or changed, no operator ran, no view moved, nothing played."""
-    wm = bpy.context.window_manager
-    seen = [p._last_submit, p._last_activity, _GEN[0], len(wm.operators), wm.operators[-1].as_pointer() if wm.operators else 0]
-    for win in wm.windows:
-        seen += [op.bl_idname for op in getattr(win, "modal_operators", ())]
-        seen += [win.scene.frame_current, win.workspace.as_pointer()]
-        for a in win.screen.areas:
-            seen.append(a.ui_type)
-            if a.type == "VIEW_3D" and a.spaces.active.region_3d is not None:
-                seen += [v for row in a.spaces.active.region_3d.view_matrix for v in row]
-    now = time.monotonic()
-    if seen != _REST[0]:
-        _REST[:] = seen, now
-    return now - _REST[1] >= TOPO_PACK_IDLE_S
-
-
 def _maybe_pack() -> None:
     p = packer
+    if p is not None:
+        p.pack_ready()
     idle = p._user_idle_for() if p is not None else TOPO_PACK_IDLE_S
-    if NO_THREADS and p is not None and p.pending() and _at_rest(p) and not _DIRTY and not stroke_running():
-        p._run(once=True)                      # one step (up to 0.2 s at 1M points), then look again
     if _PACKING or (idle >= TOPO_PACK_IDLE_S and not _DIRTY and not stroke_running()):
         pack_idle_states()
 
@@ -1601,7 +1586,8 @@ def tick() -> float:
         movie.follow_new_steps()        # #107; the camera check has its own timer now (#113, camrig.start)
     except Exception as e:
         log.error_once(("movie_follow", str(e)), f"Movie Mode error: {e}", e)
-    return 0.02 if (_DIRTY or busy) else 0.1
+    from . import persistence
+    return 0.02 if (_DIRTY or busy or persistence._JW["jobs"]) else 0.1
 
 
 OP_GROUP = [None]             # [first step number] while one operator's changes are recorded (D52)

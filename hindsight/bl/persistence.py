@@ -13,6 +13,7 @@ Crash Recovery (``SETTINGS.crash_recovery``):
 """
 from __future__ import annotations
 
+import collections
 import contextlib
 import binascii
 import errno
@@ -33,7 +34,7 @@ import bpy
 from ..core import journal, persist
 from ..core.journal import Journal
 from ..core.registry import Registry
-from ..core.step import ids_in
+from ..core.step import Made, ids_in
 from ..core.types import SETTINGS
 from . import guard, idmap, log, runtime
 
@@ -260,7 +261,8 @@ def current_journal():
 # newest records still waiting, so the journal recovery reads is always a prefix of what was written.
 BIG_RECORD_DEFAULT = 4 << 20     # a step held with this many bytes or more is journaled by the helper
 BIG_RECORD = [BIG_RECORD_DEFAULT]
-_JW = {"q": None, "thread": None, "error": None}
+# Up to Blender 5.0 (#481) no helper thread: the engine makes the bytes, the next tick writes them (write_ready).
+_JW = {"q": None, "thread": None, "error": None, "jobs": collections.deque()}
 _JLOCK = threading.Lock()        # one writer at a time into the journal file
 
 
@@ -292,8 +294,26 @@ def _writer_queue():
     return q
 
 
+def write_ready(wait: bool = False) -> None:
+    """Up to Blender 5.0: write the waiting records whose bytes are ready, in order (all of them with wait)."""
+    jobs = _JW["jobs"]
+    while jobs and (wait or jobs[0][3].done()):
+        j, rtype, header, job, fn = jobs.popleft()
+        try:
+            try:
+                payload = job.result()
+            except Exception:
+                payload = fn()
+            if not j.closed:
+                j.append(rtype, header, payload)
+                j.flush(fsync=False)
+        except Exception as e:
+            _JW["error"] = e
+
+
 def drain_journal_writer() -> None:
     """Wait until every record handed to the helper is in the journal (main thread)."""
+    write_ready(wait=True)
     q = _JW["q"]
     if q is not None:
         q.join()
@@ -303,9 +323,9 @@ def drain_journal_writer() -> None:
 
 
 def _stop_journal_writer() -> None:
+    drain_journal_writer()
     q, t = _JW["q"], _JW["thread"]
     if q is not None and t is not None and t.is_alive():
-        drain_journal_writer()
         q.put(None)
         t.join(timeout=10.0)
     _JW["q"] = _JW["thread"] = None
@@ -512,7 +532,7 @@ def _leans_on(o, once) -> set:
                 *(t for f in getattr(getattr(o, "animation_data", None), "drivers", ()) for v in f.driver.variables for t in v.targets)]
         for r in rows:                             # grows: settings in settings
             at = [getattr(r, p.identifier) for p in r.bl_rna.properties if p.type == "POINTER" and p.identifier != "rna_type"]
-            for v in at + (r.values() if isinstance(r, bpy.types.NodesModifier) and not hasattr(r, "properties") else []):
+            for v in (*at, *(r.values() if isinstance(r, bpy.types.NodesModifier) and not hasattr(r, "properties") else ())):
                 if isinstance(v, bpy.types.ID):
                     out |= _leans_on(v, once) if isinstance(v, bpy.types.NodeTree) else {v}
                 elif isinstance(v, bpy.types.bpy_struct) and v not in rows:
@@ -642,10 +662,15 @@ def _on_journal(rtype, header, payload_fn=None) -> None:
             header.update({k: v for k, v in ties.items() if v}, op=payload_fn.op)
         except Exception as e:          # the step is written all the same
             _J["op"] = None             # the next step looks again
+            header["tied"] = ["data unknown"]       # never free: like a shared mesh, any damage then stops all (as_ever)
             log.error_once(("ties", str(e)), f"crash-recovery ties error: {e}", e)
     q = _JW["q"]
-    if runtime.NO_THREADS or getattr(payload_fn, "on_main", False):
+    if getattr(payload_fn, "on_main", False):
         drain_journal_writer()                 # the records stay in order
+    elif runtime.NO_THREADS and (_JW["jobs"] or getattr(payload_fn, "size", 0) >= BIG_RECORD[0]):
+        job = payload_fn(later=True) if hasattr(payload_fn, "size") else Made(payload_fn() if payload_fn else b"")
+        _JW["jobs"].append((j, rtype, header, job, payload_fn))
+        return
     elif (q is not None and q.unfinished_tasks) or getattr(payload_fn, "size", 0) >= BIG_RECORD[0]:
         _writer_queue().put((j, rtype, header, payload_fn))       # R079: encoded and written by the helper
         return
@@ -825,8 +850,7 @@ def on_save_pre(*args, turning_off=False) -> None:
     old = None           # #48: the last save's copy, held until the new one is in
     try:
         drain_journal_writer()             # R079: a crash while the save is built or written loses no step
-        # #11 review 8: quitting turns Hindsight off; unpacked steps go quick. Without a packer thread (#481) always
-        if not turning_off and not runtime.NO_THREADS:
+        if not turning_off:         # #11 review 8: quitting turns Hindsight off; unpacked steps go quick
             _drain_packer()
         text = bpy.data.texts.get(TEXT_NAME)
         if text is None:

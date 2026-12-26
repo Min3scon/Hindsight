@@ -166,8 +166,22 @@ def record_step(kind, seq, t, label, mode, target, channels, extra=None, codec="
                      _dumps(extra) if extra else b"", chs, effort == QUICK, codec, strong)
 
 
-def step_to_bytes(step: Step, codec: str = "auto", effort: int = NORMAL, strong: bool = False) -> bytes:
-    """Format 3 blob. effort QUICK (0) is for the crash-recovery journal, on the main thread."""
+class Made:
+    """A blob that is made already, read like the engine's StepJob."""
+
+    def __init__(self, blob: bytes):
+        self._blob = blob
+
+    def done(self) -> bool:
+        return True
+
+    def result(self) -> bytes:
+        return self._blob
+
+
+def step_to_bytes(step: Step, codec: str = "auto", effort: int = NORMAL, strong: bool = False, later: bool = False):
+    """Format 3 blob. effort QUICK (0) is for the crash-recovery journal, on the main thread. later: a job (done(),
+    result()) instead, its blob made on a thread of the engine's (#481); the step must not change until then."""
     if step.kind not in _KINDS:
         raise ValueError(f"unknown step kind {step.kind!r}")
     extra = dict(step.extra or {})
@@ -177,15 +191,18 @@ def step_to_bytes(step: Step, codec: str = "auto", effort: int = NORMAL, strong:
     before = _snapshot_parts(step.before) if step.before is not None else None
     after = _snapshot_parts(step.after) if step.after is not None else None
     snap_parts = [(str(uid), _snapshot_parts(s)) for uid, s in snaps.items()] if snaps is not None else None
+    late = later and _native.LATER and not VERIFY and not extra.get(UNJOIN)      # those two need the blob here
     blob = _N.step_encode(
         step.kind, int(step.seq), float(step.time or 0.0), step.label or "", step.mode or "", step.target or "",
         _dumps(extra) if extra else b"", parts, before, after, snap_parts,
-        records_to_bytes(step.records) if step.records else None, effort == QUICK, codec, strong)
+        records_to_bytes(step.records) if step.records else None, effort == QUICK, codec, strong, *([True] if late else []))
+    if late:
+        return blob
     if extra.get(UNJOIN):
         blob = with_encoding(blob, UNJOIN_ENCODING)
     if VERIFY and not same_step(step, step_from_bytes(blob)):
         raise AssertionError(f"step {step.seq}: written blob does not read back the same")
-    return blob
+    return Made(blob) if later else blob
 
 
 def _plain(b):

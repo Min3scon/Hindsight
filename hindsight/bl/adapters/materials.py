@@ -80,11 +80,12 @@ def groups_of(ob) -> list:
         nt = getattr(mt, "node_tree", None) if mt is not None else None
         if nt is None:
             continue
-        lst = _MAT_GROUPS.get(nt.session_uid)
-        if lst is None:                  # kept until a node tree changes (walking every node is slow)
-            lst = []
+        kept = _MAT_GROUPS.get(nt.session_uid)      # their names, never the groups: one may be deleted since (#899)
+        lst = kept and [bpy.data.node_groups.get((n, None)) for n, _s in kept]
+        if kept is None or [g and (g.name, g.session_uid) for g in lst] != kept:
+            lst = []                     # kept until a node tree changes (walking every node is slow)
             _groups_in_tree(nt, lst, set())
-            _MAT_GROUPS[nt.session_uid] = lst
+            _MAT_GROUPS[nt.session_uid] = [(g.name, g.session_uid) for g in lst]
         for g in lst:
             if g.as_pointer() not in seen:
                 seen.add(g.as_pointer())
