@@ -19,7 +19,7 @@ def steps():
 
 
 def look():
-    return {o.name: (len(o.data.vertices), len(o.data.polygons), [u.name for u in o.data.uv_layers],
+    return {o.name: (len(o.data.vertices), len(o.data.polygons), [u.name for u in o.data.uv_layers], sum(e.use_seam for e in o.data.edges),
                      round(sum(abs(c) for v in o.data.vertices for c in v.co), 2), round(o.location.x, 2)) for o in D.objects}
 
 
@@ -55,6 +55,13 @@ def imported():
     bpy.ops.wm.obj_import(filepath=p)
 
 
+def seams(on):
+    m = D.meshes["e"]; m.edges.foreach_set("use_seam", [on] * len(m.edges)); m.update()
+
+
+def with_a_seam_list(): imported(); seams(True); seams(False)
+
+
 def walk(seen, was, when):
     n = length()
     assert n == max(seen), f"{when}: {n} places, {max(seen)} were made"
@@ -88,6 +95,8 @@ def test_filled_in_edit_mode(): case(empty, cube_in_edit)
 def test_filled_by_a_script(): case(empty, by_bmesh)
 def test_points_without_a_uv_map(): case(lambda: empty([(0, 0, 0), (1, 0, 0), (0, 2, 0)]), cube_in_edit)
 def test_an_imported_obj(): case(imported, cube_in_edit)
+def test_an_imported_seam_list(): case(with_a_seam_list, cube_in_edit)
+def test_a_seam_is_a_step(): case(imported, lambda: seams(True), lambda: seams(False))
 def test_shared_by_two_objects(): [case(two, lambda: cube_in_edit(n), seed=s) for s in (1, 2) for n in "ef"]
 
 
