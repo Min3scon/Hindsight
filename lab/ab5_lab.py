@@ -68,3 +68,5 @@ if what == "say":
     for (g, r), d in rows.items():
         n, b = d.get("new"), d.get("base")
         print(g, "|", r, "|", n, "" if n == b else "  <- BASE: %s" % b)
+if what == "dbg":
+    print("\n".join(x[:420] for x in go("dbg", W, E, os.path.join(here, "ab5_dbg.py")).splitlines() if "DBG" in x or "Error" in x))
