@@ -99,6 +99,23 @@ namespace Hindsight.Editor.Tests
         [UnityTest] public IEnumerator TwoDeletes([Values("texts", "groups", "nodes")] string path)
         { yield return Check(Fill, () => Edit(path, p => p.DeleteArrayElementAtIndex(1)), () => Edit(path, p => p.DeleteArrayElementAtIndex(1))); }
 
+        /// <summary>More than 32 values are written back in one walk.</summary>
+        [UnityTest] public IEnumerator FortyToOne([Values("texts", "groups", "nodes")] string path)
+        { yield return Check(Fill, () => Edit(path, p => p.arraySize = 40), () => Edit(path, p => p.arraySize = 1)); }
+
+        /// <summary>Lost elements too large for one step: the smaller array is a step, and so is what comes after it.</summary>
+        [UnityTest] public IEnumerator TooLongForOneStep()
+        {
+            yield return Open(f => f.texts = Enumerable.Range(0, 50000).Select(i => "t" + i).ToList(), Folder + "/check.unity");
+            string id = Id;
+            int at = Jumps.Position(id);
+            Edit("texts", p => p.arraySize = 10); string shorter = State(); yield return Settle(at);
+            Edit("text", p => p.stringValue = "after"); string after = State(); yield return Settle(at + 1);
+            Assert.AreEqual(at + 2, Jumps.Position(id));
+            Jumps.JumpTo(id, at + 1); Assert.AreEqual(shorter, State(), "back");
+            Jumps.JumpTo(id, at + 2); Assert.AreEqual(after, State(), "forward");
+        }
+
         [UnityTest] public IEnumerator InsideAnElement()
         {
             yield return Check(Fill, () => Edit("groups", p => p.arraySize = 2), () => Edit("groups.Array.data[1].words", p => p.arraySize = 3),

@@ -881,7 +881,7 @@ namespace Hindsight.Editor
                     SessionId id = SessionId.Of(pair.Key);
                     bool known = lastValues.ContainsKey(id);
                     if (known && !newOperation) continue;
-                    Dictionary<string, string> before = ValuesBefore(pair.Key, pair.Value);
+                    Dictionary<string, string> before = ValuesBefore(pair.Key, pair.Value, LostBytes / byTarget.Count);
                     if (newOperation) overrides[id] = before;
                     if (!known) Store(id, before);
                 }
@@ -1789,7 +1789,11 @@ namespace Hindsight.Editor
             }
         }
 
-        private static Dictionary<string, string> ValuesBefore(UnityEngine.Object target, List<PropertyModification> previous)
+        // shortcut: elements an array lost that would fill half of the journal's 4 MiB payload are not recorded, the smaller array is:
+        // a payload past it stops the recording. Upgrade when a step can span records (#198).
+        private const int LostBytes = 2 << 20;
+
+        private static Dictionary<string, string> ValuesBefore(UnityEngine.Object target, List<PropertyModification> previous, int room)
         {
             Dictionary<string, string> values = HindsightPropertyValues.Read(target);
             var shorter = new List<(string Elements, int Size)>();
@@ -1807,7 +1811,7 @@ namespace Hindsight.Editor
                 {
                     // #822: an array that had more elements gets their places back in a copy that is never applied. From none: Unity does
                     // not report a lost element that was 0 or empty, and a place added after others is a copy of the last one.
-                    if (path.EndsWith(".Array.size", StringComparison.Ordinal) && int.TryParse(modification.value, out int had)
+                    if (room > 0 && path.EndsWith(".Array.size", StringComparison.Ordinal) && int.TryParse(modification.value, out int had)
                         && (values.TryGetValue(path, out string left) ? int.TryParse(left, out int have) && had > have : longer))
                         longer |= HindsightPropertyValues.TryWrite(was ??= new SerializedObject(target), path, "0", null, out _)
                             && HindsightPropertyValues.TryWrite(was, path, modification.value, null, out _);
@@ -1823,8 +1827,15 @@ namespace Hindsight.Editor
                     }
                 }
             if (longer) // what Unity did not report is as the new places have it
+            {
                 foreach (KeyValuePair<string, string> pair in HindsightPropertyValues.Read(was)) if (!values.ContainsKey(pair.Key)) values[pair.Key] = pair.Value;
+                Dictionary<string, string> left = HindsightPropertyValues.Read(target);
+                foreach (KeyValuePair<string, string> pair in values)
+                    if ((!left.TryGetValue(pair.Key, out string value) || value != pair.Value) && room > 0)
+                        room -= 60 + target.GetType().FullName.Length + System.Text.Encoding.UTF8.GetByteCount(pair.Key + pair.Value + value);
+            }
             was?.Dispose();
+            if (longer && room <= 0) return ValuesBefore(target, previous, 0);
             // Before #187's: an object that moved down the list (#784) is still found at its new place.
             Dictionary<string, string> now = replaced.Count == 0 ? null : new Dictionary<string, string>(values, StringComparer.Ordinal);
             // #187: the elements an array grew by were not there before, so the step records their values (a list element's
