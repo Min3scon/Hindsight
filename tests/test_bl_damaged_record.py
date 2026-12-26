@@ -160,6 +160,14 @@ def test_a_file_that_cannot_be_looked_at_keeps_its_record():
     assert persistence.NOT_NOW_TEXT in R.notes(), R.notes()
 
 
+def test_a_record_nobody_may_look_at_does_not_count_as_empty():
+    """Refused both to read it and to say whether it is there: only a record that is not there is empty."""
+    for refused, kept in ((PermissionError, True), (FileNotFoundError, False)):
+        with mock.patch.object(journal, "headers", side_effect=refused), \
+                mock.patch.object(os.path, "isfile", return_value=False):
+            assert persistence._others_steps("a.hsj") is kept, refused
+
+
 def _beside(names=("own", "beside", "window", "kept")):
     """Records with one unsaved step each, of another session: (path, registry of their save, {name: record})"""
     persistence._close_journal()
