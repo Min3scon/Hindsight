@@ -125,13 +125,14 @@ _WROTE: dict = {}       # node tree -> how often Blender's animation has run ove
 _SEEN: dict = {}        # node tree, path, item -> (that and its action, the number) when it was read last, was it Blender's?
 
 
-def wrote(depsgraph, frame=False) -> None:
-    """#912: Blender's animation ran over the node trees of this update: at a new frame, or with an action that changed."""
+def wrote(depsgraph, frame=False) -> list:
+    """#912: Blender's animation ran over the node trees of this update: at a new frame, or with an action that changed. Returns them."""
     ids = [u.id.original for u in depsgraph.updates]
-    if frame or any(isinstance(x, bpy.types.Action) for x in ids):
-        for x in ids:
-            if isinstance(x, bpy.types.NodeTree):
-                _WROTE[x.session_uid] = _WROTE.get(x.session_uid, 0) + 1
+    ran = frame or any(isinstance(x, bpy.types.Action) for x in ids)
+    trees = [x for x in ids if isinstance(x, bpy.types.NodeTree) and x.animation_data] if ran else []
+    for x in trees:
+        _WROTE[x.session_uid] = _WROTE.get(x.session_uid, 0) + 1
+    return trees
 
 
 def evaluated(nt, path, curves, v):
