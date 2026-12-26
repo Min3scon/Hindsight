@@ -91,14 +91,18 @@ def _set_physics_modifier(ob, m, w) -> None:
     if isinstance(pr, dict) and ps is not None:
         made = ps.settings
         want = idmap.find(pr["settings"]) if pr.get("settings") else None
+        at = f'particle_systems["{ps.name}"].settings.', PART_PREFIX + (pr.get("settings") or "")
         if want is not None and want != made:
+            loose = want.users == want.use_fake_user
             ps.settings = want
             if made is not None and made.users == 0:
                 bpy.data.particles.remove(made)
+            if loose:       # nobody had them: what they pointed to was deleted since, which is no change of theirs (#891)
+                set_struct_values(want, {k: v for k, v in (pr.get("values") or {}).items() if isinstance(v, dict) and v.get("ref") and getattr(want, k, 0) is None}, ob, *at)
         elif want is None and ps.settings is not None:
             if pr.get("settings"):
                 ps.settings[idmap.UID_PROP] = pr["settings"]      # made again: what is recorded for these settings later finds them
-            set_struct_values(ps.settings, pr.get("values") or {}, ob, f'particle_systems["{ps.name}"].settings.', PART_PREFIX + (pr.get("settings") or ""))
+            set_struct_values(ps.settings, pr.get("values") or {}, ob, *at)
         ps.seed = int(pr.get("seed", ps.seed))
 
 
