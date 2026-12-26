@@ -1352,6 +1352,8 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
             extra["mesh"] = LEFT if keeps and mesh_step is not None else "changed"
             if not keeps and idb.data is not None and _MESH_OF.get(uid) == idb.data.as_pointer():
                 extra["mesh"] = READ        # D230: its state is of the mesh it uses now, the next one leaves it
+            if isinstance(was, str) and not isinstance(me, bpy.types.Mesh) and isinstance(idb.data, bpy.types.Mesh):
+                extra["mesh_made"] = idmap.uid_of(idb.data)     # #966: Object > Convert made it: no step holds it whole
             if isinstance(me, bpy.types.Mesh) and (keeps or not me.users):
                 # #160: that state, for a load (prime), and the mesh for remake_mesh when nothing uses it (Blender
                 # won't save it)
