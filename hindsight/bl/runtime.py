@@ -11,7 +11,7 @@ import bpy
 import numpy as np
 from bpy.app.handlers import persistent
 
-from ..core import delta as D, globaltl, store, topopack
+from ..core import delta as D, globaltl, persist, store, topopack
 from ..core.delta import view_bits
 from ..core.history import History, MeshState, known
 from ..core.registry import Registry, new_uid
@@ -259,6 +259,7 @@ def step_payload(entry):
         from ..core.step import step_to_bytes  # local: tests patch core.step.step_to_bytes
         return step_to_bytes(st, JOURNAL_CODEC, 0)
     fn.size = entry.nbytes()
+    fn.op, fn.step = persist._group(entry), st
     fn.on_main = MESH_STEPS_ON_MAIN and st is not None and bool((st.extra or {}).get("_snapshots"))
     return fn
 
@@ -1811,7 +1812,10 @@ def _goto_history(h, pos: int, final: bool, acc: dict | None = None) -> dict:
         h.waits = False     # who jumps in among the steps that wait has chosen where to go on (#496, #628)
     at: dict = {}
     try:
-        return _jump(h, pos, final, acc, at)
+        settle = datarec.left_behind([(h, pos)] if final and acc is None else ())
+        changes = _jump(h, pos, final, acc, at)
+        settle()
+        return changes
     except Exception:
         h.waits = waits                 # it got nowhere: a change still goes after the steps ahead (#628)
         if at:
@@ -1839,6 +1843,7 @@ def _jump(h, pos: int, final: bool, acc: dict | None, at: dict) -> dict:
             _goto_history(h, p, final, acc)
         changes = _goto_history(h, pos, final, acc)
         if own:
+            datarec.let_drivers_run()
             if acc["wrote"] and final and not IN_HANDLER[0] and acc["object_mode"] and datarec.push_undo():
                 datarec.note_jump(acc["hists"], acc["vb"], acc["va"], acc["meshes"])
             datarec.resolve_missing_refs()
@@ -1938,6 +1943,8 @@ def _jump(h, pos: int, final: bool, acc: dict | None, at: dict) -> dict:
             if relink_last:
                 datarec.write(ob, st, data_keys, True)
                 wrote_data = True
+    if acc is None:
+        datarec.let_drivers_run()       # (before the jump goes onto Blender's undo stack)
     why = _refused(h, pos) or (NO_MEMORY_TEXT.format(n=h.cursor) if h.cursor != pos else "")
     if why:
         tell(why)
@@ -1986,8 +1993,22 @@ def commit_waiting() -> bool | None:
     return datarec.flush_pending()
 
 
-def goto(context, pos: int, final: bool = True, compared: bool = False, failed: set | None = None) -> None:
-    """compared: a later frame of a drag, whose first frame compared the paused objects (bridge_paused).
+def _left(moves, final, compared):
+    """#793: datarec.left_behind for a jump. The timeline bar's drag (compared is its list) reads the
+    objects once, before its first jump over more than plain numbers, and settles at the release: what it crossed, there and back too, belongs to the whole drag."""
+    if isinstance(compared, list) and not any(compared[:1]) and not final:
+        compared[:] = [datarec.left_behind((), (datarec.reach(moved), None)) if (moved := datarec.crossed(moves)) else None]
+    return compared[0] if final and isinstance(compared, list) and any(compared[:1]) else datarec.left_behind(moves if final else ())
+
+
+def _untold() -> dict:
+    """The datablocks Blender tells nobody of when one is made or removed (texts, unused materials, node groups, images ...)."""
+    names = {*adapters.loose._PROP_COLLS, "materials", "worlds", "node_groups"} - {*adapters.loose._DATA_COLLS}
+    return {i.session_uid: idmap.uid_of(i) for n in names for i in getattr(bpy.data, n, ())}
+
+
+def goto(context, pos: int, final: bool = True, compared: bool | list = False, failed: set | None = None) -> None:
+    """compared: a later frame of a drag, whose first frame compared the paused objects (bridge_paused); see _left.
     failed: see global_goto."""
     if _movie_locked(context) and not getattr(goto, "_movie", False):
         return
@@ -1999,7 +2020,17 @@ def goto(context, pos: int, final: bool = True, compared: bool = False, failed: 
     h = history_of(_ctx_active(context))
     if h is not None and not compared and not use_global(context):
         bridge_paused([h])                   # so is what was changed while paused: the jump writes over it
-    if commit_waiting():                     # #107: so is a change still waiting to settle (a filter)
+    drag = isinstance(compared, list)        # the bar's drag: what its own jumps did is told at their end, so what is told here
+    if drag:                                 # is somebody else's (an add-on's timer): recorded as ever, then read anew (#793)
+        context.view_layer.update()
+        had, there = dict(*compared[1:]), _untold()
+        if datarec._DIRTY and any(compared[:1]) or compared[1:] and had.keys() != there.keys():
+            if compared[0]:
+                compared[0](datarec._local_scene_ids(), {had[i] for i in had.keys() - there.keys()})
+            compared[:] = [None]             # (hide_set tells of the scene alone: every object is compared)
+            datarec._DIRTY.update(dict.fromkeys(datarec.tracked_uids(), datarec._now()))
+    # #107: so is a change still waiting to settle (a filter); later in the bar's drag only what its own jumps left waits (#793)
+    if not (drag and any(compared[:1])) and commit_waiting():
         return
     if use_global(context):
         global_goto(context, pos, final, compared, failed)
@@ -2007,9 +2038,21 @@ def goto(context, pos: int, final: bool = True, compared: bool = False, failed: 
         h = history_of(_ctx_active(context))
         if h is None:
             return
+        # #838: what the last jumps left is known since their end, so what is told of it anew by now somebody changed: a step
+        # before this jump takes the datablock off its list (not where it would cut steps ahead)
+        if not (drag and any(compared[:1])) and (new := {u for u in datarec.left_changed() if (s := reg().history_for(u)) is None or s.cursor == len(s.entries)}):
+            datarec._DIRTY.update(dict.fromkeys(new, datarec._now()))
+            if commit_waiting():
+                return
         held = _leave_edit_for_push(context, final)
+        settle = _left(() if final else [(h, pos)], final, compared)      # (a jump on its own: _goto_history reads)
         _goto_history(h, pos, final)
+        settle()
         _reenter_edit(context, held)
+    if drag and not final:
+        context.view_layer.update()
+        datarec._DIRTY.clear()
+        compared[1:] = [_untold()]
     tag_redraw_all()
 
 
@@ -2195,7 +2238,9 @@ def global_goto(context, g: int, final: bool = True, compared: bool = False, fai
     # the whole scene before the jump (objects it brings back or removes must not count on the wrong
     # side), for Blender's undo of a final jump only: R057, a drag doesn't read it at every event
     pre = _recorded_values() if final and not IN_HANDLER[0] else None
-    for hid, cur in globaltl.transition(_REG, g, vis, groups, _plan_index(groups)):
+    moves = list(globaltl.transition(_REG, g, vis, groups, _plan_index(groups)))
+    settle = _left([(_REG.histories[x], cur) for x, cur in moves if x in _REG.histories], final, compared)
+    for hid, cur in moves:
         h = _REG.histories.get(hid)
         if h is not None and h.cursor != cur and h not in (failed or ()):
             try:
@@ -2206,6 +2251,7 @@ def global_goto(context, g: int, final: bool = True, compared: bool = False, fai
                 failed.add(h)
                 _not_shown(h, e)
     datarec.resolve_missing_refs()          # D37: objects brought back get their references back
+    settle()
     p = _scene_props(context)
     preserve = bool(p.preserve_modes) if p is not None else _REG.preserve_modes
     new_g = _gpos(vis, groups) if preserve and final else old
@@ -3059,7 +3105,10 @@ def _saved_or_dropped(rec, u, left) -> dict:
         if e.target == u and e.meta.get("label") == OUTSIDE_LABEL and _take(left, [e]):
             for r in getattr(h.step(i), "records", ()):
                 old.update({k: known(old[k], a, p) for p, (a, _b) in r.changes.items() if (k := (r.adapter, p)) in old})
-    return old
+    if not any(isinstance(v, dict) and v.get("custom") for v in old.values()):     # (looking the object up takes time)
+        return old
+    ob = idmap.find(u) or find_object(u)
+    return {k: adapters.as_in_file(ob, k[1], v) for k, v in old.items()}
 
 
 def _to_the_end(ob, u, h, st, left) -> bool:

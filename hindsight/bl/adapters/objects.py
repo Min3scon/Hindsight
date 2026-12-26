@@ -9,21 +9,22 @@ from . import settings
 from .animation import write_action, write_anim
 from .bones import write_bones, write_pose
 from .core import (
-    Adapter, _note_ref, animated_paths, kind_on, note_name, refused, set_struct_values, struct_values, to_rna)
+    Adapter, _note_ref, kind_on, note_name, refused, set_struct_values, struct_values, to_rna)
+from .drivers import animated_paths
 from .extparts import _FAILED, _ext_part, _part, _put, _upd
 from .geometry import _GEOM_TYPES, geometry_of, write_geometry
 from .idprops import (
     _gn_inputs, _group_json, _hidden, _nested_values, _owns_data, _set_gn_inputs, _set_hidden,
     _set_id_props, _sys_group, _write_group, anim_of, id_props, write_anim_of, write_id_props)
 from .keys import (
-    ACT_PREFIX, ANIM_KEY, BONES, DATA_PREFIX, DATA_VALUES, GEOM, MATA_PREFIX, MATP_PREFIX, MAT_PREFIX,
+    ACT_PREFIX, ANIM_KEY, BONES, DATA_PREFIX, DATA_VALUES, GEOM, MATA_OWN, MATA_PREFIX, MATP_PREFIX, MAT_PREFIX,
     NGA_PREFIX, NG_PREFIX, PART_PREFIX, POSE_KEY, SETTINGS_KEY, SK_PREFIX, _EXT_CACHE, _NO_SLOTS,
     _OBMAT_CACHE)
 from .materials import (
     _owned_refs, material_props, material_slots, owned_materials, write_group, write_material,
     write_material_slots)
 from .membership import _coll_from_ref, _coll_ref, _write_constraints, users_collection
-from .loose import queue_left
+from .loose import _recorded_loose, queue_left
 from .meshlists import mesh_lists, write_mesh_lists
 from .modifiers import modifier_values, write_modifiers
 from .particles import _particles, _physics, _set_physics, _set_physics_modifier
@@ -74,8 +75,10 @@ class ObjectAdapter(Adapter):
         # custom properties are read every time: ob["name"] = value doesn't tell the depsgraph
         _upd(out, "custom properties", id_props, idb,
              animated_paths(idb) if idb.animation_data is not None else None)   # D114
-        d = idb.data
-        if d is not None and d.library is None and _owns_data(idb, d):
+        if _EXT_CACHE[idb.session_uid][1] and not (     # it records its data (_ext_part asked just now)
+                idb.type in ("GREASEPENCIL", "GPENCIL") and d.users > 1 + bool(d.use_fake_user)
+                and not hasattr(bpy.data, "grease_pencils_v3")     # 4.3 to 4.5: scene_loose doesn't read those
+                and _recorded_loose() is not None):     # #780: a shared one's are the scene's (scene_loose)
             props = _part("the data's custom properties", id_props, d,
                           animated_paths(d) if getattr(d, "animation_data", None) is not None else None)
             for k, v in (props if props is not _FAILED else {}).items():
@@ -164,8 +167,9 @@ class ObjectAdapter(Adapter):
             elif path.startswith(MATA_PREFIX):
                 mu, _sep, k = path[len(MATA_PREFIX):].partition("|")
                 m = idmap.find(mu)
-                if m is not None and getattr(m, "node_tree", None) is not None and k == ANIM_KEY:
-                    write_anim(m.node_tree, v)
+                x = m if _sep + k == MATA_OWN + ANIM_KEY else getattr(m, "node_tree", None) if k == ANIM_KEY else None
+                if x is not None:
+                    write_anim(x, v)
         b = values.get(DATA_PREFIX + BONES, MISSING)
         if b is not MISSING and idb.type == "ARMATURE":
             write_bones(idb, b)                 # D129: the bones before their pose
@@ -282,6 +286,7 @@ def _recreate_object(scene, uid, body, snap):
         return ob
     if not isinstance(body, dict):
         log.warn("an object can't be brought back: its details weren't recorded")
+        refused(path=uid)       # as below: the next look makes no step of it
         return None
     data = idmap.find(body["data"]) if body.get("data") else None
     if data is None and body.get("type") == "MESH" and snap is not None:
@@ -295,9 +300,14 @@ def _recreate_object(scene, uid, body, snap):
             refused(("remake", str(e)), f"could not make {body.get('name')}'s data again: {e}", e)
             data = None
     if data is None and body.get("type") not in ("EMPTY",):
-        log.warn(f"{body.get('name')} can't be brought back: its data is gone")
+        from .. import persistence
+        persistence._warn_once(f"{body.get('name')} can't be brought back: its data is gone")
+        refused(path=uid)       # the next look makes no step of it; a path of its own: the line above has said it
         return None
-    ob = bpy.data.objects.new(body.get("name") or "Object", data)
+    picture = isinstance(data, bpy.types.Image)     # an empty's: objects.new() refuses it
+    ob = bpy.data.objects.new(body.get("name") or "Object", None if picture else data)
+    if picture:
+        ob.data = data
     ob[idmap.UID_PROP] = uid
     idmap.note(ob, uid)
     note_name(ob, body.get("name") or "Object")

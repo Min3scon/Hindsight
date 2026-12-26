@@ -4,10 +4,11 @@ from __future__ import annotations
 import bpy
 from .. import idmap
 from . import core
-from .core import refused, _UI_PROPS, _note_ref, animated_paths, set_struct_values, struct_values, to_rna
+from .core import refused, _UI_PROPS, _note_ref, set_struct_values, struct_values, to_rna
+from .drivers import animated_paths, driven_sockets, kept, with_current, without_driven
 from .idprops import anim_of, id_props
 from .keys import (
-    ANIMATED, ANIM_KEY, MATA_PREFIX, MATP_PREFIX, MAT_PREFIX, NGA_PREFIX, NG_PREFIX, _ACT_CACHE,
+    ANIMATED, ANIM_KEY, MATA_OWN, MATA_PREFIX, MATP_PREFIX, MAT_PREFIX, NGA_PREFIX, NG_PREFIX, _ACT_CACHE,
     _BONES_CACHE, _EXT_CACHE, _EXT_DEPS, _GEOM_CACHE, _MAT_CACHE, _OBMAT_CACHE, _VAL_CACHE)
 
 
@@ -79,11 +80,12 @@ def groups_of(ob) -> list:
         nt = getattr(mt, "node_tree", None) if mt is not None else None
         if nt is None:
             continue
-        lst = _MAT_GROUPS.get(nt.session_uid)
-        if lst is None:                  # kept until a node tree changes (walking every node is slow)
-            lst = []
+        kept = _MAT_GROUPS.get(nt.session_uid)      # their names, never the groups: one may be deleted since (#899)
+        lst = kept and [bpy.data.node_groups.get((n, None)) for n, _s in kept]
+        if kept is None or [g and (g.name, g.session_uid) for g in lst] != kept:
+            lst = []                     # kept until a node tree changes (walking every node is slow)
             _groups_in_tree(nt, lst, set())
-            _MAT_GROUPS[nt.session_uid] = lst
+            _MAT_GROUPS[nt.session_uid] = [(g.name, g.session_uid) for g in lst]
         for g in lst:
             if g.as_pointer() not in seen:
                 seen.add(g.as_pointer())
@@ -101,11 +103,13 @@ def group_owner_map() -> dict:
     if fc is not None and "ng_owner" in fc:
         return fc["ng_owner"]
     from .. import datarec
-    users = []
-    for u in datarec.tracked_uids():
-        ob = idmap.find(u)
-        if isinstance(ob, bpy.types.Object):
-            users.append((ob.name, u, ob))
+    users, seen, new, tracked = [], set(), {*bpy.data.node_groups}, datarec.tracked_uids()
+    while new:                       # up from the groups to the objects that use one, not every object's modifiers and materials
+        seen |= new
+        new = {x for s in bpy.data.user_map(subset=new).values() for x in s
+               if not isinstance(x, (bpy.types.Scene, bpy.types.Collection))} - seen
+        users += [(ob.name, u, ob) for ob in new if isinstance(ob, bpy.types.Object) and (u := idmap.uid_of(ob)) in tracked and idmap.find(u) == ob]
+        new = {x for x in new if not isinstance(x, bpy.types.Object)}
     out = {}
     for _n, u, ob in sorted(users, key=lambda t: t[0]):
         for g in groups_of(ob):
@@ -133,7 +137,7 @@ def group_record(ng, owner=None) -> dict:
     k = ng.session_uid
     if owner is not None:
         _MAT_OWNER_OF[k] = owner
-    rec = _MAT_CACHE.get(k)
+    rec = kept(_MAT_CACHE, k, ng)
     if rec is None:
         rec = _MAT_CACHE[k] = {"tree": capture_tree(ng), "iface": interface_items(ng)}
     return rec
@@ -212,7 +216,7 @@ def write_group(gu: str, rec) -> None:
 
 
 def material_owner_map() -> dict:
-    """material pointer -> uid of the tracked object that records it: the first by name among the
+    """material or object data (#780) pointer -> uid of the tracked object that records it: the first by name among the
     tracked objects that use it (as for shared meshes, D39). Kept for one recorder frame."""
     fc = idmap.frame_cache()
     if fc is not None and "mat_owner" in fc:
@@ -220,11 +224,13 @@ def material_owner_map() -> dict:
     from .. import datarec
     out = {}
     users = []
-    for u in datarec.tracked_uids():
-        ob = idmap.find(u)
-        if isinstance(ob, bpy.types.Object) and ob.data is not None and hasattr(ob.data, "materials"):
-            users.append((ob.name, u, ob))
-    for _n, u, ob in sorted(users):
+    with idmap.frame():         # one index of the objects for all lookups, also outside a recorder frame
+        for u in datarec.tracked_uids():
+            ob = idmap.find(u)
+            if isinstance(ob, bpy.types.Object) and ob.data is not None:
+                users.append((ob.name, u, ob))
+    for _n, u, ob in sorted(users, key=lambda t: t[:2]):
+        out.setdefault(ob.data.as_pointer(), u)
         for sl in ob.material_slots:
             m = sl.material
             if m is not None and m.library is None:
@@ -276,15 +282,14 @@ def _owned_refs(ob, owned) -> list:
 
 
 def material_props(refs) -> dict:
-    """D114/D125: the owned materials' custom properties and add-on data, and their node trees'
-    animation, read every time (setting m["name"] = value doesn't tell the depsgraph)."""
+    """D114/D125: the owned materials' custom properties and add-on data, and their own and
+    their node trees' animation, read every time (setting m["name"] = value doesn't tell the depsgraph)."""
     out = {}
     for mu, m in refs:
         out[MATP_PREFIX + mu] = id_props(m, animated_paths(m) if m.animation_data is not None else None)
-        nt = getattr(m, "node_tree", None)
-        if nt is not None:
-            for k, v in anim_of(nt).items():
-                out[(MATA_PREFIX + mu + "|" + k) if k == ANIM_KEY else k] = v
+        for x, whose in ((getattr(m, "node_tree", None), "|"), (m, MATA_OWN)):
+            for k, v in anim_of(x).items() if x is not None else ():
+                out[(MATA_PREFIX + mu + whose + k) if k == ANIM_KEY else k] = v
     return out
 
 
@@ -292,15 +297,15 @@ def material_record(m, owner=None) -> dict:
     k = m.session_uid
     if owner is not None:
         _MAT_OWNER_OF[k] = owner
-    rec = _MAT_CACHE.get(k)
+    nt = getattr(m, "node_tree", None)
+    rec = kept(_MAT_CACHE, k, nt, m)
     if rec is not None:
         return rec
     vals = struct_values(m, _MAT_SKIP)
-    for p in animated_paths(m):     # (a Material has no path_from_id: struct_values can't mark them)
+    for p, idx in animated_paths(m).items():     # (a Material has no path_from_id: struct_values can't mark them)
         if p in vals:
-            vals[p] = ANIMATED
+            vals[p] = without_driven(vals[p], idx)
     rec = {"values": vals}
-    nt = getattr(m, "node_tree", None)
     if nt is not None:
         rec["tree"] = capture_tree(nt)
         _TREE_MAT[nt.session_uid] = k
@@ -326,23 +331,26 @@ def capture_tree(nt) -> dict:
     nodes = []
     vals = {}
     anim = animated_paths(nt)       # animated values change with the frame: left out
+    driven = driven_sockets(nt, anim)
     for n in nt.nodes:
         nodes.append([n.name, n.bl_idname])
         pre = f'nodes["{bpy.utils.escape_identifier(n.name)}"].' if anim else ""
         rec = {"props": struct_values(n, _NODE_SKIP, anim=anim)}
         ins = []
         for i, sock in enumerate(n.inputs):
-            if anim and f"{pre}inputs[{i}].default_value" in anim:
-                continue
-            v = _socket_value(sock)
+            idx = driven and driven.get(sock.as_pointer())
+            v = without_driven(_socket_value(sock), idx)
+            if anim and (not idx or v == ANIMATED) and f"{pre}inputs[{i}].default_value" in anim:
+                continue                        # (left out in the steps of older files too)
             if v is not None:
                 ins.append([sock.identifier, v])
         if ins:
             rec["in"] = ins
         # shortcut: a keyed Value or RGB node is still read (older files hold it: leaving it out would be a step on opening)
         if n.outputs and n.bl_idname in ("ShaderNodeValue", "ShaderNodeRGB", "ShaderNodeNormal", "CompositorNodeNormal"):
-            keyed = n.bl_idname.endswith("NodeNormal") and anim and f"{pre}outputs[0].default_value" in anim
-            ov = ANIMATED if keyed else _socket_value(n.outputs[0])
+            idx = (anim.get(f"{pre}outputs[0].default_value") if n.bl_idname.endswith("NodeNormal")
+                   else driven.get(n.outputs[0].as_pointer()))
+            ov = without_driven(_socket_value(n.outputs[0]), idx)
             if ov is not None:
                 rec["out"] = ov
         items = _node_items(n)                  # D130: zone and switch items (their sockets)
@@ -452,6 +460,7 @@ def _set_socket(sock, v) -> None:
     if isinstance(v, dict) and "ref" in v:
         v = idmap.find(v["ref"]) if v["ref"] else None
     cur = _socket_value(sock)
+    v = with_current(v, cur)
     if cur == v or (isinstance(v, bpy.types.ID) and sock.default_value == v):
         return
     sock.default_value = to_rna(v) if not isinstance(v, bpy.types.ID) else v
