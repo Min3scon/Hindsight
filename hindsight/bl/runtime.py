@@ -2967,6 +2967,16 @@ def saved_prints() -> dict:
     return out
 
 
+def leave_out(saved, gone) -> None:
+    """#868: takes data the file won't hold (gone) out of saved_prints(): that it isn't there on opening is no change."""
+    K = adapters.keys
+    for rec in [r for u, r in saved.items() if r and datarec._is_scene_uid(u)] if gone else ():
+        vals = [[a, p, [x for x in v if x not in gone] if p in (K.INV_LOOSE, K.INV_GROUPS) else v]
+                for a, p, v in rec.get("values") or () if p.partition(":")[2] not in gone]
+        dna = {K.DNA_PREFIX + v[1] for _a, p, v in vals if p.startswith(K.SNAP_PREFIX)}
+        rec["values"] = [x for x in vals if not x[1].startswith(K.DNA_PREFIX) or x[1] in dna]
+
+
 def _copy_meshes(ids) -> dict:
     """{id: its mesh} of the objects ids in the copy Blender keeps of the file as it was before the last save (<file>.blend1,
     Save Versions). {} when there is none, or it unpacks to more than an opening may cost."""
