@@ -213,7 +213,7 @@ def write_group(gu: str, rec) -> None:
 
 
 def material_owner_map() -> dict:
-    """material pointer -> uid of the tracked object that records it: the first by name among the
+    """material or object data (#780) pointer -> uid of the tracked object that records it: the first by name among the
     tracked objects that use it (as for shared meshes, D39). Kept for one recorder frame."""
     fc = idmap.frame_cache()
     if fc is not None and "mat_owner" in fc:
@@ -221,11 +221,13 @@ def material_owner_map() -> dict:
     from .. import datarec
     out = {}
     users = []
-    for u in datarec.tracked_uids():
-        ob = idmap.find(u)
-        if isinstance(ob, bpy.types.Object) and ob.data is not None and hasattr(ob.data, "materials"):
-            users.append((ob.name, u, ob))
-    for _n, u, ob in sorted(users):
+    with idmap.frame():         # one index of the objects for all lookups, also outside a recorder frame
+        for u in datarec.tracked_uids():
+            ob = idmap.find(u)
+            if isinstance(ob, bpy.types.Object) and ob.data is not None:
+                users.append((ob.name, u, ob))
+    for _n, u, ob in sorted(users, key=lambda t: t[:2]):
+        out.setdefault(ob.data.as_pointer(), u)
         for sl in ob.material_slots:
             m = sl.material
             if m is not None and m.library is None:
