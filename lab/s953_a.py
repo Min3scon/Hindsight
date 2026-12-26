@@ -46,7 +46,7 @@ def reopen(first=False, stay=False, plant=True):
         if first:
             path = save("s953")        # A's id is in the file (B has a step), its stroke is in the mesh
             old, shape = [], A.co(a)
-        before = marks()
+        before, second = marks(), A.co(a)
         bpy.ops.wm.open_mainfile(filepath=path)
         bpy.context.view_layer.update()
         both()
@@ -59,10 +59,12 @@ def reopen(first=False, stay=False, plant=True):
     end = A.co(a)
     jump(a, len(old))
     back = bool(np.allclose(A.co(a), shape))
-    jump(a, len(old) + 1)
+    jump(a, len(got))
+    ahead = bool(np.allclose(A.co(a), second))
+    jump(a, len(got) + 1)
     fwd = bool(np.allclose(A.co(a), end))
     return got == old and same and len(new) == 1 and back and fwd and len(seqs(b)) == 1, \
-        f"marks {before}->{after} old={old} opened={got} same={same} new={new} back={back} fwd={fwd} b={seqs(b)} named={A.names()}"
+        f"marks {before}->{after} old={old} opened={got} same={same} UNSAVED STROKE AHEAD={ahead} new={new} back={back} fwd={fwd} b={seqs(b)} named={A.names()}"
 
 
 def r_left(): return reopen()
@@ -187,7 +189,7 @@ def d_control_sculpt(): return dup(plant=False, sculpt=True)
 
 
 say("PRODUCT", guard.__file__, bpy.app.version_string)
-for fn in (r_control, r_left, r_stay, r_first, r_paint, r_other, d_control, d_save, d_nosave, d_control_sculpt, d_sculpt):
+for fn in (r_control,):
     try:
         held, note = fn()
         say(fn.__name__, "held" if held else "BROKEN", note)
