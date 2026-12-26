@@ -46,6 +46,7 @@ def _keys_of(fc) -> dict:
 
 
 def _set_keys(fc, r) -> None:
+    fc.update()         # before the values: it makes new the handles a script's change left old, and drops keys on one frame
     kp = fc.keyframe_points
     n = len(r.get("interpolation") or ())
     if len(kp) != n:
@@ -54,7 +55,6 @@ def _set_keys(fc, r) -> None:
     if n:
         for f in _KEY_2 + _KEY_INT + _KEY_1:
             kp.foreach_set(f, r[f])
-    fc.update()
 
 
 def _driver_values(fc) -> dict:
