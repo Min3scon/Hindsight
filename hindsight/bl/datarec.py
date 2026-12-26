@@ -1891,7 +1891,7 @@ def resolve_taken_names() -> int:
 
 
 # shortcut: the modifiers of Blender 4.2 to 5.3 with a path in them, a new one goes in here (#901: reading every object again costs a jump 15 %)
-WITH_PATH = {"MESH_CACHE", "OCEAN", "FLUID", "NODES", "PARTICLE_SYSTEM", "CLOTH", "SOFT_BODY", "DYNAMIC_PAINT"}
+WITH_PATH = {"MESH_CACHE", "OCEAN", "FLUID", "NODES", "MULTIRES", "PARTICLE_SYSTEM", "CLOTH", "SOFT_BODY", "DYNAMIC_PAINT"}
 
 
 def resolve_missing_refs() -> None:

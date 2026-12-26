@@ -400,6 +400,9 @@ _UI_PROPS = frozenset({"rna_type", "show_expanded", "is_override_data_editable",
 _PROPS: dict = {}         # (struct type, skip set, skip prefixes) -> ((identifier, type, is_enum_flag), ...)
 
 
+PATHS = {"filepath"}      # the names of the properties Blender marks as a path, noted as their struct is first read (#901)
+
+
 def _props(st, skip, skip_prefix):
     """The editable, recordable properties of a struct's type (cached: reading bl_rna.properties is
     the slow part of reading a struct)."""
@@ -415,6 +418,8 @@ def _props(st, skip, skip_prefix):
             if ident in skip or prop.is_readonly or prop.type == "COLLECTION" or ident.startswith(skip_prefix):
                 continue
             rows.append((ident, prop.type, bool(getattr(prop, "is_enum_flag", False))))
+            if getattr(prop, "subtype", "") in ("FILE_PATH", "DIR_PATH") and not prop.is_runtime and ident != "default_value":     # (a text socket)
+                PATHS.add(ident)
         rows = _PROPS[key] = tuple(rows)
     return rows
 

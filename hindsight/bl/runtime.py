@@ -3144,7 +3144,7 @@ def _to_the_end(ob, u, h, st, left) -> bool:
     return True
 
 
-_PATHS: set = set()     # the names of the properties that hold a path, asked of Blender once
+_TEXT = {"idprops", "sysprops", "data.idprops", "data.sysprops", "custom", "pose"}      # where custom properties are kept: text, whatever their name
 
 
 def turned(was, now, name=""):
@@ -3154,15 +3154,13 @@ def turned(was, now, name=""):
     if isinstance(was, dict) and isinstance(now, dict):
         if name == "render" and was.get("threads_mode") == now.get("threads_mode") == "AUTO":
             was = {**was, "threads": now["threads"]}      # #971: this computer's cores, counted by Blender: nobody's change
-        return {k: turned(v, now[k], k[-1] if isinstance(k, tuple) else k) if k in now else v for k, v in was.items()}
+        return {k: turned(v, now[k], n) if (n := k[-1] if isinstance(k, tuple) else k) not in _TEXT and k in now else v for k, v in was.items()}
     if type(was) is type(now) and isinstance(was, (list, tuple)) and len(was) == len(now):
         return type(was)(turned(a, b, name) for a, b in zip(was, now))
-    if not (isinstance(was, str) and isinstance(now, str) and was != now and was.replace("\\", "/") == now.replace("\\", "/")):
-        return was
-    if not _PATHS:      # (default_value: a text socket has that name too)
-        _PATHS.update(p.identifier for t in dir(bpy.types) for p in getattr(getattr(bpy.types, t), "bl_rna", bpy.types.ID.bl_rna).properties
-                      if getattr(p, "subtype", "") in ("FILE_PATH", "DIR_PATH") and p.identifier != "default_value")
-    return now if name in _PATHS else was
+    if (name in adapters.core.PATHS and isinstance(was, str) and isinstance(now, str) and was.replace("\\", "/") == now.replace("\\", "/")
+            and was.startswith("\\\\") == now.startswith("\\\\")):       # (\\ is the network, // the file's own folder)
+        return now
+    return was
 
 
 def _values_changed(old, now) -> bool:

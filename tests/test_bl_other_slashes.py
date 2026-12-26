@@ -98,6 +98,9 @@ def test_turned_slashes_make_no_step():
             assert now != path and now.replace("\\", "/") == path.replace("\\", "/"), ("Blender turns it", now, path)
             for at in (0, END, 1, END, 2, END):
                 slider(at)
+                for o in bpy.data.objects:      # looked at again: an object made again has its paths as recorded
+                    o.update_tag()
+                tick()
                 assert steps() == was, (kind, path, "slider", at, set(steps()) ^ set(was))
             assert getattr(get(), name).replace("\\", "/") == path.replace("\\", "/"), (kind, getattr(get(), name))
             assert getattr(get(), near) == value, (kind, near)
@@ -111,6 +114,43 @@ def test_other_text_is_a_change():
     was = steps()
     reopen(lambda: bpy.data.objects["Cube"].__setitem__("note", "a" + os.sep + "b"))
     assert len(set(steps()) - set(was)) == 1 and set(was) <= set(steps()), (was, steps())
+
+
+def real_changes():
+    """What is made, how it is read and set, before, after: changed without Hindsight, each is a step."""
+    net, beside = "\\\\nas\\out\\a.png", "//nas/out/a.png"
+    for kind in ("render", "mesh cache"):
+        make, get, name, *_x = KINDS[kind]
+        for a, b in ((net, beside), (beside, net), ("//tex/A.png", "//tex/a.png"), ("//tex/a.png", "/tex/a.png")):
+            yield make, (lambda g=get, n=name: getattr(g(), n)), (lambda v, g=get, n=name: setattr(g(), n, v)), a, b
+    cube, cores = bpy.ops.mesh.primitive_cube_add, lambda: bpy.context.scene.render
+    for name in ("filepath", "path", "directory", "cache_directory"):
+        for a, b in (("a/b", "a\\b"), ("a\\b", "a/b")):
+            yield cube, (lambda n=name: bpy.data.objects["Cube"][n]), (lambda v, n=name: bpy.data.objects["Cube"].__setitem__(n, v)), a, b
+    yield (lambda: setattr(cores(), "threads_mode", "FIXED")), (lambda: cores().threads), (lambda v: setattr(cores(), "threads", v)), 4, 5
+
+
+def test_real_changes_without_hindsight_are_a_step():
+    for make, get, put, a, b in real_changes():
+        for back in (False, True):      # the slider at the end, or one back
+            fresh()
+            make()
+            tick()
+            put(a)
+            tick()
+            bpy.context.scene.frame_end = 77
+            tick()
+            if back:
+                slider(L.max_seq() - 1)
+            was = steps()
+            assert get() == a, (a, get())
+            reopen(lambda: put(b))
+            now = steps()
+            assert len(set(now) - set(was)) == 1 and set(was) <= set(now), (a, b, back, set(now) ^ set(was))
+            for at in (0, END):
+                slider(at)
+                assert steps() == now, (a, b, back, at, set(steps()) ^ set(now))
+            assert get() == b, (a, b, back, get())
 
 
 def test_slashes_changed_by_hand_are_a_step():
@@ -219,6 +259,7 @@ def test_a_deleted_scene_comes_back_on_another_computer():
 if __name__ == "__main__":
     H.run(test_turned_slashes_make_no_step)
     H.run(test_other_text_is_a_change)
+    H.run(test_real_changes_without_hindsight_are_a_step)
     H.run(test_slashes_changed_by_hand_are_a_step)
     H.run(test_another_number_of_cores_makes_no_step)
     H.run(test_a_deleted_scene_comes_back_on_another_computer)
