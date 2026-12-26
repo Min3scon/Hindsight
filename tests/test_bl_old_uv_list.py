@@ -6,7 +6,7 @@ import tempfile
 import bpy
 import tests.harness as H
 from tests import t1_gate_lib as L
-from tests.test_bl_evening_rest import act, goto, look, seeded
+from tests.test_bl_evening_rest import act, look, seeded
 from hindsight.bl import datarec, prefs, runtime
 
 D, O, FILE = bpy.data, bpy.ops, os.path.join(tempfile.mkdtemp(prefix="hindsight_old_uv_"), "a.blend")
@@ -21,6 +21,13 @@ def edited():
     O.object.mode_set(mode="OBJECT")
 
 
+def renamed():
+    bpy.context.view_layer.objects.active = D.objects["O"]
+    O.object.mode_set(mode="EDIT")
+    D.objects["O"].data.uv_layers[0].name = "Mine"
+    O.object.mode_set(mode="OBJECT")
+
+
 def test_first_uv_map_in_two_steps():
     datarec.take_uvmaps, real = lambda *a: None, getattr(datarec, "take_uvmaps", None)       # as the older versions did
     H.fresh(); seeded(0); prefs.FORCE["record_scope"] = "EVERYTHING"
@@ -30,16 +37,17 @@ def test_first_uv_map_in_two_steps():
     L.track_all(); datarec.finish_operation("start"); bpy.context.scene.hindsight.use_global = True; look()
     first = len(runtime._groups(runtime._visible_uids()))
     act(edited)
+    act(renamed)
     for _ in range(2):
         D.objects["P"].location.x += 1; act(look)
     datarec.take_uvmaps = real
     O.wm.save_as_mainfile(filepath=FILE); O.wm.open_mainfile(filepath=FILE); look()
     was, n = steps(), len(runtime._groups(runtime._visible_uids()))
-    assert n - first == 4, ("the shape and its list are not two steps here", n, first, was)
+    assert n - first == 6, ("the shape and its list are not two steps here", n, first, was)
     for k in (*range(n, -1, -1), *range(n + 1)):
-        goto("global", k)
+        runtime.goto(bpy.context, k); look()          # (as the slider: it records what waits first)
         assert steps() == was, (k, [s for s in was if s not in steps()], [s for s in steps() if s not in was])
-        assert maps() == (["UVMap"] if k > first else []), (k, maps())
+        assert maps() == ([] if k <= first else ["UVMap"] if k <= first + 2 else ["Mine"]), (k, maps())
     print("RESULT old uv list", n)
 
 
