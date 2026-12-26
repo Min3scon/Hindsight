@@ -57,6 +57,23 @@ def _tmp_path() -> str:
     return path
 
 
+@contextlib.contextmanager
+def guests():
+    """What this block loads into the open file goes again at its end, also after an error. (Never Blender's temporary
+    data for that: it damages Blender's memory by itself, in 4.2 to 5.3, and Blender ends at some later time.)"""
+    from . import runtime
+    kinds = [k for k in dir(bpy.data) if isinstance(getattr(bpy.data, k), bpy.types.bpy_prop_collection)]
+    ours = {d.as_pointer() for k in kinds for d in getattr(bpy.data, k)}
+    fake = [g for g in bpy.data.grease_pencils if g.use_fake_user]     # (in 4.3 to 4.5 any load turns old Grease Pencil data's off)
+    with runtime.suspended():
+        try:
+            yield
+        finally:
+            bpy.data.batch_remove([d for k in kinds for d in getattr(bpy.data, k) if d.as_pointer() not in ours])
+            for g in (g for g in fake if not g.use_fake_user):
+                g.use_fake_user = True
+
+
 def snapshot_bytes(me) -> bytes:
     """The mesh datablock as the bytes of a .blend file."""
     path = _tmp_path()
@@ -191,6 +208,14 @@ def hash_of(raw: bytes) -> bytes:
     struct = u8[(pos + so)[:, None] + np.arange(4)].any(axis=1)        # SDNA number 0 is raw data
     out = u8.copy()
     out[(pos + 8)[:, None] + np.arange(8)] = 0                          # the blocks' addresses
+    # 4.5 writes a material under a new address each time: in raw data the mesh itself points to (its list of them) read by number
+    words = lambda b: out[b[0] + hs:b[0] + b[2] - (b[2] - hs) % 8].view(np.uint64)
+    held = np.unique(np.concatenate([words(keep[i]) for i in np.flatnonzero(struct) if keep[i][1] in _OWN_IDS]))
+    ids = [a for a in (raw[b[0] + 8:b[0] + 16] for b in blocks if b[1] != b"DATA") if any(a)]
+    was = u8[(pos + 8)[:, None] + np.arange(8)].view(np.uint64).ravel()
+    for i in np.flatnonzero((held[np.searchsorted(held, was) % len(held)] == was) & ~struct):   # np.isin sorts every block: 5 % more
+        for k, a in enumerate(ids, 1):
+            words(keep[i])[words(keep[i]) == np.frombuffer(a, np.uint64)] = k
     structs = [keep[i] for i in np.flatnonzero(struct)]
     for p, _c, n in structs:
         out[p + hs:p + n] = 0                                           # read below, pointers by block number
