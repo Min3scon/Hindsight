@@ -1,3 +1,4 @@
+import hashlib
 import traceback
 import os, sys; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import tests.runner as R
@@ -20,16 +21,22 @@ history. Seeded random sessions do the same with strokes, scrubbing, branches, t
 drops, Delete earlier steps, Clear, recording off and on, morph targets, joins, operations on several
 objects at once and two interruptions in a row. Seeds that once failed are kept in REGRESSION_SEEDS.
 """
+import io
+import json
 import random
+import re
 import shutil
+import struct
 import tempfile
 import time
+import zlib
 
 import numpy as np
 
-from hindsight.core import persist
-from hindsight.core.journal import Journal
+from hindsight.core import journal, persist
+from hindsight.core.journal import RTYPE_NAMES, Journal, _scan
 from hindsight.core.registry import Registry
+from hindsight.core.step import UnknownEncoding, step_to_bytes, with_encoding
 from hindsight.core.types import ChannelDelta, Step, Entry, DELTA, POSITION_KEY
 
 ABSENT = "-"            # an object a join removed
@@ -303,11 +310,11 @@ class Session:
     # -- persistence ----------------------------------------------------------------------------
     def save(self, journal_reset=True):
         self.save_no += 1
-        self.reg.save_id = f"{self.sid}-save{self.save_no}"
+        self.reg.save_id = hashlib.sha1(f"{self.sid} {self.save_no}".encode()).hexdigest()     # shares no part with sid
         self.file = (persist.registry_to_bytes(self.reg), dict(self.mesh))
         if journal_reset:
             self.journal.truncate(0)
-            self.journal.append("SAVE", {"blend": "/x.blend", "save_id": self.reg.save_id, "s": self.sid})
+            self.journal.append("SAVE", {"blend": "/x.blend", "save_id": self.reg.save_id, "s": self.sid, "ties": 1})
             self.journal.flush(fsync=True)
 
     def snapshot(self):
@@ -332,11 +339,12 @@ def reopen(s, new_sid):
     reg = persist.registry_from_bytes(file_bytes)
     if persist.journal_belongs(reg, recs) and any(r[0] == "SAVE" for r in recs):
         persist.replay(reg, recs)
-        j.append("META", {"resync": True, "s": new_sid})      # this session owns the journal now
+        hurt = persist.damage_seen(recs)
+        j.append("META", {"resync": True, "s": new_sid, "ties": 1, **({"damaged": hurt} if hurt else {})})      # this session owns the journal now
         j.flush(fsync=False)
     else:
         j.truncate(0)
-        j.append("SAVE", {"blend": "/x.blend", "save_id": getattr(reg, "save_id", None), "s": new_sid})
+        j.append("SAVE", {"blend": "/x.blend", "save_id": getattr(reg, "save_id", None), "s": new_sid, "ties": 1})
         j.flush(fsync=True)
     j.close()
     s.journal.close()
@@ -431,8 +439,8 @@ def test_journal_cut_at_every_byte():
 
 
 def test_damaged_journal_reads_a_prefix():
-    """Bit flips and zero-filled stretches: reading stops at the first damaged record, never reads a
-    damaged record as a good one, and replay of what is read is consistent."""
+    """Bit flips and zero-filled stretches: a damaged record is never read as a good one, the good ones after it are
+    read (#646), and replay of what is read is consistent."""
     d = tempfile.mkdtemp(prefix="hs_faults_")
     try:
         s, data = realistic_session(d)
@@ -452,12 +460,267 @@ def test_damaged_journal_reads_a_prefix():
                     b[i] ^= 1 << rng.randrange(8)
             with open(path, "wb") as fh:
                 fh.write(bytes(b))
-            recs = Journal(path).read()
-            assert recs == full[:len(recs)], f"trial {trial}: a damaged record was read"
+            j = Journal(path)
+            recs = j.read()
+            left = iter(full)
+            assert all(r in left for r in recs if r[0] != "DAMAGED"), f"trial {trial}: a damaged record was read"
+            j.close()
             errors += check_replay(file_bytes, meshes, recs, f"trial {trial}")[0]
         assert not errors, "\n".join(errors[:10])
     finally:
         shutil.rmtree(d, ignore_errors=True)
+
+
+def half_joined(reg):
+    """Steps that are there twice: half a join came back."""
+    there = [e.seq for h in reg.histories.values() for e in h.entries]
+    return ["steps are there twice"] * (len(there) > len(set(there)))
+
+
+def _damaged_all(s, data, places, one, tied=None):
+    """The record with each of places damaged (a list of (offset, bytes)): what is wrong with what comes back. one:
+    one byte, so all objects but one (s.tied: those a join ties together; or tied) come back complete."""
+    tied = s.tied if tied is None else tied
+    file_bytes, meshes = s.file
+    path = os.path.join(s.folder, "hurt.hsj")
+    whole = persist.registry_from_bytes(file_bytes)
+    persist.replay(whole, Journal(s.jpath).read())
+    want = {u: [e.seq for e in h.entries] for u, h in whole.histories.items()}
+    # what the session had at any time: without its TRUNC a history is as it was before it, which is right too
+    was, recs = {}, Journal(s.jpath).read()
+    for k in range(len(recs) + 1):
+        reg = check_replay(file_bytes, meshes, recs[:k], "")[1]
+        for u, h in reg.histories.items():
+            was.setdefault(u, set()).add(tuple(e.seq for e in h.entries))
+    errors, costs = [], {}
+    for place in places:
+        b = bytearray(data)
+        for at, new in place:
+            b[at:at + len(new)] = new
+        with open(path, "wb") as fh:
+            fh.write(b)
+        where = "damage at " + ", ".join(str(at) for at, _n in place)
+        j = Journal(path, keep=True)
+        recs = j.read()
+        bad, reg = check_replay(file_bytes, meshes, recs, where)
+        j._hurt = getattr(reg, "replay_hurt", j._hurt)      # as on_load_post does: steps nobody can read count too
+        j.truncate(0)                   # the next save
+        j.close()
+        kept = [os.path.join(s.folder, n) for n in os.listdir(s.folder) if n.startswith("hurt-damaged-")]
+        if bytes(b) != data and [open(p, "rb").read() for p in kept] != [bytes(b)]:
+            errors.append(f"{where}: the damaged record is not kept")
+        for p in kept:
+            os.remove(p)
+        errors += bad
+        got = {u: [e.seq for e in h.entries] for u, h in reg.histories.items()}
+        short = [u for u in want if not set(want[u]) <= set(got.get(u, ()))]
+        errors += [f"{where}: steps of {u} that aren't its own" for u in got
+                   if not any(tuple(got[u]) == w[:len(got[u])] for w in was.get(u, ()))]
+        # not replayed at all: on_load_post says that steps may be missing
+        told = getattr(reg, "replay_report", {"damaged": True}).get("damaged")
+        if short and not told:
+            errors.append(f"{where}: nothing told")
+        if told and not short:
+            errors.append(f"{where}: told of missing steps, and none is")
+        errors += [f"{where}: {x}" for x in half_joined(reg)]
+        if one and len(short) > tied:
+            errors.append(f"{where}: {len(short)} objects lost steps")
+        costs[len(short)] = costs.get(len(short), 0) + 1
+    print("    places by number of objects that lost steps:", costs)
+    return errors
+
+
+def test_one_damaged_byte_costs_one_object():
+    """#646: every byte of the record of a crash changed once: the steps of the other objects come back, the hurt one
+    has those before the damage, it is said, and the damaged record is kept."""
+    d = tempfile.mkdtemp(prefix="hs_faults_")
+    try:
+        errors = []
+        for s, data, one, more in damage_cases(d).values():
+            errors += _damaged_all(s, data, one, True) + _damaged_all(s, data, more, False)
+        assert not errors, f"{len(errors)} places:\n" + "\n".join(errors[:12])
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+
+def test_a_step_nobody_can_read_costs_its_object_or_the_whole_join():
+    """#646: every record whole, a byte of a step's own data wrong (the record's checksum matches it): the other
+    objects keep their steps, those of the same operation too, a join comes back whole or not at all, it is said, and
+    the record is kept. A step of a newer version is no damage: nothing is replayed, the caller keeps the whole record."""
+    d = tempfile.mkdtemp(prefix="hs_faults_")
+    try:
+        errors = []
+        for s, data, _one, _more in damage_cases(d).values():
+            places = []
+            for start, end, code, _h, step in _scan(io.BytesIO(data), len(data), True):
+                if RTYPE_NAMES[code] != "STEP":
+                    continue
+                at = end - 4 - len(step)
+                for new in (step[:i] + bytes([step[i] ^ 0xFF]) + step[i + 1:] for i in range(0, len(step), 4)):
+                    assert len(new) == len(step)
+                    places.append([(at, new + struct.pack("<I", zlib.crc32(data[start:at] + new)))])
+            assert len(places) > 200, len(places)
+            errors += _damaged_all(s, data, places, True)
+            recs = Journal(s.jpath).read()
+            for k, (rtype, header, step) in enumerate(recs):
+                if rtype == "STEP":
+                    now = recs[:k] + [(rtype, header, with_encoding(step, 200))] + recs[k + 1:]
+                    try:
+                        persist.replay(persist.registry_from_bytes(s.file[0]), now)
+                        errors.append(f"record {k}: a newer version's step was passed over")
+                    except UnknownEncoding:
+                        pass
+        assert not errors, f"{len(errors)} places:\n" + "\n".join(errors[:12])
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+
+def test_tied_objects_stop_together_the_others_go_on():
+    """#646: a damaged step stops the objects tied to it (shared data, a parent, the scene's step of a separate) and
+    takes back what they have of its operation. Objects without a tie keep all, those of the same operation too."""
+    def left(rows, bad, ties=1):
+        recs = [("SAVE", {"s": "S", "ties": ties}, b"")]
+        for seq, uid, op, tied, *was in rows:
+            data = step_to_bytes(_step(seq, uid, {}, {}, op))
+            if seq == bad:
+                data = data[:len(data) // 2] + bytes([data[len(data) // 2] ^ 0xFF]) + data[len(data) // 2 + 1:]
+            recs.append(("STEP", {"hist": uid, "s": "S", "op": op or seq, **({"tied": tied} if tied else {}), **({"was": was[0]} if was else {})}, data))
+        reg = Registry()
+        persist.replay(reg, recs)
+        return {u: [e.seq for e in h.entries] for u, h in reg.histories.items() if h.entries}
+    pair = [(1, "A", None, ["object 7"]), (2, "B", 1, ["object 7"]), (3, "C", 1, []), (4, "A", None, ["object 7"]), (5, "C", None, [])]
+    for bad in (1, 2):
+        assert left(pair, bad) == {"C": [3, 5]}, (bad, left(pair, bad))
+    assert left(pair, 3) == {"A": [1, 4], "B": [2]}, left(pair, 3)
+    assert left(pair, 4) == {"A": [1], "B": [2], "C": [3, 5]}, left(pair, 4)
+    assert left(pair, 3, 0) == {"A": [1], "B": [2]}, left(pair, 3, 0)     # an older record says no ties: all stop there
+    mesh = [(s, u, o, ["data 7"] if t else []) for s, u, o, t in pair]
+    assert left(mesh, 1) == {} and left(mesh, 4) == {"A": [1], "B": [2], "C": [3]}, left(mesh, 4)     # until #722: all stop
+    apart = [(1, "A", None, []), (2, "Scene", None, ["op 2"]), (3, "A", 2, ["op 2"]), (4, "C", None, []), (5, "A", None, [])]
+    for bad in (2, 3):
+        assert left(apart, bad) == {"A": [1], "C": [4]}, (bad, left(apart, bad))
+    assert left(apart, 5) == {"A": [1, 3], "Scene": [2], "C": [4]}, left(apart, 5)
+    join = [(1, "A", None, ["P"]), (2, "Scene", None, ["op 2"]), (3, "A", 2, ["P", "op 2"]), (4, "A", None, ["P"]), (5, "Scene", None, [])]
+    for whose in "AP":       # damage behind a finished join, on its target or on what that hangs on: the join stays
+        join[3] = (4, whose, None, ["P"] if whose == "A" else [])
+        assert left(join, 4) == {"A": [1, 3], "Scene": [2, 5]}, (whose, left(join, 4))
+    join = [(1, "A", None, []), (2, "Scene", None, ["op 2"]), (3, "A", 2, ["op 2"]), (4, "A", None, []), (5, "Scene", None, [])]
+    assert left(join, 4) == {"A": [1, 3], "Scene": [2, 5]}, left(join, 4)
+    later = [(1, "A", None, []), (2, "A", None, []), (3, "A", None, ["P"]), (4, "P", None, []), (5, "C", None, [])]
+    assert left(later, 2) == {"A": [1], "C": [5]}, left(later, 2)       # a tie that a stopped object got after the damage
+    t0, many = time.time(), ["object %d" % i for i in range(10000)]
+    wide = [(1, "A", None, many), (2, "B", None, many[-1:]), (3, "A", None, many[:1]), (4, "B", None, many[-1:]), (5, "C", None, [])]
+    assert left(wide, 3) == {"A": [1], "B": [2], "C": [5]}, left(wide, 3)         # 45 s when each of the names went through all of them
+    long = [(i, "A", 1, ["object %d" % i], ["old %d" % i]) for i in range(1, 8000)]
+    assert left(long, 2) == {"A": [1]}, left(long, 2)                   # one operation of many steps: each looks at its own names only
+    assert time.time() - t0 < 4, time.time() - t0
+
+
+def test_a_damaged_header_with_other_types_counts_as_unread():
+    def raw(**more):
+        return b"...." + json.dumps({"hist": "abcdefabcdef", "s": "S", **more}).encode()
+    for bad in ({"tied": [[7]]}, {"tied": [7]}, {"tied": 7}, {"tied": {"a": 1}}, {"tied": None}, {"tied": "data 7"},
+                {"tied": [], "op": [3]}, {"tied": [], "op": None}, {"tied": [], "op": 1.5}):
+        assert persist._said(raw(**bad)) is None, bad
+        persist.replay(Registry(), [("SAVE", {"s": "S", "ties": 1}, b""), ("DAMAGED", {"head": raw(**bad)[4:], "raw": raw(**bad)}, b"y")])
+    assert persist._said(raw(tied=["data 7"], op=3))["op"] == 3 and persist._said(raw())["s"] == "S"
+
+
+def test_many_damaged_pieces_are_read_within_the_limit():
+    '''Every piece looks like the head of a record that reaches almost to the end of the file.'''
+    size, read = 2 ** 21, [0]
+    heads = b"".join(journal._HEAD.pack(journal.MAGIC, 1, 2, size - 2 ** 14) for _ in range(400))
+
+    class Counted(io.BytesIO):
+        def read(self, n=-1):
+            out = super().read(n)
+            read[0] += len(out)
+            return out
+    list(journal._scan(Counted(heads.ljust(size, b"x")), size, False))
+    assert 2 ** 28 < read[0] < 2 ** 28 + 12 * size, read[0]
+
+
+def test_a_damaged_key_of_a_position_costs_nothing():
+    """#646: the name of a TRUNC's or CURSOR's position ("keep", "cursor") damaged: the object is known and the step
+    behind it says where it goes. No step is lost, and nothing is said of missing ones."""
+    d = tempfile.mkdtemp(prefix="hs_faults_")
+    try:
+        errors = []
+        for s, data, _one, _more in damage_cases(d).values():
+            places = [[(m.start() + 1 + i, bytes([data[m.start() + 1 + i] ^ x]))] for m in re.finditer(rb'"(keep|cursor)":', data)
+                      for i in range(len(m.group(1))) for x in (0x01, 0xFF)]
+            errors += _damaged_all(s, data, places, True, 0)
+        assert not errors, f"{len(errors)} places:\n" + "\n".join(errors[:12])
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+
+def test_half_a_join_never_comes_back():
+    """#646: a damaged record is recovered, used, and recovered again after a second crash: a join is there whole
+    or not at all both times, and what was done in between is there."""
+    d = tempfile.mkdtemp(prefix="hs_faults_")
+    try:
+        s, data, _one, _more = damage_cases(d)["operation and join"]
+        errors, made = [], []
+        for at in range(0, len(data), 5):
+            s.journal.close()
+            with open(s.jpath, "wb") as fh:
+                fh.write(data[:at] + bytes([data[at] ^ 0xFF]) + data[at + 1:])
+            for n, sid in enumerate(("c3" * 6, "d4" * 6)):
+                reopen(s, sid)
+                where = f"damage at {at}, recovery {n + 1}: "
+                errors += [where + x for x in half_joined(s.reg)] + consistency_errors(s.reg, s.file[1], where)
+                if n:
+                    if made[-1] not in [e.seq for h in s.reg.histories.values() for e in h.entries]:
+                        errors.append(where + "the step made after the first recovery is missing")
+                else:
+                    s.stroke("C" * 16)
+                    made.append(max(e.seq for h in s.reg.histories.values() for e in h.entries))
+                    s.journal.flush()
+        assert not errors, f"{len(errors)}:\n" + "\n".join(errors[:12])
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+
+def damage_cases(d):
+    """name -> (session, its record, one byte changed at every place, more bytes changed)."""
+    out = {}
+    for name in ("strokes", "second session", "operation and join"):
+        s = Session(os.path.join(d, name), sid="a1" * 6)
+        ms = [c * 16 for c in "ABC"]
+        for m in ms:
+            s.add(m)
+            s.stroke(m)
+        s.save()
+        s.tied = 1
+        if name == "operation and join":
+            a, b, c = ms
+            s.stroke(c)
+            s.operation([a, b])
+            s.stroke(b)
+            s.stroke(c)
+            s.join(a, b)
+            s.stroke(a)
+            s.stroke(c)
+            s.tied = 2
+        for turn in range(2 if s.tied == 1 else 0):
+            for m in ms:
+                s.stroke(m)
+            s.scrub("A" * 16, 2)
+            s.stroke("A" * 16)
+            if name == "strokes":
+                s.operation(ms)         # one move of all three: a damaged step costs only its own object
+            if name != "strokes" and not turn:
+                s.journal.flush()
+                reopen(s, "b2" * 6)
+        s.journal.flush()
+        with open(s.jpath, "rb") as fh:
+            data = fh.read()
+        n, rng = len(data), random.Random(3)
+        out[name] = (s, data, [[(i, bytes([data[i] ^ x]))] for i in range(n) for x in (0xFF, 1 << i % 8)],
+                     [[(i, bytes(min(100, n - i)))] for i in range(0, n, 7)]
+                     + [[(i, bytes([data[i] ^ 0xFF])) for i in rng.sample(range(n), 2)] for _ in range(1500)])
+    return out
 
 
 def test_every_record_type_last():
@@ -793,6 +1056,12 @@ def test_random_sessions():
 TESTS = [
     test_journal_cut_at_every_byte,
     test_damaged_journal_reads_a_prefix,
+    test_one_damaged_byte_costs_one_object, test_a_damaged_key_of_a_position_costs_nothing,
+    test_a_step_nobody_can_read_costs_its_object_or_the_whole_join,
+    test_tied_objects_stop_together_the_others_go_on,
+    test_a_damaged_header_with_other_types_counts_as_unread,
+    test_many_damaged_pieces_are_read_within_the_limit,
+    test_half_a_join_never_comes_back,
     test_every_record_type_last,
     test_crash_between_file_written_and_journal_reset,
     test_journal_of_another_save_is_not_replayed,
