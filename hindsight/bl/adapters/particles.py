@@ -5,7 +5,7 @@ import bpy
 from .. import idmap, log
 from . import settings
 from .core import _UI_PROPS, set_struct_values, struct_values
-from .keys import PART_PREFIX
+from .keys import MOD_PREFIX, PART_PREFIX
 from .settings import _ID_SKIP
 
 
@@ -85,18 +85,24 @@ def _set_physics_modifier(ob, m, w) -> None:
     for name, vals in (w.get("nested") or {}).items():
         st = getattr(m, name, None)
         if st is not None:
-            set_struct_values(st, vals, ob, f'modifiers["{m.name}"].{name}.')
+            set_struct_values(st, vals, ob, f'modifiers["{m.name}"].{name}.', MOD_PREFIX + m.name)
     pr = w.get("particles")
     ps = getattr(m, "particle_system", None)
     if isinstance(pr, dict) and ps is not None:
         made = ps.settings
         want = idmap.find(pr["settings"]) if pr.get("settings") else None
+        at = f'particle_systems["{ps.name}"].settings.', PART_PREFIX + (pr.get("settings") or "")
         if want is not None and want != made:
+            loose = want.users == want.use_fake_user
             ps.settings = want
             if made is not None and made.users == 0:
                 bpy.data.particles.remove(made)
+            if loose:       # nobody had them: what they pointed to was deleted since, which is no change of theirs (#891)
+                set_struct_values(want, {k: v for k, v in (pr.get("values") or {}).items() if isinstance(v, dict) and v.get("ref") and getattr(want, k, 0) is None}, ob, *at)
         elif want is None and ps.settings is not None:
-            set_struct_values(ps.settings, pr.get("values") or {})
+            if pr.get("settings"):
+                ps.settings[idmap.UID_PROP] = pr["settings"]      # made again: what is recorded for these settings later finds them
+            set_struct_values(ps.settings, pr.get("values") or {}, ob, *at)
         ps.seed = int(pr.get("seed", ps.seed))
 
 
@@ -104,12 +110,12 @@ def _set_physics(ob, phys) -> None:
     if not isinstance(phys, dict):
         return
     if phys.get("collision") and getattr(ob, "collision", None) is not None:
-        set_struct_values(ob.collision, phys["collision"])
+        set_struct_values(ob.collision, phys["collision"], ob, "collision.", "physics")
     f = phys.get("field")
     if f and getattr(ob, "field", None) is not None:
         if "type" in f:                           # the type first: it decides which settings exist
             set_struct_values(ob.field, {"type": f["type"]})
-        set_struct_values(ob.field, f)
+        set_struct_values(ob.field, f, ob, "field.", "physics")
     rb = phys.get("rigid_body")
     if rb:
         try:
@@ -119,6 +125,6 @@ def _set_physics(ob, phys) -> None:
             if ob.rigid_body is not None:
                 if "type" in rb:
                     set_struct_values(ob.rigid_body, {"type": rb["type"]})
-                set_struct_values(ob.rigid_body, rb)
+                set_struct_values(ob.rigid_body, rb, ob, "rigid_body.", "physics")
         except Exception as e:
             log.error_once(("rigid_body", str(e)), f"could not bring back a rigid body: {e}", e)

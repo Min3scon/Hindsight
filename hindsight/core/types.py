@@ -161,7 +161,7 @@ class DataChange:
 def _value_size(v) -> int:
     if isinstance(v, (list, tuple)):
         return 16 + sum(_value_size(x) for x in v)
-    if isinstance(v, str):
+    if isinstance(v, (str, bytes)):
         return 16 + len(v)
     return 16
 

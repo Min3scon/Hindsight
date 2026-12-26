@@ -2,12 +2,13 @@
 from __future__ import annotations
 
 import bpy
-import contextlib
 import math
 import struct
+from itertools import repeat
 from ...core.types import MISSING
 from .. import idmap, log
-from .keys import ANIMATED
+from .drivers import animated_slots, with_current, without_driven
+from .keys import ANIMATED, ANIM_KEY
 
 
 # ID type (bl_rna identifier) -> ((path, kind, category), ...). kind: "value" or "ref" (ID pointer).
@@ -50,69 +51,9 @@ DEPENDENTS: dict = {
     "rotation_mode": ("rotation_euler", "rotation_quaternion", "rotation_axis_angle"),
     # D38: setting the parent or the parent bone resets the parent inverse to identity in Blender
     # (ED_object_parent), so the recorded inverse is written again after it
-    "parent": ("matrix_parent_inverse",),
+    "parent": ("parent_type", "parent_bone", "matrix_parent_inverse"),      # #830: and takes away the bone
     "parent_bone": ("matrix_parent_inverse",),
 }
-
-
-def _fcurves(action, slot) -> list:
-    if action is None:
-        return []
-    with contextlib.suppress(Exception):
-        from bpy_extras import anim_utils
-        cb = anim_utils.action_get_channelbag_for_slot(action, slot)
-        if cb is not None:
-            return list(cb.fcurves)
-        return []
-    try:                                                    # Blender 4.x: legacy actions
-        return list(action.fcurves)
-    except Exception:
-        return []
-
-
-def _live(f) -> bool:
-    """An F-curve that sets its property: not muted, not in a muted group."""
-    if getattr(f, "mute", False):
-        return False
-    g = getattr(f, "group", None)
-    return not (g is not None and getattr(g, "mute", False))
-
-
-def animated_slots(idb) -> dict:
-    """RNA path -> the array indices an animation, an NLA strip or a driver sets on this datablock
-    (muted F-curves, groups, tracks and strips and muted or invalid drivers set nothing)."""
-    ad = getattr(idb, "animation_data", None)
-    if ad is None:
-        return {}
-    out = {}
-
-    def add(f):
-        out.setdefault(f.data_path, set()).add(int(getattr(f, "array_index", 0)))
-    for f in ad.drivers:
-        drv = getattr(f, "driver", None)
-        if _live(f) and getattr(f, "is_valid", True) and (drv is None or getattr(drv, "is_valid", True)):
-            add(f)
-    if ad.action is not None and getattr(ad, "action_influence", 1.0) > 0.0:
-        for f in _fcurves(ad.action, getattr(ad, "action_slot", None)):
-            if _live(f):
-                add(f)
-    if getattr(ad, "use_nla", True):
-        for track in ad.nla_tracks:
-            if getattr(track, "mute", False):
-                continue
-            for strip in track.strips:
-                if getattr(strip, "mute", False):
-                    continue
-                for f in _fcurves(strip.action, getattr(strip, "action_slot", None)):
-                    if _live(f):
-                        add(f)
-    return out
-
-
-def animated_paths(idb) -> set:
-    """RNA paths an animation, an NLA strip or a driver sets (any index of them) on this datablock.
-    Their values change with the frame, not with the user (Tier 4 records the animation itself)."""
-    return set(animated_slots(idb))
 
 
 def normalise(v):
@@ -158,6 +99,7 @@ def to_rna(v):
     return v
 
 
+DRIVERS_WRITTEN = [0]        # how many drivers were put back or changed by a jump
 NEAREST = [0]        # how many values can only be near what was recorded (put_value): no message, its state all the same
 REFUSED = []         # the paths of values Blender didn't take (None: not known which): datarec.write looks what the object really has
 
@@ -225,17 +167,26 @@ def put_each(items, put, failed) -> None:
         items = [item for item, _e in left]
 
 
-def same(a, b) -> bool:
+def _no_slot(k, a, b, path) -> bool:
+    """In how something plays its animation, "" and None are both no slot (#810)."""
+    # a new particle system has a trail count of 0, and Blender opens the file with 1 (#832): a step at every opening
+    return k == "slot" and path.endswith(ANIM_KEY) and not a.get(k) and not b.get(k) or (
+        k == "trail_count" and {a.get(k), b.get(k)} == {0, 1})
+
+
+def same(a, b, path="") -> bool:
     """Exact equality for normalised values: floats bit for bit (so -0.0 differs from 0.0 and a NaN
-    equals the same NaN), lists element by element, everything else by type and value."""
+    equals the same NaN), lists element by element, everything else by type and value.
+    path: where they are recorded (see _no_slot)."""
     if type(a) is not type(b):
         return False
     if isinstance(a, float):
         return a == b != 0.0 or _F64.pack(a) == _F64.pack(b)      # (equal and not zero: the bits are the same)
     if isinstance(a, list):
-        return len(a) == len(b) and all(map(same, a, b))
+        return len(a) == len(b) and all(map(same, a, b, repeat(path)))
     if isinstance(a, dict):
-        return a.keys() == b.keys() and all(same(a[k], b[k]) for k in a)
+        return a.keys() == b.keys() and all(
+            same(a[k], b[k], path) or _no_slot(k, a, b, path) for k in a)
     return a == b
 
 
@@ -286,8 +237,9 @@ def drop_changed_refs(ou, changes) -> None:
     d = MISSING_REFS.get(ou)
     if not d:
         return
+    ended = {(aid, q) for aid, p in changes for q in (p, *DEPENDENTS.get(p, ()))}    # #830: a new parent ends the old bone's wait
     for path, (_ref, aid, apath) in list(d.items()):
-        if (aid, apath) in changes:
+        if (aid, apath) in ended:
             d.pop(path, None)
             WANTED.pop((ou, aid, apath), None)
     if not d:
@@ -324,17 +276,30 @@ class Adapter:
         raise NotImplementedError
 
     def changed(self, path: str, old, new) -> bool:
-        """True if a recorded value differs from the one read now (exact by default)."""
-        return not same(old, new)
+        """True if a recorded value differs from the one read now, outside what an animation or driver sets
+        (a step from before #715 holds the number a driver had set)."""
+        return _without_animated(old, new, path)
 
 
-def _without_animated(a, b) -> bool:
-    """True if a and b differ outside what an animation sets (ANIMATED, whole or per item)."""
-    if a == ANIMATED or b == ANIMATED:
+_MAY_LACK = {"in": [], "extrapolation": ANIMATED, "modified": ANIMATED}      # a record without it: no rows; not known
+
+
+def _without_animated(a, b, path="") -> bool:
+    """True if a and b differ outside what an animation sets (ANIMATED, at any depth)."""
+    if a == ANIMATED or b == ANIMATED or same(a, b, path):
         return False
-    if isinstance(a, list) and isinstance(b, list) and len(a) == len(b) and (ANIMATED in a or ANIMATED in b):
-        return any(not same(x, y) for x, y in zip(a, b) if x != ANIMATED and y != ANIMATED)
-    return not same(a, b)
+    if isinstance(a, dict) and isinstance(b, dict) and a.keys() ^ b.keys() <= _MAY_LACK.keys():
+        return any(_without_animated(a.get(k, _MAY_LACK.get(k)), b.get(k, _MAY_LACK.get(k)), path)
+                   and not _no_slot(k, a, b, path) for k in a.keys() | b.keys())
+    if isinstance(a, list) and isinstance(b, list):
+        if len(a) != len(b):        # a step from before #715 has no row for a node's input with one driven item
+            a, b = ([x for x in rows if not _partly_driven(x)] for rows in (a, b))
+        return len(a) != len(b) or any(map(_without_animated, a, b, repeat(path)))
+    return True
+
+
+def _partly_driven(row) -> bool:
+    return isinstance(row, list) and len(row) == 2 and isinstance(row[1], list) and ANIMATED in row[1]
 
 
 _SIMPLE_PATH: dict = {}      # RNA path -> True when it is one attribute name (no dot, no index)
@@ -346,7 +311,7 @@ class RNAAdapter(Adapter):
 
     def changed(self, path, old, new) -> bool:
         # Keying a value, or a driver taking it over, is not a change the user made: it isn't a step
-        return _without_animated(old, new)
+        return _without_animated(old, new, path)
 
     changed.equal_means_unchanged = True    # identical values are never a change (datarec's fast path)
 
@@ -413,6 +378,11 @@ class RNAAdapter(Adapter):
                 ref = v
                 v = idmap.find(v) if v else None
                 _note_ref(idb, path, ref, v, self.id, path)
+                for p, none in (("parent_type", "OBJECT"), ("parent_bone", "")) if path == "parent" else ():
+                    if p in values:         # #830: Blender takes these only with a parent: they wait for it too
+                        _note_ref(idb, p, ref, v, self.id, p)
+                        if ref and v is None:
+                            values[p] = none
             put_value(owner, attr, v)
             if path == "name":
                 note_name(idb, v)
@@ -512,16 +482,16 @@ def set_curve_values(cv, want: dict) -> None:
 def struct_values(st, skip=_UI_PROPS, skip_prefix: tuple = (), anim=None) -> dict:
     """Every editable value of an RNA struct (a constraint, a modifier, ...) as JSON values. ID
     pointers become Hindsight ids. Nested structs (but a ramp or a curve) and collections are left out. Values in `anim`
-    (RNA paths an animation or driver sets) are recorded as ANIMATED."""
+    (RNA paths an animation or driver sets -> which items) are recorded as ANIMATED."""
     out = {}
     base = _anim_base(st, anim)
     for ident, ptype, is_flag in _props(st, skip, skip_prefix):
-        if base is not None and f"{base}.{ident}" in anim:
-            out[ident] = ANIMATED
-            continue
         try:
             v = getattr(st, ident)
         except Exception:
+            continue
+        if base is not None and f"{base}.{ident}" in anim:
+            out[ident] = ANIMATED if is_flag else without_driven(normalise(v), anim[f"{base}.{ident}"])
             continue
         if ptype == "CURVE":
             if v is not None:
@@ -557,6 +527,7 @@ def set_struct_values(st, values: dict, owner=None, prefix: str = "", apath: str
             return
         if cur is v:
             return                # (most are bools and small numbers)
+        v = with_current(v, cur)
         if isinstance(v, dict) and "ref" in v:
             ref = v["ref"]
             v = idmap.find(ref) if ref else None

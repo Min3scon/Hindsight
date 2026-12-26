@@ -139,7 +139,11 @@ def test_objects_not_switched_on_and_other_types():
     bpy.ops.object.armature_add()
     _commit()
     rig = C.active_object.name
-    assert shows(rig, W.TXT_EV_COMEBACK) and "armature" in sidebar_text(rig)
+    assert not shows(rig, W.TXT_EV_COMEBACK), "#831: an armature comes back even when its data is gone"
+    (bpy.ops.object.gpencil_add if bpy.app.version < (4, 3) else bpy.ops.object.grease_pencil_add)(type="STROKE")
+    _commit()
+    pencil = C.active_object.name
+    assert shows(pencil, W.TXT_EV_COMEBACK) and "pencil" in sidebar_text(pencil)
     bpy.ops.object.light_add(type="POINT")
     _commit()
     light = C.active_object.name

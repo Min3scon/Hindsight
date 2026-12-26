@@ -5,13 +5,14 @@ import bpy
 import contextlib
 from ...core.types import MISSING
 from .. import idmap, log
-from . import settings
+from . import core, settings
 from .animation import write_action, write_anim
-from .bones import write_bones, write_pose
+from .bones import bones_of, pose_values, write_bones, write_pose
 from .core import (
-    Adapter, _note_ref, animated_paths, kind_on, note_name, refused, set_struct_values, struct_values, to_rna)
+    Adapter, _note_ref, kind_on, note_name, refused, set_struct_values, struct_values, to_rna)
+from .drivers import animated_paths
 from .extparts import _FAILED, _ext_part, _part, _put, _upd
-from .geometry import _GEOM_TYPES, geometry_of, write_geometry
+from .geometry import _GEOM_TYPES, _read_geometry, geometry_of, write_geometry
 from .idprops import (
     _gn_inputs, _group_json, _hidden, _nested_values, _owns_data, _set_gn_inputs, _set_hidden,
     _set_id_props, _sys_group, _write_group, anim_of, id_props, write_anim_of, write_id_props)
@@ -23,9 +24,9 @@ from .materials import (
     _owned_refs, material_props, material_slots, owned_materials, write_group, write_material,
     write_material_slots)
 from .membership import _coll_from_ref, _coll_ref, _write_constraints, users_collection
-from .loose import queue_left
+from .loose import _recorded_loose, queue_left
 from .meshlists import mesh_lists, write_mesh_lists
-from .modifiers import modifier_values, write_modifiers
+from .modifiers import MOD_PREFIX, modifier_values, write_modifiers
 from .particles import _particles, _physics, _set_physics, _set_physics_modifier
 from .settings import DATA_STRUCTS, _BODY_SKIP, _DATA_SKIP, _id_props, write_settings
 
@@ -74,8 +75,10 @@ class ObjectAdapter(Adapter):
         # custom properties are read every time: ob["name"] = value doesn't tell the depsgraph
         _upd(out, "custom properties", id_props, idb,
              animated_paths(idb) if idb.animation_data is not None else None)   # D114
-        d = idb.data
-        if d is not None and d.library is None and _owns_data(idb, d):
+        if _EXT_CACHE[idb.session_uid][1] and not (     # it records its data (_ext_part asked just now)
+                idb.type in ("GREASEPENCIL", "GPENCIL") and d.users > 1 + bool(d.use_fake_user)
+                and not hasattr(bpy.data, "grease_pencils_v3")     # 4.3 to 4.5: scene_loose doesn't read those
+                and _recorded_loose() is not None):     # #780: a shared one's are the scene's (scene_loose)
             props = _part("the data's custom properties", id_props, d,
                           animated_paths(d) if getattr(d, "animation_data", None) is not None else None)
             for k, v in (props if props is not _FAILED else {}).items():
@@ -91,7 +94,8 @@ class ObjectAdapter(Adapter):
             elif path.startswith(PART_PREFIX) and isinstance(v, dict):     # D137
                 st = idmap.find(path[len(PART_PREFIX):])
                 if st is not None:
-                    write_settings(st, v)
+                    ps = next((p.name for p in idb.particle_systems if p.settings == st), "")
+                    write_settings(st, v, (), idb, f'particle_systems["{ps}"].settings.', path)
         for path, v in values.items():          # D146: the groups' animation, after the groups
             if path.startswith(NGA_PREFIX) and isinstance(v, dict):
                 ng = idmap.find(path[len(NGA_PREFIX):])
@@ -144,7 +148,7 @@ class ObjectAdapter(Adapter):
         if dv and idb.data is not None and idb.data.library is None:
             write_id_props(idb.data, dv)
             if DATA_VALUES in dv and dv[DATA_VALUES] is not MISSING:
-                write_settings(idb.data, dv[DATA_VALUES], DATA_STRUCTS.get(idb.data.bl_rna.identifier) or ())
+                write_settings(idb.data, dv[DATA_VALUES], DATA_STRUCTS.get(idb.data.bl_rna.identifier) or (), idb, DATA_PREFIX, DATA_PREFIX + DATA_VALUES)
             if GEOM in dv and dv[GEOM] is not MISSING and idb.mode != "EDIT":
                 write_geometry(idb.data, dv[GEOM])          # after the settings (lattice resolution)
         if SETTINGS_KEY in values and values[SETTINGS_KEY] is not MISSING:
@@ -201,7 +205,13 @@ def object_body(ob) -> dict:
         "sys": _group_json(_sys_group(ob)),     # D114: Blender 5 keeps add-ons' data apart
         **_data_body(data),                     # D122: other data, to make it again when it's gone
         **_anim_body(ob),                       # D135: its animation, and its action if it's the only user
+        **_pose_body(ob),                       # #830
     }
+
+
+def _pose_body(ob) -> dict:
+    r = _part("the pose", pose_values, ob) if ob.type == "ARMATURE" else None
+    return {"pose": r} if r and r is not _FAILED else {}
 
 
 def _anim_body(ob) -> dict:
@@ -222,8 +232,12 @@ _REMAKE = {"Camera": lambda n, v: bpy.data.cameras.new(n),
            "TextCurve": lambda n, v: bpy.data.curves.new(n, type="FONT")}
 for _lt in ("PointLight", "SunLight", "SpotLight", "AreaLight"):
     _REMAKE[_lt] = (lambda t: lambda n, v: bpy.data.lights.new(n, type=t))(_lt[:-5].upper())
+for _lt in ("Sphere", "Plane", "Volume"):
+    _REMAKE["LightProbe" + _lt] = (lambda t: lambda n, v: bpy.data.lightprobes.new(n, t))(_lt.upper())
+_REMAKE.update(Armature=lambda n, v: bpy.data.armatures.new(n), Curves=lambda n, v: bpy.data.hair_curves.new(n),
+               PointCloud=lambda n, v: bpy.data.pointclouds.new(n))
 OBJECT_TYPES_REMADE = frozenset({"MESH", "EMPTY", "CAMERA", "SPEAKER", "LATTICE", "META", "CURVE", "SURFACE",
-                                 "FONT", "LIGHT", "VOLUME"})
+                                 "FONT", "LIGHT", "VOLUME", "ARMATURE", "LIGHT_PROBE", "CURVES", "POINTCLOUD"})
 
 
 def _data_body(d) -> dict:
@@ -232,9 +246,11 @@ def _data_body(d) -> dict:
     t = d.bl_rna.identifier
     out = {"data_type": t, "data_values": settings.settings_of(d, _DATA_SKIP, DATA_STRUCTS.get(t) or ()),
            "data_props": id_props(d)}
-    geo = geometry_of(d)
+    geo = _read_geometry(d, t, True) if t in ("Curves", "PointCloud") else geometry_of(d)
     if geo is not None:
         out["data_geom"] = geo
+    if t == "Armature":
+        out["data_bones"] = bones_of(d)
     return out
 
 
@@ -243,6 +259,8 @@ def _remake_data(body):
     make = _REMAKE.get(t)
     if make is None:
         return None
+    if t == "PointCloud" and (body.get("data_geom") or {}).get("n") and "resize" not in bpy.types.PointCloud.bl_rna.functions:
+        return None                 # Blender 4.2 can't give a cloud points: said ("can't be brought back"), never an empty one
     vals = body.get("data_values") or {}
     d = make(body.get("data_name") or body.get("name") or "Data", vals)
     if body.get("data"):
@@ -282,8 +300,9 @@ def _recreate_object(scene, uid, body, snap):
         return ob
     if not isinstance(body, dict):
         log.warn("an object can't be brought back: its details weren't recorded")
+        refused(path=uid)       # as below: the next look makes no step of it
         return None
-    data = idmap.find(body["data"]) if body.get("data") else None
+    data = had = idmap.find(body["data"]) if body.get("data") else None
     if data is None and body.get("type") == "MESH" and snap is not None:
         from .. import datarec
         data = datarec.make_mesh(body.get("data_name") or body.get("name") or "Mesh", body.get("data"), snap,
@@ -295,13 +314,23 @@ def _recreate_object(scene, uid, body, snap):
             refused(("remake", str(e)), f"could not make {body.get('name')}'s data again: {e}", e)
             data = None
     if data is None and body.get("type") not in ("EMPTY",):
-        log.warn(f"{body.get('name')} can't be brought back: its data is gone")
+        from .. import persistence
+        persistence._warn_once(f"{body.get('name')} can't be brought back: its data is gone")
+        refused(path=uid)       # the next look makes no step of it; a path of its own: the line above has said it
         return None
-    ob = bpy.data.objects.new(body.get("name") or "Object", data)
+    picture = isinstance(data, bpy.types.Image)     # an empty's: objects.new() refuses it
+    ob = bpy.data.objects.new(body.get("name") or "Object", None if picture else data)
+    if picture:
+        ob.data = data
     ob[idmap.UID_PROP] = uid
     idmap.note(ob, uid)
     note_name(ob, body.get("name") or "Object")
     _link_recorded(scene, ob, body)
+    if had is None and body.get("data_bones"):
+        write_bones(ob, body["data_bones"])     # bones are made in Edit Mode, so once it is an object in the scene (#831)
+    # again, now it has an owner: what it points to (a hair's surface) comes back later, or was deleted since and left the kept data (#891)
+    if body.get("data_values") and data.users - data.use_fake_user == 1:       # another object's data now: its own steps say what it holds
+        write_settings(data, body["data_values"], DATA_STRUCTS.get(body["data_type"]) or (), ob, DATA_PREFIX, DATA_PREFIX + DATA_VALUES)
     ob.matrix_basis = to_rna(body["matrix"])
     if body.get("parent_inverse"):        # kept without a parent too: deleting a parent leaves it (setting one resets it)
         ob.matrix_parent_inverse = to_rna(body["parent_inverse"])
@@ -313,14 +342,14 @@ def _recreate_object(scene, uid, body, snap):
     props = dict(body.get("props") or {})
     if "rotation_mode" in props:                 # the mode first: setting it converts the rotation
         set_struct_values(ob, {"rotation_mode": props.pop("rotation_mode")})
-    set_struct_values(ob, props)                 # exact location, rotation, scale and the rest
+    set_struct_values(ob, props, ob, "", SETTINGS_KEY)                 # exact location, rotation, scale and the rest
     if body.get("constraints"):
         _write_constraints(ob, body["constraints"])
     for w in body.get("modifiers") or ():
         try:
             m = ob.modifiers.new(w["name"], w["type"])
             m.name = w["name"]
-            set_struct_values(m, w.get("values") or {}, ob, f'modifiers["{m.name}"].')
+            set_struct_values(m, w.get("values") or {}, ob, f'modifiers["{m.name}"].', MOD_PREFIX + m.name)
             _set_id_props(m, w.get("custom"))
             _set_gn_inputs(m, w.get("gn"))
             _set_physics_modifier(ob, m, w)
@@ -342,6 +371,11 @@ def _recreate_object(scene, uid, body, snap):
     _write_group(ob, body.get("custom") or {})
     if body.get("sys"):
         _write_group(_sys_group(ob, create=True), body["sys"])
+    if body.get("pose"):
+        ob.data = data                          # #830: this gives a new armature object its pose bones at once
+        write_pose(ob, body["pose"])            # before the animation: drivers need the bones' constraints and properties
+        if any(n[2] == POSE_KEY for n in core.MISSING_REFS.get(uid, {}).values()):
+            core.WANTED[uid, "object", POSE_KEY] = body["pose"]     # its target comes later: a file just opened has no state of it
     if isinstance(body.get("anim"), dict):
         write_anim_of(ob, body["anim"])         # D135
     return ob

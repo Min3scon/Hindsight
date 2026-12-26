@@ -2,7 +2,8 @@
 from __future__ import annotations
 
 import bpy
-from .core import refused, _UI_PROPS, animated_slots, set_struct_values, struct_values
+from .core import refused, _UI_PROPS, set_struct_values, struct_values
+from .drivers import animated_slots
 from .idprops import _group_json, _write_group
 from .keys import ANIMATED, _BONES_CACHE
 from .membership import _write_constraints
@@ -27,7 +28,9 @@ def bones_of(arm) -> dict:
                      "values": struct_values(b, _BONE_SKIP),
                      "colls": sorted(c.name for c in getattr(b, "collections", ()))})
     colls = [[c.name, bool(getattr(c, "is_visible", True))] for c in getattr(arm, "collections_all", ())]
-    rec = _BONES_CACHE[k] = {"bones": rows, "collections": colls}
+    # only the bones with a colour; no "colors" at all = recorded before colours were (#891): left as they are
+    colors = {b.name: {"palette": b.color.palette, "custom": struct_values(b.color.custom)} for b in arm.bones if b.color.palette != "DEFAULT"}
+    rec = _BONES_CACHE[k] = {"bones": rows, "collections": colls, "colors": colors}
     return rec
 
 
@@ -57,12 +60,24 @@ def write_bones(ob, rec) -> None:
             if c is not None and c.is_visible != vis:
                 c.is_visible = vis
         if _bone_shape(arm) != shape:
-            _edit_bones(ob, want)
+            here = bpy.context.scene.collection.objects
+            away = bpy.context.scene.objects.get(ob.name) != ob     # in another scene only: no Edit Mode for it in this one (#891)
+            if away:
+                here.link(ob)
+            try:
+                _edit_bones(ob, want)
+            finally:
+                if away:
+                    here.unlink(ob)
         for w in want:
             b = arm.bones.get(w["name"])
             if b is None:
                 continue
             set_struct_values(b, w.get("values") or {})
+            color = rec.get("colors", {}).get(b.name, {"palette": "DEFAULT"})
+            if "colors" in rec and (b.color.palette != "DEFAULT" or color["palette"] != "DEFAULT"):
+                b.color.palette = color["palette"]
+                set_struct_values(b.color.custom, color.get("custom") or {})
             have = {c.name for c in b.collections}
             for cn in set(w.get("colls") or ()) - have:
                 c = arm.collections_all.get(cn)
@@ -159,7 +174,9 @@ def write_pose(ob, want: dict) -> None:
             continue
         try:
             if pb.rotation_mode != row.get("rotation_mode", pb.rotation_mode):
-                pb.rotation_mode = row["rotation_mode"]
+                pb.rotation_mode = row["rotation_mode"]      # converts the rotation, animated numbers too: the animation plays again
+                if ob.animation_data is not None:
+                    ob.update_tag(refresh={"TIME"})
             for f, _k in _POSE_FIELDS:
                 v = row.get(f)
                 if not v:

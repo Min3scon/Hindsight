@@ -50,6 +50,8 @@ _FIXED = struct.Struct("<BBBBQdI")
 SNAPSHOTS_KEY = "_snapshots"
 UNJOIN = "unjoin"        # in a JOIN step's extra: played the other way round
 UNJOIN_ENCODING = 32     # such a step's encoding number, so an older build keeps it and never plays it
+LISTS_ENCODING = 33      # a step with values of bytes: they stand as arrays in the snapshot LISTS: an older build keeps it too
+LISTS = "$lists"
 _KINDS = {DELTA: 0, TOPO: 1, JOIN: 2, DATA: 3}
 RECORDS_FLAG = 16
 _MISSING_JSON = {"$": "missing"}
@@ -103,40 +105,45 @@ def snapshot_from_bytes(b) -> Snapshot:
 
 
 # --------------------------------------------------------------------------- data records
-def _enc_value(v):
+def _enc_value(v, lists=None):
     if v is MISSING:
         return _MISSING_JSON
     if isinstance(v, (tuple, list)):
-        return [_enc_value(x) for x in v]
+        return [_enc_value(x, lists) for x in v]
     if isinstance(v, dict):
-        return {"$d": {str(k): _enc_value(x) for k, x in v.items()}}
+        return {"$d": {str(k): _enc_value(x, lists) for k, x in v.items()}}
+    if isinstance(v, bytes):                        # a million points' numbers (#831)
+        lists[str(len(lists))] = np.frombuffer(v, np.float32)
+        return {"$a": str(len(lists) - 1)}
     return v
 
 
-def _dec_value(v):
+def _dec_value(v, lists):
     if isinstance(v, dict):
         if v == _MISSING_JSON:
             return MISSING
         if len(v) == 1 and isinstance(v.get("$d"), dict):
-            return {k: _dec_value(x) for k, x in v["$d"].items()}
+            return {k: _dec_value(x, lists) for k, x in v["$d"].items()}
+        if len(v) == 1 and "$a" in v:
+            return lists[v["$a"]].tobytes()
         raise ValueError("records: unexpected object value")
     if isinstance(v, list):
-        return [_dec_value(x) for x in v]
+        return [_dec_value(x, lists) for x in v]
     return v
 
 
-def records_to_bytes(records: list) -> bytes:
-    out = [[r.adapter, r.target, [[p, _enc_value(o), _enc_value(n)] for p, (o, n) in r.changes.items()]]
+def records_to_bytes(records: list, lists=None) -> bytes:
+    out = [[r.adapter, r.target, [[p, _enc_value(o, lists), _enc_value(n, lists)] for p, (o, n) in r.changes.items()]]
            for r in records]
     return json.dumps(out, separators=(",", ":"), allow_nan=True).encode("utf-8")
 
 
-def records_from_bytes(b) -> list:
+def records_from_bytes(b, lists=None) -> list:
     out = []
     for adapter, target, changes in json.loads(bytes(b).decode("utf-8")):
         if not isinstance(adapter, str) or not isinstance(target, str):
             raise ValueError("records: bad adapter or target")
-        out.append(DataChange(adapter, target, {str(p): (_dec_value(o), _dec_value(n)) for p, o, n in changes}))
+        out.append(DataChange(adapter, target, {str(p): (_dec_value(o, lists), _dec_value(n, lists)) for p, o, n in changes}))
     return out
 
 
@@ -172,7 +179,10 @@ def step_to_bytes(step: Step, codec: str = "auto", effort: int = NORMAL, strong:
         raise ValueError(f"unknown step kind {step.kind!r}")
     extra = dict(step.extra or {})
     snaps = extra.pop(SNAPSHOTS_KEY, None)
-    parts = [_delta_args(d) for d in step.deltas]
+    parts, lists = [_delta_args(d) for d in step.deltas], {}
+    records = records_to_bytes(step.records, lists) if step.records else None
+    if lists:
+        snaps = {**(snaps or {}), LISTS: Snapshot({}, lists)}
     # snapshots stay lists of buffers until the engine joins the body (no full-size copies before it)
     before = _snapshot_parts(step.before) if step.before is not None else None
     after = _snapshot_parts(step.after) if step.after is not None else None
@@ -180,26 +190,31 @@ def step_to_bytes(step: Step, codec: str = "auto", effort: int = NORMAL, strong:
     blob = _N.step_encode(
         step.kind, int(step.seq), float(step.time or 0.0), step.label or "", step.mode or "", step.target or "",
         _dumps(extra) if extra else b"", parts, before, after, snap_parts,
-        records_to_bytes(step.records) if step.records else None, effort == QUICK, codec, strong)
-    if extra.get(UNJOIN):
-        blob = with_encoding(blob, UNJOIN_ENCODING)
+        records, effort == QUICK, codec, strong)
+    if lists or extra.get(UNJOIN):
+        blob = with_encoding(blob, LISTS_ENCODING if lists else UNJOIN_ENCODING)
     if VERIFY and not same_step(step, step_from_bytes(blob)):
         raise AssertionError(f"step {step.seq}: written blob does not read back the same")
     return blob
 
 
 def _plain(b):
-    """What the engine reads: an unjoin step (UNJOIN_ENCODING) is encoding 3 under another number."""
-    if not is_unjoin(b):
+    """What the engine reads: a step of UNJOIN_ENCODING or LISTS_ENCODING is encoding 3 or 4 under another number."""
+    if not (is_unjoin(b) or has_lists(b)):
         return b
     if crc32(bytes(b[8:])) != struct.unpack("<I", bytes(b[4:8]))[0]:
         raise CorruptStep("step blob: checksum mismatch")
-    return with_encoding(b, 3)
+    return with_encoding(b, 3 if is_unjoin(b) else 4)       # 4: a step with records
 
 
 def is_unjoin(b) -> bool:
     head = bytes(b[:11])
     return len(head) == 11 and head[:4] == STEP_MAGIC and head[10] == UNJOIN_ENCODING
+
+
+def has_lists(b) -> bool:
+    head = bytes(b[:11])
+    return len(head) == 11 and head[:4] == STEP_MAGIC and head[10] == LISTS_ENCODING
 
 
 def _only_unjoin(b, kind, extra) -> None:
@@ -251,11 +266,23 @@ def step_from_bytes(b) -> Step:
         after = _snapshot(after) if after is not None else None
         if snaps is not None:
             extra[SNAPSHOTS_KEY] = {uid: _snapshot(s) for uid, s in snaps}
-        records = records_from_bytes(rec_b) if rec_b is not None else []
+        lists = extra[SNAPSHOTS_KEY].pop(LISTS).arrays if has_lists(b) else None
+        if lists and not extra[SNAPSHOTS_KEY]:
+            del extra[SNAPSHOTS_KEY]
+        records = records_from_bytes(rec_b, lists) if rec_b is not None else []
     except (ValueError, KeyError, TypeError, UnicodeDecodeError, RecursionError) as e:
         raise CorruptStep(f"step blob: damaged ({e})") from e
     return Step(seq=seq, label=label, mode=mode, target=target, time=t, kind=kind, deltas=out,
                 before=before, after=after, extra=extra, records=records)
+
+
+def ids_in(e) -> set:
+    """The ids of data in the records of an entry's step, a packed one's not read: a save may ask it of all steps."""
+    s = e.step                  # first: the packer sets the blob, then takes the step
+    if s is None and not _N.step_info(_plain(e.blob))[-1]:
+        return set()            # no records: a mesh step isn't unpacked for this
+    b = records_to_bytes(s.records or [], {}) if s is not None else _N.step_decode(_plain(e.blob))[13] or b""
+    return {x for x in set(b.decode().split('"')) if len(x) == 16}      # (and other texts that long, harmless)
 
 
 def version_of(b) -> int:
@@ -303,7 +330,7 @@ def is_unknown(b) -> bool:
     """Do step bytes `b` say they use an encoding this build has no decoder for (a later build's)? Read from the
     step prefix alone (dev/FORMAT5_ENCODINGS.md); bytes that aren't a step are damage, not unknown."""
     try:
-        return _N.step_encoding(b[:11]) not in (*_N.ENCODINGS, UNJOIN_ENCODING)  # the prefix alone (#125)
+        return _N.step_encoding(b[:11]) not in (*_N.ENCODINGS, UNJOIN_ENCODING, LISTS_ENCODING)  # the prefix alone (#125)
     except CorruptStep:
         return False
 
@@ -337,7 +364,8 @@ def same_step(a: Step, b: Step) -> bool:
             return False
     if not (_same_snap(a.before, b.before) and _same_snap(a.after, b.after)):
         return False
-    if records_to_bytes(a.records) != records_to_bytes(b.records):
+    la, lb = {}, {}
+    if records_to_bytes(a.records, la) != records_to_bytes(b.records, lb) or not _same_arrays(la, lb):
         return False
     ea, eb = dict(a.extra or {}), dict(b.extra or {})
     sa, sb = ea.pop(SNAPSHOTS_KEY, None), eb.pop(SNAPSHOTS_KEY, None)
@@ -357,4 +385,7 @@ def recompress(b) -> bytes | None:
     inside the engine and must give exactly the same data. None if there's nothing to gain."""
     if is_unjoin(b):
         return None                # small as it is; the engine doesn't know the number
+    if has_lists(b):
+        b = _N.recompress(_plain(b))
+        return b and with_encoding(b, LISTS_ENCODING)
     return _N.recompress(b)

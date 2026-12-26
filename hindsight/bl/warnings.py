@@ -176,8 +176,8 @@ TXT_EV_LISTS = "Lists in constraint settings (such as Armature constraint target
 TXT_EV_STRIPS = "Video Editor strips aren't recorded"
 TXT_EV_EDIT_BIG = ("Edit Mode is recorded as one step per visit on this mesh: it has more than {n:,} vertices "
                    "(Edit Mode steps up to, in the preferences)")
-TXT_EV_COMEBACK = ("A deleted {kind} comes back only while its data is still in this session "
-                   "(meshes, empties, lights, cameras, curves, text, lattices, metaballs and volumes always come back)")
+TXT_EV_COMEBACK = ("A deleted {kind} comes back while its data is in the file: a crash or Blender's Purge Unused "
+                   "Data can take that away (every other kind of object always comes back)")
 TXT_EV_NEW_COLLECTIONS = ("Collections you make or delete are undone only when the scene is recorded "
                           "(Record > Objects added and deleted)")
 TXT_EV_SHARED_MESH = ("Shares its mesh with {owner} (a linked duplicate): changes to the mesh are recorded "
