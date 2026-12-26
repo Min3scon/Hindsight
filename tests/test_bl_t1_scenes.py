@@ -98,6 +98,20 @@ def test_a_scene_made_changed_and_deleted():
     _walk(states, seqs)
 
 
+def test_a_window_that_shows_the_scene_gets_another_one():
+    """Going back over a scene's making removes it. Every window that showed it shows another scene then: one left
+    without a scene crashes Blender 4.2 (its own remove only looks after the window in use)."""
+    states, seqs = _run(OPS[:1])
+    win = bpy.context.window_manager.windows[0]
+    win.scene = bpy.data.scenes["Made"]
+    steps = {(u, e.seq) for u, h in runtime.reg().histories.items() for e in h.entries}
+    L.goto_after(seqs[0])
+    assert read() is None and win.scene == bpy.data.scenes["Scene"], (read(), win.scene)
+    L.goto_after(seqs[1])
+    assert read() == states[1], (read(), states[1])
+    assert {(u, e.seq) for u, h in runtime.reg().histories.items() for e in h.entries} == steps
+
+
 def test_a_scene_made_again_keeps_its_history():
     """Going back over the deletion makes the scene again with its id: its history goes on from there."""
     states, seqs = _run()
@@ -452,6 +466,7 @@ def test_the_window_layout_cant_be_put_back():
 
 if __name__ == "__main__":
     H.run(test_a_scene_made_changed_and_deleted)
+    H.run(test_a_window_that_shows_the_scene_gets_another_one)
     H.run(test_a_scene_made_again_keeps_its_history)
     H.run(test_the_first_scene_deleted)
     H.run(test_a_deleted_scene_comes_back_after_save_and_reload)
