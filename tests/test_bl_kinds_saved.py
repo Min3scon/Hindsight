@@ -231,14 +231,16 @@ def test_an_object_without_its_details_makes_no_step():
 def test_two_at_once_and_a_second_scene():
     for second in (False, True):
         low, _top, _was = begin("armature")
-        go(low)
         if second:
-            C.window.scene = D.scenes.new("Two"); tick(); L.tick_like("Scene"); tick()
+            C.window.scene = D.scenes.new("Two"); runtime.set_global(C, True); tick(); L.tick_like("Scene"); tick()
+        else:
+            go(low)
         low = length()
         for kind in ("armature", "hair curves", "mesh"):
             KINDS[kind][0](); tick(); L.tick_like(kind); tick()
         top, was = length(), look()
         go(low)
+        assert not (second and look()), sorted(look())
         meshes = [m.name for m in D.meshes if m.users]
         save_open("two")
         assert [m.name for m in D.meshes] == meshes, "a mesh the history holds whole is in the file too"
