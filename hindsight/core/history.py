@@ -30,10 +30,21 @@ _PERSONS = frozenset({"idprops", "sysprops", "data.idprops", "data.sysprops", "c
 _NODES, _NODE = 1, 2       # where a part stands: among a tree's nodes (the person names them), in a node's record
 
 
+def is_struct(value) -> bool:
+    """Is this value of a record the settings of a struct in it (and no reference, curve or node tree)?"""
+    return type(value) is dict and not value.keys() & {"ref", "points", "nodes"}
+
+
+def _nested(key, value, at) -> bool:
+    return is_struct(value) and key not in ("anim", "view_layers") and (
+        at in ("settings", "data.values", "values", "props", "nested") or str(at).startswith("@part:"))
+
+
 def _later(key, value, at) -> bool:
     """Is this part of a record one that older versions didn't read? Every kind added inside a record goes in here, with where it stands."""
-    return ((key, at) in (("out", _NODE), ("node_tree", "data.values"), ("grease_pencil", "values"))      # (#727, #820)
-            or type(value) is dict and value.keys() == {"set", "points"})
+    return ((key, at) in (("out", _NODE), ("node_tree", "data.values"))      # (#727)
+            or type(value) is dict and value.keys() == {"set", "points"}
+            or _nested(key, value, at) or key == "nested" and str(at).startswith("mod:"))      # (#747 to #752)
 
 
 def known(old, now, at=""):
@@ -51,7 +62,8 @@ def _known(old, now, at):
     if tree := at is not _NODES and "node" in old and "node" in now:      # a node of another type under the same name is another node
         types = {n: t for n, t in old["nodes"]}
         now = {**now, "node": {n: now["node"][n] for n, t in now["nodes"] if types.get(n) == t}}
-    new = {k: known(old[k], b, _NODE if at is _NODES else _NODES if tree and k == "node" else k) if k in old else b
+    new = {k: known(old[k], b, _NODE if at is _NODES else _NODES if tree and k == "node" else "" if at == "view_layers"      # (the person names those)
+                          else "nested" if _nested(k, b, at) else k) if k in old else b
            for k, b in now.items() if k in old or _later(k, b, at)}
     if tree:         # a node or link made again is the last of its list: its place there is no change
         # (but the order of the links into ONE socket is a change: a Join Geometry node's result depends on it)

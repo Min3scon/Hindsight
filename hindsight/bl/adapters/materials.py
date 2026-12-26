@@ -299,16 +299,7 @@ def material_record(m, owner=None) -> dict:
     rec = kept(_MAT_CACHE, k, nt)
     if rec is not None:
         return rec
-    vals = struct_values(m, _MAT_SKIP)
-    gp = getattr(m, "grease_pencil", None)       # #820 (a world has none)
-    if gp is not None:
-        vals["grease_pencil"] = struct_values(gp)
-    for p, idx in animated_paths(m).items():     # (a Material has no path_from_id: struct_values can't mark them)
-        at, _dot, p = p.rpartition(".")
-        d = vals.get(at) if at else vals
-        if isinstance(d, dict) and p in d:
-            d[p] = without_driven(d[p], idx)
-    rec = {"values": vals}
+    rec = {"values": struct_values(m, _MAT_SKIP, anim=animated_paths(m))}
     if nt is not None:
         rec["tree"] = capture_tree(nt)
         _TREE_MAT[nt.session_uid] = k
@@ -371,7 +362,7 @@ def capture_tree(nt) -> dict:
 
 
 _ITEM_COLLS_SKIP = frozenset({"inputs", "outputs", "internal_links", "panel_states"})
-_ITEM_SKIP = frozenset(_UI_PROPS | {"color"})
+_ITEM_SKIP = frozenset(_UI_PROPS | {"color", "format"})
 
 
 def _sock_index(socks, sock) -> int:
@@ -451,13 +442,10 @@ def write_material(muid: str, rec: dict, make: str = "") -> None:
     _MAT_CACHE.pop(m.session_uid, None)
     _OBMAT_CACHE.clear()
     try:
-        vals = dict(rec.get("values") or {})
-        gp = vals.pop("grease_pencil", None)
+        vals = rec.get("values") or {}
+        if vals.get("grease_pencil") and m.grease_pencil is None:         # #820: made again (_make_again)
+            bpy.data.materials.create_gpencil_data(m)
         set_struct_values(m, vals)
-        if gp:
-            if m.grease_pencil is None:         # made again (_make_again)
-                bpy.data.materials.create_gpencil_data(m)
-            set_struct_values(m.grease_pencil, gp)
         tree = rec.get("tree")
         if tree and getattr(m, "node_tree", None) is not None:
             write_tree(m.node_tree, tree)
