@@ -22,9 +22,10 @@ def test_no_thread_up_to_5_0_and_steps_are_packed_all_the_same():
         runtime.packer.stop()
         runtime.packer = store.Packer(threaded=not runtime.NO_THREADS)
         ob = H.make_mesh(1500, name="W")
+        H.enter(ob, "SCULPT")
         n = store.WAITING_MAX + 24
         for i in range(n):
-            H.fake_stroke(ob, i, n=80)
+            H.fake_stroke(ob, 10 + i, n=80)
             assert H.commit(ob) is not None
             assert not OLD or runtime.packer.pending() <= store.WAITING_MAX, "unpacked steps pile up"
         want = [e.to_bytes("auto") for e in runtime.history_of(ob).entries]

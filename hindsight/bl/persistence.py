@@ -644,7 +644,7 @@ def _on_journal(rtype, header, payload_fn=None) -> None:
             _J["op"] = None             # the next step looks again
             log.error_once(("ties", str(e)), f"crash-recovery ties error: {e}", e)
     q = _JW["q"]
-    if getattr(payload_fn, "on_main", False):
+    if runtime.NO_THREADS or getattr(payload_fn, "on_main", False):
         drain_journal_writer()                 # the records stay in order
     elif (q is not None and q.unfinished_tasks) or getattr(payload_fn, "size", 0) >= BIG_RECORD[0]:
         _writer_queue().put((j, rtype, header, payload_fn))       # R079: encoded and written by the helper
