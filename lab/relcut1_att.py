@@ -10,10 +10,14 @@ from hindsight.bl import datarec, runtime, idmap
 from tests import t1_gate_lib as L
 C, D, O = bpy.context, bpy.data, bpy.ops
 out("FILE", hindsight.__file__, bpy.app.version_string)
+def deep(a, b, p):
+    if isinstance(a, dict) and isinstance(b, dict): return [x for k in {**a, **b} if a.get(k, "-") != b.get(k, "-") for x in deep(a.get(k, "-"), b.get(k, "-"), f"{p}.{k}")]
+    if isinstance(a, (list, tuple)) and isinstance(b, (list, tuple)) and len(a) == len(b): return [x for i, (c, d) in enumerate(zip(a, b)) if repr(c) != repr(d) for x in deep(c, d, f"{p}[{i}]")]
+    return [f"{p}: {str(a)[:70]} -> {str(b)[:70]}"]
 DIFFS = []; real = datarec._diff
 def spy(old, new, hidden=None):
     r = real(old, new, hidden)
-    if r: DIFFS.append("; ".join(f"{k[0]}/{k[1]}: {str(a)[:150]} -> {str(b)[:150]}" for k, (a, b) in list(r.items())[:5]))
+    if r: DIFFS.append("; ".join(x for k, (a, b) in r.items() for x in deep(a, b, f"{k[0]}/{k[1]}"))[:500])
     return r
 datarec._diff = spy
 def tick(): C.view_layer.update(); runtime._tick_once(); datarec.tick(); C.view_layer.update()
@@ -86,6 +90,30 @@ CASES = {
  "u_bevel": [A(circle), A(circle, "Follow"), ("Bevel", bevel), MV()], "u_taper": [A(circle), A(circle, "Follow"), ("Taper", taper), MV()], "u_follow": [A(circle), A(text, "Words"), ("Follow", follow), MV()],
  "u_mirror": [A(circle), A(plane, "Mir"), ("Mirror", mirror), MV()], "u_gn": [A(circle), A(plane, "Gn"), ("GN", gn), MV()], "u_inst": [A(circle), A(empty, "Inst"), ("Inst", inst), MV()],
 }
+def dup(n):
+    sel(n); O.object.duplicate(); C.object.name = "Dup"; C.object.location.y = 3
+def DUP(n): return [("Duplicate", lambda: dup(n)), MV("Dup"), MV()]
+def coll_new(): sel("Thing"); O.collection.create(name="Inst")
+def coll_scene(): c = D.collections.new("Inst"); C.scene.collection.children.link(c); c.objects.link(ob()); C.scene.collection.objects.unlink(ob())
+def coll_inst(): O.object.collection_instance_add(collection="Inst", location=(5, 0, 0)); C.object.name = "Shown"
+def gn_mod(): ob("Gn").modifiers.new("GN", "NODES")
+def gn_new(): g = D.node_groups.new("G", "GeometryNodeTree"); g.interface.new_socket("Geometry", in_out="OUTPUT", socket_type="NodeSocketGeometry"); g.nodes.new("NodeGroupOutput"); ob("Gn").modifiers[0].node_group = g
+def gn_node(): D.node_groups["G"].nodes.new("GeometryNodeObjectInfo")
+def gn_set(): D.node_groups["G"].nodes["Object Info"].inputs[0].default_value = ob()
+def gn_in(): g = D.node_groups["G"]; g.interface.new_socket("O", in_out="INPUT", socket_type="NodeSocketObject")
+def gn_inset(): m = ob("Gn").modifiers[0]; k = next(i.identifier for i in m.node_group.interface.items_tree if i.name == "O"); m[k] = ob(); ob("Gn").update_tag()
+def ac_new(): ob().constraints.new("ARMATURE")
+def ac_add(): ob().constraints[0].targets.new()
+def ac_tar(): ob().constraints[0].targets[0].target = ob("Arm")
+def ac_bone(): ob().constraints[0].targets[0].subtarget = "Bone"
+GN = [("Mod", gn_mod), ("Group", gn_new), ("Node", gn_node), ("Set", gn_set)]
+CASES.update({
+ "d_bevel": [A(circle), A(circle, "Follow"), ("Bevel", bevel), *DUP("Follow")], "d_follow": [A(circle), A(text, "Words"), ("Follow", follow), *DUP("Words")], "d_mirror": [A(circle), A(plane, "Mir"), ("Mirror", mirror), *DUP("Mir")],
+ "d_childof": [A(plane), A(empty, "Parent"), ("ChildOf", childof), *DUP("Thing")], "d_child": [A(plane), A(empty, "Child"), ("Child set", child), *DUP("Child")], "d_gn": [A(circle), A(plane, "Gn"), *GN, *DUP("Gn")],
+ "c_group": [A(plane), ("Collection", coll_new), MV()], "c_inst": [A(plane), ("Collection", coll_new), ("Instance", coll_inst), MV()], "c_scene": [A(plane), ("Collection", coll_scene), ("Instance", coll_inst), MV()], "c_scene_dup": [A(plane), ("Collection", coll_scene), ("Instance", coll_inst), *DUP("Shown")],
+ "g_steps": [A(circle), A(plane, "Gn"), *GN, MV()], "g_first": [A(plane, "Gn"), *GN[:3], A(circle), GN[3], MV()], "g_empty": [A(plane, "Gn"), *GN[:3], MV("Gn")], "g_input": [A(circle), A(plane, "Gn"), *GN[:2], ("Input", gn_in), ("Set in", gn_inset), MV()],
+ "a_steps": [A(plane), A(arm, "Arm"), ("Con", ac_new), ("Target", ac_add), ("Arm set", ac_tar), ("Bone", ac_bone), MV()],
+})
 class Stop(Exception): pass
 def main():
     acts = CASES[case]; H.fresh(); L.track_all(); datarec.set_file_tracked(True); runtime.set_global(C, True); tick(); L.tick_like("Start"); tick(); O.ed.undo_push(message="Start"); low = ln(); seen = {low: ptrs()}
@@ -97,7 +125,7 @@ def main():
     def compare(where, stage):
         now = steps()
         if now != was:
-            out("CUT", where, "by", stage, "| gone", [(nm(s[0]), s[2]) for s in was if s not in now], "made", [(nm(s[0]), s[2]) for s in now if s not in was], "| diff", DIFFS[-2:]); raise Stop
+            out("CUT", where, "of", top, "by", stage, "| gone", [(nm(s[0]), s[2]) for s in was if s not in now], "made", [(nm(s[0]), s[2]) for s in now if s not in was], "| diff", DIFFS[-2:]); raise Stop
     def look(where, place=None):
         if place in seen:
             now = ptrs(); s = seen[place]
@@ -119,6 +147,9 @@ def main():
                 if 0 <= p <= n: runtime.goto(C, p); look(f"own {name}@{p}/{n}", top if p == n else None)
     try:
         if MODE in ("global", "attack"): walk()
+        if MODE == "undo":
+            for p in sorted({low + 1, low, top - 1}):
+                runtime.global_goto(C, top); tick(); compare(f"to top before {p}", "timer"); O.ed.undo_push(message="slid"); runtime.global_goto(C, p); look(f"undo: slid to {p}", p); O.ed.undo(); look(f"undo of the jump to {p}", top)
         if MODE == "attack": own(["Thing"], True)
         if MODE == "own": own([o.name for o in C.scene.objects])
         out("SAME STEPS")
