@@ -2043,9 +2043,23 @@ def _untold() -> dict:
     return {i.session_uid: idmap.uid_of(i) for n in names for i in getattr(bpy.data, n, ())}
 
 
+TWICE_TEXT = "This object was converted twice. Turn on Global history to go further {way}."
+
+
+def _own_stop(h, pos: int) -> int:
+    """#966: pos, or beside the conversion before it that an object's own slider doesn't cross: any but its last one."""
+    es, c = h.entries, h.cursor
+    turned = [i for i in range(max(0, min(c, pos)), len(es)) if datarec.turns(h, i)]
+    walls = [i for i in turned if any(j > i and es[j].target == es[i].target for j in turned)]
+    to = max([pos, *(i + 1 for i in walls if i < c)]) if pos < c else min([pos, *(i for i in walls if i >= c)])
+    if to != pos:
+        tell(TWICE_TEXT.format(way="back" if pos < c else "forward"))
+    return to
+
+
 def goto(context, pos: int, final: bool = True, compared: bool | list = False, failed: set | None = None) -> None:
     """compared: a later frame of a drag, whose first frame compared the paused objects (bridge_paused); see _left.
-    failed: see global_goto."""
+    failed: see global_goto (given: steps brought back after a crash, not the slider)."""
     if _movie_locked(context) and not getattr(goto, "_movie", False):
         return
     if stroke_running():
@@ -2081,6 +2095,8 @@ def goto(context, pos: int, final: bool = True, compared: bool | list = False, f
             if commit_waiting():
                 return
         held = _leave_edit_for_push(context, final)
+        if failed is None:
+            pos = _own_stop(h, pos)
         settle = _left(() if final else [(h, pos)], final, compared)      # (a jump on its own: _goto_history reads)
         _goto_history(h, pos, final)
         settle()
@@ -2864,7 +2880,7 @@ def show_recovered(seqs: set) -> None:
             if h not in failed and not h.held():
                 try:
                     if h is history_of(_ctx_active(context)) and not use_global(context):
-                        goto(context, len(h.entries))
+                        goto(context, len(h.entries), failed=failed)
                     else:
                         _goto_history(h, len(h.entries), True)
                 except Exception as e:

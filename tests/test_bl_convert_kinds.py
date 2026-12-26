@@ -206,6 +206,14 @@ def shape():
     return d.name, [(s.type, [[round(c, 4) for c in q.co] for q in (*s.points, *s.bezier_points)]) for s in d.splines]
 
 
+def own_goto(place):
+    real, told = runtime.tell, []
+    runtime.tell = told.append
+    try: runtime.goto(C, place)
+    finally: runtime.tell = real
+    return told
+
+
 def nothing_put_away(*where):
     left = [d.name for d in (*D.objects, *D.curves, *D.meshes) if "(old)" in d.name]
     assert not left, (*where, "left in the file", left)
@@ -214,17 +222,21 @@ def nothing_put_away(*where):
 def test_converted_there_and_back():
     """Two changes of kind in one history: a jump over both wrote the mesh of the place it came from, and took the last curve's shape for the first one's."""
     circle, edit = bpy.ops.curve.primitive_bezier_circle_add, lambda: setattr(D.objects["Thing"].data.vertices[0].co, "x", 3.0)
-    for add, *acts in ((circle, ("MESH", edit, "CURVE")), (circle, ("MESH", "CURVE")), (bpy.ops.mesh.primitive_plane_add, (edit, "CURVE", "MESH"))):
+    # stop: beside the first of the two, where its own slider goes no further
+    for add, stop, acts in ((circle, 1, ("MESH", edit, "CURVE")), (circle, 1, ("MESH", "CURVE")), (bpy.ops.mesh.primitive_plane_add, 2, (edit, "CURVE", "MESH"))):
         seen = []       # the shape before each act, so at each place of its own history
         def then(act): return lambda: (seen.append(shape()), act() if callable(act) else convert(act))
         was, low, top = record(("Add", lambda: named(add)), *((f"Act {i}", then(act)) for i, act in enumerate(acts[0]))); seen.append(shape()); n = len(seen) - 1
         for own in (True, False):
             runtime.set_global(C, not own); C.view_layer.objects.active = D.objects["Thing"]
             for place in (0, 1, 2, n, 0, n, *range(n, -1, -1), *range(n + 1)):
-                if own: runtime.goto(C, place)
+                if own: told = own_goto(place); assert told == ([runtime.TWICE_TEXT.format(way="back")] if place < stop else []), (acts, place, told)
                 else: runtime.global_goto(C, top - n + place)
-                tick(); same_steps(was, acts, "own" if own else "Global", place); nothing_put_away(acts, place)
-                assert shape() == seen[place], (acts, "own" if own else "Global", place, shape(), seen[place])
+                tick(); datarec.commit(label="Change", uids=None, mesh=True, settled=True); tick()      # (a look at everything finds nothing either)
+                same_steps(was, acts, "own" if own else "Global", place); nothing_put_away(acts, place); at = max(place, stop) if own else place
+                assert shape() == seen[at] and (not own or runtime.scrub_info(C)["pos"] == at), (acts, "own" if own else "Global", place, shape(), seen[at])
+        runtime.global_goto(C, top - n); tick(); runtime.set_global(C, False); told = own_goto(n); tick(); same_steps(was, acts, "from before both")
+        assert told == [runtime.TWICE_TEXT.format(way="forward")] and runtime.scrub_info(C)["pos"] == stop - 1 and shape() == seen[stop - 1], (acts, told, shape())
 
 
 def test_a_converted_object_keeps_its_place_under_its_parent():
@@ -236,10 +248,11 @@ def test_a_converted_object_keeps_its_place_under_its_parent():
     was, low, top = record(("Add", lambda: named(bpy.ops.curve.primitive_bezier_circle_add)), ("Parent", parent), ("Convert", lambda: convert("MESH"))); want = at()
     for place in (top - 1, top, top - 1, top):
         runtime.global_goto(C, place); tick(); same_steps(was, place); nothing_put_away(place); assert at() == want, (place, at(), want)
-    C.view_layer.objects.active = D.objects["Thing"]; bpy.ops.object.mode_set(mode="EDIT")
-    runtime.global_goto(C, top - 1); tick(); ob = D.objects["Thing"]
-    assert (ob.type, ob.mode) == ("CURVE", "OBJECT") and at() == want, (ob.type, ob.mode, at(), want)
-    same_steps(was, "from Edit Mode")
+    for mode in ("EDIT", "SCULPT"):
+        runtime.global_goto(C, top); tick(); C.view_layer.objects.active = D.objects["Thing"]; bpy.ops.object.mode_set(mode=mode)
+        runtime.global_goto(C, top - 1); tick(); ob = D.objects["Thing"]
+        assert (ob.type, ob.mode, C.mode) == ("CURVE", "OBJECT", "OBJECT") and at() == want, (mode, ob.type, ob.mode, C.mode, at(), want)
+        same_steps(was, "from", mode)
 
 
 def test_what_a_text_was_turned_into_is_put_away_without_its_id():
