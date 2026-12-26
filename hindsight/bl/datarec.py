@@ -2190,6 +2190,8 @@ def _on_undo(direction: str):
             rt._apply_to_state(st, mesh_step)
     for hid in unknown - moved:
         h = rt.reg().histories[hid]
+        if h.cursor < len(h.entries):
+            rt.tell(rt.UNKNOWN_UNDO_TEXT)
         h.cursor = len(h.entries)
     for uid in set(_SWITCHES) - queued:
         h = rt.reg().history_for(uid)

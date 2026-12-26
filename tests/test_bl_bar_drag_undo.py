@@ -1,6 +1,9 @@
 import os, sys; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 """#578: a drag of the timeline bar that takes an added object away and makes it anew goes onto Blender's undo, once, at
 its release. Without that entry the next Ctrl+Z ended the real Blender. The drag is the bar's own, the undo is real."""
+import shutil
+import tempfile
+
 import bpy
 
 import tests.harness as H
@@ -180,7 +183,41 @@ def test_scenes_without_the_number():
         u.close()
 
 
+def test_a_save_holds_no_number():
+    """a click, a save: the file has no number and no setting nobody made; Ctrl+Z after it still finds the click"""
+    H.fresh()
+    prefs.FORCE["record_scope"] = "EVERYTHING"
+    H.make_mesh(8, name="O")
+    C.view_layer.update()
+    L.track_all()
+    datarec.finish_operation("set up")
+    look()
+    f = os.path.join(tempfile.mkdtemp(), "a.blend")
+    u = RealUndo()
+    try:
+        for x in (1, 2):
+            u.op("move", lambda: T.translate("O", (x, 0, 0)).run())
+        n = runtime.scrub_info(C)["len"]
+        before = ids()
+        runtime.goto(C, n - 1)
+        mark = datarec._mark()
+        assert mark, "the click left no number"
+        bpy.ops.wm.save_as_mainfile(filepath=f)
+        assert datarec._mark() == mark, "the number did not come back after the save"
+        shutil.copy(f, f + "2.blend")         # (Blender reads nothing out of the file that is open)
+        with bpy.data.libraries.load(f + "2.blend") as (have, take):
+            take.scenes = have.scenes
+        read = take.scenes[0]
+        stored = read.bl_system_properties_get() if hasattr(read, "bl_system_properties_get") else read
+        assert "hindsight" not in (stored.keys() if stored is not None else ()), "the file holds a setting nobody made"
+        bpy.data.scenes.remove(read)
+        u.move("undo")
+        assert runtime.scrub_info(C)["pos"] == n and ids() == before, runtime.scrub_info(C)["pos"]
+    finally:
+        u.close()
+
+
 if __name__ == "__main__":
-    for t in (test_scenes_without_the_number, test_mixed_scene_two_drags_two_undos, test_an_undo_nobody_knows_cuts_nothing, test_there_and_back, test_to_the_start, test_one_step_back, test_there_and_back_over_moves_is_no_entry):
+    for t in (test_a_save_holds_no_number, test_scenes_without_the_number, test_mixed_scene_two_drags_two_undos, test_an_undo_nobody_knows_cuts_nothing, test_there_and_back, test_to_the_start, test_one_step_back, test_there_and_back_over_moves_is_no_entry):
         H.run(t)
     H.finish()

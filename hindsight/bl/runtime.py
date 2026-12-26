@@ -2520,6 +2520,7 @@ def tell_refusal() -> None:
 
 
 NOT_READ_YET_TEXT = "This stroke on '{name}' isn't a step: its mesh hadn't been read before it. The next stroke is recorded"
+UNKNOWN_UNDO_TEXT = "Undo went to a place Hindsight doesn't know. The slider is at the end; nothing was lost"
 PAUSED_STROKE_TEXT = "This stroke on '{name}' isn't a step: {why}"
 
 
