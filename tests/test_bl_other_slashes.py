@@ -87,6 +87,8 @@ def test_turned_slashes_make_no_step():
             tick()
             setattr(get(), near, value)         # a step of its own, in the same recorded value as the path
             tick()
+            bpy.context.scene.frame_end = 77            # another history with a step ahead: it stays where it is (_back_together)
+            tick()
             was = steps()
             for at in (1, END):
                 slider(at)
@@ -96,7 +98,7 @@ def test_turned_slashes_make_no_step():
                 assert cursors() == place, (kind, path, at, "the slider moved")
             now = getattr(get(), name)
             assert now != path and now.replace("\\", "/") == path.replace("\\", "/"), ("Blender turns it", now, path)
-            for at in (0, END, 1, END, 2, END):
+            for at in (0, 1, END, 0, 2, END, 1, END):       # (0 to 1: made again, and no later step writes its paths)
                 slider(at)
                 for o in bpy.data.objects:      # looked at again: an object made again has its paths as recorded
                     o.update_tag()
@@ -127,6 +129,8 @@ def real_changes():
     for name in ("filepath", "path", "directory", "cache_directory"):
         for a, b in (("a/b", "a\\b"), ("a\\b", "a/b")):
             yield cube, (lambda n=name: bpy.data.objects["Cube"][n]), (lambda v, n=name: bpy.data.objects["Cube"].__setitem__(n, v)), a, b
+    for a, b in (("a/b", "a\\b"), ("a\\b", "a/b")):        # Blender's own text that is no path
+        yield (lambda: None), (lambda: cores().stamp_note_text), (lambda v: setattr(cores(), "stamp_note_text", v)), a, b
     yield (lambda: setattr(cores(), "threads_mode", "FIXED")), (lambda: cores().threads), (lambda v: setattr(cores(), "threads", v)), 4, 5
 
 
