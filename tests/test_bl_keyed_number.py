@@ -4,7 +4,8 @@ import contextlib, os, sys; sys.path.insert(0, os.path.join(os.path.dirname(__fi
 from unittest import mock
 import bpy
 import tests.harness as H
-from hindsight.bl import datarec, prefs, runtime
+from hindsight.bl import datarec, log, prefs, runtime
+from hindsight.bl.adapters import keyed
 
 C, D = bpy.context, bpy.data
 PATH = 'nodes["Value"].outputs[0].default_value'
@@ -230,11 +231,142 @@ def test_a_jump_that_fails_leaves_no_old_number():
     assert steps() == before
 
 
+@both
+def test_a_number_typed_comes_back_after_frame_changes_in_the_middle():
+    assert typed(0.7) == 1
+    D.objects["Box"].location.x += 1
+    done("Move")
+    before = steps()
+    go(-1)
+    done()
+    for frame in (5, 1):
+        C.scene.frame_set(frame)
+        done()
+    go(0)
+    done()
+    go(None)
+    done()
+    assert steps() == before
+    shows(0.7)
+
+
+@both
+def test_a_number_typed_on_a_hidden_object_comes_back():
+    D.objects["Box"].hide_viewport = True
+    done("Hide")
+    C.scene.frame_set(20)
+    done()
+    assert typed(0.3) == 1
+    there_and_back()
+    shows(0.3)
+
+
+@both
+def test_a_strip_at_half_strength_makes_no_step():
+    """The number is a mix then: what the active action's curve gives is not what Blender plays."""
+    ad = D.materials["Paint"].node_tree.animation_data
+    s = ad.nla_tracks.new().strips.new("S", 1, ad.action)
+    if hasattr(s, "action_slot"):
+        s.action_slot = ad.action_slot
+    ad.action_influence = 0.5
+    ad.action.update_tag()
+    done("Strip")
+    done()
+    typed(0.7)
+    before = steps()
+    for frame in (20, 7, 1):
+        C.scene.frame_set(frame)
+        done()
+        D.objects["Box"].update_tag()
+        D.materials["Paint"].node_tree.update_tag()
+        done()
+        assert steps() == before, (frame, steps() - before)
+
+
+@both
+def test_a_colour_with_one_channel_driven():
+    nt = D.materials["Paint"].node_tree
+    rgb = nt.nodes.new("ShaderNodeRGB").name
+    path = PATH.replace("Value", rgb)
+    for i in (1, 2, 3):
+        nt.keyframe_insert(path, index=i, frame=1)
+    nt.driver_add(path, 0).driver.expression = "0.25"
+    done("Colour")
+    done()
+    nt.nodes[rgb].outputs[0].default_value[1] = 0.9
+    done("Value")
+    done()
+    with mock.patch.object(log, "error_once") as told:
+        there_and_back()
+    assert not told.called, told.call_args
+    assert abs(nt.nodes[rgb].outputs[0].default_value[1] - 0.9) < 1e-6
+
+
+@both
+def test_after_blenders_undo():
+    bpy.ops.ed.undo_push(message="a")
+    assert typed(0.7) == 1
+    bpy.ops.ed.undo_push(message="b")
+    D.objects["Box"].location.x += 1
+    done("Move")
+    bpy.ops.ed.undo_push(message="c")
+    bpy.ops.ed.undo()
+    before = steps()
+    done()
+    done()
+    print("INFO undo", out().default_value, len(steps() - before), len(before - steps()))
+    assert before == steps(), "Blender's undo made or cut a step"
+    v = 0.0 if out().default_value else 0.7
+    assert typed(v) == 1, (v, "no step")
+
+
+@both
+def test_an_error_is_told_once_and_the_number_stays_recorded():
+    assert typed(0.7) == 1
+    before = steps()
+    for name in ("touch", "settle_curves"):
+        with mock.patch.object(keyed, name, side_effect=RuntimeError(f"planted {name} {C.scene.hindsight.use_global}")) as planted, \
+                mock.patch.object(log, "_emit") as told:
+            for at in (0, None, 0, None):
+                go(at)
+        assert planted.call_count > 1, name
+        assert len([c for c in told.call_args_list if "planted" in str(c) and "keyed number" in str(c)]) == 1, told.call_args_list
+        assert steps() == before
+        go(0)
+        go(None)
+        shows(0.7)
+    there_and_back()
+    shows(0.7)
+
+
+@both
+def test_a_jump_that_fails_halfway_leaves_no_old_number():
+    assert typed(0.7) == 1
+    D.objects["Box"].location.x += 1
+    done("Move")
+    write = datarec.write
+
+    def half(*a, **k):
+        write(*a, **k)
+        raise RuntimeError("no")
+    with mock.patch.object(datarec, "write", side_effect=half) as wrote, contextlib.suppress(RuntimeError):
+        go(0)
+    assert wrote.called
+    done()
+    assert not keyed._BEFORE and not keyed._TOUCHED
+    typed(0.3)
+    there_and_back()
+    shows(0.3)
+
+
 if __name__ == "__main__":
     for test in (test_a_drag_and_then_its_key_stay, test_the_curves_number_typed_after_a_slider_move_is_a_step,
                  test_the_number_shown_typed_on_a_hidden_object_makes_no_step, test_a_key_on_the_number_shown_keeps_it,
                  test_the_number_shown_typed_comes_back, test_the_last_number_typed_again_after_a_frame_change_is_a_step,
                  test_what_only_the_curve_plays_is_no_step,
-                 test_a_number_blender_clamps_is_the_curves, test_a_jump_that_fails_leaves_no_old_number):
+                 test_a_number_blender_clamps_is_the_curves, test_a_jump_that_fails_leaves_no_old_number,
+                 test_a_number_typed_comes_back_after_frame_changes_in_the_middle, test_a_number_typed_on_a_hidden_object_comes_back,
+                 test_a_strip_at_half_strength_makes_no_step, test_a_colour_with_one_channel_driven, test_after_blenders_undo,
+                 test_an_error_is_told_once_and_the_number_stays_recorded, test_a_jump_that_fails_halfway_leaves_no_old_number):
         H.run(test)
     H.finish()

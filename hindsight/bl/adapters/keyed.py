@@ -6,13 +6,13 @@ import contextlib
 import bpy
 from .. import idmap
 from .drivers import _fcurves, _live
-from .keys import ACT_PREFIX, ANIMATED, LMAT_PREFIX, LWORLD_PREFIX, MAT_PREFIX, NG_PREFIX, WORLD_PREFIX, _MAT_CACHE
-from .materials import _TREE_MAT, _set_socket, _socket_value
+from .keys import ACT_PREFIX, ANIMATED, LMAT_PREFIX, LWORLD_PREFIX, MAT_PREFIX, NG_PREFIX, WORLD_PREFIX
+from .materials import _set_socket, _socket_value
 
 _FRAME = [None]         # the frame the timer saw last
 _NOTED: dict = {}       # node tree -> what its curves played when its recorded numbers were set
-_BEFORE: dict = {}      # node tree this jump touches -> its keyed numbers before
-_TOUCHED: dict = {}     # (datablock, key) of such a tree -> the state, did the jump write the tree?
+_BEFORE: set = set()    # the node trees this jump touches
+_TOUCHED: dict = {}     # (datablock, key) of such a tree -> the state
 _LEFT: dict = {}        # history -> the last step and the frame when the slider left the end (None: of the one that jumps)
 _END: dict = {}         # node tree -> the last step, the frame and its keyed numbers when the slider left the end
 _TREES = (MAT_PREFIX, NG_PREFIX, LMAT_PREFIX, WORLD_PREFIX, LWORLD_PREFIX)
@@ -94,9 +94,9 @@ def look() -> None:
     """The timer: frame 1, 5 and 1 again is a change too (what is noted holds only the frame of the last commit)."""
     _BEFORE.clear()     # (a jump that failed left them; one never runs over a tick)
     _TOUCHED.clear()
-    if (frame := bpy.context.scene.frame_current) != _FRAME[0]:
+    if (frame := bpy.context.scene.frame_current_final) != _FRAME[0]:
         _FRAME[0] = frame
-        _LEFT.clear()
+        _LEFT.clear()       # (else a number typed at the end is lost: Blender played another one since)
         _NOTED.update(dict.fromkeys(_NOTED))
 
 
@@ -114,33 +114,32 @@ def touch(idb, uid, st, keys) -> None:
     hidden = isinstance(idb, bpy.types.Object) and not idb.visible_get()
     if None not in _LEFT or not (ids or hidden):
         return
-    every = hidden or any(p.startswith(ACT_PREFIX) for ps in keys.values() for p in ps)
+    every = hidden or any(p.startswith(ACT_PREFIX) for ps in keys.values() for p in ps)     # (1,000 slots: only what is written)
     for k in list(st.values) if every else [(a, t + i) for a in keys for i in ids for t in _TREES]:
         if k not in st.values or not k[1].startswith(_TREES):
             continue
         nt = tree_of(k[1])
         if hidden or k[1].rpartition(":")[2] in ids or nt is not None and idmap.uid_of(nt.animation_data.action) in ids:
-            _TOUCHED.setdefault((uid, k), [st, False])[1] |= k[1] in keys.get(k[0], ())
+            _TOUCHED[uid, k] = st
             if nt is not None and nt.session_uid not in _BEFORE:
-                nums, end, u = _live_numbers(nt, _curves(nt)), _LEFT[None], nt.session_uid
-                _BEFORE[u] = nums
-                if end and end[1] == bpy.context.scene.frame_current_final and _END.get(u, (0,))[0] is not end:
-                    _END[u] = (end, nums)
+                end, u = _LEFT[None], nt.session_uid
+                _BEFORE.add(u)
+                if end and _END.get(u, (0,))[0] is not end:
+                    _END[u] = (end, _live_numbers(nt, _curves(nt)))
 
 
-def settle_curves(vals, k, nt, wrote, h) -> None:
-    """The end of a jump, after Blender played the keyframes: the number back that was there (at the end of the slider, or
-    where the jump wrote none) or the recorded one, and the record takes it."""
+def settle_curves(vals, k, nt, h) -> None:
+    """The end of a jump, after Blender played the keyframes: the number back that was there (at the end of the slider) or
+    the recorded one, and the record takes it."""
     nums, curves = {}, _curves(nt)
     end, kept = _END.get(nt.session_uid, (None, None))
     if end is None or end != _end(h):
-        kept = {} if wrote else _BEFORE.get(nt.session_uid, {})
+        kept = {}
     for n in curves if isinstance(vals[k], dict) else ():
         want, sock = _number(vals[k], n), nt.nodes[n].outputs[0]
         if want is not None and ANIMATED not in (want if isinstance(want, list) else [want]):
             if _socket_value(sock) != (want := kept.get(n, want)):
                 _set_socket(sock, want)
-                _MAT_CACHE.pop(_TREE_MAT.get(nt.session_uid, nt.session_uid), None)
             nums[n] = _socket_value(sock)
     if nums:
         vals[k] = _with_numbers(vals[k], nums)

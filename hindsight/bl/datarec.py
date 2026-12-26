@@ -1623,7 +1623,7 @@ def let_drivers_run() -> None:
                       for u in (uid, k[1].rpartition(":")[2])]      # (a material is recorded with the object)
     played = list(_PLAYED.items())
     _PLAYED.clear()
-    trees = [(st.values, k, nt, wrote, _rt().reg().history_for(uid)) for (uid, k), (st, wrote) in keyed._TOUCHED.items()
+    trees = [(st.values, k, nt, _rt().reg().history_for(uid)) for (uid, k), st in keyed._TOUCHED.items()
              if k in st.values and (nt := keyed.tree_of(k[1])) is not None]
     ran = False
     with _rt().suspended():
