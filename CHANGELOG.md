@@ -23,6 +23,10 @@ Two different changes made quickly after each other (Location X then Y, two sett
 
 A driver stays when you go back over it and forward again, and the value it took over is what it was at the places before it; files with such steps no longer lose any (#681, #682).
 
+Keyframes come back on Blender 4.5 when the slider shows their step again, and Movie Mode finds its keyframes there when the scene shares its action with an object (#804).
+
+Objects that share one action, and a shape key and its object, keep every keyframe step when the slider goes back and forward (#810).
+
 History is never dropped (decision 3, #283): the Steps per object preference and its 10,000 step cap are gone, and past the memory limit the oldest steps are no longer dropped; a warning shows instead ("Memory limit passed"). Steps go only when you ask (Delete earlier steps, or recording after going back).
 
 This build was tested headless on Blender 4.2 and 5.0 to 5.3, and in real Blender windows on 5.3 and 4.2: painting in every mode, Multires, Dyntopo, Movie Mode with its renders, the slider and the earlier test rounds. The release rounds on 5.0 to 5.2 in a window are still to come.

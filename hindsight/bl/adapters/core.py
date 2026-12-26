@@ -5,9 +5,10 @@ import bpy
 import contextlib
 import math
 import struct
+from itertools import repeat
 from ...core.types import MISSING
 from .. import idmap, log
-from .keys import ANIMATED
+from .keys import ANIMATED, ANIM_KEY
 
 
 # ID type (bl_rna identifier) -> ((path, kind, category), ...). kind: "value" or "ref" (ID pointer).
@@ -225,17 +226,19 @@ def put_each(items, put, failed) -> None:
         items = [item for item, _e in left]
 
 
-def same(a, b) -> bool:
+def same(a, b, path="") -> bool:
     """Exact equality for normalised values: floats bit for bit (so -0.0 differs from 0.0 and a NaN
-    equals the same NaN), lists element by element, everything else by type and value."""
+    equals the same NaN), lists element by element, everything else by type and value.
+    path: where they are recorded. In how something plays its animation, "" and None are both no slot (#810)."""
     if type(a) is not type(b):
         return False
     if isinstance(a, float):
         return a == b != 0.0 or _F64.pack(a) == _F64.pack(b)      # (equal and not zero: the bits are the same)
     if isinstance(a, list):
-        return len(a) == len(b) and all(map(same, a, b))
+        return len(a) == len(b) and all(map(same, a, b, repeat(path)))
     if isinstance(a, dict):
-        return a.keys() == b.keys() and all(same(a[k], b[k]) for k in a)
+        return a.keys() == b.keys() and all(
+            same(a[k], b[k], path) or k == "slot" and path.endswith(ANIM_KEY) and not a[k] and not b[k] for k in a)
     return a == b
 
 
@@ -325,16 +328,16 @@ class Adapter:
 
     def changed(self, path: str, old, new) -> bool:
         """True if a recorded value differs from the one read now (exact by default)."""
-        return not same(old, new)
+        return not same(old, new, path)
 
 
-def _without_animated(a, b) -> bool:
+def _without_animated(a, b, path="") -> bool:
     """True if a and b differ outside what an animation sets (ANIMATED, whole or per item)."""
     if a == ANIMATED or b == ANIMATED:
         return False
     if isinstance(a, list) and isinstance(b, list) and len(a) == len(b) and (ANIMATED in a or ANIMATED in b):
         return any(not same(x, y) for x, y in zip(a, b) if x != ANIMATED and y != ANIMATED)
-    return not same(a, b)
+    return not same(a, b, path)
 
 
 _SIMPLE_PATH: dict = {}      # RNA path -> True when it is one attribute name (no dot, no index)
@@ -346,7 +349,7 @@ class RNAAdapter(Adapter):
 
     def changed(self, path, old, new) -> bool:
         # Keying a value, or a driver taking it over, is not a change the user made: it isn't a step
-        return _without_animated(old, new)
+        return _without_animated(old, new, path)
 
     changed.equal_means_unchanged = True    # identical values are never a change (datarec's fast path)
 
