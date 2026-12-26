@@ -185,8 +185,8 @@ def _beside(names=("own", "beside", "window", "kept")):
 
 
 def _all_there(at, why):
-    d = os.path.dirname(at["own"])
-    there = [open(p, "rb").read() for p in glob.glob(os.path.join(d, "*.hsj"))]
+    there = [open(p, "rb").read() for n in ("own", "beside")       # not the records of other files in the folder
+             for p in glob.glob(glob.escape(at[n][:-4]) + "*.hsj")]
     for i in range(len(at)):
         assert any(bytes([i]) * 50 in b for b in there), (why, list(at)[i], "is gone")
 
@@ -1005,6 +1005,43 @@ def test_damage_behind_the_steps_of_a_record_never_makes_it_an_empty_one():
                 assert now == many, (hit, now, many)
             else:
                 assert R.notes(), (hit, "nothing said")
+
+
+def test_a_step_before_the_damage_counts_when_an_opening_went_on_behind_it():
+    """What an opening recorded by itself is left out, back to the damage and no further: that may have been the opening."""
+    step, hurt = ("STEP", {"hist": "a" * 16}, b"made"), ("DAMAGED", {"head": b"", "raw": b""}, b"")
+    outside = [("STEP", {"hist": "b" * 16}, b"outside"), ("META", {"saved": {"b" * 16: 1}}, b"")]
+    assert persistence._made_since_save([("SAVE", {}, b""), step, hurt, *outside]) == [step, hurt]
+
+
+def test_a_record_whose_damage_is_before_its_last_save_is_never_an_empty_one():
+    save, hurt = ("SAVE", {}, b""), ("DAMAGED", {"head": b"", "raw": b""}, b"")
+    assert persistence._made_since_save([save, hurt, save]) == [hurt]
+
+
+def test_a_save_in_blender_45_keeps_the_damaged_record_of_another_window():
+    """Another program held the damaged record as its window saved, so the save went behind the damage (Journal.truncate).
+    That window is closed, and this one saves: the damaged record is the only one with that step."""
+    R.setup()
+    path, _reg, at = _beside(("own", "beside"))
+    with journal.Journal(at["beside"]) as j:
+        j.append("SAVE", {"save_id": "d" * 16, "s": "S9"})
+    with open(at["beside"], "rb") as fh:
+        data = bytearray(fh.read())
+    data[data.index(bytes([1]) * 50) + 49] ^= 1
+    with open(at["beside"], "wb") as fh:
+        fh.write(data)
+    fd, _sure = journal.hold(at["beside"])                  # as a living Blender does
+    try:
+        persistence._J["beside"] = path
+        assert persistence._open_journal(path).path != at["beside"]
+        os.close(fd)
+        persistence._end_beside(path)
+    finally:
+        persistence._J["beside"] = None
+        persistence._close_journal()
+    there = [open(p, "rb").read() for p in glob.glob(glob.escape(at["beside"][:-4]) + "*.hsj")]
+    assert any(bytes([1]) * 49 in b for b in there), "the damaged record is gone"
 
 
 if __name__ == "__main__":
