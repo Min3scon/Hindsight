@@ -15,6 +15,8 @@ KINDS = {"action": lambda: D.actions.new("Un"), "image": lambda: D.images.new("U
          "pencil": lambda: getattr(D, "annotations", D.grease_pencils).new("Un"), "palette": lambda: D.palettes.new("Un"),
          "material": lambda: D.materials.new("Un"), "group": lambda: D.node_groups.new("Un", "ShaderNodeTree"),
          "chain": lambda: chain()}      # Blender drops the material and writes the action, which then has no user
+OTHER = ([bpy.app.binary_path, "-b", "--factory-startup", "--python-exit-code", "1", "--python-expr"] if bpy.app.binary_path
+         else [sys.executable, "-c"])       # inside the program sys.executable is a Python without bpy
 place = lambda: tuple(int(runtime.scrub_info(C)[k]) for k in ("pos", "len"))
 
 
@@ -47,7 +49,7 @@ def case(kind, back, read_s, seed=0, real=None):
     was = steps(), place()
     bpy.ops.wm.save_as_mainfile(filepath=FILE)
     if real:            # another Blender, without Hindsight
-        subprocess.run([sys.executable, "-c", f"import bpy, os; D = bpy.data; bpy.ops.wm.open_mainfile(filepath={FILE!r}); {real}; "
+        subprocess.run([*OTHER, f"import bpy, os; D = bpy.data; bpy.ops.wm.open_mainfile(filepath={FILE!r}); {real}; "
                         "bpy.ops.wm.save_mainfile(); os._exit(0)"], check=True)
     bpy.ops.wm.open_mainfile(filepath=FILE)
     look()
