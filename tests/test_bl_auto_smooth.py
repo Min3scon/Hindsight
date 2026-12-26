@@ -16,7 +16,7 @@ PACK = {"pack": True} if bpy.app.version >= (5, 0, 0) else {}
 ASSETS = sorted(glob.glob(os.path.join(bpy.utils.system_resource("DATAFILES", path="assets"), "**", "*.blend"), recursive=True))
 which = lambda: {(h.uid, e.seq, e.meta.get("label")) for h in runtime.reg().histories.values() for e in h.entries}
 mods = lambda: [(m.name, m.node_group and m.node_group.name) for m in D.objects["O"].modifiers]
-SAVED = [int(x) for x in os.environ.get("AS_SAVED", "-1,1").split(",")]        # the slider's place in the saved file: one where the group is used
+SAVED = [int(x) for x in os.environ.get("AS_SAVED", "-1,0,1").split(",")]        # the place of the slider in the saved file: at 0 (auto: at -1 too) nothing uses the group
 count = lambda: len(runtime._groups(runtime._visible_uids()))
 
 
