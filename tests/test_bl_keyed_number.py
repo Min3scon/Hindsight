@@ -271,6 +271,18 @@ def test_the_number_of_an_object_hidden_later_comes_back():
 
 
 @both
+def test_the_slider_leaves_a_number_typed_while_hidden():
+    """Blender tells nobody of it, so it may be in no step; the slider must not take it all the same."""
+    D.objects["Box"].hide_viewport = True
+    done("Hide")
+    C.scene.frame_set(20)
+    done()
+    typed(0.3)
+    there_and_back()
+    shows(0.3)
+
+
+@both
 def test_an_error_while_a_number_is_recorded_costs_no_step():
     with mock.patch.object(keyed, "_curves", side_effect=RuntimeError(f"planted {C.scene.hindsight.use_global}")) as planted, \
             mock.patch.object(log, "_emit") as told:
@@ -392,7 +404,7 @@ if __name__ == "__main__":
                  test_what_only_the_curve_plays_is_no_step,
                  test_a_number_blender_clamps_is_the_curves, test_a_jump_that_fails_leaves_no_old_number,
                  test_a_number_typed_comes_back_after_frame_changes_in_the_middle, test_the_number_of_an_object_hidden_later_comes_back,
-                 test_an_error_while_a_number_is_recorded_costs_no_step,
+                 test_the_slider_leaves_a_number_typed_while_hidden, test_an_error_while_a_number_is_recorded_costs_no_step,
                  test_a_strip_at_half_strength_makes_no_step, test_a_colour_with_one_channel_driven, test_after_blenders_undo,
                  test_an_error_is_told_once_and_the_number_stays_recorded, test_a_jump_that_fails_halfway_leaves_no_old_number):
         H.run(test)

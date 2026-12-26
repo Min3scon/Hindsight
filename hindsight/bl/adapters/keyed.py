@@ -119,8 +119,11 @@ def touch(idb, uid, st, keys) -> None:
         if k not in st.values or not k[1].startswith(_TREES):
             continue
         nt = tree_of(k[1])
-        if hidden or k[1].rpartition(":")[2] in ids or nt is not None and idmap.uid_of(nt.animation_data.action) in ids:
+        written = k[1].rpartition(":")[2] in ids or nt is not None and idmap.uid_of(nt.animation_data.action) in ids
+        if hidden or written:
             _TOUCHED[uid, k] = st
+            if nt is not None and not written and isinstance(rec := st.values[k], dict):    # (typed while hidden, it is in no step: it stays)
+                st.values[k] = _with_numbers(rec, {n: v for n, v in _live_numbers(nt, _curves(nt)).items() if _number(rec, n) is not None})
             if nt is not None and nt.session_uid not in _BEFORE:
                 end, u = _LEFT[None], nt.session_uid
                 _BEFORE.add(u)
