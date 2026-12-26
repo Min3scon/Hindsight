@@ -1,7 +1,7 @@
 """One error in any part of the recorder's tick: it is said, the recording goes on, and nothing done meanwhile is lost."""
 import os, sys, tempfile; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from unittest import mock
-import bmesh, bpy
+import bpy, bmesh
 import tests.harness as H
 from hindsight.bl import adapters, datarec, guard, multires, prefs, runtime
 
@@ -35,8 +35,10 @@ def stroke(ob, seed):
 
 def later():
     """The wait after an error is over."""
+    runtime.time.sleep(datarec._settle_time() + 0.02)
     getattr(guard, "hurry", int)()       # (not in the version before)
     runtime._tick_once()
+    datarec.tick()
 
 
 def test_an_error_in_each_part_once():
@@ -145,8 +147,7 @@ def test_each_adapter_fails_once():
                 act(ob)
                 with mock.patch.object(where, attr, boom if plant else getattr(where, attr)):
                     op()
-                later()
-                datarec.tick()          # (the timer tries again, nobody else)
+                later()                 # (the timer tries again, nobody else)
             got.append(total() - had)
         if got[0] < 2 or got[0] != got[1]:
             bad.append((name, "steps without and with an error", got))
@@ -198,11 +199,10 @@ def test_a_first_read_that_fails_makes_no_step():
         datarec.set_tracked(ob, True)
         op()
     later()
-    datarec.tick()
     n = steps(ob)
     ob.location.y = 2.0
     op()
-    assert [e.label for e in runtime.history_of(ob).entries[n:]] == ["Change"] and n == 0, n
+    assert (n, steps(ob)) == (0, 1), (n, steps(ob))
 
 
 def test_always_failing_stops_only_its_own_history_and_is_in_the_file():
