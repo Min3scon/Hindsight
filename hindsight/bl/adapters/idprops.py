@@ -320,7 +320,8 @@ def _set_id_props(owner, props: dict) -> None:
             # shortcut: a driven one that is gone comes back as 0.0; record its type if a whole number or a list needs it
             v = with_current(v, owner.get(k, [0.0] * len(v) if isinstance(v, list) else 0.0))
             owner[k] = v
-            if isinstance(v, (bool, int)) and type(owner[k]) is not type(v):    # Blender 5 keeps the type it has
+            if (isinstance(v, (bool, int)) and type(owner[k]) is not type(v)    # Blender 5 keeps the type it has
+                    and (k.endswith("_use_attribute") or not isinstance(owner, bpy.types.NodesModifier))):    # an input: its socket's
                 del owner[k]
                 owner[k] = v
         except Exception:
