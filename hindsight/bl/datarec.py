@@ -1085,16 +1085,20 @@ def _moves_only(changes: dict) -> list:
     """The keys of changes that only come and go with ownership. An action that appears or goes
     while the object starts or stops playing one (the first keyframe, D120) is a change of its own, and so
     is a material put in or taken out of the slots (D163: made with a slot, it goes back with it; D188)."""
-    assigned = any(k[0] == "object" and adapters.assignment_path(k[1]) for k in changes)
     # D163 only for a material put in or taken out of the slots: one in them on both sides that an
     # object starts or stops recording changed owner (a stale owner's values after a jump, say)
     old, new = ({m for row in v[:-1] for m in row[1:] if m} if v is not MISSING else set()
                 for v in changes.get(("object", "slots"), (MISSING, MISSING)))
     slotted = old ^ new
-    return [k for k, (a, b) in changes.items()
-            if (a is MISSING or b is MISSING) and adapters.owned_path(k[0], k[1])
-            and not (assigned and k[1].startswith(adapters.ACT_PREFIX))
-            and not (k[1].startswith(_MAT_PATHS) and k[1].split(":", 1)[1].split("|", 1)[0] in slotted)]
+    moves = [k for k, (a, b) in changes.items()
+             if (a is MISSING or b is MISSING) and adapters.owned_path(k[0], k[1])
+             and not (k[1].startswith(_MAT_PATHS) and k[1].split(":", 1)[1].split("|", 1)[0] in slotted)]
+    # #716: a material's own animation that changed owner (another object's slot was emptied) takes its action along,
+    # and a node tree's that plays nothing says nothing of it
+    nothing = [None, adapters.idprops._NO_ANIM[adapters.ANIM_KEY]]
+    assigned = any(k[0] == "object" and adapters.assignment_path(k[1])
+                   and not (k in moves and (adapters.MATA_OWN in k[1] or (a if b is MISSING else b) in nothing)) for k, (a, b) in changes.items())
+    return [k for k in moves if not (assigned and k[1].startswith(adapters.ACT_PREFIX))]
 
 
 _MAT_PATHS = (adapters.MAT_PREFIX, adapters.MATP_PREFIX, adapters.MATA_PREFIX)
