@@ -304,6 +304,65 @@ namespace Hindsight.Editor.Tests
             yield return NextIsRecorded();
         }
 
+        [UnityTest]
+        public IEnumerator AfterUndoOfTheNextChangeEveryPlaceShowsItsOwnValues([Values(0, 1, 2, 3)] int undos)
+        {
+            for (int x = 1; x <= 2; x++) { Move(other, x); yield return Quiet(); }
+            int at = Writer.Position(id);
+            yield return Refused(() => Label(big, Huge));
+            yield return NextIsRecorded();
+            for (int i = 0; i < undos; i++)
+            {
+                if (i > 0) { Undo.PerformRedo(); yield return Quiet(); Assert.AreEqual(at + 1, Writer.Position(id), "Redo goes one step ahead"); }
+                Undo.PerformUndo(); yield return Quiet();
+                Assert.AreEqual(at, Writer.Position(id), "Undo goes one step back");
+            }
+            if (undos == 3) // as after a script reload: nothing is remembered, and the scene is compared
+            {
+                LogAssert.Expect(LogType.Error, NotRecorded);
+                HindsightSceneCapture.refused.Clear();
+                foreach (bool on in new[] { false, true }) { HindsightSettings.Preferences.recordingEnabled = on; HindsightSettings.Save(); yield return Quiet(); }
+            }
+            foreach (int step in undos == 0 ? new[] { at, at - 1, at + 1 } : new[] { at - 1, at + 1, at })
+            {
+                HindsightRestore.Instance.JumpTo(id, step); yield return Quiet();
+                Assert.AreEqual(step > at ? Huge.Length : 1, big.waypoints[0].label.Length, "the text at place " + (step - at));
+                CheckpointTests.AssertSame(CheckpointTests.Live(scene), Here(), "the scene is that place's state");
+            }
+            yield return NextIsRecorded(); // on a branch of its own
+        }
+
+        [UnityTest]
+        public IEnumerator AfterUndoOfTheNextChangeTheSavedSceneIsCompared()
+        {
+            Assert.IsTrue(EditorSceneManager.SaveScene(scene, ScenePath)); yield return Quiet();
+            id = HindsightSceneCapture.GetSceneIdForHistory(scene);
+            yield return Refused(() => Label(big, Huge));
+            yield return NextIsRecorded();
+            Undo.PerformUndo(); yield return Quiet();
+            Assert.IsTrue(EditorSceneManager.SaveScene(scene)); yield return Quiet();
+            LogAssert.Expect(LogType.Error, NotRecorded);
+            EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+            scene = EditorSceneManager.OpenScene(ScenePath, OpenSceneMode.Single); yield return Quiet();
+        }
+
+        [Test]
+        public void IdsWithAQuoteAreReadBackAsTheyAre()
+        {
+            var step = new SceneStep { SceneId = id, Name = "Edit", Also = new[] { "a\"b" } };
+            CollectionAssert.AreEqual(new[] { "a\"b" }, SceneState.ObjectIds(JournalStepWriter.ToRecord(step).CopyPayload()));
+        }
+
+        [UnityTest]
+        public IEnumerator AnOrdinaryChangeRefusedWithATooBigOneIsNamed()
+        {
+            LogAssert.Expect(LogType.Error, new Regex("could not record .*(HS_Big, HS_Other|HS_Other, HS_Big)"));
+            Undo.IncrementCurrentGroup(); Undo.RecordObjects(new UnityEngine.Object[] { big, other }, "Edit");
+            big.waypoints[0].label = Huge; other.localPosition = Vector3.right; Undo.FlushUndoRecordObjects();
+            yield return Quiet();
+            yield return NextIsRecorded();
+        }
+
         /// <summary>One change that no step holds: said once, no step, no branch, every place the same, still recording.</summary>
         private IEnumerator Refused(Action change, int events = 0)
         {

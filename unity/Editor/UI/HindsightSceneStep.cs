@@ -166,7 +166,7 @@ namespace Hindsight.Editor
                 : JsonUtility.ToJson(payload));
             if (step.Also != null) // not a field: it would be written out on every step
             {
-                byte[] also = Encoding.UTF8.GetBytes(",\"also\":[\"" + string.Join("\",\"", step.Also) + "\"]}");
+                byte[] also = Encoding.UTF8.GetBytes("," + JsonUtility.ToJson(new AlsoPayload { also = new List<string>(step.Also) }).Substring(1));
                 int end = bytes.Length - 1;
                 const int maxPayload = 4 << 20; // HistoryCodec.MaxPayloadBytes: internal to Hindsight.Data, HistoryRecord throws above it
                 if (end + also.Length > maxPayload) step.Also = null; // a later step names them
@@ -189,6 +189,8 @@ namespace Hindsight.Editor
         }
 
         // Its own payload: JsonUtility writes a null field of a serializable class out in full, on every step.
+        [Serializable] private sealed class AlsoPayload { public List<string> also; }
+
         [Serializable]
         private sealed class SceneStepPayload
         {

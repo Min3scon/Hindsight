@@ -43,6 +43,7 @@ namespace Hindsight.Editor
         {
             if (!refused.TryGetValue(sceneId, out HashSet<string> all)) refused[sceneId] = all = new HashSet<string>(StringComparer.Ordinal);
             all.UnionWith(ids);
+            if (all.Count == 0) refused.Remove(sceneId);
         }
         /// <summary>The object ID of a scene's lighting and render settings in a step.</summary>
         public const string SceneSettingsId = "scene-settings";
@@ -1042,7 +1043,7 @@ namespace Hindsight.Editor
                 bool matched = jump || HindsightUndoSteps.instance.Move(group, redo, (sceneId, line, step) =>
                 {
                     if (!((StepWriter ?? defaultWriter) is EngineStepWriter writer)) return;
-                    writer.MoveCursor(sceneId, writer.LineOf(sceneId, line, step), redo ? step : step - 1);
+                    writer.MoveCursor(sceneId, writer.LineOf(sceneId, line, step), redo ? step : step - 1, true);
                     HistoryChanged?.Invoke();
                 }) > 0 || restBack;
                 // Unity's redo brings that rest back: it gets its step then, and goes with the group from there on.
@@ -1454,8 +1455,8 @@ namespace Hindsight.Editor
                 }
                 catch (Exception exception)
                 {
-                    SceneObjectState first = step.Objects.Count > 0 ? step.Objects[0].After ?? step.Objects[0].Before : null;
-                    ReportCaptureError(exception, "\"" + step.Name + "\" on " + (first?.name ?? "the scene") + (step.Objects.Count > 1 ? " and " + (step.Objects.Count - 1) + " more" : ""), step.Written);
+                    List<string> names = step.Objects.ConvertAll(change => (change.After ?? change.Before)?.name ?? "the scene");
+                    ReportCaptureError(exception, "\"" + step.Name + "\" on " + (names.Count > 0 ? HindsightAssetHistory.Names(names) : "the scene"), step.Written);
                     if (step.Written) resync.Add(step.SceneId);
                     else { resync.Remove(step.SceneId); Refuse(step.SceneId, step.Objects.ConvertAll(change => change.ObjectId)); } // the places keep their values
                 }

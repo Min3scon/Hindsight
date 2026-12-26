@@ -323,7 +323,7 @@ namespace Hindsight.Editor
             int now = writer.Position(jump.scene);
             HindsightAssetHistory.Restore(writer.AssetsBetween(jump.scene, nowBranch, now, branch, step), false, null,
                 jump.scene, () => writer.AssetsBetween(jump.scene, branch, step, nowBranch, now));
-            writer.MoveCursor(jump.scene, branch, step);
+            writer.MoveCursor(jump.scene, branch, step, true);
             Instance.Changed?.Invoke();
             return true;
         }

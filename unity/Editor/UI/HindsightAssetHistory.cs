@@ -1209,7 +1209,7 @@ namespace Hindsight.Editor
             return instances;
         }
 
-        private static string Names(List<string> names)
+        internal static string Names(List<string> names)
             => string.Join(", ", names.Count > 8 ? names.GetRange(0, 8) : names) + (names.Count > 8 ? " and " + (names.Count - 8) + " more" : "");
 
         // Characters that can't be seen, or that turn the direction of a name, are written out, and so are spaces in a row. A line break stays.

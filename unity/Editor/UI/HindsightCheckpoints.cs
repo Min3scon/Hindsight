@@ -998,9 +998,11 @@ namespace Hindsight.Editor
 
         /// <summary>A jump (#179): the scene is now at <paramref name="step"/> of <paramref name="branch"/>. Kept in the
         /// journal, so the position survives a domain reload and reopening the project.</summary>
-        public void MoveCursor(string sceneId, string branch, int step)
+        public void MoveCursor(string sceneId, string branch, int step, bool undo = false)
         {
             SceneHistory h = History(sceneId);
+            // Unity's Undo and Redo leave what no step holds in the scene: the steps on the way name it. One too many costs a checkpoint, one too few a wrong place (#858).
+            if (undo) HindsightSceneCapture.Refuse(sceneId, ObjectsBetween(sceneId, h.Active.Id, h.Position, branch, step, true));
             if (!h.Branches.TryGetValue(branch ?? MainBranch, out Branch b)) throw new ArgumentException("Hindsight has no branch " + branch + " of " + sceneId + ".");
             Switch(h, b);
             step = Math.Max(0, Math.Min(step, h.Steps.Count));
@@ -1036,7 +1038,7 @@ namespace Hindsight.Editor
 
         /// <summary>The objects whose state can differ between two positions: those named by the steps after the
         /// branches part. A jump touches only these (#179), so a one-step jump applies one diff.</summary>
-        public HashSet<string> ObjectsBetween(string sceneId, string branchA, int a, string branchB, int b)
+        public HashSet<string> ObjectsBetween(string sceneId, string branchA, int a, string branchB, int b, bool also = false)
         {
             SceneHistory h = History(sceneId);
             List<byte[]> sa = h.Branches[branchA ?? MainBranch].Steps, sb = h.Branches[branchB ?? MainBranch].Steps;
@@ -1045,8 +1047,8 @@ namespace Hindsight.Editor
             int common = 0;
             for (int max = Math.Min(a, b); common < max && ReferenceEquals(sa[common], sb[common]); common++) { }
             var ids = new HashSet<string>(StringComparer.Ordinal);
-            for (int s = common; s < a; s++) ids.UnionWith(SceneState.ObjectIds(sa[s]));
-            for (int s = common; s < b; s++) ids.UnionWith(SceneState.ObjectIds(sb[s]));
+            for (int s = common; s < a; s++) if (!also || SceneState.NamesMore(sa[s])) ids.UnionWith(SceneState.ObjectIds(sa[s]));
+            for (int s = common; s < b; s++) if (!also || SceneState.NamesMore(sb[s])) ids.UnionWith(SceneState.ObjectIds(sb[s]));
             return ids;
         }
 
