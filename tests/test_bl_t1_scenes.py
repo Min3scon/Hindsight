@@ -187,8 +187,8 @@ def test_a_scene_made_again_while_another_holds_its_name():
 
 
 def test_an_object_another_scene_uses_comes_back_in_its_collection():
-    """#123: MadeTri is also in the first scene, so it stays in the file after save and reopen while the
-    collection only "Made" had is dropped. Going back over the deletion puts it in that collection made
+    """#123: MadeTri is also in the first scene, so it stays in the file after save and reopen, and since #838 the
+    collection only "Made" had stays too. Going back over the deletion puts it in that collection
     again, not in the scene's own collection."""
     def share():
         bpy.data.scenes["Scene"].collection.objects.link(bpy.data.objects["MadeTri"])
@@ -204,7 +204,7 @@ def test_an_object_another_scene_uses_comes_back_in_its_collection():
         bpy.ops.wm.save_as_mainfile(filepath=path)
         bpy.ops.wm.open_mainfile(filepath=path)
         prefs.FORCE["record_scope"] = "EVERYTHING"
-        assert bpy.data.objects.get("MadeTri") and not bpy.data.collections.get("MadeColl"), "what Blender kept"
+        assert bpy.data.objects.get("MadeTri") and bpy.data.collections.get("MadeColl"), "what the save kept (#838)"
         assert states[2][2] == (("MadeColl", ("MadeTri",)),) and "MadeTri" in states[3][1], states
         _walk(states, seqs, "reopened", look)
     finally:
