@@ -274,6 +274,19 @@ def test_nothing_is_said_when_nothing_is_missing():
     assert opened(path, shapes, {R.NAME: 3, OTHER: 3}) == [], R.notes()
 
 
+def test_a_damaged_record_of_an_opening_is_said():
+    """What an opening after a crash adds, before a change made without Hindsight: nobody can say that all of it is there."""
+    for hit in (0, 4, 5, HEAD.size, HEAD.size + 7):
+        path, shapes = two_objects(f"opening{hit}")
+        assert opened(path, shapes, {R.NAME: 3, OTHER: 3}) == [], R.notes()
+
+        def how(data):
+            data[[r[1] for r in records(data) if data[r[1] + HEAD.size:].startswith(b'{"resync":')][-1] + hit] ^= 1
+        change(path, how)
+        said = opened(path, shapes, {R.NAME: 3, OTHER: 3})
+        assert said == [persistence.CRASH_SOME_TEXT.format(folder=persistence.journal_dir())], (hit, said)
+
+
 def test_a_half_written_end_is_no_damage():
     path, shapes = two_objects("half")
 
