@@ -1154,6 +1154,8 @@ def commit(obj, label: str | None = None, mode: str | None = None, full: bool = 
             # or drops later ones: put the mesh back and say so.
             _put_back_after_native_undo(obj, st, step, NATIVE_UNDO_EDIT_TEXT)
             return None
+        if _undo and to_end(h):
+            return None
     if visit and native and _undo:           # 5.2.6 has an undo stop with Dyntopo off and the mesh in triangles (#579)
         snap = meshio.read_snapshot(obj.data, ob=obj, extras=extras_on(obj) or topo_extras_on(obj))
         _PAUSED.add(uid)
@@ -1396,6 +1398,8 @@ def _enter(obj) -> None:
 
 
 def check_mode_transition() -> None:
+    if _IN_UNDO[0]:
+        return                 # a step made now would cut the ones after a slider that hasn't followed; the tick looks again
     if _SUSPEND[0]:
         return
     obj = _active()
@@ -1469,6 +1473,7 @@ def _on_depsgraph(scene, depsgraph=None) -> None:
 
 @guard.guarded("recorder")
 def _tick_once() -> bool:
+    _IN_UNDO[0] = False        # no timer runs inside an undo: one that never ended stops nothing
     check_mode_transition()
     painting = _watch_image_paint()
     multires.flush()
@@ -1587,8 +1592,15 @@ def tick() -> float:
 
 
 OP_GROUP = [None]             # [first step number] while one operator's changes are recorded (D52)
+_IN_UNDO = [False]            # between undo_pre and undo_post: the scene is the new one, the slider not yet (check_mode_transition)
 UNDO_DIRECTION = ["undo"]      # which way Blender's last undo or redo went (see commit, datarec.on_undo)
 UNDO_MOVES = [0]               # histories moved by Blender's undo or redo: Movie Mode's Step value follows (#107)
+
+
+@persistent
+@guard.guarded("undo_sync")
+def before_undo(*_a) -> None:
+    _IN_UNDO[0] = True
 
 
 @persistent
@@ -1607,8 +1619,21 @@ def on_redo(*_a) -> None:
     _after_native_undo()
 
 
+def to_end(h) -> bool:
+    """Blender's undo went to a place no step beside h's slider shows: the slider goes to the end and the end's state is
+    held, so the next change cuts no step and holds what differs. False: nothing done, it is there or a change of mesh lies between"""
+    if h.cursor >= len(h.entries) or any(datarec.is_switch(e.meta) for e in h.entries[h.cursor:]):
+        return False
+    h.goto(len(h.entries), {m: _STATES[m] for m in h.members if m in _STATES})
+    _journal("CURSOR", {"hist": h.uid, "cursor": h.cursor})
+    UNDO_MOVES[0] += 1
+    tag_redraw_all()
+    return True
+
+
 def _after_native_undo() -> None:
     """Compare the mesh with our state (commit() detects the match)."""
+    _IN_UNDO[0] = False
     _GEN[0] += 1
     try:
         idmap.restore_after_undo()        # D42: ids set after Blender's undo push come back first
@@ -1629,6 +1654,10 @@ def _after_native_undo() -> None:
     h = history_of(obj) if obj is not None else None
     if h is not None and h.uid in moved:
         _NATIVE_PENDING.discard(obj_uid(obj))
+        st = _STATES.get(obj_uid(obj))
+        if obj.type == "MESH" and obj.mode in RECORD_MODES and st is not None and st.counts and not _blocking(obj) \
+                and _observe(obj, st, True, "", obj.mode) is not None:
+            to_end(h)      # datarec.on_undo matched the values alone: the mesh is of no step beside the slider
         return
     if obj is not None and obj.type == "MESH" and obj.mode in RECORD_MODES:
         if obj_uid(obj) in _STATES:
@@ -1638,7 +1667,8 @@ def _after_native_undo() -> None:
             commit_edit(obj, "Edit")
 
 
-_HANDLERS = (("depsgraph_update_post", on_depsgraph), ("undo_post", on_undo), ("redo_post", on_redo))
+_HANDLERS = (("depsgraph_update_post", on_depsgraph), ("undo_pre", before_undo), ("redo_pre", before_undo),
+             ("undo_post", on_undo), ("redo_post", on_redo))
 
 
 def ensure_handlers() -> list:
@@ -1896,7 +1926,8 @@ def _jump(h, pos: int, final: bool, acc: dict | None, at: dict) -> dict:
     wrote_data = False
     # A jump that may go onto Blender's undo stack: note each recorded mesh before it's written, so
     # Blender's undo of the jump can be told apart from anything else (datarec.on_undo)
-    pushing = final and not IN_HANDLER[0] and datarec.can_push()
+    ids = (acc or {}).get("ids")            # a drag: its first write of a mesh, not of one its own jumps made
+    pushing = (final or ids) and not IN_HANDLER[0] and datarec.can_push()
     meshes = acc["meshes"] if acc is not None else {}
     # D204: objects whose mesh steps the jump crosses, which may land on a mesh another object records (one it left,
     # #156, #164): they use one now, or (D233) change mesh in between. _owner_merge writes them
@@ -1950,7 +1981,7 @@ def _jump(h, pos: int, final: bool, acc: dict | None, at: dict) -> dict:
             if swaps:
                 editor = _leave_edit(ob)
             fp = pushing and ob.mode == "OBJECT" and ob.type == "MESH" and target in datarec.tracked_uids()
-            if fp and target not in meshes:
+            if fp and target not in meshes and (not ids or ob.session_uid in ids):
                 meshes[target] = [mesh_fingerprint(ob), None, ob.data.name]     # D205: the mesh written
             if ob.type == "MESH":
                 _DYN_WANT[target] = _dyn_at(h, pos)
@@ -1960,7 +1991,7 @@ def _jump(h, pos: int, final: bool, acc: dict | None, at: dict) -> dict:
             elif final:
                 log.warn(OWNER_EDITED_TEXT.format(obj=ob.name, owner=datarec.mesh_owner_name(ob)))
             _after_mesh_write(ob, merged is not False)
-            if fp:
+            if fp and not ids:
                 meshes[target][1] = mesh_fingerprint(ob)
             if editor is not None:
                 with suspended(), bpy.context.temp_override(object=editor, active_object=editor):
@@ -2018,6 +2049,28 @@ def commit_waiting() -> bool | None:
     return datarec.flush_pending()
 
 
+_BAR_DRAG: dict = {}        # the bar's drag: what stood at its start (as a click notes it) and what its jumps did
+
+
+def _all_ids() -> set:
+    return {i.session_uid for p in bpy.data.bl_rna.properties if p.type == "COLLECTION" for i in getattr(bpy.data, p.identifier)}
+
+
+def push_drag(context) -> None:
+    """A drag's release: one entry on Blender's undo for all its jumps, there and back too when they removed a datablock and
+    made it anew: Blender's next undo would work on the one that is gone, and crash."""
+    d = dict(_BAR_DRAG)
+    _BAR_DRAG.clear()
+    if not d or not d["wrote"] or IN_HANDLER[0] or all(a == b for a, b, _n in d["hists"].values()) and _all_ids() == d["ids"]:
+        return
+    held = _leave_edit_for_push(context, True)
+    if context.mode == "OBJECT" and datarec.push_undo():
+        obs = {u: find_object(u) for u in d["meshes"]}
+        datarec.note_jump(d["hists"], d["pre"], _recorded_values(), {
+            u: [m[0], mesh_fingerprint(obs[u], me=datarec._written(obs[u], m[2:])), *m[2:]] for u, m in d["meshes"].items() if obs[u]})
+    _reenter_edit(context, held)
+
+
 def _left(moves, final, compared):
     """#793: datarec.left_behind for a jump. The timeline bar's drag (compared is its list) reads the
     objects once, before its first jump over more than plain numbers, and settles at the release: what it crossed, there and back too, belongs to the whole drag."""
@@ -2057,8 +2110,12 @@ def goto(context, pos: int, final: bool = True, compared: bool | list = False, f
     # #107: so is a change still waiting to settle (a filter); later in the bar's drag only what its own jumps left waits (#793)
     if not (drag and any(compared[:1])) and commit_waiting():
         return
+    if drag and _BAR_DRAG.get("of") is not compared:
+        _BAR_DRAG.clear()
+        _BAR_DRAG.update(of=compared, ids=_all_ids(), pre=_recorded_values(), hists={}, vb={}, va={}, meshes={}, wrote=False, object_mode=True)
+    acc = _BAR_DRAG if drag else None
     if use_global(context):
-        global_goto(context, pos, final, compared, failed)
+        global_goto(context, pos, final, compared, failed, acc)
     else:
         h = history_of(_ctx_active(context))
         if h is None:
@@ -2070,8 +2127,11 @@ def goto(context, pos: int, final: bool = True, compared: bool | list = False, f
             if commit_waiting():
                 return
         held = _leave_edit_for_push(context, final)
-        settle = _left(() if final else [(h, pos)], final, compared)      # (a jump on its own: _goto_history reads)
-        _goto_history(h, pos, final)
+        settle = _left(() if final and not drag else [(h, pos)], final, compared)      # (a jump on its own: _goto_history reads)
+        _goto_history(h, pos, final, acc)
+        if drag:
+            datarec.let_drivers_run()
+            datarec.resolve_missing_refs()
         settle()
         _reenter_edit(context, held)
     if drag and not final:
@@ -2247,7 +2307,7 @@ def _position(vis, groups) -> int:
     return _GROUPS["pos"]
 
 
-def global_goto(context, g: int, final: bool = True, compared: bool = False, failed: set | None = None) -> None:
+def global_goto(context, g: int, final: bool = True, compared: bool = False, failed: set | None = None, drag: dict | None = None) -> None:
     """Move the global timeline to position g. Steps are undone and redone across histories in
     step-number order (globaltl.transition), and the whole jump is one entry on Blender's undo.
     failed: a history whose move fails is put in it and the others go on (#628); without it the jump ends there."""
@@ -2258,11 +2318,11 @@ def global_goto(context, g: int, final: bool = True, compared: bool = False, fai
         bridge_paused([h for h in list(_REG.histories.values()) if not vis.isdisjoint(h.members)])
     groups = _groups(vis)
     old = _gpos(vis, groups)
-    acc = {"hists": {}, "vb": {}, "va": {}, "meshes": {}, "wrote": False, "object_mode": True}
+    acc = drag or {"hists": {}, "vb": {}, "va": {}, "meshes": {}, "wrote": False, "object_mode": True}
     held = _leave_edit_for_push(context, final) if g != old else None
     # the whole scene before the jump (objects it brings back or removes must not count on the wrong
     # side), for Blender's undo of a final jump only: R057, a drag doesn't read it at every event
-    pre = _recorded_values() if final and not IN_HANDLER[0] else None
+    pre = _recorded_values() if final and not drag and not IN_HANDLER[0] else None      # (a drag: push_drag)
     moves = list(globaltl.transition(_REG, g, vis, groups, _plan_index(groups)))
     settle = _left([(_REG.histories[x], cur) for x, cur in moves if x in _REG.histories], final, compared)
     for hid, cur in moves:

@@ -380,7 +380,10 @@ class _Drag:
         self._remove_timer(context)
         pos = self.start_pos if cancel else self.target
         rt = _runtime()
-        rt.goto(context, pos, final=True, compared=self.compared)
+        try:
+            rt.goto(context, pos, final=True, compared=self.compared)
+        finally:
+            rt.push_drag(context)
         self.applied = pos
         rt.tag_redraw_all()
         return pos
