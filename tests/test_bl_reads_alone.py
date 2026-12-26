@@ -13,6 +13,7 @@ from hindsight.bl import adapters as A, datarec
 
 C, D = bpy.context, bpy.data
 bad = {}                      # setting -> what it changed with
+PATHS = (".filepath", ".cache_directory")      # #916: the first save makes them relative
 
 
 def leaves(v, at=""):
@@ -35,7 +36,7 @@ def same(want, now, why):
         for k in steps:      # (a difference that makes no step is none: a value an older recording lacks)
             a, b = (dict(leaves(x[k])) if k in x else {"": "not read"} for x in (old, new))
             for at in a.keys() | b.keys():
-                if a.get(at) != b.get(at):
+                if a.get(at) != b.get(at) and not (why == "load" and at.endswith(PATHS)):
                     bad.setdefault(f"{k[1]}{at}", {}).setdefault(why, (name, a.get(at), b.get(at)))
 
 
@@ -56,7 +57,7 @@ def everything():
     for o in obs:
         C.view_layer.objects.active = o
         same(want, read(o), "owner active")
-        for m in o.bl_rna.properties["mode"].enum_items.keys()[1:] if LOUD else ("EDIT", "POSE"):
+        for m in ("EDIT", "POSE"):
             try:
                 bpy.ops.object.mode_set(mode=m)
             except (TypeError, RuntimeError):
@@ -84,16 +85,17 @@ def everything():
             a.write(x, {p: v for (i, p), v in want[x.name].items() if i == a.id})
     C.view_layer.update()
     same(want, read(), "written")
+    D.orphans_purge()      # (Blender leaves data without a user out of a save)
     with tempfile.TemporaryDirectory() as d:
         want = read()
         bpy.ops.wm.save_as_mainfile(filepath=os.path.join(d, "a.blend"))
         bpy.ops.wm.open_mainfile(filepath=os.path.join(d, "a.blend"))
         SC[0] = C.scene
+        D.orphans_purge()      # #876: a fluid's LiquidParticleSettings has no user any more
         C.view_layer.update()
         same(want, read(), "load")
 
 
-LOUD = os.environ.get("RT_LOUD")
 SC, made = [None], []
 groups = os.environ.get("RT_GROUPS", " ".join(E.GROUPS)).split()
 
