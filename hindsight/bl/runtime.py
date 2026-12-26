@@ -741,6 +741,10 @@ def _read_back(obj, st: MeshState) -> None:
     st.removed.clear()
 
 
+# #918: Blender drops these after Edit Mode when they are all 0: no list and such a list are one thing
+NO_LIST = ("sharp_face", "sharp_edge", "material_index", "uv_seam")
+
+
 def _observe(obj, st: MeshState, full: bool, label: str, mode: str, me=None, deep=True):
     """Diff the mesh (or `me`, a copy of it) against the state. Returns an unsaved Step (seq=0) or None.
     With full, every attribute is compared, and the topology too (deep: see meshio.topology_equal)."""
@@ -781,7 +785,7 @@ def _observe(obj, st: MeshState, full: bool, label: str, mode: str, me=None, dee
     for key in keys:
         new = extra_vals.get(key) if meshio.is_extra(key) else meshio.read_channel(me, key, reuse=True)
         old = st.light.get(key)
-        if new is None and old is None:
+        if new is None and old is None or key == meshio.POSITION_KEY and not st.counts["POINT"]:       # #918: no point, no array or an empty one
             continue
         if key.startswith(meshio.IMG_PREFIX) and (old is None or new is None or old.size != new.size):
             # no baseline for this image yet, or it was resized: take it as it is, no step
@@ -799,7 +803,7 @@ def _observe(obj, st: MeshState, full: bool, label: str, mode: str, me=None, dee
             if old.size != new.size:
                 continue
             d = D.diff(key, old, new, (True, True))
-        if d is not None:
+        if d is not None and (len(d.vals) or key.split("|")[0].lstrip(".") not in NO_LIST):
             deltas.append(d)
     meshio.keep_buffers(keys)
     if not deltas:
@@ -1190,8 +1194,9 @@ def commit(obj, label: str | None = None, mode: str | None = None, full: bool = 
         h = _REG.create(uid)
         _journal("META", {"hist": h.uid, "members": list(h.members), "enabled": True,
                           "morph_target": None})
-    if visit:
+    if visit or step.kind == TOPO:      # #918: a mesh without a UV map gets one with the first shape added in Edit Mode
         datarec.take_uvmaps(obj, st, step)
+    if visit:
         _DYN_NATIVE.discard(uid)
     _number(step)
     at = h.cursor

@@ -363,6 +363,8 @@ def capture(idb, only=()) -> dict:
         # Blender's undo into a Dyntopo visit empties the list (written back, the mesh has no UV maps until redo leaves
         # the visit): no change of the user's. Lost for good, it goes with the visit's step (take_uvmaps)
         out[UVMAPS] = _state(idmap.uid_of(idb)).values.get(UVMAPS, [])
+    elif UVMAPS in out and mesh_owned_elsewhere(idb):       # #918: the mesh's own list, in its owner's steps only
+        out[UVMAPS] = _state(idmap.uid_of(idb)).values.get(UVMAPS, out[UVMAPS])
     return out
 
 
