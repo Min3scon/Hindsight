@@ -28,7 +28,7 @@ def keys(): t = D.objects["Thing"]; t.shape_key_add(name="Basis"); k = t.shape_k
 def mods():
     t = D.objects["Thing"]; t.modifiers.new("Sub", "SUBSURF"); t.modifiers.new("Arr", "ARRAY").count = 3; g = t.vertex_groups.new(name="G"); g.add([0, 1], 0.5, "REPLACE"); m = t.modifiers.new("Arm", "ARMATURE"); m.vertex_group = "G"
 circ = ("Add", lambda: add(O.curve.primitive_bezier_circle_add)); plane = ("Add", lambda: add(O.mesh.primitive_plane_add)); M = ("Convert", lambda: conv("MESH")); E = ("Edit", vert); B = ("Back", lambda: conv("CURVE"))
-CASES = {"round": [circ, M, E, B], "noedit": [circ, M, B], "keyed_mesh": [plane, ("Keys", keys), ("Mods", mods), M, E, B], "mesh_curve": [plane, E, B],
+CASES = {"mcm": [plane, E, B, ("Again", lambda: conv("MESH"))], "round": [circ, M, E, B], "noedit": [circ, M, B], "keyed_mesh": [plane, ("Keys", keys), ("Mods", mods), M, E, B], "mesh_curve": [plane, E, B],
          "move": [circ, M, E, B, ("Move", lambda: setattr(D.objects["Thing"].location, "x", 2.0))]}
 def shape():
     o = D.objects.get("Thing"); d = o and o.data
