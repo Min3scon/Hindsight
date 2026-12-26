@@ -62,5 +62,33 @@ namespace Hindsight.Editor.Tests
             Undo.IncrementCurrentGroup(); Move(All().First(g => g.name == "HS_H").transform, 9); yield return CheckpointTests.Quiet(writer, id);
             Assert.AreEqual(steps + 1, writer.StepCount(id), "it isn't recorded");
         }
+
+        /// <summary>One made below a hidden parent, as by a tool or a script, is recorded: gone before its step, back below that parent after it.</summary>
+        [UnityTest] public IEnumerator AnObjectMadeBelowAHiddenParentIsAStep()
+        {
+            var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+            double end = EditorApplication.timeSinceStartup + 15;
+            while (!HindsightSceneCapture.IsRecording && EditorApplication.timeSinceStartup < end) yield return null;
+            Transform h = new GameObject("HS_H").transform, was = new GameObject("HS_Was").transform, d = new GameObject("HS_D").transform;
+            was.SetParent(h, false);
+            h.gameObject.hideFlags = HideFlags.HideInHierarchy;
+            var writer = (EngineStepWriter)HindsightSceneCapture.DefaultWriter;
+            string id = HindsightSceneCapture.GetSceneIdForHistory(scene);
+            yield return CheckpointTests.Quiet(writer, id);
+            Undo.IncrementCurrentGroup(); Move(d, 1);
+            yield return CheckpointTests.Quiet(writer, id);
+            string[] before = Look(); int steps = writer.StepCount(id);
+            Undo.IncrementCurrentGroup();
+            var made = new GameObject("HS_New"); made.transform.SetParent(h, false);
+            Undo.RegisterCreatedObjectUndo(made, "Make");
+            yield return CheckpointTests.Quiet(writer, id);
+            string[] after = Look();
+            Assert.AreEqual(steps + 1, writer.StepCount(id), "it is a step");
+            HindsightRestore.Instance.JumpTo(id, steps); yield return CheckpointTests.Quiet(writer, id);
+            Assert.AreEqual(string.Join("\n", before), string.Join("\n", Look()), "the step before: the hidden parent and the child it had stay");
+            HindsightRestore.Instance.JumpTo(id, steps + 1); yield return CheckpointTests.Quiet(writer, id);
+            Assert.AreEqual(string.Join("\n", after), string.Join("\n", Look()), "forward again");
+            Assert.AreEqual(steps + 1, writer.StepCount(id), "no step more");
+        }
     }
 }

@@ -199,7 +199,9 @@ namespace Hindsight.Editor
             {
                 if (string.IsNullOrEmpty(entry.objectId)) continue;
                 Objects.TryGetValue(entry.objectId, out RecordedObject old);
-                if (old != null && old.State != null) ChildrenOf(old.State.parentId).Remove(entry.objectId);
+                // Not moved: its index also counts siblings that aren't recorded, the list here doesn't (#928).
+                bool stays = old?.State != null && entry.change != "deleted" && entry.after != null && (old.State.parentId ?? "") == (entry.after.parentId ?? "") && old.State.siblingIndex == entry.after.siblingIndex;
+                if (old != null && old.State != null && !stays) ChildrenOf(old.State.parentId).Remove(entry.objectId);
                 if (entry.change == "deleted") { Objects.Remove(entry.objectId); continue; }
                 var values = old == null || entry.change == "created"
                     ? new Dictionary<string, Dictionary<string, string>>(StringComparer.Ordinal)
@@ -221,7 +223,7 @@ namespace Hindsight.Editor
                     }
                 var record = new RecordedObject { State = entry.after ?? (old != null ? old.State : null), Values = values };
                 Objects[entry.objectId] = record;
-                if (entry.objectId == HindsightSceneCapture.SceneSettingsId || record.State == null) continue;
+                if (entry.objectId == HindsightSceneCapture.SceneSettingsId || record.State == null || stays) continue;
                 placed.Add(record);
                 placedIds.Add(entry.objectId);
             }
@@ -1700,13 +1702,15 @@ namespace Hindsight.Editor
                 // Children already in the recorded order are not set again: each set rebuilds Unity's hierarchy.
                 if (built.Children.TryGetValue(parentId, out List<string> had) && InOrder(had, wanted, fresh)) continue;
                 int index = 0;
+                Transform above = wanted.ConvertAll(Find).Find(g => g != null)?.transform.parent;
+                int count = above != null ? above.childCount : Scene.rootCount;
+                // Siblings that aren't recorded keep their places: the recorded ones go last first, then each to its recorded place (#928).
+                if (live && count > wanted.Count) foreach (string id in wanted) if (Find(id) != null) Undo.SetSiblingIndex(Find(id).transform, count - 1, UndoName);
                 foreach (string id in wanted)
                 {
                     GameObject child = Find(id);
                     if (child == null) continue;
-                    // Among siblings that aren't recorded each goes to its recorded place, so those keep theirs (#928).
-                    Transform row = child.transform.parent;
-                    if ((row != null ? row.childCount : Scene.rootCount) > wanted.Count) index = Math.Max(index, target.Objects[id].State.siblingIndex);
+                    if (live && count > wanted.Count) index = Math.Min(count - 1, Math.Max(index, target.Objects[id].State.siblingIndex));
                     if (child.transform.GetSiblingIndex() != index)
                     {
                         if (live) Undo.SetSiblingIndex(child.transform, index, UndoName);

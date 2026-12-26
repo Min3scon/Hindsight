@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
@@ -344,12 +345,7 @@ namespace Hindsight.Editor
 
         /// <summary>The parent of a recorded object, when it isn't recorded itself (#928).</summary>
         internal static GameObject FindUnrecorded(string objectId, Scene scene)
-        {
-            if (!string.IsNullOrEmpty(objectId))
-                foreach (KeyValuePair<SessionId, string> pair in objectIds)
-                    if (pair.Value == objectId && SessionId.Find(pair.Key) is GameObject found && found.scene == scene) return found;
-            return null;
-        }
+            => string.IsNullOrEmpty(objectId) ? null : objectIds.Where(p => p.Value == objectId).Select(p => SessionId.Find(p.Key)).OfType<GameObject>().FirstOrDefault(g => g != null && g.scene == scene);
 
         /// <summary>Commits the operation being gathered now, so a jump never takes it in.</summary>
         internal static void CommitNow()
@@ -370,7 +366,7 @@ namespace Hindsight.Editor
                 {
                     var gameObject = SessionId.Find(id) as GameObject;
                     bool live = gameObject != null && IsCaptureScene(gameObject.scene);
-                    if (live && HindsightRecordFilter.Excludes(gameObject)) continue;
+                    if (live && (HindsightRecordFilter.Excludes(gameObject) || PassedBy(gameObject))) continue;
                     leftOut.Remove(id);
                     if (live) included.Add(id);
                 }
@@ -471,6 +467,7 @@ namespace Hindsight.Editor
             Timed(() =>
             {
                 string sceneId = SceneIdOf(scene);
+                var left = new HashSet<string>(StringComparer.Ordinal); // parents that lost a child: the siblings there moved up
                 var live = new Dictionary<string, GameObject>(StringComparer.Ordinal);
                 foreach (string id in ids)
                 {
@@ -479,6 +476,7 @@ namespace Hindsight.Editor
                     if (gameObject != null) { Bind(gameObject, id); live[id] = gameObject; }
                     else if (knownObjects.TryGetValue(id, out ObjectSnapshot old))
                     {
+                        left.Add(ParentKey(old));
                         ForgetValues(old);
                         RemoveKnown(old);
                         objectIds.Remove(old.InstanceId);
@@ -491,6 +489,7 @@ namespace Hindsight.Editor
                     knownObjects.TryGetValue(pair.Key, out ObjectSnapshot old);
                     if (old != null) ForgetValues(old);
                     ObjectSnapshot snapshot = CaptureSnapshot(pair.Value, sceneId, old, old == null);
+                    if (old != null && ParentKey(old) != ParentKey(snapshot)) left.Add(ParentKey(old));
                     SetKnown(snapshot);
                     ForgetValues(snapshot);
                     adoptedCounts[SessionId.Of(pair.Value)] = EditorUtility.GetDirtyCount(pair.Value);
@@ -511,6 +510,7 @@ namespace Hindsight.Editor
                         || !knownObjects.TryGetValue(siblingId, out ObjectSnapshot known) || known.Target != sibling) continue;
                     known.SiblingIndex = sibling.transform.GetSiblingIndex();
                 }
+                TakeInOrder(left);
                 knownRootCounts[SessionId.Of(scene)] = scene.rootCount;
             });
         }
@@ -968,7 +968,7 @@ namespace Hindsight.Editor
                 case ObjectChangeKind.ChangeGameObjectStructureHierarchy:
                     // Children may have been added, removed or changed (a prefab applied or reverted).
                     stream.GetChangeGameObjectStructureHierarchyEvent(i, out var hierarchy);
-                    if (IsCaptureScene(hierarchy.scene)) { createdRoots.Add(SessionId.Of(hierarchy)); restructuredRoots.Add(SessionId.Of(hierarchy)); }
+                    if (IsCaptureScene(hierarchy.scene) && !PassedBy(SessionId.Find(SessionId.Of(hierarchy)) as GameObject)) { createdRoots.Add(SessionId.Of(hierarchy)); restructuredRoots.Add(SessionId.Of(hierarchy)); }
                     break;
                 case ObjectChangeKind.ChangeGameObjectParent:
                     stream.GetChangeGameObjectParentEvent(i, out var parent);
@@ -977,7 +977,7 @@ namespace Hindsight.Editor
                 case ObjectChangeKind.UpdatePrefabInstances:
                     stream.GetUpdatePrefabInstancesEvent(i, out var prefabs);
                     if (!IsCaptureScene(prefabs.scene)) break;
-                    foreach (SessionId id in SessionId.InstancesOf(prefabs)) { createdRoots.Add(id); restructuredRoots.Add(id); }
+                    foreach (SessionId id in SessionId.InstancesOf(prefabs)) if (!PassedBy(SessionId.Find(id) as GameObject)) { createdRoots.Add(id); restructuredRoots.Add(id); }
                     break;
                 case ObjectChangeKind.ChangeChildrenOrder:
                     // Every sibling may have moved; Compare keeps the ones whose index changed.
@@ -1347,7 +1347,7 @@ namespace Hindsight.Editor
                     if (created.Contains(id)) continue;
                     var gameObject = SessionId.Find(id) as GameObject;
                     if (gameObject == null || !IsCaptureScene(gameObject.scene)) continue;
-                    if (HindsightRecordFilter.Excludes(gameObject)) { leftOut.Add(id); continue; }
+                    if (HindsightRecordFilter.Excludes(gameObject) || PassedBy(gameObject)) { leftOut.Add(id); continue; }
                     string sceneId = SceneIdOf(gameObject.scene);
                     if (!knownObjects.TryGetValue(GetObjectId(gameObject, sceneId), out ObjectSnapshot before))
                     {
@@ -1539,8 +1539,6 @@ namespace Hindsight.Editor
                 created.Add(SessionId.Of(gameObject));
                 return;
             }
-            // Reported with its siblings, but never recorded: as an object made in this step, the click before it destroyed it (#928).
-            if (Hidden(gameObject.transform)) { leftOut.Add(SessionId.Of(gameObject)); return; }
             ObjectSnapshot snapshot = CaptureSnapshot(gameObject, sceneId, null, true);
             ApplyOverrides(snapshot, gameObject);
             SetKnown(snapshot);
@@ -1992,9 +1990,9 @@ namespace Hindsight.Editor
             for (int i = 0; i < transform.childCount; i++) WalkIds(transform.GetChild(i), sceneId, objectId, visit);
         }
 
-        /// <summary>Whether the walks pass the object by: it or one of its parents is hidden in the Hierarchy.</summary>
-        private static bool Hidden(Transform transform)
-            => transform != null && ((transform.gameObject.hideFlags & HideFlags.HideInHierarchy) != 0 || Hidden(transform.parent));
+        /// <summary>Below a hidden object or hidden itself, and never recorded: only an object reported as made there is a new one (#928).</summary>
+        private static bool PassedBy(GameObject g) => g != null && Hidden(g.transform) && !(objectIds.TryGetValue(SessionId.Of(g), out string id) && knownObjects.ContainsKey(id));
+        private static bool Hidden(Transform t) => t != null && ((t.gameObject.hideFlags & HideFlags.HideInHierarchy) != 0 || Hidden(t.parent));
 
         private static void Walk(Transform transform, Action<GameObject> visit)
         {

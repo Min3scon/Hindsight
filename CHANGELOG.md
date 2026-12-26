@@ -21,6 +21,7 @@ New:
   timeline lost it. A field that was given another object, or none, gets back the one it held, with all its values and lists.
 - Unity: an object that is hidden in the Hierarchy, as tools and packages make them, stays when you click a step (#928). After a
   change of order, a click on the step before removed it. Hindsight doesn't record such objects and now leaves them alone.
+  What is made below one is recorded, as before. Undo of a click on a step that moved or deleted an object no longer adds a step.
 - Unity: an array or a list that got shorter comes back with the values its elements had when the slider goes back (#822, #784). They came
   back as zeros or empty. This also helps histories recorded before; a value the old file does not hold still comes back wrong.
 - Movie Mode keeps a camera on the whole model. While Movie Mode is on, Hindsight adds its own camera and places it so every step of the timelapse is in frame. Your own camera isn't moved, and it is the scene camera again when Movie Mode goes off.
