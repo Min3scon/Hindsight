@@ -148,6 +148,30 @@ def test_the_main_thread_shows_the_frames_of_a_render():
         camrig._timer()
         assert len(seen) == 1 and runtime._TOLD[0] == movie.LATE_TEXT.format(sc.frame_current), seen
         movie.WAIT = wait
+        busy, camrig._render_running = camrig._render_running, lambda: True
+        try:
+            assert camrig._timer() == 0.0       # no pause between the frames of a render
+            for n in (3, 4):                    # two pictures, each with motion blur around its frame
+                movie.on_render_pre(sc)
+                sc.frame_set(n)
+                seen.clear()
+                frame(True)
+                assert len(seen) == 1, (n, seen)
+                for at, sub in ((n - 2, 0.5), (n + 1, 0.0), (n, 0.0)):
+                    sc.frame_set(at, subframe=sub)
+                    seen.clear()
+                    t0 = time.monotonic()
+                    frame(False)                # EEVEE: the main thread waits for the picture, so nobody asks it
+                    assert not seen and time.monotonic() - t0 < 1.0, (n, at, sub, seen)
+        finally:
+            camrig._render_running = busy
+        runtime._TOLD[0] = ""
+        movie._LATE[:] = ["3", "7"]
+        camrig._timer()                         # the render ended: the late frames are told again, once
+        assert runtime._TOLD[0] == movie.LATE_TEXT.format("3, 7") and movie._PICTURE == [None], runtime._TOLD
+        runtime._TOLD[0] = ""
+        camrig._timer()
+        assert runtime._TOLD[0] == "", runtime._TOLD
         movie._apply = broken
         frame(True)
         assert [f[0] for f in guard.failed()] == ["movie"]
