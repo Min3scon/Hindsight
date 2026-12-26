@@ -937,16 +937,16 @@ def test_a_nodes_modifier_with_a_value_of_its_own_ties_what_it_points_at():
 def test_a_step_whose_ties_cannot_be_looked_up_is_never_free():
     """Whether it is so for the steps of both objects, or only for those of the one whose record is whole."""
     real = persistence._was_tied
-    for broken in ((R.NAME, OTHER), (OTHER,)):
+    for broken in ((OTHER,), (R.NAME, OTHER)):
         persistence._was_tied = lambda *a: 1 / 0 if bpy.context.object.name in broken else real(*a)
         try:
             path, shapes = two_objects(f"unknown{len(broken)}")
         finally:
             persistence._was_tied = real
         said = [h.get("tied") == ["data unknown"] for t, h, *_p in headers(persistence.current_journal().path) if t == "STEP"]
-        assert said == [n in broken for n in (R.NAME, R.NAME, OTHER, OTHER)], said
         change(path, unreadable(0))
         opened(path, shapes, {R.NAME: 1, OTHER: 1})
+        assert said == [n in broken for n in (R.NAME, R.NAME, OTHER, OTHER)], said
 
 
 def test_the_parent_of_four_objects_cleared_at_once_comes_back_for_all_or_none():
