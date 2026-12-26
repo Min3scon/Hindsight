@@ -8,6 +8,8 @@ Record everything now covers almost everything in a file, add-ons' data included
 
 Still to come in this section as their tickets land: the history always inside the .blend (no history folder option; files saved with V1 move in at the next save), Record everything as the default, and every step kept exactly.
 
+In Blender 4.2 to 5.0 Hindsight no longer runs a helper thread of its own: Blender could crash when one was at work while a script ran an operator with a context override (#481). Old steps are packed between strokes instead, and big steps' crash records are written at once.
+
 The first change of a material, an action or particle settings that several objects use is recorded: before, in a file just opened or just switched on, only the second change became a step, and the first was lost. What changed on a shared material while recording was off is one step once the whole file is switched on again, in the history of an object that recorded it before.
 A colour ramp, a curve (in nodes, modifiers and the view's colour management), a bevel's custom profile, the Normal node's direction and a light's nodes are recorded (#727). A file from an older version opens without a step for them. Still not recorded: a new keyframe in a light's nodes, and Video Editor strips (the notes in the panel say so when the scene has one, #732).
 

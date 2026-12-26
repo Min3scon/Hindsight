@@ -242,9 +242,10 @@ class suspended:
         _SUSPEND[0] -= 1
 
 
-# A Python thread beside operators under temp_override crashes Blender up to 5.0 (#448): a step holding meshes (#497)
-# is written on the main thread there.
-MESH_STEPS_ON_MAIN = bpy.app.version < (5, 1, 0)
+# A Python thread beside operators under temp_override crashes Blender up to 5.0 (#448, #481: its
+# PyC_IsInterpreterActive takes any thread's Python for its own): no thread of ours there. Saving's own threads
+# (persist._encode_raw) are safe: the main thread waits for them.
+NO_THREADS = bpy.app.version < (5, 1, 0)
 
 
 def step_payload(entry):
@@ -260,7 +261,7 @@ def step_payload(entry):
         return step_to_bytes(st, JOURNAL_CODEC, 0)
     fn.size = entry.nbytes()
     fn.op, fn.step = persist._group(entry), st
-    fn.on_main = MESH_STEPS_ON_MAIN and st is not None and bool((st.extra or {}).get("_snapshots"))
+    fn.on_main = NO_THREADS
     return fn
 
 
@@ -1535,7 +1536,7 @@ def pack_idle_states(wait: bool = False) -> int:
             if job is not None and st.finish_pack(job, topopack.pack_all(job)):
                 done += 1
         return done
-    if not _PACKING:
+    if not _PACKING and not NO_THREADS:        # shortcut: up to 5.0 it stays unpacked in memory; engine threads (PR #377) cure it
         for uid, st in _STATES.items():
             job = _pack_job(st)
             if job is not None:
@@ -1551,6 +1552,8 @@ def pack_idle_states(wait: bool = False) -> int:
 def _maybe_pack() -> None:
     p = packer
     idle = p._user_idle_for() if p is not None else TOPO_PACK_IDLE_S
+    if NO_THREADS and p is not None and not stroke_running() and time.monotonic() - p._last_submit >= store.QUIET_S:
+        p._run(once=True)
     if _PACKING or (idle >= TOPO_PACK_IDLE_S and not _DIRTY and not stroke_running()):
         pack_idle_states()
 
@@ -3756,7 +3759,7 @@ def register() -> None:
         bpy.app.timers.register(tick, first_interval=0.5, persistent=True)
     global packer
     try:
-        packer = Packer()
+        packer = Packer(threaded=not NO_THREADS)
     except Exception as e:
         log.warn(f"background packing unavailable, packing inline: {e}")
         packer = None
