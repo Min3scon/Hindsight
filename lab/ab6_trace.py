@@ -3,7 +3,7 @@ import os, sys, traceback
 os.environ["HS_MOVIE"] = "1"
 src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "ab3_say.py")).read().split("\nfor glob in (True, False):")[0]
 exec(src)
-from hindsight.bl import movie
+from hindsight.bl import movie as MV
 from hindsight.core import history as HI
 def stack(): return " < ".join("%s:%d" % (f.name, f.lineno) for f in reversed(traceback.extract_stack()[:-2]) if "hindsight" in f.filename)[:300]
 def lab(h, i): s = h.step(i); return "%s#%s" % (s.label, getattr(s, "seq", None))
@@ -13,16 +13,16 @@ def tf(self):
     if d: print("RESULT   CUTS", d, "of", list(self.members)[:1], "by", stack())
     return real(self)
 HI.History.truncate_future = tf
-ra = movie._apply
+ra = MV._apply
 def ap(context, value):
-    if movie._BUSY[0]: return ra(context, value)
+    if MV._BUSY[0]: return ra(context, value)
     v = frozenset(runtime._visible_uids()); g = runtime._groups(v); p = runtime._position(v, g) if g else 0
-    rs = movie._recorded_since(int(round(value)))
+    rs = MV._recorded_since(int(round(value)))
     r = ra(context, value)
     p2 = runtime._position(v, g) if g else 0
     if p != p2 or r: print("RESULT   MOVIE value", value, "groups", len(g), "pos", p, "->", p2, "recorded since", rs, "by", stack())
     return r
-movie._apply = ap
+MV._apply = ap
 def state(l):
     hs = [("%s" % h.uid[:6], h.cursor, [lab(h, i) for i in range(len(h.entries))]) for h in runtime.reg().histories.values() if h.entries]
     print("RESULT ", l, "| movie_step", C.scene.hindsight.movie_step, "frame", C.scene.frame_current, "out %.3g" % out().default_value, hs, flush=True)

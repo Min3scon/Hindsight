@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include: [{"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 0, "args": "ab6_trace.py"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 0, "args": "ab6_trace.py"}]
+        include: [{"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 0, "args": "ab6_part.py ab6_trace.py"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 1, "args": "ab6_abl.py undo first failown failglobal"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 2, "args": "ab6_abl.py update hidden every played"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 3, "args": "ab6_abl.py end endframe lookleft clamp"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 4, "args": "ab6_abl.py before matcache animated"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 0, "args": "ab6_part.py ab6_trace.py"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 1, "args": "ab6_abl.py undo first failown failglobal"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 2, "args": "ab6_abl.py update hidden every played"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 3, "args": "ab6_abl.py end endframe lookleft clamp"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 4, "args": "ab6_abl.py before matcache animated"}]
     env:
       PIP_DISABLE_PIP_VERSION_CHECK: "1"
       PYTHONHASHSEED: "0"
@@ -43,7 +43,7 @@ jobs:
           unzip -q base/hindsight/wheels/*manylinux*x86_64.whl -d base-eng
       - name: The part
         env:
-          SCRIPT: "ab6_part.py"
+          SCRIPT: "ab6_part2.py"
           ARGS: ${{ matrix.args }}
           PYTHONPATH: ${{ github.workspace }}/product:${{ github.workspace }}/eng
         run: |
