@@ -1092,8 +1092,9 @@ def _moves_only(changes: dict) -> list:
     moves = [k for k, (a, b) in changes.items()
              if (a is MISSING or b is MISSING) and adapters.owned_path(k[0], k[1])
              and not (k[1].startswith(_MAT_PATHS) and k[1].split(":", 1)[1].split("|", 1)[0] in slotted)]
-    # (#716: which one it plays can be such a move too: a file from before that was recorded is opened)
-    assigned = any(k[0] == "object" and adapters.assignment_path(k[1]) and k not in moves for k in changes)
+    # (#716: a material's own that only appears is such a move too: a file from before it was recorded is opened)
+    assigned = any(k[0] == "object" and adapters.assignment_path(k[1])
+                   and not (adapters.MATA_OWN in k[1] and k in moves) for k in changes)
     return [k for k in moves if not (assigned and k[1].startswith(adapters.ACT_PREFIX))]
 
 

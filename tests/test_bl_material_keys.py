@@ -1,7 +1,7 @@
 """#716: a keyframe or a driver on a material's own value (Viewport Display, a custom property) is a step like one
 on its nodes, and every place shows the value and the animation it had. In an object's own history and the Global one."""
 import os, sys; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
-import itertools, tempfile
+import itertools
 from unittest import mock
 import bpy
 import hindsight
@@ -17,14 +17,11 @@ T.TARGETS.update({"own " + k: ("A", PAINT, p, -1) for k, (p, _a, _b) in VALUES.i
 
 
 def put(path, v):
-    if path.startswith("["):
-        PAINT()[path[2:-2]] = v
-    else:
-        setattr(PAINT(), path, v)
+    PAINT().__setitem__(path[2:-2], v) if path.startswith("[") else setattr(PAINT(), path, v)
 
 
-def curves():
-    return T.adapters._fcurves(PAINT().animation_data.action, getattr(PAINT().animation_data, "action_slot", None))
+def curves(idb):
+    return T.adapters._fcurves(idb.animation_data.action, getattr(idb.animation_data, "action_slot", None))
 
 
 def move(name, z):
@@ -58,7 +55,7 @@ def story(kind, glob, shared):
         C.scene.frame_set(1)
 
     def moved():
-        for fc in curves():
+        for fc in curves(PAINT()):
             fc.keyframe_points[0].co.x, fc.keyframe_points[0].co.y = 5, 0.5
             fc.update()
 
@@ -78,23 +75,15 @@ def story(kind, glob, shared):
     s.do("Driver removed", lambda: PAINT().driver_remove(path))
     s.do("Move A", move("A", 4))
     s.walk()
-    f = os.path.join(tempfile.mkdtemp(), "keys.blend")
-    bpy.ops.wm.save_as_mainfile(filepath=f)
-    bpy.ops.wm.open_mainfile(filepath=f)
-    C.view_layer.update()
-    runtime._tick_once()
+    s.reopen(s.at())
     s.walk("opened, ")
-    # own history: back past an action taken off, the scene gets a step, on objects and nodes too (an issue of its own)
+    # own history: back past an action taken off, the scene gets a step, on objects and nodes too (#887)
     return [w for w in s.wrong if glob or w != "1 steps nobody made"]
 
 
 def test_an_animation_of_a_materials_own_value_is_a_step():
-    bad = []
-    for kind, glob, shared in itertools.product(VALUES, (False, True), (False, True)):
-        wrong = story(kind, glob, shared)
-        if wrong:
-            bad.append((kind, "Global" if glob else "own", "on two objects" if shared else "", wrong[:3]))
-    assert not bad, bad
+    bad = {case: story(*case)[:3] for case in itertools.product(VALUES, (False, True), (False, True))}  # kind, Global, two objects
+    assert not any(bad.values()), bad
 
 
 def test_playing_is_no_step_and_a_key_at_frame_10_is_one():
@@ -102,23 +91,29 @@ def test_playing_is_no_step_and_a_key_at_frame_10_is_one():
         s, path = start("metallic", glob, True)
         s.do("First key", lambda: PAINT().keyframe_insert(path, frame=1))
         s.do("Second key", lambda: (C.scene.frame_set(24), put(path, 0.75), PAINT().keyframe_insert(path)))
-        heard = []
+        heard, n = [], s.steps()
         bpy.app.handlers.frame_change_post.append(lambda *a: heard.append(PAINT().metallic))
-        n = s.steps()
         for f in [*range(1, 25), 17, 3, 10]:        # played, then scrubbed
             C.scene.frame_set(f)
-            runtime._tick_once()
-            datarec.tick()
+            runtime._tick_once(); datarec.tick()
         datarec.finish_operation("Play")
         assert len(set(heard)) > 20 and s.steps() == n, (glob, len(set(heard)), s.steps() - n)
-        put(path, 0.1)
-        PAINT().keyframe_insert(path, frame=10)
-        T.done("Key at 10")
+        s.do("Key at 10", lambda: (put(path, 0.1), PAINT().keyframe_insert(path, frame=10)))
         assert s.steps() == n + 1, (glob, s.steps() - n)
+
+
+def test_a_nodes_key_changed_while_its_material_changes_owner_is_a_step():
+    s, _path = start("metallic", True, True)
+    s.do("Key", lambda: T.NODES().keyframe_insert(T.TARGETS["node"][2], frame=1))
+    n = s.steps()
+    D.objects.remove(D.objects["A"])
+    curves(T.NODES())[0].keyframe_points[0].co.y = 0.6
+    T.done("Both")
+    assert s.steps() == n + 2, s.steps() - n
 
 
 if __name__ == "__main__":
     print("hindsight:", hindsight.__file__, bpy.app.version_string, flush=True)
-    for test in (test_an_animation_of_a_materials_own_value_is_a_step, test_playing_is_no_step_and_a_key_at_frame_10_is_one):
+    for test in [f for n, f in sorted(globals().items()) if n.startswith("test_")]:
         H.run(test)
     H.finish()
