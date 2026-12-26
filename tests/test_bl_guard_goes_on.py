@@ -101,6 +101,7 @@ def test_edit_mode_visit_is_recorded_at_the_next_try():
 def tracked(*names):
     obs = scene(*names)
     prefs.FORCE["record_scope"] = "EVERYTHING"
+    datarec.set_tracked(bpy.context.scene, True)
     for ob in obs:
         H.enter(ob, "OBJECT")
         datarec.set_tracked(ob, True)
@@ -156,7 +157,7 @@ def test_each_adapter_fails_once():
 
 def test_a_texture_stroke_and_a_dyntopo_visit():
     ob, = scene("Blob")
-    prefs.FORCE.update(record_texture_painting=True, record_dyntopo=True)
+    prefs.FORCE.update(record_texture_painting=True, record_dyntopo=False)      # (off: the visit is one step at its end)
     mat = bpy.data.materials.new("Paint")
     mat.use_nodes = True
     ob.data.materials.append(mat)
