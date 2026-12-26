@@ -281,7 +281,13 @@ def holds_others(scene, ids) -> bool:
     if len(now) != len(ids):
         return True
     scene.objects.foreach_get("session_uid", now)
-    return not {*ids}.issubset(map(idmap._session.get, now.tolist()))      # an object without an id, linked or not, has None
+    look = tuple(ids), now.tobytes()
+    if idmap._agreed.get(scene.session_uid) == look:
+        return False
+    if {*ids}.issubset(map(idmap._session.get, now.tolist())):      # an object without an id, linked or not, has None
+        idmap._agreed[scene.session_uid] = look
+        return False
+    return True
 
 
 def note_unheld(gen) -> None:
@@ -310,7 +316,8 @@ def remove_left(lists=(), unheld=()) -> None:
     """The jump is written: what it took out of a scene and no collection holds now leaves the file (not unheld).
     lists: (scene, ids of its objects). They decide who holds what, an object's own record only in which collections."""
     lists = [(s, _own_colls(s), ids) for s, ids in lists]
-    for ob, ref, put in sorted(_OWN_PUT, key=lambda x: x[2]):       # back in first, so none leaves its last collection
+    # (without those deleted since a jump that failed) back in first, so none leaves its last collection
+    for ob, ref, put in sorted((x for x in _OWN_PUT if idmap.uid_of(x[0])), key=lambda x: x[2]):
         c = _coll_from_ref(ref)
         of = [(s, idmap.uid_of(ob) in ids) for s, colls, ids in lists if c in colls]
         if put and of and not any(x for _s, x in of) and c.objects.get(ob.name) == ob and len(ob.users_collection) > 1:

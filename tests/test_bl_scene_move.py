@@ -11,7 +11,7 @@ import bpy
 import tests.harness as H
 from tests import t1_gate_lib as L
 from hindsight.core import globaltl
-from hindsight.bl import datarec, idmap, prefs, runtime
+from hindsight.bl import adapters, datarec, idmap, prefs, runtime
 
 D, C, ops = bpy.data, bpy.context, bpy.ops
 clock = [100.0]
@@ -186,7 +186,33 @@ def test_one_object_out_and_one_in_is_seen():
     assert not bad, f"{len(bad)} wrong: " + "\n".join(bad)
 
 
+def test_an_object_deleted_after_a_failed_jump():
+    """A's own slider puts it back into the first scene and fails; the person deletes A: the next jump works."""
+    real, written = uuid.uuid4, datarec.jump_written
+    try:
+        empty_file(1); one, two = C.scene.collection, D.scenes.new("Two").collection
+        a, b = (D.objects.new(x, D.meshes.new(x)) for x in "AB")
+        one.objects.link(a); one.objects.link(b); begin(); runtime.set_global(C, False)
+        two.objects.link(a); wait(); one.objects.unlink(a); wait(); b.location.y = 1; wait()
+
+        def fails(*_a, **_k):
+            raise RuntimeError("planted")
+        datarec.jump_written = fails
+        try:
+            runtime._goto_history(runtime.reg().history_for(idmap.uid_of(a)), 0, True)
+        except RuntimeError:
+            pass
+        datarec.jump_written = written
+        assert any(x[0] == a and x[2] for x in adapters.objects._OWN_PUT), "the failed jump left nothing: the test tests nothing"
+        D.objects.remove(a); wait(); h = runtime.reg().history_for(idmap.uid_of(b)); n = len(h.entries)
+        runtime._goto_history(h, 0, True); wait(); assert D.objects["B"].location.y == 0, "B didn't go back"
+        runtime._goto_history(h, n, True); wait(); assert D.objects["B"].location.y == 1 and len(h.entries) == n
+    finally:
+        uuid.uuid4, datarec.jump_written = real, written
+
+
 H.run(test_what_was_in_the_file_stays_in_it)
+H.run(test_an_object_deleted_after_a_failed_jump)
 H.run(test_one_object_out_and_one_in_is_seen)
 H.run(test_no_slider_loses_it_or_touches_the_steps)
 H.finish()

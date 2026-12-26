@@ -34,6 +34,7 @@ _session: dict = {}
 _fresh: dict = {}        # the part of _session given() hasn't looked at yet
 _waits: dict = {}        # uid -> the session_uids given() couldn't hand it out for: more than one carries it
 _carry: Counter = Counter()      # uid -> how many carry it in _session
+_agreed: dict = {}       # a scene's session_uid -> objects.holds_others's last look that agreed, while no object changes its id
 _owns: dict = {}         # _owner with the session_uid in place of the pointer
 
 
@@ -57,6 +58,7 @@ def _let_go(s) -> None:
     """The datablock doesn't carry its id any more."""
     u = _session.pop(s, None)
     if u is not None:
+        _agreed.clear()
         _carry[u] -= 1
         if u in _waits:
             _waits[u].discard(s)
@@ -403,5 +405,5 @@ def forget(session: bool = False) -> None:
     _cache.clear()
     _no_owners()
     if session:
-        for d in (_session, _fresh, _waits, _carry):
+        for d in (_session, _fresh, _waits, _carry, _agreed):
             d.clear()
