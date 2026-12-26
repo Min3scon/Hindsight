@@ -21,6 +21,7 @@ from ..core.step import SNAPSHOTS_KEY
 from ..core.types import DATA, MISSING, DataChange, Entry, Step
 from .prefs import value as _pref
 from . import adapters, guard, idmap, log, rigmark
+from .adapters import keyed
 
 SETTLE = 0.3
 CONTINUE = 1.5               # a "Change" step is continued, not followed by another, if the next update comes this soon
@@ -1234,6 +1235,7 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
         _MADE.discard(uid)
         if not st.values and not made:
             st.values = capture(idb)          # first sight: just a baseline, but what its mesh changed is a step (#643)
+            keyed.note_curves(st.values)
             if is_scene:
                 refresh_bodies(idb)
             if mesh_step is None:
@@ -1245,6 +1247,9 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
         else:
             new = capture(idb)
             changes = {} if fast and _same_values(st.values, new) else _diff(st.values, new, hidden)
+            if changes and keyed.take_curves(st.values, changes):
+                hidden.clear()
+                changes = _diff(st.values, new, hidden)
         if (is_scene and (changes or hidden) and settled and not made and uid not in late
                 and (_RECENT.keys() - {uid}) & set(targets) and not _brings(changes)):
             late.add(uid)            # #731: nothing another step points at: after the drag it joins,
@@ -1601,6 +1606,7 @@ NOT_SHOWN_TEXT = "Could not show this step on '{}': it stays as it was. No step 
 NOT_ALL_SHOWN_TEXT = "Could not show all of this step on '{}': what is missing stays as it was. No step is lost."
 
 
+_WROTE: dict = {}       # datablock this jump wrote -> its state
 _PLAYED: dict = {}      # datablock whose keyframes or drivers this jump wrote -> its recorded values, did it write a driver?
 
 
@@ -1618,6 +1624,8 @@ def let_drivers_run() -> None:
                       for u in (uid, k[1].rpartition(":")[2])]      # (a material is recorded with the object)
     played = list(_PLAYED.items())
     _PLAYED.clear()
+    trees = [(st, k, nt) for st in _WROTE.values() for k in st.values if (nt := keyed.tree_of(k[1])) is not None]
+    _WROTE.clear()
     ran = False
     with _rt().suspended():
         for x in again:
@@ -1625,6 +1633,9 @@ def let_drivers_run() -> None:
             for f in getattr(getattr(x, "animation_data", None), "drivers", ()):
                 if not f.driver.is_valid:       # (Blender tries it again only when it is set)
                     f.driver.expression = f.driver.expression
+        if trees:       # #912: the keyframes play now, not after the jump
+            with contextlib.suppress(Exception):
+                bpy.context.view_layer.update()
         for uid, (st, driver) in played:
             if driver and not ran:      # (only then: else 4.2 plays the keyframes over them)
                 ran = True
@@ -1647,6 +1658,8 @@ def let_drivers_run() -> None:
                     adapters.ADAPTERS[aid].write(idb, vals, lambda path, aid=aid: _recorded(st, aid, path))
                 except Exception as e:
                     _adapter_failed(aid, e, "apply")
+        for st, k, nt in trees:
+            keyed.settle_curves(st.values, k, nt)
 
 
 def write(idb, st: MeshState, data_keys: dict, shape: bool = False) -> None:
@@ -1674,6 +1687,7 @@ def write(idb, st: MeshState, data_keys: dict, shape: bool = False) -> None:
             else:
                 if (len(adapters.REFUSED), adapters.NEAREST[0]) != before:
                     failed[aid] = set(adapters.REFUSED[before[0]:])
+        _WROTE[idmap.uid_of(idb)] = st
         if any(_plays(p) for ps in data_keys.values() for p in ps):
             uid = idmap.uid_of(idb)
             _PLAYED[uid] = (st, adapters.core.DRIVERS_WRITTEN[0] != drivers or _PLAYED.get(uid, (0, False))[1])
@@ -2411,6 +2425,8 @@ def forget() -> None:
     _SWITCHES.clear()
     _RECENT.clear()
     _LEFT.clear()
+    _WROTE.clear()
+    keyed._NOTED.clear()
     _UNUSED.clear()
     adapters.loose._KEPT.clear()
     _CLOCK.update(last=None, gap=0.0, batch=None)
