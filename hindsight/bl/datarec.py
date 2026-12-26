@@ -2318,7 +2318,8 @@ def _on_undo(direction: str):
             else:
                 if h.cursor < len(h.entries):
                     unknown.append((h, st, vals, mesh_step))
-                    continue
+                if h.entries:
+                    continue            # #1018: the state stays the slider's place's, the next change holds what differs
         st.values = vals
         if mesh_step is not None:
             rt._apply_to_state(st, mesh_step)
