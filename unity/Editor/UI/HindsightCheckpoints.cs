@@ -1231,7 +1231,12 @@ namespace Hindsight.Editor
                         WriteCheckpoint(sceneId, h, h.Current, h.Steps.Count);
                         return;
                     }
-                    catch (ArgumentException e) { HindsightSceneCapture.ReportCaptureError(e, "\"" + catchUp + "\"", step.Written); } // too big: adopted at the position (#545)
+                    catch (ArgumentException e) // too big: said, and nothing is written (#545)
+                    {
+                        HindsightSceneCapture.ReportCaptureError(e, "\"" + catchUp + "\"", step.Written);
+                        HindsightSceneCapture.refused.Add(sceneId);
+                        return;
+                    }
                 }
                 // Only left-out objects changed: adopted at the position, as below.
             }
@@ -1263,6 +1268,7 @@ namespace Hindsight.Editor
         {
             Settle();
             SceneHistory h = History(sceneId);
+            if (HindsightSceneCapture.refused.Contains(sceneId)) file = null; // the file holds a change no step has: opened again, it is compared
             bool moved = h.SavedBranch != h.Active.Id || h.SavedStep != h.Position || h.SavedFile != file;
             h.SavedFile = file;
             h.SavedBranch = h.Active.Id;

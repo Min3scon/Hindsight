@@ -37,6 +37,8 @@ namespace Hindsight.Editor
         private static int valuesLeft;
         /// <summary>Scenes whose step left out created values (over the budget): they get a fresh checkpoint (#196).</summary>
         private static readonly HashSet<string> resync = new HashSet<string>(StringComparer.Ordinal);
+        /// <summary>Scenes with a change no step holds (#858): nothing is written for it, and their next step gets a checkpoint of the scene as it is then.</summary>
+        internal static readonly HashSet<string> refused = new HashSet<string>(StringComparer.Ordinal);
         /// <summary>The object ID of a scene's lighting and render settings in a step.</summary>
         public const string SceneSettingsId = "scene-settings";
         /// <summary>The names of the one step a scene gets when capture adopts it and it differs from the recorded state at
@@ -1378,7 +1380,7 @@ namespace Hindsight.Editor
             catch (Exception exception)
             {
                 ReportCaptureError(exception, "all of the last change");
-                foreach (Scene scene in LoadedScenes()) resync.Add(SceneIdOf(scene));
+                foreach (Scene scene in LoadedScenes()) refused.Add(SceneIdOf(scene));
             }
             finally
             {
@@ -1434,13 +1436,15 @@ namespace Hindsight.Editor
                 try
                 {
                     writer?.Write(step);
+                    if (refused.Remove(step.SceneId)) resync.Add(step.SceneId);
                     if (!replay && writer is EngineStepWriter engine) HindsightUndoSteps.instance.Recorded(pendingGroup, step.SceneId, engine.BranchOf(step.SceneId), engine.Position(step.SceneId));
                 }
                 catch (Exception exception)
                 {
                     SceneObjectState first = step.Objects.Count > 0 ? step.Objects[0].After ?? step.Objects[0].Before : null;
                     ReportCaptureError(exception, "\"" + step.Name + "\" on " + (first?.name ?? "the scene") + (step.Objects.Count > 1 ? " and " + (step.Objects.Count - 1) + " more" : ""), step.Written);
-                    resync.Add(step.SceneId); // the state at the position is the scene as it is now, so later steps fit it
+                    if (step.Written) resync.Add(step.SceneId);
+                    else { resync.Remove(step.SceneId); refused.Add(step.SceneId); } // the places keep their values
                 }
             }
             if (resync.Count > 0 && writer is ISceneCheckpointWriter checkpoints)
@@ -2204,7 +2208,7 @@ namespace Hindsight.Editor
                 ReportCaptureError(new InvalidOperationException(exception.Message, exception), "a change of " + gameObject.name); // never the history's own error
                 string sceneId = SceneIdOf(gameObject.scene);
                 SetKnown(CaptureSnapshot(gameObject, sceneId, null, false));
-                resync.Add(sceneId);
+                refused.Add(sceneId);
             }
         }
 
