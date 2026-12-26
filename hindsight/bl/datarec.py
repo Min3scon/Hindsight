@@ -1235,7 +1235,7 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
         _MADE.discard(uid)
         if not st.values and not made:
             st.values = capture(idb)          # first sight: just a baseline, but what its mesh changed is a step (#643)
-            keyed.note_curves(st.values)
+            keyed.take_curves(idb, uid, {}, st.values)
             if is_scene:
                 refresh_bodies(idb)
             if mesh_step is None:
@@ -1247,7 +1247,7 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
         else:
             new = capture(idb)
             changes = {} if fast and _same_values(st.values, new) else _diff(st.values, new, hidden)
-            if changes and keyed.take_curves(st.values, changes):
+            if (changes or keyed.FRAMES[0] != keyed.ASKED.get(uid)) and keyed.take_curves(idb, uid, st.values, new):
                 hidden.clear()
                 changes = _diff(st.values, new, hidden)
         if (is_scene and (changes or hidden) and settled and not made and uid not in late
@@ -1606,7 +1606,7 @@ NOT_SHOWN_TEXT = "Could not show this step on '{}': it stays as it was. No step 
 NOT_ALL_SHOWN_TEXT = "Could not show all of this step on '{}': what is missing stays as it was. No step is lost."
 
 
-_WROTE: dict = {}       # datablock this jump wrote -> its state
+_WROTE: dict = {}       # datablock this jump wrote -> its state, the values it wrote
 _PLAYED: dict = {}      # datablock whose keyframes or drivers this jump wrote -> its recorded values, did it write a driver?
 
 
@@ -1624,7 +1624,8 @@ def let_drivers_run() -> None:
                       for u in (uid, k[1].rpartition(":")[2])]      # (a material is recorded with the object)
     played = list(_PLAYED.items())
     _PLAYED.clear()
-    trees = [(st, k, nt) for st in _WROTE.values() for k in st.values if (nt := keyed.tree_of(k[1])) is not None]
+    trees = [(st.values, k, nt, k in wrote, _rt().reg().history_for(uid)) for uid, (st, wrote) in _WROTE.items()
+             for k in st.values if (nt := keyed.tree_of(k[1])) is not None]
     _WROTE.clear()
     ran = False
     with _rt().suspended():
@@ -1658,8 +1659,9 @@ def let_drivers_run() -> None:
                     adapters.ADAPTERS[aid].write(idb, vals, lambda path, aid=aid: _recorded(st, aid, path))
                 except Exception as e:
                     _adapter_failed(aid, e, "apply")
-        for st, k, nt in trees:
-            keyed.settle_curves(st.values, k, nt)
+        for tree in trees:
+            keyed.settle_curves(*tree)
+    keyed._BEFORE.clear()
 
 
 def write(idb, st: MeshState, data_keys: dict, shape: bool = False) -> None:
@@ -1687,7 +1689,7 @@ def write(idb, st: MeshState, data_keys: dict, shape: bool = False) -> None:
             else:
                 if (len(adapters.REFUSED), adapters.NEAREST[0]) != before:
                     failed[aid] = set(adapters.REFUSED[before[0]:])
-        _WROTE[idmap.uid_of(idb)] = st
+        _WROTE.setdefault(idmap.uid_of(idb), (st, set()))[1].update((aid, p) for aid, ps in data_keys.items() for p in ps)
         if any(_plays(p) for ps in data_keys.values() for p in ps):
             uid = idmap.uid_of(idb)
             _PLAYED[uid] = (st, adapters.core.DRIVERS_WRITTEN[0] != drivers or _PLAYED.get(uid, (0, False))[1])
@@ -2134,6 +2136,7 @@ def on_undo(direction: str = "undo") -> None:
     the cursor moves one step; anything else becomes the new baseline (nothing is recorded)."""
     idmap.forget()
     adapters.forget_materials()
+    keyed._NOTED.clear()        # (Blender brought numbers back without a frame change)
     with idmap.frame():
         return _on_undo(direction)
 
@@ -2426,7 +2429,8 @@ def forget() -> None:
     _RECENT.clear()
     _LEFT.clear()
     _WROTE.clear()
-    keyed._NOTED.clear()
+    for d in (keyed._NOTED, keyed.ASKED, keyed._BEFORE, keyed._END):
+        d.clear()
     _UNUSED.clear()
     adapters.loose._KEPT.clear()
     _CLOCK.update(last=None, gap=0.0, batch=None)

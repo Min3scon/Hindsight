@@ -1869,6 +1869,7 @@ def _jump(h, pos: int, final: bool, acc: dict | None, at: dict) -> dict:
     tracked = [m for m in h.members if datarec.uid_tracked(m)]
     vb = {m: dict(states[m].values) for m in tracked if m in states}
     before = h.cursor
+    adapters.keyed.leave(h, states)
     changes = {}
     wrote_data = False
     # A jump that may go onto Blender's undo stack: note each recorded mesh before it's written, so

@@ -170,7 +170,7 @@ def follow_new_steps() -> None:
 
 @guard.guarded("movie")      # #113: not persistent, so loading a file takes it away (start() puts it back)
 def on_frame_change(scene, depsgraph=None) -> None:
-    keyed.FRAMES[0] += 1
+    keyed.FRAMES[0] += scene == bpy.context.scene
     sh = _props(scene)
     if not _active(sh):
         return  # off (or no global history): playback paused, keyframes stay

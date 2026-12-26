@@ -58,15 +58,15 @@ def start(own):
 
 
 def there_and_back():
-    """The slider to 0 and to the end, twice: no step made, none cut."""
+    """The slider to 0, the end, 1 and the end: no step made, none cut."""
     before = steps()
     for _ in range(2):
-        for end in (False, True):
+        for at in (0, None, 1, None):
             if C.scene.hindsight.use_global:
-                runtime.goto(C, runtime.scrub_info(C)["len"] if end else 0)
+                runtime.goto(C, runtime.scrub_info(C)["len"] if at is None else at)
             else:
                 for h in list(runtime.reg().histories.values()):
-                    runtime._goto_history(h, len(h.entries) if end else 0, True)
+                    runtime._goto_history(h, len(h.entries) if at is None else min(at, len(h.entries)), True)
             done()
             done()
             assert steps() == before, f"cut {before - steps()}, made {steps() - before}"
@@ -116,8 +116,65 @@ def test_the_number_shown_typed_on_a_hidden_object_makes_no_step():
     shows(1.0)
 
 
+@both
+def test_a_key_on_the_number_shown_keeps_it():
+    C.scene.frame_set(10)
+    done()
+    v = out().default_value
+    assert 0.0 < v < 1.0, v
+    D.materials["Paint"].node_tree.keyframe_insert(PATH, frame=10)
+    done("Insert Keyframe")
+    done()
+    there_and_back()
+    shows(v)
+
+
+@both
+def test_the_number_shown_typed_comes_back():
+    assert typed(0.7) == 1
+    C.scene.frame_set(20)
+    done()
+    assert typed(1.0) == 0
+    there_and_back()
+    shows(1.0)
+
+
+@both
+def test_the_last_number_typed_again_after_a_frame_change_is_a_step():
+    assert typed(0.7) == 1
+    C.scene.frame_set(5)
+    done()
+    C.scene.frame_set(1)
+    done()
+    assert out().default_value == 0.0
+    D.objects["Box"].location.x += 1
+    done("Move")
+    assert typed(0.7) == 1
+    there_and_back()
+    shows(0.7)
+
+
+@both
+def test_what_only_the_curve_plays_is_no_step():
+    assert typed(0.7) == 1
+    before = steps()
+    there_and_back()
+    for hide in (False, True):
+        D.objects["Box"].hide_viewport = hide
+        done("Hide")
+        before = steps()
+        for frame in (20, 7, 1, 20):
+            C.scene.frame_set(frame)
+            done()
+            D.materials["Paint"].node_tree.update_tag()
+            done()
+            assert steps() == before, (hide, frame, steps() - before)
+
+
 if __name__ == "__main__":
     for test in (test_a_drag_and_then_its_key_stay, test_the_curves_number_typed_after_a_slider_move_is_a_step,
-                 test_the_number_shown_typed_on_a_hidden_object_makes_no_step):
+                 test_the_number_shown_typed_on_a_hidden_object_makes_no_step, test_a_key_on_the_number_shown_keeps_it,
+                 test_the_number_shown_typed_comes_back, test_the_last_number_typed_again_after_a_frame_change_is_a_step,
+                 test_what_only_the_curve_plays_is_no_step):
         H.run(test)
     H.finish()
