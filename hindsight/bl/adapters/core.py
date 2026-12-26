@@ -400,7 +400,7 @@ _NO_STRUCT = frozenset("""animation_data animation_visualization collision curso
     packed_file paired_output parent parent_group point_cache pose preview prev_node properties rna_type safe_areas
     selected_studio_light sequence_editor soft_body solver_result textbox_state tool_settings""".split())
 _DEEP_SKIP = _UI_PROPS | {"execution_time", "frame_current", "persistent_uid"}      # in a struct (an image's frame follows the scene's)
-_WITH_POINTERS = {"collision_settings", "dof", "domain_settings", "flow_settings", "settings"}      # the only structs whose pointers are recorded (a deleted target)
+_WITH_POINTERS = {"collision_settings", "dof", "domain_settings", "flow_settings", "grease_pencil", "settings"}      # the only structs whose pointers are recorded (a deleted target)
 _PROPS: dict = {}         # (struct type, skip set, skip prefixes) -> ((identifier, type, is_enum_flag), ...)
 
 

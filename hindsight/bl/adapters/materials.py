@@ -442,7 +442,10 @@ def write_material(muid: str, rec: dict, make: str = "") -> None:
     _MAT_CACHE.pop(m.session_uid, None)
     _OBMAT_CACHE.clear()
     try:
-        set_struct_values(m, rec.get("values") or {})
+        vals = rec.get("values") or {}
+        if vals.get("grease_pencil") and m.grease_pencil is None:         # #820: made again (_make_again)
+            bpy.data.materials.create_gpencil_data(m)
+        set_struct_values(m, vals)
         tree = rec.get("tree")
         if tree and getattr(m, "node_tree", None) is not None:
             write_tree(m.node_tree, tree)
