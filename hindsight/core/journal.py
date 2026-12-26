@@ -280,6 +280,7 @@ class Journal:
         self._size = 0
         self._kept = None                # (size, records) from that scan, until read() takes them
         self._hurt = 0                   # checksum of its damaged bytes, 0 without any
+        self.cut = ""                    # type of the record at its end that was cut short ("?": nobody can say)
         if discard and not keep and os.path.exists(self.path):
             os.truncate(self.path, 0)
         elif os.path.exists(self.path):
@@ -293,6 +294,9 @@ class Journal:
                         self._hurt = crc32(p, self._hurt)
                     elif h.startswith(b'{"resync":') and b'"damaged":' in h:       # a step nobody can read: its opening said so
                         self._hurt = self._hurt or json.loads(h)["damaged"]
+                fh.seek(self._size)
+                rest = fh.read(5)
+                self.cut = RTYPE_NAMES.get(rest[-1], "?") if len(rest) == 5 else "?" if rest else ""
             if file_size > self._size:
                 os.truncate(self.path, self._size)
             if keep:
@@ -335,7 +339,7 @@ class Journal:
             if len(payload):
                 self._fh.write(payload)
             self._fh.write(_CRC.pack(crc))
-        except OSError:
+        except Exception:
             self._cut_back(start)
             raise
         self._size = start + len(prefix) + len(payload) + _CRC.size
@@ -343,8 +347,8 @@ class Journal:
 
     def room_for_last(self) -> None:
         """A record of its own for last(), at the start of a session: cut short in the middle of it, a number costs no
-        other record. Without room for it the session goes on without."""
-        with contextlib.suppress(OSError):
+        other record. Without room for it, or memory, the session goes on without."""
+        with contextlib.suppress(Exception):
             start = self.append("META", {"last": "000000", "end": "0"})
             self.flush(fsync=False)
             self._last = start, _LAST + _CRC.pack(crc32(_LAST) & 0xFFFFFFFF)

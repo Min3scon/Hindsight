@@ -82,6 +82,7 @@ OTHER_SAVE_TEXT = ("Unsaved steps of another save of this file are kept on this 
                    "under this name")
 OTHER_SAVE_45_TEXT = OTHER_SAVE_TEXT + " in Blender 4.5"      # which read that save in the file
 # whole in a window 1180 px wide: bringing the steps back after a crash failed (_not_back)
+CUT_TEXT = "The crash record was cut short: {} missing"
 NOT_NOW_TEXT = ("Unsaved steps did not come back, but are kept on this computer. Free memory or disk space, then "
                 "open this file again before you save it")
 NOT_READ_TEXT = ("Unsaved steps did not come back, but are kept on this computer. Update Hindsight, then open this "
@@ -173,10 +174,13 @@ def _names(blend_path: str, reg=None) -> list:
 
     def rank(p):
         recs = _look(p)
-        if not _since_save(recs, getattr(reg, "save_id", None)):
+        since = _since_save(recs, getattr(reg, "save_id", None))
+        if not since:
             return 0, 0.0
         if not persist.journal_belongs(reg, recs):
             return 0 if _was_left(recs) else 1, 0.0
+        if p in there and all(r[0] in ("CURSOR", "META") for r in since):
+            return 1.2, os.path.getmtime(p)         # only the slider was moved: steps that were set aside go first
         # a record set aside for a longer one of the same save (_pick_record) comes after it, however that one ended
         return 1.5 if p not in there else 2 if _was_left(recs) else 3, os.path.getmtime(p)
     ranks = {p: rank(p) for p in there + aside}
@@ -1666,6 +1670,9 @@ def on_load_post(*args) -> None:
             try:
                 drain_journal_writer()
                 recs = j.read()
+                if j.cut:
+                    _note("WARNING", CUT_TEXT.format("at least one unsaved step is" if j.cut == "STEP" else "unsaved steps may be"))
+                    j.cut = ""
                 hurt = persist.damage_seen(recs)            # and replay finds the steps nobody can read
                 with contextlib.suppress(Exception):        # only messages: the steps here come back without them
                     elsewhere = _unsaved_elsewhere(path, reg)
@@ -1689,8 +1696,8 @@ def on_load_post(*args) -> None:
                     j.append("META", {"resync": True, "s": _J["sid"], "had": getattr(reg, "journal_no", 0), "ties": 1,
                                       **({"damaged": hurt} if hurt else {})})
                     j.flush(fsync=False)
-                    j.room_for_last()
                     kept = True
+                    j.room_for_last()
                     _report_replay(reg)
                 elif hurt and not any(r[0] == "SAVE" for r in recs):
                     _note("WARNING", CRASH_UNREAD_TEXT.format(folder=journal_dir()))    # whose steps, nobody can say
@@ -1701,6 +1708,7 @@ def on_load_post(*args) -> None:
                 guard.fail("loading", e, "crash recovery failed")
                 if not kept:
                     failed, back = e, set()
+                    _new_session()                  # its "resync" may be written: the steps in it are not this session's
                     record, j = j, None             # #581: never emptied with steps in it
                     with contextlib.suppress(Exception):
                         j = _start_new(path, record) if _others_steps(record.path) else record
