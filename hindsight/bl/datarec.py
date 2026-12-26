@@ -53,8 +53,7 @@ def _settle_time() -> float:
 _PASSIVE_PREFIXES = ("VIEW3D_OT_rotate", "VIEW3D_OT_move", "VIEW3D_OT_zoom", "VIEW3D_OT_navigate",
                      "VIEW3D_OT_view", "VIEW3D_OT_fly", "VIEW3D_OT_walk", "VIEW3D_OT_ndof",
                      "SCREEN_OT_", "WM_OT_", "UI_OT_", "IMAGE_OT_view", "NODE_OT_view",
-                     "GRAPH_OT_view", "ACTION_OT_view", "ANIM_OT_change_frame",
-                     "RENDER_OT_render")      # it runs as long as the render does, and the person goes on working
+                     "GRAPH_OT_view", "ACTION_OT_view", "ANIM_OT_change_frame")
 
 _LOOSE = (*adapters.keys.LOOSE_PREFIXES, adapters.INV_LOOSE, adapters.INV_GROUPS, adapters.keys.NG_PREFIX, adapters.keys.NGA_PREFIX, "@lx:", adapters.keys.SNAP_PREFIX, adapters.keys.DNA_PREFIX)
 _DIRTY: dict = {}            # uid -> time of the last update seen
@@ -363,6 +362,8 @@ def capture(idb, only=()) -> dict:
         # Blender's undo into a Dyntopo visit empties the list (written back, the mesh has no UV maps until redo leaves
         # the visit): no change of the user's. Lost for good, it goes with the visit's step (take_uvmaps)
         out[UVMAPS] = _state(idmap.uid_of(idb)).values.get(UVMAPS, [])
+    elif UVMAPS in out and mesh_owned_elsewhere(idb):       # #918: the mesh's own list, in its owner's steps only
+        out[UVMAPS] = _state(idmap.uid_of(idb)).values.get(UVMAPS, out[UVMAPS])
     return out
 
 
@@ -1460,8 +1461,12 @@ def scene_here(uid: str, sc, st):
     try:
         if name is None:
             if sc is not None:
+                scs = list(bpy.data.scenes)
+                for w in bpy.context.window_manager.windows if scs[1:] else ():
+                    if w.scene == sc:             # Blender 4.2 looks after the window in use only, and crashes on one left with none
+                        w.scene = scs[scs.index(sc) - 1 if scs.index(sc) else 1]   # the one Blender itself would take
                 idmap.unnote(sc)
-                bpy.data.scenes.remove(sc)        # (the window shows another scene; what only it held stays)
+                bpy.data.scenes.remove(sc)        # (what only it held stays)
             return None
         if sc is None:
             sc = bpy.data.scenes.new(name)
