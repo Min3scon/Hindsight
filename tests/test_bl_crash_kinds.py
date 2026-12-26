@@ -85,6 +85,27 @@ def numbers():
     return out
 
 
+def bent():
+    ob = D.objects.get("Rig")
+    return ob and [(p.rotation_mode, p.bone.color.palette, [round(x, 4) + 0.0 for r in p.matrix for x in r]) for p in ob.pose.bones]
+
+
+def keyed():
+    """A bone animated in one rotation mode, then turned in another: Blender converts the animated numbers too."""
+    def rig(): ops.object.armature_add(); C.object.name = "Rig"
+    def color(): D.objects["Rig"].data.bones[0].color.palette = "THEME03"
+    def keys():
+        p = D.objects["Rig"].pose.bones[0]; p.rotation_mode = "XYZ"
+        for f, x in ((20, 1), (1, 0.5)):
+            p.rotation_euler = (x, 0, 0); p.keyframe_insert("rotation_euler", frame=f)
+    def turn():
+        p = D.objects["Rig"].pose.bones[0]; p.rotation_mode = "QUATERNION"; p.rotation_quaternion = (.95, .2, .1, 0); D.objects["Rig"].update_tag()
+    seen = [bent()]
+    for f in (rig, color, keys, turn):
+        f(); tick(); L.tick_like(f.__name__); tick(); seen.append(bent())
+    return seen
+
+
 def setup():
     H.fresh(); T.SETTINGS.crash_recovery = "INTERRUPTED"; prefs.FORCE["record_scope"] = "EVERYTHING"
 
@@ -94,13 +115,14 @@ def work(place, path):
     T.opened(path); L.track_all(); datarec.set_file_tracked(True); runtime.set_global(C, True); tick()
     if place == "big":
         add_big()
-    for name, (add, change) in KINDS.items() if place != "big" else ():
+    seen = keyed() if place == "keyed" else None
+    for name, (add, change) in KINDS.items() if place not in ("big", "keyed") else ():
         add(); C.object.name = name; tick(); L.tick_like("Add"); tick()
         change(C.object.data); C.object.data.update_tag(); tick(); L.tick_like("Change"); tick()
     top = length()
     with open(path + ".truth", "wb") as f:
-        pickle.dump((top, numbers() if place == "big" else look()), f)
-    go({"start": 0, "big": 0, "middle": top // 2, "end": top}[place])
+        pickle.dump((top, seen or (numbers() if place == "big" else look())), f)
+    go({"start": 0, "big": 0, "keyed": top, "middle": top // 2, "end": top}[place])
     persistence.current_journal().flush()
     T.say(path + ".ready")
     time.sleep(100)                  # killed long before; never left behind
@@ -137,6 +159,14 @@ def test_killed_in_the_middle(): killed("middle")
 def test_killed_at_the_end(): killed("end")
 
 
+def test_a_bone_animated_in_one_rotation_mode_and_turned_in_another():
+    path, top, was = after_the_kill("keyed")
+    assert top == len(was) - 1 == 4 and was[4] != was[3] != was[2] != was[1], (top, was)
+    for i in (4, 3, 4, 2, 1, 0, 4, 3, 2, 3):
+        go(i)
+        assert bent() == was[i] and length() == top, f"place {i}, steps {length()}: {was[i]} -> {bent()}"
+
+
 def test_big_ones_after_a_kill_repacked_and_saved():
     path, top, was = after_the_kill("big")
 
@@ -170,6 +200,7 @@ if __name__ == "__main__":
     if "child" in sys.argv:
         work(*sys.argv[sys.argv.index("child") + 1:][:2])
     for t in (test_killed_at_the_start, test_killed_in_the_middle, test_killed_at_the_end,
+              test_a_bone_animated_in_one_rotation_mode_and_turned_in_another,
               test_big_ones_after_a_kill_repacked_and_saved, test_a_cloud_is_never_brought_back_empty):
         H.run(t)
     H.finish()
