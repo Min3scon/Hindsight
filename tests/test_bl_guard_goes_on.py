@@ -78,9 +78,9 @@ def test_the_object_that_always_fails_is_named_and_the_other_recorded():
         assert guard.waiting() == ["Recording 'Bad'"] and "'Bad'" in runtime._TOLD[0], (guard.waiting(), runtime._TOLD)
         tries = mock.Mock(side_effect=boom)
         with mock.patch.object(runtime, "_commit", tries):
-            for _ in range(50):
-                runtime._tick_once()
+            waits = [runtime.tick() for _ in range(50)]
         assert tries.call_count <= 1, "tried again at every tick"
+        assert waits[-1] == 0.1, ("the timer runs fast for nothing", waits[-1])
     assert runtime.obj_uid(bad) in runtime._DIRTY, "its change is forgotten"
 
 
@@ -95,7 +95,8 @@ def test_edit_mode_visit_is_recorded_at_the_next_try():
         ob.data.vertices[0].co.x += 1.0        # what the visit left
         runtime._tick_once()
     later()
-    assert steps(ob) == n + 1 and not runtime._LEAVING, (steps(ob), n, runtime._LEAVING)
+    left = getattr(runtime, "_LEAVING", ())            # (not in the version before)
+    assert steps(ob) == n + 1 and not left, ("the visit's step", steps(ob), n, left)
 
 
 def tracked(*names):
@@ -242,7 +243,10 @@ def test_always_failing_stops_only_its_own_history_and_is_in_the_file():
     op()
     bad = bpy.data.objects["Bad"]
     print("RESULT after opening: y", bad.location.y, "steps", steps(bad), "before", n[0], runtime._TOLD[0])
-    assert bad.location.y == 2.0
+    assert bad.location.y == 2.0 and steps(bad) == n[0] + 1, (bad.location.y, steps(bad), n[0])
+    bpy.context.view_layer.objects.active = bad
+    runtime.goto(bpy.context, 0)
+    assert bad.location.y == 0.0, ("back over the step made after opening", bad.location.y)
 
 
 for name, fn in list(globals().items()):

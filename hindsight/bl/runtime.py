@@ -1620,7 +1620,7 @@ def tick() -> float:
             log.error_once(("topo_pack_tick", str(e)), f"could not pack a mesh's topology: {e}", e)
     try:
         datarec.tick()
-        busy = busy or bool(datarec._DIRTY)
+        busy = busy or _soon()
     except Exception as e:
         log.error_once(("datarec_tick", str(e)), f"data recorder error: {e}", e)
     try:
@@ -1628,7 +1628,13 @@ def tick() -> float:
         movie.follow_new_steps()        # #107; the camera check has its own timer now (#113, camrig.start)
     except Exception as e:
         log.error_once(("movie_follow", str(e)), f"Movie Mode error: {e}", e)
-    return 0.02 if (_DIRTY or busy) else 0.1
+    return 0.02 if busy else 0.1
+
+
+def _soon() -> bool:
+    """Is a change marked that is to be tried now? One that waits after an error needs no quick timer."""
+    return (any(guard.due(("leave" if u in _LEAVING else "commit", u), t) for u, t in _DIRTY.items())
+            or any(guard.due(("data", u), t) for u, t in datarec._DIRTY.items()))
 
 
 OP_GROUP = [None]             # [first step number] while one operator's changes are recorded (D52)
