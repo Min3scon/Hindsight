@@ -990,6 +990,66 @@ def test_shared_data_with_its_first_user_switched_off_and_on_again():
     assert (n, d.energy) == (2, 11.0), f"{n} steps for 2 changes, place 2 shows {d.energy}, it was 11"
 
 
+def test_changes_of_shared_data_by_hand_are_steps_of_the_right_object():
+    """#780: A is renamed and the camera A, B and C share is changed; B is active and the voxel size of the mesh it
+    shares with A is changed (Blender tells nobody); a linked duplicate that comes first by name is made of B; only the
+    objects are recorded and their Grease Pencil's property is changed: each change is one step, Back brings it back."""
+    D, C = bpy.data, bpy.context
+
+    def settle(label="Set"):
+        C.view_layer.update()
+        datarec.finish_operation(label)
+        runtime._tick_once()
+        datarec.tick()
+        return sum(len(h.entries) for h in runtime.reg().all())
+
+    def build(make, names, active):
+        H.fresh()
+        d = make()
+        for x in names:
+            C.scene.collection.objects.link(D.objects.new(x, d))
+        C.view_layer.update()
+        C.view_layer.objects.active = D.objects[active]
+        for x in names:
+            datarec.set_tracked(D.objects[x], True)
+        settle("Look")
+        return d
+    d = build(lambda: D.cameras.new("X"), "ABC", "A")
+    d.lens = 60.0
+    settle()
+    D.objects["A"].name = "Z"
+    n = settle("Rename")
+    d.lens = 70.0
+    assert settle() == n + 1, "renamed: the change of the camera is no step"
+    C.view_layer.objects.active = D.objects["B"]
+    runtime.goto(C, 0)
+    assert d.lens == 60.0, ("renamed", d.lens)
+
+    d = build(lambda: D.meshes.new("X"), "AB", "B")
+    n = settle("Look")
+    d.remesh_voxel_size = 0.5
+    assert settle() == n + 1, "the voxel size changed on the second user is no step"
+
+    d = build(lambda: D.meshes.new("X"), "B", "B")
+    for v in (0.5, 0.25):
+        d.remesh_voxel_size = v
+        settle()
+    o = D.objects.new("A", d)
+    C.scene.collection.objects.link(o)
+    datarec.set_tracked(o, True)
+    n = settle("Duplicate Linked")
+    d.remesh_voxel_size = 0.75
+    assert settle() == n + 1, "duplicated: the change of the mesh is no step"
+    runtime.goto(C, n)
+    assert d.remesh_voxel_size == 0.25, ("duplicated: B's own Back", d.remesh_voxel_size)
+
+    d = build(lambda: getattr(D, "grease_pencils_v3", D.grease_pencils).new("X"), "AB", "A")
+    d["k"] = 1
+    n = settle()
+    d["k"] = 2
+    assert settle() == n + 1, "only the objects are recorded: the Grease Pencil's property is no step"
+
+
 def test_a_custom_property_of_a_shared_grease_pencil_is_one_step():
     """#780: two objects use one Grease Pencil: its own history records the property, not an object too."""
     D, C = bpy.data, bpy.context
@@ -1341,6 +1401,7 @@ if __name__ == "__main__":
               test_a_shared_group_and_particles_changed_while_off_are_taken_in,
               test_a_change_of_data_two_objects_use_is_one_step,
               test_shared_data_with_its_first_user_switched_off_and_on_again,
-              test_a_custom_property_of_a_shared_grease_pencil_is_one_step):
+              test_a_custom_property_of_a_shared_grease_pencil_is_one_step,
+              test_changes_of_shared_data_by_hand_are_steps_of_the_right_object):
         H.run(t)
     H.finish()
