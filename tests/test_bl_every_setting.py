@@ -371,13 +371,14 @@ def the_list():
     assert got == want, f"make no step and are not in the list: {sorted(got - want)}; take off the list: {sorted(want - got)}"
 
 
-groups = os.environ.get("RT_GROUPS", " ".join(g for g in GROUPS if g != "fluid")).split()     # test_bl_every_setting_fluid.py has fluid
-for g in groups:
-    one = functools.partial(try_all, g)
-    one.__name__ = g
-    H.runner.run(one)
-H.runner.run(the_list)
-if os.environ.get("RT_OUT"):          # for making the list anew
-    with open(os.environ["RT_OUT"], "w") as f:
-        f.writelines(f"{s}\t{n}\n" for n, s in sorted(found.items()))
-H.runner.finish()
+if __name__ == "__main__":      # (test_bl_reads_alone.py takes the blocks from here)
+    groups = os.environ.get("RT_GROUPS", " ".join(g for g in GROUPS if g != "fluid")).split()     # test_bl_every_setting_fluid.py has fluid
+    for g in groups:
+        one = functools.partial(try_all, g)
+        one.__name__ = g
+        H.runner.run(one)
+    H.runner.run(the_list)
+    if os.environ.get("RT_OUT"):          # for making the list anew
+        with open(os.environ["RT_OUT"], "w") as f:
+            f.writelines(f"{s}\t{n}\n" for n, s in sorted(found.items()))
+    H.runner.finish()
