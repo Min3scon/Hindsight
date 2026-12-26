@@ -278,6 +278,9 @@ def _link_recorded(scene, ob, body) -> None:
         scene.collection.objects.link(ob)
 
 
+AGAIN: set = set()       # the objects this jump made again (#901: datarec.resolve_missing_refs)
+
+
 def _recreate_object(scene, uid, body, snap):
     ob = idmap.find(uid)
     if isinstance(ob, bpy.types.Object):    # #110: still in the file (a deleted scene left it): linked again
@@ -309,6 +312,7 @@ def _recreate_object(scene, uid, body, snap):
         ob.data = data
     ob[idmap.UID_PROP] = uid
     idmap.note(ob, uid)
+    AGAIN.add(uid)
     note_name(ob, body.get("name") or "Object")
     _link_recorded(scene, ob, body)
     ob.matrix_basis = to_rna(body["matrix"])

@@ -1895,6 +1895,10 @@ def resolve_taken_names() -> int:
     return done
 
 
+# shortcut: the modifiers of Blender 4.2 to 5.3 with a path in them, a new one goes in here (#901: reading every object again costs a jump 15 %)
+WITH_PATH = {"MESH_CACHE", "OCEAN", "FLUID", "NODES", "MULTIRES", "PARTICLE_SYSTEM", "CLOTH", "SOFT_BODY", "DYNAMIC_PAINT"}
+
+
 def resolve_missing_refs() -> None:
     """D37: an object a restore couldn't refer to is back (the global history brought it back): put
     the recorded references in now, so Blender matches the history again. D55: then collections
@@ -1902,6 +1906,11 @@ def resolve_missing_refs() -> None:
     let_drivers_run()
     resolve_taken_names()
     _sync_hidden_keys()
+    while adapters.objects.AGAIN:       # #901: made again with its paths as recorded, not as Blender turned them at the opening
+        u = adapters.objects.AGAIN.pop()
+        ob, st = idmap.find(u), _rt()._STATES.get(u)
+        if ob is not None and st is not None and st.values and any(m.type in WITH_PATH for m in ob.modifiers):
+            st.values = _rt().turned(st.values, {("object", k): v for k, v in adapters.modifier_values(ob).items()})
     if adapters.flush_loose_removals():       # D152: datablocks the jump went back over the making of
         # #116: one that stays (something unrecorded uses it) is the position's own, or the next operation
         # counts it as made there: a step at the jump's position that throws every later step away

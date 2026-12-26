@@ -113,6 +113,56 @@ def test_turned_slashes_make_no_step():
             assert getattr(get(), near) == value, (kind, near)
 
 
+def moved():
+    bpy.data.objects["Cube"].location = (1, 2, 3)
+
+
+def width():
+    bpy.context.scene.render.resolution_x = 321
+
+
+def two_modifiers_and_width():
+    mods = bpy.data.objects["Cube"].modifiers
+    mods["b"].filepath, mods["a"].frame_start = "/other/x.mdd", 9
+    width()
+
+
+def test_a_change_after_the_opening_stays():
+    """The slider makes the object again with its paths as recorded, not as Blender turned them: no step, and the change
+    made since the opening is not cut."""
+    def now():
+        ob = bpy.data.objects["Cube"]
+        return [(m.filepath.replace("\\", "/"), m.frame_start) for m in ob.modifiers], tuple(ob.location), bpy.context.scene.render.resolution_x
+    wrong = []
+    for change in (moved, width, two_modifiers_and_width):
+        for outside in (False, True):       # with Hindsight running, or before it looks
+            fresh()
+            bpy.ops.mesh.primitive_cube_add()
+            for n in "ab":
+                bpy.context.object.modifiers.new(n, "MESH_CACHE").filepath = PATHS[0] + "a"
+            bpy.context.scene.render.filepath = PATHS[0] + "a"
+            tick()
+            bpy.context.scene.frame_end = 77
+            tick()
+            before = steps()
+            reopen(change if outside else None)
+            if not outside:
+                change()
+                bpy.data.objects["Cube"].update_tag()
+                tick()
+            was, want = steps(), now()
+            assert set(before) < set(was), (change.__name__, outside, "no step for the change")
+            for at in (0, 1, END, 0, END):
+                slider(at)
+                if steps() != was:
+                    wrong.append((change.__name__, outside, at, set(steps()) ^ set(was)))
+                    break
+            slider(END)
+            if now() != want:
+                wrong.append((change.__name__, outside, "lost", want, now()))
+    assert not wrong, wrong
+
+
 def test_other_text_is_a_change():
     fresh()
     bpy.ops.mesh.primitive_cube_add()
@@ -268,6 +318,7 @@ def test_a_deleted_scene_comes_back_on_another_computer():
 
 if __name__ == "__main__":
     H.run(test_turned_slashes_make_no_step)
+    H.run(test_a_change_after_the_opening_stays)
     H.run(test_other_text_is_a_change)
     H.run(test_real_changes_without_hindsight_are_a_step)
     H.run(test_slashes_changed_by_hand_are_a_step)
