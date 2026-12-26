@@ -1808,7 +1808,8 @@ def _crossings(h, pos: int, states: dict, movers, at: dict):
             yield cross(i + 1 if fwd else i)
             if (ob := find_object(es[i].target)) is not None:
                 st = states[es[i].target] = ensure_state(ob)    # (no step holds the shape of a curve it came from or left)
-                st.values.update(kv for kv in datarec.capture(ob, ("object",)).items() if kv[0][1].startswith(adapters.DATA_PREFIX))
+                own = [kv for kv in datarec.capture(ob, ("object",)).items() if kv[0][1].startswith(adapters.DATA_PREFIX)]
+                st.values = dict([kv for kv in st.values.items() if not kv[0][1].startswith(adapters.DATA_PREFIX)] + own)
             continue
         step = h.step(i) if h.cursor == (i if fwd else i + 1) else None
         if step is None:
