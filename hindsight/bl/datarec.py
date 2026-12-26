@@ -562,6 +562,21 @@ def _refresh_mesh_users(read=None, kept=()) -> None:
     _MESH_USERS.update({ptr: [uid] for ptr, uid in owners.items()})
 
 
+def take_over(ob, uid: str, st, in_order: bool) -> None:
+    """Before a jump crosses uid's mesh steps: the mesh another object records is as that one's state has it, when the
+    steps of all objects are crossed in order (Global) or that object was deleted on the way (D189: uid records it then)."""
+    ptr = ob.data.as_pointer() if ob is not None and ob.type == "MESH" else None
+    owner, rt = _MESH_OWNER.get(ptr), _rt()
+    gone = owner is not None and rt.find_object(owner) is None
+    if owner in (None, uid) or not (gone or in_order):
+        return
+    old = rt._STATES.get(owner)
+    if old is not None and old.counts and _MESH_OF.get(owner) == ptr:
+        st.set_snapshot(old.to_snapshot())
+    if gone:
+        _MESH_OWNER[ptr], _MESH_OF[uid] = uid, ptr
+
+
 def mesh_owned_elsewhere(ob) -> bool:
     """True for a tracked object whose mesh is recorded by another object (a linked duplicate)."""
     me = getattr(ob, "data", None)
