@@ -8,6 +8,8 @@ Record everything now covers almost everything in a file, add-ons' data included
 
 Still to come in this section as their tickets land: the history always inside the .blend (no history folder option; files saved with V1 move in at the next save), Record everything as the default, and every step kept exactly.
 
+Moving a slider cuts far fewer steps: what the move itself leaves behind (a material or text nothing uses any more, an object's place in a scene that is gone, its hiding there) is no longer taken for your change, which cut all steps ahead. Some cases stay open (#793).
+
 The first change of a material, an action or particle settings that several objects use is recorded: before, in a file just opened or just switched on, only the second change became a step, and the first was lost. What changed on a shared material while recording was off is one step once the whole file is switched on again, in the history of an object that recorded it before.
 Settings Blender keeps one level deeper are recorded: physics (cloth, soft body, fluid, collision, force field, rigid body), a camera's depth of field, line art, render baking, Freestyle and view layers (#747 to #750, in part). A keyed or driven one makes no step when only the frame changes.
 
