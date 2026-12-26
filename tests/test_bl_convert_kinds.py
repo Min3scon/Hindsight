@@ -62,8 +62,8 @@ def test_a_curve_converted_to_a_mesh():
     walk(bpy.ops.curve.primitive_bezier_circle_add, "MESH")
 
 
-def test_a_text_converted_to_a_mesh():
-    walk(bpy.ops.object.text_add, "MESH")
+def test_a_metaball_converted_to_a_mesh():
+    walk(bpy.ops.object.metaball_add, "MESH")
 
 
 def test_a_grease_pencil_converted_to_a_mesh():
@@ -72,6 +72,6 @@ def test_a_grease_pencil_converted_to_a_mesh():
 
 
 if __name__ == "__main__":
-    for t in (test_a_curve_converted_to_a_mesh, test_a_text_converted_to_a_mesh, test_a_grease_pencil_converted_to_a_mesh):
+    for t in (test_a_curve_converted_to_a_mesh, test_a_metaball_converted_to_a_mesh, test_a_grease_pencil_converted_to_a_mesh):
         H.run(t)
     H.finish()
