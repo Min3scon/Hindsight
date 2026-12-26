@@ -1,6 +1,6 @@
 """#831: Blender is killed with the slider at the start, in the middle or at the end: every kind of object added since the
 last save comes back with its data (nothing in the file holds it, only the crash record)."""
-import contextlib, os, pickle, sys, tempfile, time; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+import os, pickle, sys, tempfile, time; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import bpy
 import numpy as np
 import tests.harness as H
@@ -134,9 +134,9 @@ def work(place, path):
     time.sleep(100)                  # killed long before; never left behind
 
 
-def after_the_kill(place):
+def after_the_kill(place, name=""):
     setup()
-    path = os.path.join(TMP, place + ".blend")
+    path = os.path.join(TMP, place + name + ".blend")
     bpy.ops.wm.save_as_mainfile(filepath=path)
     p = T.python(os.path.abspath(__file__), "child", place, path)
     T.wait_for(path + ".ready", p)
@@ -198,9 +198,7 @@ def look_again():
 
 def test_what_a_jump_makes_again_is_no_step_and_what_a_person_types_is():
     for far in (1e-3, 3e-8):        # the first change after the crash, each after a crash of its own
-        with contextlib.suppress(FileNotFoundError):
-            os.remove(os.path.join(TMP, "again.blend.ready"))
-        path, top, made = after_the_kill("again")
+        _path, top, made = after_the_kill("again", str(far))
         assert [n for _k, n in made] == [*range(1, 3 * len(AGAIN) + 1)], made
         all_, wrong = steps(), {}
         for i in (*range(top, -1, -1), *range(top + 1), 1):
