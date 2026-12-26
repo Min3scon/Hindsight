@@ -262,6 +262,28 @@ namespace Hindsight.Editor.Tests
             yield return NextIsRecorded();
         }
 
+        [UnityTest]
+        public IEnumerator ARefusedChangeOfPlaceGoesBackToo([Values(false, true)] bool parent)
+        {
+            Move(other, 1); yield return Quiet();
+            Assert.AreEqual(0, big.transform.GetSiblingIndex(), "it is the first root object");
+            yield return Refused(() =>
+            {
+                Undo.IncrementCurrentGroup();
+                Undo.RecordObject(big, "Edit");
+                big.waypoints[0].label = Huge;
+                if (parent) Undo.SetTransformParent(big.transform, other, "Edit"); else Undo.SetSiblingIndex(big.transform, 1, "Edit");
+                Undo.FlushUndoRecordObjects();
+            });
+            Assert.IsTrue(parent ? big.transform.parent == other : big.transform.GetSiblingIndex() == 1, "the change moved it");
+            HindsightRestore.Instance.JumpTo(id, Writer.Position(id) - 1); yield return Quiet();
+            Assert.AreEqual(1, big.waypoints[0].label.Length, "its text");
+            Assert.IsTrue(big.transform.parent == null, "its parent");
+            Assert.AreEqual(0, big.transform.GetSiblingIndex(), "its place among its siblings");
+            CheckpointTests.AssertSame(CheckpointTests.Live(scene), Here(), "the scene is that place's state");
+            yield return NextIsRecorded();
+        }
+
         /// <summary>One change that no step holds: said once, no step, no branch, every place the same, still recording.</summary>
         private IEnumerator Refused(Action change, int events = 0)
         {

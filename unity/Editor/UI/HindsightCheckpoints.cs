@@ -310,6 +310,7 @@ namespace Hindsight.Editor
             foreach (string id in ids)
                 if (find(id) is GameObject at && at != null) { live.ReadTree(at.transform, idOf, false); state.Objects[id] = live.Objects[idOf(at)]; }
                 else state.Objects.Remove(id);
+            state.Children.Clear(); // their order now isn't known here: SyncTo then looks at the scene's own
             return state;
         }
 
