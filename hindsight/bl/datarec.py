@@ -2238,9 +2238,11 @@ def _on_undo(direction: str):
     # meshes) is exactly the state on its other side.
     j = _jump_candidate(direction)
     if j is not None and _jump_matches(j, seen):
+        from . import joinsep
         for hid, (cb, ca, _n) in j["hists"].items():
             h = rt.reg().histories[hid]
-            h.cursor = cb if not j["undone"] else ca
+            # #1018: what isn't in the file now (deleted before the jump) is read from nowhere below: its state walks there
+            h.goto(ca if j["undone"] else cb, {m: rt._STATES[m] for m in h.members if m in rt._STATES and m not in seen}, joinsep.join_states)
             moved.add(hid)
             for m in h.members:                     # Blender put the meshes back too
                 ob = rt.find_object(m)
