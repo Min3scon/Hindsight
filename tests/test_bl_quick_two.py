@@ -2,6 +2,7 @@
 only continues the step before it (D147) when it changes the same settings, compared inside a value that holds
 several (a constraint stack, a modifier, a vector). A colour is one value: its wheel moves any of its channels."""
 import os, sys; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+import types
 import bpy
 import bmesh
 import numpy as np
@@ -28,6 +29,7 @@ def fresh():
     L.track_all()
     clock[0] = 100.0
     datarec._now = lambda: clock[0]
+    guard.time = types.SimpleNamespace(time=lambda: clock[0])       # the wait after an error
     datarec._CLOCK.update(last=None, gap=0.0, batch=None)
     L.tick_like("baseline")
     datarec._RECENT.clear()
@@ -903,11 +905,11 @@ def test_an_error_that_never_ends():
         own, told = [b - a for a, b in zip(first, steps_of("B", "One"))], runtime._TOLD[0]
     finally:
         over()
-    wait(3)
+    wait(guard.RETRY_S + 1)
     after = [b - a for a, b in zip(first, steps_of("B", "One"))]
     print(f"RESULT {bpy.app.version_string[:3]} an error that never ends: tries {len(hits)}, own {own}, then {after}: {told}", flush=True)
     assert own == [0, 3] and after == [1, 3], (own, after)
-    assert told == guard.LOST_TEXT.format(guard.LABELS["datarec"]), told
+    assert told == guard.LOST_TEXT.format(runtime.RECORDING_TEXT.format("B")), told
     assert places(ob, first[0], lambda: plain(ob.location.x)) == [0, 5]
 
 

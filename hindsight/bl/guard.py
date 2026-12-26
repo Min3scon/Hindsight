@@ -39,7 +39,7 @@ SOFT = {"saving", "loading", "registration"}
 
 # What records: one hard step never switches it off.
 KEEP_ON = {"recorder", "undo_sync", "datarec", "dupsep", *(n for n in LABELS if n.startswith("adapter:"))}
-RETRY_S = 5.0     # a part that keeps failing is tried again after 0.1 s, 0.2 s ... and at last every RETRY_S seconds
+RETRY_S = 5.0     # a part that fails is tried again at once, then after 0.1 s, 0.3 s ... and at last every RETRY_S seconds
 FAILED = object()
 
 GOES_ON_TEXT = "{} failed, so your last change may not be recorded. Recording goes on, and this is tried again"
@@ -78,7 +78,7 @@ def attempt(part, fn, *args, since=0.0, what=None, name="recorder", **kwargs):
 def due(part, since=0.0):
     """Is part to be tried now? Not while it waits after an error, unless something changed since."""
     n, last, _what = _TRIES.get(part, (0, 0.0, None))
-    return not n or since > last or not 0 <= time.time() - last < min(0.05 * 2 ** n, RETRY_S)
+    return not n or since > last or not 0 <= time.time() - last < min(0.05 * (2 ** n - 2), RETRY_S)
 
 
 def again(part, exc, name, what=None):

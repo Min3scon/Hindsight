@@ -1010,7 +1010,7 @@ def commit(obj, *args, **kwargs):
         return _commit(obj, *args, **kwargs)
     except Exception:
         h = _REG.history_for(uid) if uid is not None else None
-        if h is None or not h.entries or h.step(len(h.entries) - 1).seq < seq:
+        if h is None or not h.entries or h.entries[-1].seq < seq:
             if dirty is not None:
                 _DIRTY.setdefault(uid, dirty)
             if undone is not None:
