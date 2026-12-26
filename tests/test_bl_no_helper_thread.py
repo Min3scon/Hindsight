@@ -9,11 +9,12 @@ import bpy
 
 import tests.harness as H
 from hindsight.bl import persistence, runtime
-from hindsight.core import store
+from hindsight.core import step as stepmod, store
 from hindsight.core.step import Made
 from hindsight.core.types import SETTINGS
 
 OLD = bpy.app.version < (5, 1, 0)
+stepmod.VERIFY = False       # HINDSIGHT_VERIFY makes every blob in the call: the engine's threads would not run
 
 
 def test_no_thread_up_to_5_0_and_steps_are_packed_all_the_same():

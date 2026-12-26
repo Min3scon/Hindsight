@@ -528,6 +528,30 @@ def test_threads_agree():
         assert all(r == res[0] for r in res), "thread counts disagree"
 
 
+def test_later():
+    """step_encode(later=True): the same bytes as in the call, once; a job nobody wants any more is let go, waiting or
+    running."""
+    entries, _start, _cur = build(33, n_steps=60, n=20000)
+    steps = [e.load() for e in entries]
+    verify, stepmod.VERIFY = stepmod.VERIFY, False      # with it the blob is made in the call
+    try:
+        for effort in (stepmod.QUICK, stepmod.NORMAL):
+            want = [stepmod.step_to_bytes(s, "auto", effort) for s in steps]
+            jobs = [stepmod.step_to_bytes(s, "auto", effort, later=True) for s in steps]
+            assert all(type(j).__name__ == "StepJob" for j in jobs)
+            del jobs[1::3], want[1::3]
+            assert [j.result() for j in jobs[::-1]] == want[::-1] and all(j.done() for j in jobs)
+            try:
+                jobs[0].result()
+            except RuntimeError:
+                pass
+            else:
+                raise AssertionError("a blob was given twice")
+    finally:
+        stepmod.VERIFY = verify
+    assert stepmod.step_to_bytes(steps[0], later=True).result() == stepmod.step_to_bytes(steps[0])
+
+
 def test_property():
     """Random small histories (hypothesis): every engine agrees on every jump."""
     try:
@@ -546,9 +570,8 @@ def test_property():
 
 
 def test_old_module_and_loader():
-    """The engine must be API 3: a module from an older release (API 1 or 2, no codecs or step
-    container) or a newer one (or none at all) is refused with EngineMissing. The
-    engine is one module: there is no older-module mode."""
+    """A module from an older release or a newer one (or none at all) is refused with EngineMissing. API 13 still
+    loads, without step_encode(later=True)."""
     root = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 
     def fake(api):
@@ -559,15 +582,17 @@ def test_old_module_and_loader():
     def run(code):
         return subprocess.run([sys.executable, "-c", code], cwd=root, capture_output=True, text=True)
 
-    for api in (0, 1, 2, native.API + 1):
+    for api in (0, 1, 2, 12, native.API + 1):
         r = run(fake(api) + probe)
         assert r.returncode != 0 and "EngineMissing" in r.stderr and f"found API {api}" in r.stderr, (api, r)
     r = run(probe)
     assert r.returncode == 0 and r.stdout.startswith("True"), r
+    r = run(fake(13) + "m.crc32 = None; from hindsight.core import native; print(native.LATER)")
+    assert r.returncode == 0 and r.stdout.startswith("False"), r
 
 
 def main():
-    tests = [test_old_module_and_loader, test_ends_are_exact, test_threads_agree, test_mixed_histories,
+    tests = [test_old_module_and_loader, test_ends_are_exact, test_threads_agree, test_later, test_mixed_histories,
              test_damaged_blobs, test_crafted_blobs, test_empty_records_count_as_changed, test_hostile_calls,
              test_property]
     for t in tests:
