@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include: [{"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 0, "args": "test_bl_auto_smooth.py"}, {"version": "5.2", "bpy": "5.2.*", "py": "3.13", "n": 0, "args": "test_bl_auto_smooth.py"}, {"version": "5.1", "bpy": "5.1.*", "py": "3.13", "n": 0, "args": "test_bl_auto_smooth.py"}, {"version": "5.0", "bpy": "5.0.*", "py": "3.11", "n": 0, "args": "test_bl_auto_smooth.py"}, {"version": "4.5", "bpy": "4.5.*", "py": "3.11", "n": 0, "args": "test_bl_auto_smooth.py"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 0, "args": "test_bl_auto_smooth.py"}]
+        include: [{"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 0, "args": "test_bl_object_back test_bl_unused_kept test_bl_reopen_unused"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 1, "args": "test_bl_evening_rest test_bl_jump_silent_change test_bl_no_silent_loss"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 2, "args": "test_bl_quick_two test_bl_adapters test_bl_driver_walk"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 3, "args": "test_bl_kinds_saved test_bl_datarec_fast_paths"}, {"version": "4.5", "bpy": "4.5.*", "py": "3.11", "n": 0, "args": "test_bl_object_back test_bl_unused_kept test_bl_reopen_unused"}, {"version": "4.5", "bpy": "4.5.*", "py": "3.11", "n": 1, "args": "test_bl_evening_rest test_bl_jump_silent_change test_bl_no_silent_loss"}, {"version": "4.5", "bpy": "4.5.*", "py": "3.11", "n": 2, "args": "test_bl_quick_two test_bl_adapters test_bl_driver_walk"}, {"version": "4.5", "bpy": "4.5.*", "py": "3.11", "n": 3, "args": "test_bl_kinds_saved test_bl_datarec_fast_paths"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 0, "args": "test_bl_object_back test_bl_unused_kept test_bl_reopen_unused"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 1, "args": "test_bl_evening_rest test_bl_jump_silent_change test_bl_no_silent_loss"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 2, "args": "test_bl_quick_two test_bl_adapters test_bl_driver_walk"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 3, "args": "test_bl_kinds_saved test_bl_datarec_fast_paths"}]
     env:
       PIP_DISABLE_PIP_VERSION_CHECK: "1"
       PYTHONHASHSEED: "0"
@@ -43,7 +43,7 @@ jobs:
           unzip -q base/hindsight/wheels/*manylinux*x86_64.whl -d base-eng
       - name: The part
         env:
-          SCRIPT: "as1_lab.py"
+          SCRIPT: "as1_many.py"
           ARGS: ${{ matrix.args }}
           PYTHONPATH: ${{ github.workspace }}/product:${{ github.workspace }}/eng
         run: |
