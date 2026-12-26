@@ -101,8 +101,41 @@ def test_kept_material():
     run(material, parent, rough, lambda: D.materials["Ma"].roughness)
 
 
+def test_a_refused_value_beside_a_new_brush():
+    """After a crash an object can't be made again (#831): one refused value of the scene. The brushes the same jump takes
+    away are still there then (they go after it): they were taken for what is there, and their going cut every step ahead."""
+    from hindsight.bl.adapters import core, scene
+    H.fresh()
+    prefs.FORCE["record_scope"] = "EVERYTHING"
+    L.track_all()
+    datarec.set_file_tracked(True)
+    runtime.set_global(bpy.context, True)
+    look()
+    low = end()
+
+    def brush():
+        D.brushes.new("Mine").use_fake_user = True
+    act(brush)
+    top, was, real = end(), steps(), scene._queue_loose_removals
+    assert top == low + 1, (low, top)
+
+    def queue(sc, values):
+        real(sc, values)
+        core.refused(path="not made again")
+    scene._queue_loose_removals = queue
+    try:
+        goto(low)
+        assert "Mine" not in D.brushes
+        goto(top)
+    finally:
+        scene._queue_loose_removals = real
+    assert steps() == was, f"the slider cut {len(was - steps())} and made {len(steps() - was)}"
+    assert "Mine" in D.brushes, D.brushes.keys()
+
+
 if __name__ == "__main__":
     datarec._now = lambda: CLOCK[0]
     H.run(test_remesh_size)
     H.run(test_kept_material)
+    H.run(test_a_refused_value_beside_a_new_brush)
     H.finish()
