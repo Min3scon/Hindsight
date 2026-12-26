@@ -1,7 +1,7 @@
 """#888: a key or a value set right before the frame changes, with no update in between, is a step; playback, scrubbing and
 a render make none, and a frame change with nothing waiting costs next to nothing."""
-import os, sys, tempfile, threading, time; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
-import bpy
+import os, sys, tempfile, threading, time, types; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+import bpy, hindsight
 import tests.harness as H
 from hindsight.bl import adapters, datarec, prefs, runtime
 
@@ -104,10 +104,33 @@ def test_another_thread_touches_nothing():
     t = threading.Thread(target=job); t.start(); t.join(); assert n == [0], n
 
 
+def test_nothing_waiting_evaluates_nothing():
+    """Blender tells nobody of an update with nothing waiting: the calls themselves are counted."""
+    ob = start(); settle(); n = []; real = runtime.bpy
+    layer = types.SimpleNamespace(depsgraph=C.view_layer.depsgraph, update=lambda: n.append(1))
+    runtime.bpy = types.SimpleNamespace(**{**vars(bpy), "context": types.SimpleNamespace(view_layer=layer, screen=None)})
+    try:
+        frames(2, 12); assert not n, ("evaluated with nothing waiting", len(n))
+        ob.data.color = (1, 0, 0); runtime.on_frame_change(C.scene); assert len(n) == 1, ("with a value waiting", len(n))
+    finally: runtime.bpy = real
+
+
+def test_each_handler_stands_once():
+    start(); path = os.path.join(tempfile.mkdtemp(), "x.blend")
+    def stand(want, when):
+        n = {l: sum((g.__module__, g.__name__) == (f.__module__, f.__name__) for g in getattr(bpy.app.handlers, l)) for l, f in runtime._HANDLERS}
+        assert set(n.values()) == {want}, (when, n)
+    runtime.ensure_handlers(); stand(1, "asked again")
+    hindsight.unregister(); stand(0, "off"); hindsight.register(); stand(1, "on")
+    bpy.ops.wm.save_as_mainfile(filepath=path); bpy.ops.wm.open_mainfile(filepath=path); stand(1, "file opened")
+
+
 if __name__ == "__main__":
     H.run(test_set_then_frame)
     H.run(test_frames_alone_make_no_step)
     H.run(test_what_an_add_on_writes_is_no_step)
     H.run(test_a_frame_change_of_another_depsgraph)
     H.run(test_another_thread_touches_nothing)
+    H.run(test_nothing_waiting_evaluates_nothing)
+    H.run(test_each_handler_stands_once)
     H.finish()
