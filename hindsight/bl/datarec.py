@@ -1456,6 +1456,11 @@ def scene_here(uid: str, sc, st):
         return sc
     if name is None and sc is not None and (("scene", "objects") in st.values or ("scene", "collections") in st.values):
         return sc          # #765: beta 2 didn't note the name. Not known, never "not made yet": that has no values at all
+    if name is None and sc is not None and (adapters.scene._movie_playing() or bpy.app.is_job_running('RENDER')):
+        # Blender ends the scene's render before it removes it, and waits for ever if that render waits for this jump;
+        # and a time lapse can play in the very scene it goes back over. So it stays, shown empty.
+        st.values[("scene", "objects")] = []
+        return sc
     try:
         if name is None:
             if sc is not None:

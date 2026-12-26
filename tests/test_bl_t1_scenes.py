@@ -114,6 +114,28 @@ def test_a_scene_made_again_keeps_its_history():
     assert read() == states[2], (read(), states[2])
 
 
+def test_a_movie_keeps_the_scene_it_goes_back_over():
+    """A render waits for Movie Mode's jump, and Blender's removal of a scene waits for the render: it hung for good.
+    And Create time lapse in a scene that was made as a step removed the scene under itself."""
+    from hindsight.bl import runtime
+    states, seqs = _run(OPS[:2])
+    steps = lambda: sorted((h.uid, e.seq) for h in runtime.reg().histories.values() for e in h.entries)
+    was = steps()
+    for _ in range(2):
+        for seq, want in ((seqs[0], ()), (seqs[-1], ("MadeEmpty", "MadeTri"))):
+            runtime.goto._movie = True          # as Movie Mode shows a frame
+            try:
+                L.goto_after(seq)
+            finally:
+                runtime.goto._movie = False
+            sc = bpy.data.scenes.get("Made")
+            assert sc is not None and tuple(sorted(o.name for o in sc.objects)) == want, (sc, want)
+            L.tick_like("look")
+            assert steps() == was, "looking at the kept scene made or cut a step"
+    assert read() == states[-1], (read(), states[-1])
+    _walk(states, seqs, "after the movie")      # any other jump removes it and makes it again
+
+
 def test_the_first_scene_deleted():
     """Deleting the file's first scene ("First": it sorts before "Made", so it holds the data no object uses,
     adapters.scene_loose) and going back: a text nothing uses keeps its contents at every step."""
@@ -453,6 +475,7 @@ def test_the_window_layout_cant_be_put_back():
 if __name__ == "__main__":
     H.run(test_a_scene_made_changed_and_deleted)
     H.run(test_a_scene_made_again_keeps_its_history)
+    H.run(test_a_movie_keeps_the_scene_it_goes_back_over)
     H.run(test_the_first_scene_deleted)
     H.run(test_a_deleted_scene_comes_back_after_save_and_reload)
     H.run(test_a_scene_made_again_while_another_holds_its_name)
