@@ -113,6 +113,7 @@ def end_paused(now: bool = False) -> None:
     """D153: a paused Dyntopo visit that has ended (Dyntopo off, Sculpt Mode left) becomes its step; with now
     (before a jump or a save), also one still going on: its mesh is written back first, and the rest of the
     visit is the next step."""
+    err = None
     for uid in list(_PAUSED):
         ob = find_object(uid)
         if ob is None:
@@ -124,10 +125,16 @@ def end_paused(now: bool = False) -> None:
         if stroke_running():
             continue
         # straight from Sculpt Mode to Edit Mode: the visit is its own step, before the edit's
-        commit(ob, label=DYNTOPO_VISIT_LABEL, mode="SCULPT", full=True, _pause_end=True, _edit=ob.mode == "EDIT",
-               _undo=not now)
+        try:
+            commit(ob, label=DYNTOPO_VISIT_LABEL, mode="SCULPT", full=True, _pause_end=True, _edit=ob.mode == "EDIT",
+                   _undo=not now)
+        except Exception as e:     # still paused: tried again, and the others' visits are recorded
+            err = e
+            continue
         if uid not in _UNDONE:
             _PAUSED.discard(uid)
+    if err is not None:
+        raise err
 
 
 def _mode_recorded(mode) -> bool:
@@ -224,6 +231,8 @@ def set_registry(r: Registry) -> None:
     WEIGHTS_CLAMPED.clear()
     _TOLD[:] = "", 0.0, False       # the status bar is another one after opening a file
     _TRACK.update(name=None, uid=None, mode=None)
+    _LEAVING.clear()
+    guard._TRIES.clear()
     with contextlib.suppress(Exception):
         datarec.forget()
         idmap.forget(session=True)
@@ -593,15 +602,17 @@ def _watch_image_paint() -> bool:
             _STROKE_SEEN.add(uid)      # a stroke ended: committed at once
         else:
             ob = find_object(uid)      # D144: painted in an Image Editor, the object stays in Object Mode
-            if ob is not None and ob.mode == "OBJECT":
-                commit(ob, label="Texture Paint", mode="TEXTURE_PAINT")
+            if ob is not None and ob.mode == "OBJECT" and guard.attempt(
+                    ("paint", uid), commit, ob, label="Texture Paint", mode="TEXTURE_PAINT",
+                    what=RECORDING_TEXT.format(ob.name)) is guard.FAILED:
+                _PAINTING[0] = held        # still to be recorded
     elif obj is not None and obj_uid(obj) not in _DIRTY:
         if not in_mode:
             uid = obj_uid(obj, create=True)
             st = _STATES.get(uid)
             if st is None or not st.counts:
-                ensure_state(obj, refresh=True)     # a baseline before the first stroke
-        _read_new_images(obj)
+                guard.attempt(("baseline", uid), ensure_state, obj, refresh=True)     # before the first stroke
+        guard.attempt(("images", obj_uid(obj)), _read_new_images, obj)
     return obj is not None
 
 
@@ -994,7 +1005,29 @@ def _leave_shared(obj, uid) -> None:
     ensure_state(obj, refresh=obj.mode != "EDIT")
 
 
-def commit(obj, label: str | None = None, mode: str | None = None, full: bool = False, _edit: bool = False,
+RECORDING_TEXT = "Recording '{}'"
+
+
+def commit(obj, *args, **kwargs):
+    """_commit; an error in it loses no mark: unless its step is there already, the change is recorded at the next try."""
+    uid = obj_uid(obj) if obj is not None else None
+    dirty, undone, seq = _DIRTY.get(uid), _UNDONE.get(uid), _REG.next_seq
+    marks = [s for s in (_STROKE_SEEN, _PAUSED, _BACK_IN, _NATIVE_PENDING) if uid in s]
+    try:
+        return _commit(obj, *args, **kwargs)
+    except Exception:
+        h = _REG.history_for(uid) if uid is not None else None
+        if h is None or not h.entries or h.step(len(h.entries) - 1).seq < seq:
+            if dirty is not None:
+                _DIRTY.setdefault(uid, dirty)
+            if undone is not None:
+                _UNDONE.setdefault(uid, undone)
+            for s in marks:
+                s.add(uid)
+        raise
+
+
+def _commit(obj, label: str | None = None, mode: str | None = None, full: bool = False, _edit: bool = False,
            _mr_step=None, _deep: bool = True, _pause_end: bool = False, _undo: bool = False, _ask: bool = False):
     """Record what changed on obj since the last commit as ONE step. Returns the Step or None. _undo: the change may
     be Blender's undo stopping inside a paused visit, which is no step. _ask: only say what the running visit changed."""
@@ -1390,17 +1423,44 @@ def _enter(obj) -> None:
         refresh_images(obj)
 
 
+_LEAVING: dict = {}         # object uid -> the mode it left, until what was done in it is recorded
+
+
 def check_mode_transition() -> None:
     if _SUSPEND[0]:
         return
     obj = _active()
     name = obj.name if obj is not None else None
     mode = obj.mode if obj is not None else None
-    if _TRACK["name"] == name and _TRACK["mode"] == mode:
+    same = _TRACK["name"] == name and _TRACK["mode"] == mode
+    if same and not _LEAVING:
         return
-    prev = find_object(_TRACK["uid"]) if _TRACK["uid"] else None
-    pmode = _TRACK["mode"]
-    _TRACK.update(name=name, uid=obj_uid(obj) if obj is not None else None, mode=mode)
+    if not same:
+        if _TRACK["uid"] and _TRACK["mode"]:
+            _LEAVING[_TRACK["uid"]] = _TRACK["mode"]
+        _TRACK.update(name=name, uid=obj_uid(obj) if obj is not None else None, mode=mode)
+    for uid, pmode in list(_LEAVING.items()):
+        prev = find_object(uid)
+        if prev is None or guard.attempt(("leave", uid), _leave, prev, pmode, since=0.0 if same else time.time(),
+                                         what=RECORDING_TEXT.format(prev.name)) is not guard.FAILED:
+            _LEAVING.pop(uid, None)
+    if not same and obj is not None and obj.type == "MESH" and mode in TRACK_MODES \
+            and (mode != "TEXTURE_PAINT" or texture_on()) and not is_excluded(obj):
+        part = "enter", _TRACK["uid"]
+        if mode == "VERTEX_PAINT" and not len(obj.data.color_attributes):
+            # Blender adds a colour layer on entering Vertex Paint; 5.3 does it after the mode's first
+            # update. The mesh is read once it is there, so that layer is never taken for a change.
+            _TRACK["mode"] = None
+        elif part in guard._TRIES and _TRACK["uid"] in _DIRTY:
+            _TRACK["mode"] = None       # a stroke came before the next try: it is recorded first, never read as the start
+        elif guard.attempt(part, _enter, obj, what=RECORDING_TEXT.format(obj.name)) is guard.FAILED:
+            _TRACK["mode"] = None       # entered again at the next try
+        else:
+            _TRACK["uid"] = obj_uid(obj)
+
+
+def _leave(prev, pmode) -> None:
+    """prev was in pmode and isn't active in it any more: what was done there is recorded."""
     if prev is not None and pmode == "SCULPT" and prev.mode != "SCULPT" and multires.active(prev):
         multires.leave(prev)              # a Multires visit is one step, taken (flush) once Sculpt Mode has ended
     if prev is not None and pmode == "EDIT" and prev.mode != "EDIT":
@@ -1413,15 +1473,6 @@ def check_mode_transition() -> None:
     if prev is not None and pmode in RECORD_MODES and prev.mode != pmode and obj_uid(prev) in _SHAPES_STALE \
             and not is_paused(obj_uid(prev)):
         refresh_extras(prev, shapes_only=True)
-    if obj is not None and obj.type == "MESH" and mode in TRACK_MODES and (mode != "TEXTURE_PAINT" or texture_on()) \
-            and not is_excluded(obj):
-        if mode == "VERTEX_PAINT" and not len(obj.data.color_attributes):
-            # Blender adds a colour layer on entering Vertex Paint; 5.3 does it after the mode's first
-            # update. The mesh is read once it is there, so that layer is never taken for a change.
-            _TRACK["mode"] = None
-            return
-        _enter(obj)
-        _TRACK["uid"] = obj_uid(obj)
 
 
 _GEN = [0]       # counts depsgraph updates, undo and file loads (scrub_info's cache for drawing)
@@ -1464,14 +1515,16 @@ def _on_depsgraph(scene, depsgraph=None) -> None:
 
 @guard.guarded("recorder")
 def _tick_once() -> bool:
-    check_mode_transition()
-    painting = _watch_image_paint()
-    multires.flush()
+    now = time.time()                        # since=now: cheap, tried at every tick
+    guard.attempt("mode", check_mode_transition, since=now)
+    painting = guard.attempt("texture stroke", _watch_image_paint, since=now) is True
+    if multires._ENDING:
+        guard.attempt("multires", multires.flush)
     if _PAUSED:
-        end_paused()                         # D153
+        guard.attempt("paused visit", end_paused)     # D153
     ob_ = _active()
     if ob_ is not None and ob_.mode == "SCULPT" and multires.active(ob_) and not stroke_running():
-        multires.tick(ob_)
+        guard.attempt("multires level", multires.tick, ob_)
     if _DIRTY and stroke_running():
         return painting   # never split a stroke, even if a slow modifier stack pauses its updates
     _commit_dirty(DEBOUNCE)
@@ -1479,8 +1532,11 @@ def _tick_once() -> bool:
 
 
 def _commit_dirty(wait: float) -> None:
-    now = time.time()
+    """One object that fails doesn't keep the others from being recorded. wait 0 (before a jump) raises its error then."""
+    now, err = time.time(), None
     for uid, t in list(_DIRTY.items()):
+        if uid in _LEAVING:
+            continue        # recorded by _leave, in the mode it was made in
         # A stroke that has finished is committed at once, so quick strokes stay separate steps.
         # Changes without a stroke operator (filters run from a menu, scripts) wait for the
         # updates to settle.
@@ -1490,7 +1546,15 @@ def _commit_dirty(wait: float) -> None:
                 _DIRTY.pop(uid, None)
                 _STROKE_SEEN.discard(uid)
                 continue
-            commit(ob, _undo=True)
+            if wait:
+                guard.attempt(("commit", uid), commit, ob, _undo=True, since=t, what=RECORDING_TEXT.format(ob.name))
+                continue
+            try:
+                commit(ob, _undo=True)
+            except Exception as e:
+                err = e
+    if err is not None:
+        raise err
 
 
 # R069: a baseline's topology (edge and corner indices: about 50 MB at 1M vertices) is packed on a helper

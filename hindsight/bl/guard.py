@@ -3,6 +3,7 @@
 Every handler, draw callback, timer and modal operator runs inside a guard. If it raises, the
 traceback is logged once, that one feature is switched off, and everything else keeps working.
 Sculpting, Blender's own undo and the existing history are never touched by a failure.
+Recording itself (KEEP_ON) is never switched off: the error is said, and what failed is tried again.
 The sidebar lists switched-off features; Run Self-check can switch them back on.
 """
 import contextlib
@@ -36,9 +37,16 @@ LABELS = {
 # Features that are reported but never switched off (each call is independent, e.g. one file save).
 SOFT = {"saving", "loading", "registration"}
 
+# What records: one hard step never switches it off.
+KEEP_ON = {"recorder", "undo_sync", "datarec", "dupsep"}
+RETRY_S = 5.0     # a part that keeps failing is tried again after 0.1 s, 0.2 s ... and at last every RETRY_S seconds
+FAILED = object()
+
+GOES_ON_TEXT = "{} failed, so your last change may not be recorded. Recording goes on, and this is tried again"
 LOST_TEXT = "{} failed, so your last change may not be recorded. Run Self-check in the Undo History tab"
 
 _FAILED = {}      # name -> (time, short error text)
+_TRIES = {}       # part of the recording -> (errors in a row, time of the last one, what failed)
 _ON_FAIL = {}     # name -> callable run once when the feature is switched off
 _LAST_OK = {}     # name -> time of the last successful call (only for features that ask for it)
 
@@ -48,7 +56,30 @@ def on_fail(name, fn):
 
 
 def ok(name):
-    return name not in _FAILED
+    return name not in _FAILED or name in KEEP_ON
+
+
+def attempt(part, fn, *args, since=0.0, what=None, name="recorder", **kwargs):
+    """Run one part of the recording by itself: fn's result, or FAILED. After an error the other parts go on, and
+    this one is tried again after a while, at once when something changed after the error (since: when)."""
+    n, last, _what = _TRIES.get(part, (0, 0.0, None))
+    if n and since <= last and 0 <= time.time() - last < min(0.05 * 2 ** n, RETRY_S):
+        return FAILED
+    try:
+        out = fn(*args, **kwargs)
+    except Exception as exc:
+        what = what or LABELS[name]
+        _TRIES[part] = min(n + 1, 10), time.time(), what
+        fail(name, exc, part if isinstance(part, str) else part[0], what)
+        return FAILED
+    if n:
+        del _TRIES[part]
+    return out
+
+
+def waiting():
+    """What failed and is still to be tried again, in words."""
+    return sorted({what for _n, _t, what in _TRIES.values()})
 
 
 def failed():
@@ -64,16 +95,19 @@ def last_ok(name):
     return _LAST_OK.get(name)
 
 
-def fail(name, exc, where=""):
+def fail(name, exc, where="", what=None):
     text = f"{type(exc).__name__}: {exc}"
-    label = LABELS.get(name, name)
+    label = what or LABELS.get(name, name)
     if where != "apply" and (name in ("recorder", "datarec") or name.startswith("adapter:") or where.startswith("could not record")):
         with contextlib.suppress(Exception):    # a change can be missing now: never without a word
             from . import runtime
-            runtime.tell(LOST_TEXT.format(label))
+            runtime.tell((GOES_ON_TEXT if name in KEEP_ON else LOST_TEXT).format(label))
     log.error_once((name, where, text), f"{label} failed{(' in ' + where) if where else ''}: {text}", exc)
-    if name in SOFT:
+    if name in SOFT or name in KEEP_ON:
+        new = name not in _FAILED
         _FAILED[name] = (time.time(), text)
+        if new:
+            _redraw()
         return
     if name in _FAILED or where == "apply":     # a jump that can't put a value back: recording goes on
         return
@@ -93,6 +127,7 @@ def reset(name=None):
     names = list(_FAILED) if name is None else [name]
     for n in names:
         _FAILED.pop(n, None)
+    _TRIES.clear()
     log.forget()
     _redraw()
     return names
@@ -105,7 +140,7 @@ def guarded(name, default=None, where=None):
 
         @functools.wraps(fn)
         def wrapper(*args, **kwargs):
-            if name in _FAILED and name not in SOFT:
+            if name not in SOFT and not ok(name):
                 return default
             try:
                 return fn(*args, **kwargs)

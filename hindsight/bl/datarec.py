@@ -873,8 +873,12 @@ def _last_label(default: str = "Change") -> str:
     return default
 
 
-@guard.guarded("datarec")
 def tick(flush: bool = False) -> None:
+    """_tick by itself: after an error it is tried again after a while, before a jump at once."""
+    guard.attempt("datarec", _tick, flush, since=_now() if flush else max(_DIRTY.values(), default=0.0), name="datarec")
+
+
+def _tick(flush: bool = False) -> None:
     """Called from the runtime timer: commit when an operation has ended. When an operator finishes,
     every tracked datablock is compared (some operators, such as hiding in the viewport, don't send
     the object an update); otherwise only those that changed, once changes settle. flush (before a
@@ -908,7 +912,11 @@ def tick(flush: bool = False) -> None:
             return
         if finished:
             kind = _last_op_kind(prev)
-            finish_operation(_last_label(), select_only=kind == "select", topology=kind != "transform")
+            try:
+                finish_operation(_last_label(), select_only=kind == "select", topology=kind != "transform")
+            except Exception:
+                _OPS["marker"] = prev       # this operation is looked at again
+                raise
         else:
             refresh_mesh_users()
             commit(label="Change", uids=None, mesh=True, settled=True)
@@ -1151,8 +1159,14 @@ def commit(label: str = "Change", uids=None, mesh: bool = True, settled: bool = 
     """Record what changed on the dirty (or given) datablocks as one step per history. With mesh,
     a tracked mesh object in Object Mode whose mesh got an update is compared too, and what changed
     goes into the same step."""
-    with idmap.frame():
-        return _commit(label, uids, mesh, settled)
+    marks = list(_DIRTY)
+    try:
+        with idmap.frame():
+            return _commit(label, uids, mesh, settled)
+    except Exception:       # nothing drops out: compared again at the next try
+        for u in marks:
+            _DIRTY.setdefault(u, _now())
+        raise
 
 
 def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:

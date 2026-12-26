@@ -229,6 +229,9 @@ def begin_visit(obj) -> None:
     uid = runtime.obj_uid(obj, create=True)
     if (uid in _BASE or uid in _PLAIN) and runtime.is_paused(uid):
         return                         # compared with the mesh as it was when the recording was paused
+    if uid in _BASE and uid in _ENDING:
+        _ENDING.discard(uid)           # the last visit's step couldn't be taken: this one goes on from its start
+        return
     raw = _mesh_bytes(obj)
     _BASE[uid] = (hash_of(raw), pack(raw))
     m = modifier(obj)
@@ -276,11 +279,18 @@ def flush() -> None:
     if not _ENDING:
         return
     from . import runtime
+    err = None
     for uid in list(_ENDING):
         _ENDING.discard(uid)
         ob = runtime.find_object(uid)
         if ob is not None and ob.mode != "SCULPT" and active(ob):
-            end_visit(ob)
+            try:
+                end_visit(ob)
+            except Exception as e:     # the others' visits are recorded; this one is tried again
+                _ENDING.add(uid)
+                err = e
+    if err is not None:
+        raise err
 
 
 def end_visit(obj, label: str = "Multires Sculpt"):
