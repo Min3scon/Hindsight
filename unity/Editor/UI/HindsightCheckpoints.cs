@@ -1708,9 +1708,12 @@ namespace Hindsight.Editor
                 List<string> kids = wanted.FindAll(id => Find(id) != null && Find(id).transform.parent == above);
                 List<int> at = kids.ConvertAll(id => Find(id).transform.GetSiblingIndex()), ends = new List<int>();
                 HashSet<int> stay = new HashSet<int>(), moving = new HashSet<int>(at);
+                // Of two rows as long, the one with as many unrecorded siblings before it as recorded stays: moving the other brings both back.
+                List<int> sorted = at.OrderBy(x => x).ToList();
+                var fits = new HashSet<int>(at.Where((x, n) => x - sorted.BinarySearch(x) == target.Objects[kids[n]].State.siblingIndex - n));
                 var below = new Dictionary<int, int>(); // the longest rising row of those that were here stays
                 foreach (int i in at.Where((x, n) => Old(kids[n])?.State is SceneObjectState was && (was.parentId ?? string.Empty) == parentId))
-                { int n = ~ends.BinarySearch(i); below[i] = n > 0 ? ends[n - 1] : -1; if (n < ends.Count) ends[n] = i; else ends.Add(i); }
+                { int n = ~ends.BinarySearch(i); below[i] = n > 0 ? ends[n - 1] : -1; if (n == ends.Count) ends.Add(i); else if (fits.Contains(i) || !fits.Contains(ends[n])) ends[n] = i; }
                 for (int i = ends.Count > 0 ? ends[ends.Count - 1] : -1; i >= 0; i = below[i]) { stay.Add(i); moving.Remove(i); }
                 if (moving.Count == 0) continue;
                 List<int> now = Enumerable.Range(0, Math.Max(above != null ? above.childCount : Scene.rootCount, at.Max() + 1)).ToList(), row = now.FindAll(x => !moving.Contains(x));
