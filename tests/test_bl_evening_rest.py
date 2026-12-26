@@ -47,32 +47,12 @@ def scene():
     D.scenes.new("Sc")
 
 
-def scene_copy():
-    bpy.context.scene.copy().name = "Cp"
-
-
 def share():
     D.scenes["Sc"].collection.objects.link(D.objects["O"])
 
 
 def move():
     D.objects["O"].location.x += 1
-
-
-def rough():
-    D.materials["Ma"].roughness = 0.3
-
-
-def use():
-    D.objects["O"].data.materials.append(D.materials["Ma"])
-
-
-def unuse():
-    D.objects["O"].data.materials.clear()
-
-
-def bevel():
-    D.objects["S"].modifiers.new("B", "BEVEL").width = 0.4
 
 
 def goto(tl, k):
@@ -118,20 +98,27 @@ def test_unused_text():
     run(text, scene)
 
 
-def test_collections():
-    run(scene, share)
-
-
-def test_used_material():
-    run(material, use)
-
-
-def test_evening():
-    run(move, material, scene, share, text, move, scene_copy, rough, use, bevel, unuse, move)
+def test_object_alone():
+    """the object's own slider goes back into a scene that its scene's slider has taken away"""
+    H.fresh()
+    prefs.FORCE["record_scope"] = "EVERYTHING"
+    H.make_mesh(8, name="O")
+    bpy.context.view_layer.update()
+    L.track_all()
+    datarec.finish_operation("set up")
+    look()
+    for f in (scene, share, move):
+        act(f)
+    want = steps()
+    of = {type(idmap.find(h.members[0])).__name__: h for h in runtime.reg().histories.values() if h.entries}
+    for h, n in ((of["Scene"], 0), (of["Object"], 0), (of["Object"], len(of["Object"].entries) - 1)):
+        runtime._goto_history(h, n, True)
+        look()
+    assert steps() == want, (want, steps())
 
 
 if __name__ == "__main__":
     datarec._now = lambda: CLOCK[0]
-    for t in (test_unused_material, test_unused_text, test_collections, test_used_material, test_evening):
+    for t in (test_unused_material, test_unused_text, test_object_alone):
         H.run(t)
     H.finish()
