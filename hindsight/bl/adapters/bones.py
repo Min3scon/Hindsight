@@ -61,7 +61,7 @@ def write_bones(ob, rec) -> None:
                 c.is_visible = vis
         if _bone_shape(arm) != shape:
             here = bpy.context.scene.collection.objects
-            away = not any(o == ob for o in bpy.context.view_layer.objects)     # in another scene: no Edit Mode for it in this one (#891)
+            away = bpy.context.scene.objects.get(ob.name) != ob     # in another scene only: no Edit Mode for it in this one (#891)
             if away:
                 here.link(ob)
             try:
