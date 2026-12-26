@@ -87,7 +87,7 @@ namespace Hindsight.Editor
             }
         }
 
-        private static string ValueOf(SerializedProperty property, out bool enterChildren)
+        internal static string ValueOf(SerializedProperty property, out bool enterChildren)
         {
             enterChildren = false;
             switch (property.propertyType)
@@ -131,7 +131,13 @@ namespace Hindsight.Editor
                 array.arraySize = size;
                 return structural = true;
             }
-            SerializedProperty property = serialized.FindProperty(path);
+            return TryWrite(serialized.FindProperty(path), value, sceneObject, out structural);
+        }
+
+        /// <summary>The same for a place already found; an array's size goes by its path.</summary>
+        public static bool TryWrite(SerializedProperty property, string value, Func<string, GameObject> sceneObject, out bool structural)
+        {
+            structural = false;
             if (property == null || value == null) return false;
             switch (property.propertyType)
             {

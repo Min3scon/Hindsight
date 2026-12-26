@@ -1797,8 +1797,13 @@ namespace Hindsight.Editor
             using var serialized = new SerializedObject(target);
             SerializedObject was = null;
             bool longer = false;
+            // Elements of one array are of one type, except what managed references hold: one FindProperty, which counts from the first on, serves all.
+            bool managed = previous.Exists(m => m.propertyPath.StartsWith(Managed, StringComparison.Ordinal))
+                || System.Linq.Enumerable.Any(values.Values, v => v.StartsWith("type:", StringComparison.Ordinal));
+            Dictionary<string, List<string>> holders = managed ? Holders(serialized) : null;
+            var places = new Dictionary<string, SerializedProperty>(StringComparer.Ordinal);
             foreach (PropertyModification modification in previous)
-                foreach (string path in ReadPaths(serialized, values, modification.propertyPath))
+                foreach (string path in ReadPaths(holders, values, modification.propertyPath))
                 {
                     // #822: an array that had more elements gets their places back in a copy that is never applied. From none: Unity does
                     // not report a lost element that was 0 or empty, and a place added after others is a copy of the last one.
@@ -1806,7 +1811,8 @@ namespace Hindsight.Editor
                         && (values.TryGetValue(path, out string left) ? int.TryParse(left, out int have) && had > have : longer))
                         longer |= HindsightPropertyValues.TryWrite(was ??= new SerializedObject(target), path, "0", null, out _)
                             && HindsightPropertyValues.TryWrite(was, path, modification.value, null, out _);
-                    SerializedProperty property = serialized.FindProperty(path) ?? was?.FindProperty(path);
+                    string place = managed ? path : System.Text.RegularExpressions.Regex.Replace(path, @"\[\d+\]", "[]");
+                    if (!places.TryGetValue(place, out SerializedProperty property) || property == null) places[place] = property = serialized.FindProperty(path) ?? was?.FindProperty(path);
                     if (property != null && property.propertyType == SerializedPropertyType.ManagedReference
                         && modification.value != property.managedReferenceId.ToString(CultureInfo.InvariantCulture)) replaced.Add((path, modification.value));
                     if ((longer || values.ContainsKey(path)) && HindsightPropertyValues.TryReadPrevious(property, modification, out string value))
@@ -1829,7 +1835,7 @@ namespace Hindsight.Editor
                         if (path.StartsWith(elements, StringComparison.Ordinal) && ElementIndex(path, elements.Length) >= size) { values.Remove(path); break; }
             if (replaced.Count == 0) return values;
             // After #187's: the sizes above are those of the object that is there now, not of the one put back.
-            foreach ((string path, string id) in replaced) PutBack(serialized, values, now, previous, path, id);
+            foreach ((string path, string id) in replaced) PutBack(holders, values, now, previous, path, id);
             // As Read has them: an object before what is in it, an array's size before its elements.
             return System.Linq.Enumerable.ToDictionary(System.Linq.Enumerable.OrderBy(values, p => p.Key.Length), p => p.Key, p => p.Value, StringComparer.Ordinal);
         }
@@ -1838,29 +1844,44 @@ namespace Hindsight.Editor
 
         /// <summary>The paths Read has for one Unity reports: a value inside a managed reference is reported once, by the
         /// object's ID, and read under every field that holds the object. None for a report of the object's type alone.</summary>
-        private static List<string> ReadPaths(SerializedObject serialized, Dictionary<string, string> values, string reported)
+        private static List<string> ReadPaths(Dictionary<string, List<string>> holders, Dictionary<string, string> values, string reported)
         {
             if (!reported.StartsWith(Managed, StringComparison.Ordinal)) return new List<string> { reported };
             int end = reported.IndexOf(']');
             string id = end < 0 ? null : reported.Substring(Managed.Length, end - Managed.Length), rest = reported.Substring(end + 1);
-            return rest.Length == 0 ? new List<string>() : Holders(serialized, values, id).ConvertAll(path => path + rest);
+            return rest.Length == 0 ? new List<string>() : Holders(holders, values, id).ConvertAll(path => path + rest);
         }
 
-        private static List<string> Holders(SerializedObject serialized, Dictionary<string, string> values, string id)
-            => new List<string>(values.Keys).FindAll(path => values[path].StartsWith("type:", StringComparison.Ordinal)
-                && serialized.FindProperty(path) is SerializedProperty property && property.propertyType == SerializedPropertyType.ManagedReference
-                && property.managedReferenceId.ToString(CultureInfo.InvariantCulture) == id);
+        private static List<string> Holders(Dictionary<string, List<string>> holders, Dictionary<string, string> values, string id)
+            => holders == null || !holders.TryGetValue(id, out List<string> paths) ? new List<string>()
+                : paths.FindAll(path => values.TryGetValue(path, out string value) && value.StartsWith("type:", StringComparison.Ordinal));
+
+        /// <summary>Every managed reference's ID with the fields that hold it, from one walk.</summary>
+        private static Dictionary<string, List<string>> Holders(SerializedObject serialized)
+        {
+            var holders = new Dictionary<string, List<string>>(StringComparer.Ordinal);
+            SerializedProperty at = serialized.GetIterator();
+            for (bool enter = true; at.Next(enter);)
+            {
+                HindsightPropertyValues.ValueOf(at, out enter);
+                if (at.propertyType != SerializedPropertyType.ManagedReference) continue;
+                string id = at.managedReferenceId.ToString(CultureInfo.InvariantCulture);
+                if (!holders.TryGetValue(id, out List<string> paths)) holders[id] = paths = new List<string>();
+                paths.Add(at.propertyPath);
+            }
+            return holders;
+        }
 
         private sealed class Held : ScriptableObject { [SerializeReference] public object value; }
 
         /// <summary>The object a field held before another took its place: as another field still holds it, or as Unity
         /// reports it when none does. Then its type is made again on an object of our own, to read each value by its field's type.</summary>
-        private static void PutBack(SerializedObject serialized, Dictionary<string, string> values, Dictionary<string, string> now, List<PropertyModification> previous, string path, string id)
+        private static void PutBack(Dictionary<string, List<string>> holders, Dictionary<string, string> values, Dictionary<string, string> now, List<PropertyModification> previous, string path, string id)
         {
             bool In(string key, string top) => key == top || key.StartsWith(top + ".", StringComparison.Ordinal);
             foreach (string key in new List<string>(values.Keys)) if (In(key, path)) values.Remove(key);
             if (id == UnityEngine.Serialization.ManagedReferenceUtility.RefIdNull.ToString(CultureInfo.InvariantCulture)) { values[path] = "type:"; return; }
-            string from = Holders(serialized, now, id).Find(_ => true), root = Managed + id + "]";
+            string from = Holders(holders, now, id).Find(_ => true), root = Managed + id + "]";
             if (from != null) foreach (KeyValuePair<string, string> pair in now) if (In(pair.Key, from)) values[path + pair.Key.Substring(from.Length)] = pair.Value;
             string type = previous.Find(m => m.propertyPath == root)?.value;
             if (from != null || type == null) return;
@@ -1873,7 +1894,7 @@ namespace Hindsight.Editor
                     {
                         string rest = part.propertyPath.Substring(root.Length);
                         SerializedProperty property = old.FindProperty("value" + rest);
-                        if (property?.propertyType == SerializedPropertyType.ManagedReference) PutBack(serialized, values, now, others, path + rest, part.value);
+                        if (property?.propertyType == SerializedPropertyType.ManagedReference) PutBack(holders, values, now, others, path + rest, part.value);
                         else if (HindsightPropertyValues.TryReadPrevious(property, part, out string value)) values[path + rest] = value;
                         if (rest.EndsWith(".Array.size", StringComparison.Ordinal)) HindsightPropertyValues.TryWrite(old, "value" + rest, part.value, null, out _);
                     }

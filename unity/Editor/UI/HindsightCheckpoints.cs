@@ -1752,13 +1752,23 @@ namespace Hindsight.Editor
             });
             using (var serialized = new SerializedObject(target))
             {
-                foreach (string path in paths)
+                // FindProperty counts an array's elements from the first on, each time: many values go in one walk, after types and sizes.
+                int alone = paths.Count <= 32 ? paths.Count : paths.FindIndex(path => !IsType(path) && !path.EndsWith(".Array.size", StringComparison.Ordinal));
+                if (alone < 0) alone = paths.Count;
+                foreach (string path in paths.GetRange(0, alone))
                     if (HindsightPropertyValues.TryWrite(serialized, path, values[path], Find, out bool structural) && structural
                         && !path.EndsWith(".Array.size", StringComparison.Ordinal)) // a size shows in this SerializedObject at once
                     {
                         Apply(serialized);
                         serialized.Update();
                     }
+                var rest = new HashSet<string>(paths.GetRange(alone, paths.Count - alone), StringComparer.Ordinal);
+                SerializedProperty at = serialized.GetIterator();
+                for (bool enter = true; rest.Count > 0 && at.Next(enter);)
+                {
+                    HindsightPropertyValues.ValueOf(at, out enter);
+                    if (rest.Remove(at.propertyPath)) HindsightPropertyValues.TryWrite(at, values[at.propertyPath], Find, out _);
+                }
                 Apply(serialized);
             }
         }

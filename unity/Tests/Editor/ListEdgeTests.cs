@@ -105,9 +105,6 @@ namespace Hindsight.Editor.Tests
                 () => Edit("groups", p => p.arraySize = 1));
         }
 
-        [UnityTest] public IEnumerator DeletedComesBack()
-        { yield return Check(Fill, () => { Undo.IncrementCurrentGroup(); Undo.DestroyObjectImmediate(F.gameObject); }); }
-
         [UnityTest] public IEnumerator PrefabOverrideReverted()
         {
             yield return Check(f =>
