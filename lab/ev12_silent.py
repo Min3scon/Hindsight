@@ -78,8 +78,8 @@ for tl in ("own", "global"):
                     look()
                     for _ in range(3): act(nothing)
                     now = f(); made = len(steps() - was); lost = len(was - steps())
-                    jump(tl, "0"); look(); jump(tl, "end"); look(); back = f()
-                    r = "kept" if back == v and made else "MISSED" if now == v else "TAKEN AWAY"
+                    jump(tl, "0"); look(); zero = f(); jump(tl, "end"); look(); back = f()
+                    r = "kept" if back == v and made and zero != v else "NOT IN THE STEPS" if back == v and made else "MISSED" if now == v else "TAKEN AWAY"
                 except Exception as e: r, made, lost, now, back = "ERR " + repr(e)[:150], 0, 0, 0, 0
                 SUM[tl, order, r] += 1; SUM[tl, order, "steps lost"] += lost
                 if r != "kept": print("RESULT", json.dumps([tl, where, order, name, r, "made", made, "lost", lost, str(now)[:20], str(back)[:20]]), flush=True)
