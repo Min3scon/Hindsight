@@ -1652,6 +1652,17 @@ def let_drivers_run() -> None:
 def write(idb, st: MeshState, data_keys: dict, shape: bool = False) -> None:
     """Write the recorded values of the given paths back to the datablock."""
     rt = _rt()
+    if (isinstance(v := st.values.get(("rna", "data")), str) and isinstance(idb, bpy.types.Object)
+            and ("data" in data_keys.get("rna", ()) or "data.values" in data_keys.get("object", ()))):
+        with rt.suspended():
+            was = idmap.find(v)
+            d = adapters.data_as_recorded(was, st.values)
+            idb = adapters.with_data(idb, d)
+            if d != was:        # new data holds nothing yet: all of its own is written, not only what differs
+                if was.users == was.use_fake_user:
+                    bpy.data.curves.remove(was)
+                data_keys = dict(data_keys, object={*data_keys.get("object", ()), *(
+                    p for a, p in st.values if a == "object" and (p == "slots" or p.startswith("data.")))})
     items = list(data_keys.items())
     if "data" in data_keys.get("rna", ()):
         items.sort(key=lambda kv: kv[0] != "rna")   # #163: the data first: the slots, shape keys, ... are of it
@@ -1660,8 +1671,6 @@ def write(idb, st: MeshState, data_keys: dict, shape: bool = False) -> None:
     adapters.REFUSED.clear()
     drivers = adapters.core.DRIVERS_WRITTEN[0]
     with rt.suspended():
-        if isinstance(v := st.values.get(("rna", "data")), str) and "data" in data_keys.get("rna", ()):
-            idb = adapters.with_data(idb, idmap.find(v))
         for aid, paths in items:
             a = adapters.ADAPTERS.get(aid)
             if a is None or not adapter_ok(aid):

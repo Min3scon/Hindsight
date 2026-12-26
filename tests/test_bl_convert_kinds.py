@@ -22,10 +22,38 @@ def steps():
 
 
 def look():
-    return {o.name: (o.type, round(o.location.x, 3), o.parent and o.parent.name, o.data and o.data.id_type) for o in C.scene.objects}
+    return {o.name: (o.type, round(o.location.x, 3), o.parent and o.parent.name, o.data and o.data.bl_rna.identifier,
+                     getattr(o.data, "body", None), round(getattr(o.data, "size", 0), 3), points_at(o))
+            for o in sorted(D.objects, key=lambda o: o.name)}
 
 
-def walk(add, target):
+def points_at(o):
+    """What is around it: collections (each once), scenes, constraints, modifiers, drivers, the eye."""
+    ad = o.animation_data
+    return (sorted(c.name for c in o.users_collection), [c.objects.keys().count(o.name) for c in o.users_collection],
+            sorted(s.name for s in o.users_scene), [(c.type, c.target and c.target.name) for c in o.constraints],
+            [(m.type, getattr(getattr(m, "object", None), "name", None)) for m in o.modifiers], o.hide_get(),
+            [(f.data_path, [t.id and t.id.name for v in f.driver.variables for t in v.targets]) for f in (ad.drivers if ad else ())])
+
+
+def around():
+    """Two scenes, a hidden collection, a parent, a constraint, modifiers, drivers both ways, a linked duplicate."""
+    thing = D.objects["Thing"]
+    hidden = D.collections.new("Hidden"); C.scene.collection.children.link(hidden); hidden.objects.link(thing)
+    hidden.hide_viewport = True
+    D.scenes.new("Second").collection.objects.link(thing)
+    def new(n, d=None): o = D.objects.new(n, d); C.scene.collection.objects.link(o); return o
+    thing.parent = new("Parent")
+    new("Looks").constraints.new("TRACK_TO").target = thing
+    new("Hooked", D.meshes.new("Hooked")).modifiers.new("Hook", "HOOK").object = thing
+    if thing.type in ("CURVE", "FONT"): new("Twin", thing.data)
+    for o, path, on in ((new("Driven"), "location", thing), (thing, "scale", D.objects["Parent"])):
+        v = o.driver_add(path, 2).driver; v.expression = "var + 1"; x = v.variables.new(); x.type = "TRANSFORMS"; x.targets[0].id = on
+    for o in C.scene.objects: o.select_set(o == thing)
+    C.view_layer.objects.active = thing
+
+
+def walk(add, target, more=None):
     H.fresh()
     L.track_all(); datarec.set_file_tracked(True); runtime.set_global(C, True)
     tick(); L.tick_like("Start"); tick()
@@ -47,13 +75,15 @@ def walk(add, target):
         bpy.ops.object.convert(target=target)
 
     act("Add", named); act("Child", child); kind = D.objects["Thing"].type
+    if more: act("Around", more)
     act("Convert", convert); assert D.objects["Thing"].type == target != kind
     act("Move", lambda: setattr(D.objects["Thing"].location, "x", 2.0))
-    was, top = steps(), max(seen)
+    was, top, chosen, after = steps(), max(seen), more is not None, sorted(seen)[2]
     for place in [*range(top - 1, min(seen) - 1, -1), *range(min(seen) + 1, top + 1), min(seen), top]:
         runtime.global_goto(C, place); tick()
         datarec.commit(label="Change", uids=None, mesh=True, settled=True); tick()
         assert steps() == was, (place, "steps", was, steps())
+        if chosen and place >= after: assert (D.objects["Thing"].select_get(), C.view_layer.objects.active) == (True, D.objects["Thing"]), (place, "not selected")
         if place in seen:
             assert look() == seen[place], (place, seen[place], look())
 
@@ -71,7 +101,18 @@ def test_a_grease_pencil_converted_to_a_mesh():
         walk(lambda: bpy.ops.object.grease_pencil_add(type="STROKE"), "MESH")
 
 
+def test_a_text_converted_to_a_mesh_and_to_a_curve():
+    def text(): bpy.ops.object.text_add(); C.object.data.body, C.object.data.size = "Words", 1.5
+    walk(text, "MESH"); walk(text, "CURVE")
+
+
+def test_what_points_at_it_still_does():
+    walk(bpy.ops.curve.primitive_bezier_circle_add, "MESH", around)
+    walk(bpy.ops.object.text_add, "CURVE", around)
+    walk(bpy.ops.mesh.primitive_plane_add, "CURVE", around)
+
+
 if __name__ == "__main__":
-    for t in (test_a_curve_converted_to_a_mesh, test_a_metaball_converted_to_a_mesh, test_a_grease_pencil_converted_to_a_mesh):
+    for t in (test_a_text_converted_to_a_mesh_and_to_a_curve, test_what_points_at_it_still_does, test_a_curve_converted_to_a_mesh, test_a_metaball_converted_to_a_mesh, test_a_grease_pencil_converted_to_a_mesh):
         H.run(t)
     H.finish()

@@ -278,25 +278,59 @@ def _link_recorded(scene, ob, body) -> None:
         scene.collection.objects.link(ob)
 
 
+def _kind(d) -> str:
+    return d.bl_rna.identifier if d.id_type == "CURVE" else d.id_type       # (a text's data is a curve's too)
+
+
+def data_as_recorded(d, values):
+    """#966: d, or (Object > Convert turns a text's own data into a curve) made again as the kind values tell of."""
+    v = values.get(("object", DATA_PREFIX + DATA_VALUES))
+    if not isinstance(v, dict) or d is None or d.bl_rna.identifier not in ("Curve", "TextCurve"):
+        return d
+    kind = "TextCurve" if "body" in v else "Curve"
+    if kind == d.bl_rna.identifier:
+        return d
+    uid, name = idmap.uid_of(d), d.name
+    del d[idmap.UID_PROP]
+    idmap.unnote(d)
+    d.name = name[:50] + " (old)"
+    geom = values.get(("object", DATA_PREFIX + GEOM))
+    return _remake_data({"data": uid, "data_type": kind, "data_name": name, "data_values": v,
+                         "data_geom": geom if isinstance(geom, dict) else None})
+
+
 def with_data(ob, d):
     """#966: ob, or (no object takes data of another kind: Object > Convert) ob made again with d, for every user."""
-    if d is None or ob.data is None or d.id_type == ob.data.id_type:
+    if d is None or ob.data is None or _kind(d) == _kind(ob.data):
         return ob
     if ob.mode != "OBJECT":
         with bpy.context.temp_override(object=ob, active_object=ob):
             bpy.ops.object.mode_set(mode="OBJECT")
-    uid, name, chosen, body = idmap.uid_of(ob), ob.name, ob.select_get(), object_body(ob)
+    layers = [vl for s in bpy.data.scenes for vl in s.view_layers if vl.objects.get(ob.name) == ob]
+    active = [vl for vl in layers if vl.objects.active == ob]
+    chosen = [vl for vl in layers if ob.select_get(view_layer=vl)]
+    uid, name, body = idmap.uid_of(ob), ob.name, object_body(ob)
     del ob[idmap.UID_PROP]
     idmap.unnote(ob)
     ob.name = name[:50] + " (old)"
     new = _recreate_object(bpy.context.scene, uid, dict(body, data=idmap.claim(d), materials=[]), None)
+    if new is None:         # (told already) it stays what it is
+        ob[idmap.UID_PROP] = uid
+        idmap.note(ob, uid)
+        ob.name = name
+        return ob
     if ob.parent is not None:
         new.parent, new.parent_type, new.parent_bone = ob.parent, ob.parent_type, ob.parent_bone
         new.matrix_parent_inverse = to_rna(body["parent_inverse"])
+    for c in tuple(ob.users_collection):        # first: 5.x's user_remap would put new in each of them twice
+        with contextlib.suppress(RuntimeError):     # (a linked file's)
+            c.objects.unlink(ob)
     ob.user_remap(new)
     _remove_object(ob)
-    if chosen:
-        new.select_set(True)
+    for vl in chosen:
+        new.select_set(True, view_layer=vl)
+    for vl in active:
+        vl.objects.active = new
     return new
 
 
