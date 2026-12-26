@@ -290,9 +290,97 @@ def another_scene(at_start):
     off(s)
     beat()
     datarec.commit("look", uids=[idmap.uid_of(x) for x in bpy.data.scenes])
+    runtime.goto(C, pos()[1])           # (its step was made at once, at the last frame: at the start the scene isn't there)
+    beat()
     two = [bpy.data.scenes[n] for n in ("Changed", "Unchanged")]
     check("the unchanged scenes stay", (s.render.resolution_x, two[1].render.resolution_x) == (320, 320))
     one_step_at_the_end(f"another scene, off at the start: {at_start}", a, two[0])
+
+
+def save_and_open():
+    p = os.path.join(tempfile.mkdtemp(), "m.blend")
+    bpy.ops.wm.save_as_mainfile(filepath=p)
+    bpy.ops.wm.open_mainfile(filepath=p)
+    beat()
+
+
+def work_in_b(frame):
+    """Movie Mode on in A, standing at its first or last frame; the person works in B, whose resolution went to 320."""
+    record(res)
+    a = C.scene.name
+    off(C.scene)
+    beat()
+    bpy.ops.scene.new(type="NEW")
+    C.scene.name = "B"
+    beat()
+    runtime.set_global(C, True)
+    bpy.ops.mesh.primitive_cube_add()
+    beat()
+    C.scene.render.resolution_x = 320
+    beat()
+    bpy.ops.mesh.primitive_cube_add(location=(3, 0, 0))
+    beat()
+    C.window.scene = bpy.data.scenes[a]
+    beat()
+    bpy.ops.hindsight.create_time_lapse()
+    beat()
+    s = C.scene
+    last = s.frame_end
+    for f in (last, s.frame_start, {"end": last, "back": last - 1}[frame]):
+        s.frame_set(f)
+    beat()
+    C.window.scene = bpy.data.scenes["B"]
+    runtime.set_global(C, True)
+    beat()
+    return a, steps()
+
+
+def the_person_works_in_another_scene():
+    """Movie Mode on in A is nothing to B: its settings are recorded, moved by the slider and saved as always."""
+    for frame in ("end", "back"):
+        a, had = work_in_b(frame)
+        runtime.goto(C, pos()[1])
+        beat()
+        n = pos()[1]
+        runtime.goto(C, n - 2)
+        beat()
+        there = pos(), C.scene.render.resolution_x
+        off(bpy.data.scenes[a])
+        beat()
+        check(f"{frame}: slider back in B: no step", steps() == had, len(steps() ^ had))
+        check(f"{frame}: slider back in B: it stays there", (pos(), C.scene.render.resolution_x) == there == ((n - 2, n), 1920), (there, pos()))
+        for way in ("slider", "saved", "off"):
+            a, had = work_in_b(frame)
+            C.scene.render.resolution_x = 640
+            beat()
+            if way == "slider":
+                runtime.goto(C, pos()[1] - 2)
+                beat()
+                runtime.goto(C, pos()[1])
+                beat()
+                check(f"{frame}, slider: 640 is back with Movie Mode still on", C.scene.render.resolution_x == 640)
+            elif way == "saved":
+                save_and_open()
+            off(bpy.data.scenes[a])
+            beat()
+            one_step_at_the_end(f"{frame}: B set to 640, {way}", had, bpy.data.scenes["B"])
+    all_good()
+
+
+def saved_with_a_changed_setting():
+    """One scene: changed, saved with Movie Mode on, opened, off: the one step comes all the same."""
+    for at in ("first", "last"):
+        record(res)
+        a, s = steps(), C.scene
+        s.render.resolution_x = 640
+        beat()
+        play(s, s.frame_start if at == "first" else s.frame_end)
+        save_and_open()
+        check(f"saved at the {at} frame: nothing at opening", steps() == a, len(steps() ^ a))
+        off(C.scene)
+        beat()
+        one_step_at_the_end(f"saved at the {at} frame", a, C.scene)
+    all_good()
 
 
 def what_a_person_does_is_a_step():
@@ -317,6 +405,7 @@ def what_a_person_does_is_a_step():
 
 
 if __name__ == "__main__":
+    print("RESULT product", runtime.__file__)
     H.run(every_place_and_setting)
     H.run(every_way_out)
     H.run(the_other_scene)
@@ -324,4 +413,6 @@ if __name__ == "__main__":
     H.run(a_setting_changed_in_movie_mode)
     H.run(changed_before_the_next_look)
     H.run(another_scene_changed_meanwhile)
+    H.run(the_person_works_in_another_scene)
+    H.run(saved_with_a_changed_setting)
     H.finish()
