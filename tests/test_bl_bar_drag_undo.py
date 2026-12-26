@@ -140,7 +140,65 @@ def test_a_mode_seen_inside_an_undo_makes_no_step():
         runtime._active = active
 
 
+def in_a_mode(mode, older):
+    """Blender's undo ends in a mode, with the mesh of before the last mesh step (older) or the same one: no step is lost, and
+    with the same mesh the bar goes back by the one step undone and nothing is made"""
+    H.fresh()
+    prefs.FORCE["record_scope"] = "EVERYTHING"
+    o = H.make_mesh(8, name="O")
+    o.data.color_attributes.new("C", "FLOAT_COLOR", "POINT")
+    L.track_all()
+    datarec.finish_operation("set up")
+    look()
+    u = RealUndo()
+
+    def to(m):
+        if C.object.mode != m:
+            bpy.ops.object.mode_set(mode=m)
+        look()
+
+    def act(f):
+        f()
+        o.data.update()
+        o.update_tag()
+        C.view_layer.update()
+        datarec.finish_operation("act")
+        look()
+    try:
+        acts = [lambda: setattr(o.data.vertices[3].co, "z", 2.0), lambda: setattr(o.location, "x", 1.0)]
+        if not older:
+            act(acts.pop(0))
+        to(mode)
+        u.push("in the mode")
+        to("OBJECT")
+        for f in acts:
+            act(f)
+        to("EDIT")
+        u.push("a drag")
+        before, at = ids(), runtime.history_of(C.object).cursor
+        bpy.ops.ed.undo()
+        assert C.object.mode == mode
+        look()
+        if not older:
+            assert runtime.history_of(C.object).cursor == at - 1, "the bar did not go back by the one step"
+        to("OBJECT")
+        lost = {h: set(v) - set(ids().get(h, ())) for h, v in before.items()}
+        assert not any(lost.values()), f"{mode}, older mesh {older}: steps lost {lost}"
+        assert older or ids() == before, f"{mode}: a step nobody made"
+    finally:
+        u.close()
+
+
+def test_an_undo_that_ends_in_a_mode_loses_no_step():
+    for mode in ("SCULPT", "WEIGHT_PAINT", "VERTEX_PAINT"):
+        in_a_mode(mode, True)
+        in_a_mode(mode, False)
+    in_a_mode("OBJECT", True)
+    in_a_mode("OBJECT", False)
+    in_a_mode("EDIT", False)
+
+
 if __name__ == "__main__":
-    for t in (test_undo_history_to_a_place_no_step_shows, test_a_mode_seen_inside_an_undo_makes_no_step, test_there_and_back, test_to_the_start, test_one_step_back, test_there_and_back_over_moves_is_no_entry):
+    for t in (test_an_undo_that_ends_in_a_mode_loses_no_step, test_undo_history_to_a_place_no_step_shows, test_a_mode_seen_inside_an_undo_makes_no_step, test_there_and_back, test_to_the_start, test_one_step_back, test_there_and_back_over_moves_is_no_entry):
         H.run(t)
     H.finish()

@@ -1654,6 +1654,10 @@ def _after_native_undo() -> None:
     h = history_of(obj) if obj is not None else None
     if h is not None and h.uid in moved:
         _NATIVE_PENDING.discard(obj_uid(obj))
+        st = _STATES.get(obj_uid(obj))
+        if obj.type == "MESH" and obj.mode in RECORD_MODES and st is not None and st.counts and not _blocking(obj) \
+                and _observe(obj, st, True, "", obj.mode) is not None:
+            to_end(h)      # datarec.on_undo matched the values alone: the mesh is of no step beside the slider
         return
     if obj is not None and obj.type == "MESH" and obj.mode in RECORD_MODES:
         if obj_uid(obj) in _STATES:
