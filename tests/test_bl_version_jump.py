@@ -7,6 +7,7 @@ ones of its own version and older. Run: blender -b --factory-startup --python te
 """
 import copy
 import glob
+import shutil
 import os, sys; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import tempfile
 
@@ -116,7 +117,7 @@ def scenes():
         ob.location.x += 1.5
         datarec.finish_operation("Move")
     yield "made here"
-    open_file(OLDEST)
+    open_file(shutil.copy(OLDEST, tempfile.mkdtemp()))     # (at one path the journal brings back what the test before did)
     yield "4.2 file"
 
 

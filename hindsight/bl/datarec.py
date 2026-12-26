@@ -1918,7 +1918,9 @@ def _shape(v):
     if isinstance(v, dict):
         return frozenset((k, _shape(x)) for k, x in v.items())
     if isinstance(v, list):
-        return frozenset(map(_shape, v))
+        # (a node's inputs are pairs of a name and a value: 5.3 has others than 5.2)
+        return frozenset((x[0], _shape(x[1])) if isinstance(x, list) and len(x) == 2 and isinstance(x[0], str)
+                         else _shape(x) for x in v)
     return v if isinstance(v, bool) or isinstance(v, str) and v.isupper() else None
 
 
