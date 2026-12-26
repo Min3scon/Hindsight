@@ -228,7 +228,7 @@ def owned_world(sc) -> dict:
     return out
 
 
-def scene_groups(sc) -> dict:
+def scene_groups(sc, claim=idmap.claim) -> dict:
     """D133: node groups no recorded object uses (the compositor's on Blender 5, add-ons' custom
     node trees, groups kept for later), recorded with the first recorded scene by name; and 4.2's
     compositor tree, which belongs to the scene."""
@@ -249,7 +249,7 @@ def scene_groups(sc) -> dict:
     for g in bpy.data.node_groups:
         if g.library is not None or g.as_pointer() in used:
             continue
-        gu = idmap.claim(g)
+        gu = claim(g)
         if gu:
             out[NG_PREFIX + gu] = group_record(g, uid)
             out[NGA_PREFIX + gu] = anim_of(g)                # D146
