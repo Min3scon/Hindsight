@@ -235,7 +235,7 @@ def test_two_at_once_and_a_second_scene():
         if second:
             C.window.scene = D.scenes.new("Two"); tick(); L.tick_like("Scene"); tick()
         low = length()
-        for kind in ("armature", "curve", "mesh"):
+        for kind in ("armature", "hair curves", "mesh"):
             KINDS[kind][0](); tick(); L.tick_like(kind); tick()
         top, was = length(), look()
         go(low)

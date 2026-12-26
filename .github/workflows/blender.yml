@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include: [{"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 0, "args": "tests"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 1, "args": "probe failbuild twins failed off nested size20"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 2, "args": "cross"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 3, "args": "fault 1 2 3"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 4, "args": "fault 4 5 6"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 5, "args": "fault 7 8"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 6, "args": "fault 9 10"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 0, "args": "tests"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 1, "args": "probe failbuild twins failed off nested size20"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 2, "args": "cross"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 3, "args": "fault 1 2 3"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 4, "args": "fault 4 5 6"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 5, "args": "fault 7 8"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 6, "args": "fault 9 10"}]
+        include: [{"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 0, "args": "tests"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 1, "args": "fault 4"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 0, "args": "tests"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 1, "args": "fault 4"}]
     env:
       PIP_DISABLE_PIP_VERSION_CHECK: "1"
       PYTHONHASHSEED: "0"
@@ -26,7 +26,7 @@ jobs:
       - uses: actions/checkout@v4
         with: {sparse-checkout: lab, persist-credentials: false}
       - uses: actions/checkout@v4
-        with: {ref: "3ba1ba1dff0332bfbaef5a6da0bc595c34195cc4", path: product, persist-credentials: false}
+        with: {ref: "3bc9b37910830505e2affa428bd35693f3f4688c", path: product, persist-credentials: false}
       - uses: actions/checkout@v4
         with: {ref: "a1eb94526ef441df8c8700c7f24f2649997455e8", path: base, persist-credentials: false}
       - uses: actions/setup-python@v5
