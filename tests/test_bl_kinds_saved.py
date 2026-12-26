@@ -41,7 +41,22 @@ def seti(path, v):
     return run
 
 
-# not here: Grease Pencil and a force field's settings, lost in the same session too (their own issues)
+def drawn(ob):
+    """A second layer, a second drawing, a second material slot: what a Grease Pencil object can lose."""
+    l = ob.data.layers[0]
+    ob.data.layers.new("Second")
+    f = l.frames.new(10)
+    if OLD:
+        st = f.strokes.new(); st.points.add(3); pts = st.points
+    else:
+        f.drawing.add_strokes([3]); pts = f.drawing.strokes[0].points
+    for i, p in enumerate(pts):
+        setattr(p, "co" if OLD else "position", (i, 10, 1))
+    ob.data.materials.append(ob.data.materials[0])     # not a new one: its colours aren't recorded (#820)
+    l.opacity = 0.5
+
+
+# not here: a force field's settings, lost in the same session too (#747)
 KINDS = {
     "mesh": (bpy.ops.mesh.primitive_cube_add, seti("data.vertices.0.co", (3, 3, 3))),
     "curve": (bpy.ops.curve.primitive_bezier_circle_add, seti("data.bevel_depth", 0.25)),
@@ -49,6 +64,9 @@ KINDS = {
     "metaball": (bpy.ops.object.metaball_add, seti("data.elements.0.radius", 1.5)),
     "text": (bpy.ops.object.text_add, seti("data.body", "Back")),
     "volume": (put("volumes"), seti("data.display.density", 0.5)),
+    "gp empty": (gp("EMPTY"), drawn),
+    "gp stroke": (gp("STROKE"), drawn),
+    "gp monkey": (gp("MONKEY"), drawn),
     "armature": (bpy.ops.object.armature_add, seti("data.display_type", "STICK")),
     "posed armature": (bpy.ops.object.armature_add, lambda ob: setattr(ob.pose.bones[0], "location", (1, 2, 3))),
     "lattice": (lambda: add(type="LATTICE"), seti("data.points_u", 3)),
@@ -83,6 +101,8 @@ def look():
         d = ob.data
         if d is not None and ob.type != "MESH":
             s["data"] = O.rna_dump(d, 1)
+            if ob.type in ("GPENCIL", "GREASEPENCIL"):
+                s["mats"] = [m and (m.name, O.rna_dump(m.grease_pencil, 0)) for m in d.materials]
             for l in getattr(d, "layers", ()) if ob.type in ("GPENCIL", "GREASEPENCIL") else ():
                 for f in l.frames:
                     strokes = f.strokes if OLD else f.drawing.strokes
