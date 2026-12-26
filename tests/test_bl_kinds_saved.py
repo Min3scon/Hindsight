@@ -8,6 +8,7 @@ from tests import t1_gate_lib as L
 from hindsight.core import globaltl
 from hindsight.bl import cleanup, datarec, idmap, persistence as ps, runtime
 from hindsight.core.step import ids_in
+ps.READ_S = float("inf")      # every save reads every step, however slow the computer is; one test below sets it to 0
 
 C, D = bpy.context, bpy.data
 OLD = bpy.app.version < (4, 3)
@@ -319,14 +320,6 @@ def test_data_only_a_property_uses():
 
 
 def test_kept_as_long_as_one_step_names_it():
-    was_s, ps.READ_S = ps.READ_S, float("inf")      # every step is read, however slow the computer is
-    try:
-        kept_as_long_as_one_step_names_it()
-    finally:
-        ps.READ_S = was_s
-
-
-def kept_as_long_as_one_step_names_it():
     for last_first in (False, True):
         low, top = points_at(False)
         ob, d = D.objects["Cube"], D.curves["Held"]
