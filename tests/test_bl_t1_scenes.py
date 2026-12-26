@@ -261,17 +261,19 @@ def test_blenders_undo_and_redo_of_global_jumps_over_a_making_and_a_deletion():
 
     def pos(seq):
         return sum(1 for g in globaltl.global_groups(reg, runtime._visible_uids()) if g[-1][0] <= seq)
-    want = {3: cursors()}
+    want, marks = {3: cursors()}, [datarec._mark()]
     datarec.PUSH_IN_BACKGROUND[0] = True                      # headless: the jumps go on Blender's undo
     try:
         L.goto_after(seqs[1])
         want[1] = cursors()
+        marks.append(datarec._mark())
         L.goto_after(seqs[3])
+        marks.append(datarec._mark())
     finally:
         datarec.PUSH_IN_BACKGROUND[0] = False
     assert cursors() == want[3] and want[1] != want[3] and len(datarec._JUMPS) == 2, (cursors(), want)
     n = lengths()
-    for direction, s in (("undo", 1), ("undo", 3), ("redo", 1), ("redo", 3)):
+    for direction, s, mark in (("undo", 1, 1), ("undo", 3, 0), ("redo", 1, 1), ("redo", 3, 2)):
         at, saved = cursors(), {}
         for h in reg.histories.values():
             saved.update(L._saved_states(h))
@@ -279,6 +281,8 @@ def test_blenders_undo_and_redo_of_global_jumps_over_a_making_and_a_deletion():
         for hid, c in at.items():
             reg.histories[hid].cursor = c
         L._restore_states(saved)
+        for sc in bpy.data.scenes:
+            sc.hindsight.undo_mark = marks[mark]
         runtime.UNDO_DIRECTION[0] = direction
         datarec.on_undo(direction)
         assert cursors() == want[s] and read() == states[s], (direction, s, cursors(), want[s], read())

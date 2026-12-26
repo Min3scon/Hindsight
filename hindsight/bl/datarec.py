@@ -62,6 +62,7 @@ _BODIES: dict = {}           # object uid -> its latest body, packed (see _body)
 _BODY_DIRTY: set = set()     # object uids whose body must be read again
 _OPS = {"marker": None}      # (count, pointer of the newest) of window_manager.operators
 _JUMPS: list = []            # Hindsight jumps pushed onto Blender's undo stack (see on_undo)
+_MARK = [0, 0]               # the scenes' number before and after the newest of them (mark_jump)
 _WAITS: set = set()          # #309: those a lack of memory kept from being recorded (_commit)
 _MESH_DIRTY: set = set()     # tracked mesh objects whose mesh got a geometry update in Object Mode
 _MESH_USERS: dict = {}       # mesh pointer -> [the tracked object that records it (its owner)]
@@ -2006,8 +2007,23 @@ def can_push() -> bool:
     return not bpy.app.background or PUSH_IN_BACKGROUND[0]
 
 
+def _mark() -> int:
+    return max((s.hindsight.undo_mark for s in bpy.data.scenes), default=0)
+
+
+def mark_jump() -> None:
+    """A new number in the scenes before a jump goes onto Blender's undo: Blender's undo and redo bring back the number
+    of the state they reach, which tells the jumps they crossed whatever else the state holds (on_undo)."""
+    was = _mark()
+    _MARK[:] = was, max(was, _MARK[1]) + 1
+    for s in bpy.data.scenes:
+        if s.library is None:
+            s.hindsight.undo_mark = _MARK[1]
+
+
 def push_undo(message: str = "Hindsight jump") -> bool:
     """Put the state after a jump on Blender's undo stack (Object Mode only)."""
+    mark_jump()
     if bpy.app.background:
         return PUSH_IN_BACKGROUND[0]
     try:
@@ -2041,10 +2057,11 @@ def mark_changed() -> None:
 def note_jump(hists: dict, values_before: dict, values_after: dict, meshes: dict | None = None) -> None:
     """Remember a jump that was pushed onto Blender's undo stack (see on_undo). hists: history uid
     -> [cursor before, cursor after, length] for every history the jump moved; meshes: object uid ->
-    [mesh fingerprint before, after] for every recorded mesh it wrote. Jumps undone in Blender and
+    the name of the recorded mesh it wrote. Jumps undone in Blender and
     not redone are dropped: a new jump starts a new line of redo."""
     drop_undone_jumps()
-    _JUMPS.append({"hists": {k: list(v) for k, v in hists.items()}, "vb": values_before,
+    _JUMPS.append({"hists": {k: [(c, _entry_before(k, c)) for c in v[:2]] for k, v in hists.items()},
+                   "was": _MARK[0], "mark": _MARK[1], "vb": values_before,
                    "va": values_after, "meshes": dict(meshes or {}), "undone": False})
     del _JUMPS[:-_jumps_max()]
 
@@ -2061,7 +2078,7 @@ def _jumps_max() -> int:
 
 def recorded_values() -> dict:
     """uid -> recorded values of every tracked datablock that exists now (a global jump notes them
-    before and after, see _jump_matches)."""
+    before and after)."""
     out = {}
     for uid in tracked_uids():
         if idmap.find(uid) is not None:
@@ -2074,50 +2091,32 @@ def drop_undone_jumps() -> None:
     _JUMPS[:] = [j for j in _JUMPS if not j["undone"]]
 
 
-def _jump_candidate(direction: str):
-    """The jump Blender's undo (the newest not undone) or redo (the oldest undone) would reach."""
-    if direction == "redo":
-        return next((j for j in _JUMPS if j["undone"]), None)
-    return next((j for j in reversed(_JUMPS) if not j["undone"]), None)
+def _entry_before(hid, cursor: int):
+    """the entry a cursor stands behind: a step cut since then can't be stood behind any more"""
+    h = _rt().reg().histories.get(hid)
+    return h.entries[cursor - 1] if h is not None and 0 < cursor <= len(h.entries) else None
 
 
-def _jump_matches(j, seen: dict) -> bool:
-    """Blender's data is exactly the state on the other side of jump j: every history it moved is
-    where j left it, the recorded values and every mesh it wrote match."""
-    rt = _rt()
-    back = not j["undone"]
-    for hid, (cb, ca, n) in j["hists"].items():
-        h = rt.reg().histories.get(hid)
-        if h is None or len(h.entries) != n or h.cursor != (ca if back else cb):
-            return False
-    want = j["vb"] if back else j["va"]
-    if not want and not j["meshes"]:
-        return False
-    if not all(uid in seen and not _data_diff(vals, seen[uid]) for uid, vals in want.items()):
-        return False
-    # a datablock that exists on the other side of the jump only (brought back or removed by it)
-    # must not exist now (a gone scene is in seen as {}, #110)
-    if any(seen.get(uid) for uid in set(j["va"] if back else j["vb"]) - set(want)):
-        return False
-    for uid, (fb, fa, *written) in j["meshes"].items():
-        ob = rt.find_object(uid)
-        if ob is None or ob.type != "MESH" or rt.mesh_fingerprint(ob, me=_written(ob, written)) != (fb if back else fa):
-            return False
-    return True
+def _crossed(back: bool) -> list:
+    """The jumps Blender's undo or redo crossed, in its order (the Undo History menu can cross several)"""
+    mark = _mark()
+    js = [j for j in reversed(_JUMPS) if not j["undone"] and j["mark"] > mark] if back else \
+        [j for j in _JUMPS if j["undone"] and j["mark"] <= mark]
+    return js if js and js[-1]["was" if back else "mark"] == mark else []
 
 
-def _written(ob, written):
+def _written(ob, name):
     """D205: the mesh a jump wrote for ob (by name, which Blender's undo keeps), when ob doesn't use it now (a jump
     across a change of mesh), else ob's mesh"""
-    me = bpy.data.meshes.get(written[0]) if written else None
+    me = bpy.data.meshes.get(name)
     return me if me is not None else ob.data
 
 
 @guard.guarded("datarec")
 def on_undo(direction: str = "undo") -> None:
-    """After Blender's undo or redo: re-read tracked datablocks. If they now match the state before
-    (undo) or after (redo) a Hindsight jump, the cursor follows; if they match a neighbouring step,
-    the cursor moves one step; anything else becomes the new baseline (nothing is recorded)."""
+    """After Blender's undo or redo: re-read tracked datablocks. If it crossed a Hindsight jump, the cursor
+    follows; if they match a neighbouring step, the cursor moves one step; anything else becomes the new
+    baseline (nothing is recorded) with the cursor at the end, so the next change cuts no step."""
     idmap.forget()
     adapters.forget_materials()
     with idmap.frame():
@@ -2137,21 +2136,20 @@ def _on_undo(direction: str):
             seen[uid] = {}        # #110: Blender's undo took a scene away (its making, or a jump's)
     if not seen:
         return set()
-    moved = set()
-    # Blender's undo reaches the newest jump not undone yet, its redo the oldest undone one; it
-    # counts only while the histories are where that jump left them and the data (values and
-    # meshes) is exactly the state on its other side.
-    j = _jump_candidate(direction)
-    if j is not None and _jump_matches(j, seen):
-        for hid, (cb, ca, _n) in j["hists"].items():
-            h = rt.reg().histories[hid]
-            h.cursor = cb if not j["undone"] else ca
+    moved, unknown = set(), set()
+    for j in _crossed(direction != "redo"):
+        for hid, sides in j["hists"].items():
+            h = rt.reg().histories.get(hid)
+            if h is None:
+                continue
+            c, e = sides[j["undone"]]
+            h.cursor = c if c <= len(h.entries) and _entry_before(hid, c) is e else len(h.entries)
             moved.add(hid)
             for m in h.members:                     # Blender put the meshes back too
                 ob = rt.find_object(m)
                 if ob is None:
                     continue
-                me = _written(ob, j["meshes"][m][2:]) if m in j["meshes"] else None
+                me = _written(ob, j["meshes"][m]) if m in j["meshes"] and ob.type == "MESH" else None
                 if me is not None and me != ob.data:
                     # D205: its state is of the mesh the jump wrote, which it doesn't use now (#156)
                     from . import meshio
@@ -2194,9 +2192,14 @@ def _on_undo(direction: str):
                         h.cursor += d
                     moved.add(h.uid)
                     break
+            else:
+                unknown.add(h.uid)
         st.values = vals
         if mesh_step is not None:
             rt._apply_to_state(st, mesh_step)
+    for hid in unknown - moved:
+        h = rt.reg().histories[hid]
+        h.cursor = len(h.entries)
     for uid in set(_SWITCHES) - queued:
         h = rt.reg().history_for(uid)
         if h is not None and h.uid in moved and not _of_another_mesh(h):

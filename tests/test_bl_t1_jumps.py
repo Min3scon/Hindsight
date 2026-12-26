@@ -54,19 +54,19 @@ class Stack:
     history when it was pushed (Hindsight is exact, so the cursors name the data)."""
 
     def __init__(self):
-        self.entries = [(cursors(), gpos())]
+        self.entries = [(cursors(), gpos(), datarec._mark())]
         self.at = 0
 
     def push(self):
         del self.entries[self.at + 1:]
-        self.entries.append((cursors(), gpos()))
+        self.entries.append((cursors(), gpos(), datarec._mark()))
         self.at += 1
 
     def move(self, direction):
         """Ctrl+Z or Ctrl+Shift+Z: the data of the neighbouring entry comes back; Hindsight's own
         cursors and states don't move (on_undo has to find them)."""
         self.at += -1 if direction == "undo" else 1
-        want, g = self.entries[self.at]
+        want, g, mark = self.entries[self.at]
         if C.object is not None and C.object.mode != "OBJECT":
             bpy.ops.object.mode_set(mode="OBJECT")      # Blender's memfile undo is in Object Mode
         at = cursors()
@@ -79,6 +79,7 @@ class Stack:
         for hid, c in at.items():
             runtime.reg().histories[hid].cursor = c
         L._restore_states(saved)
+        C.scene.hindsight.undo_mark = mark
         runtime.UNDO_DIRECTION[0] = direction
         datarec.on_undo(direction)
         return want
@@ -114,6 +115,7 @@ def setup():
 
     def push(message="Hindsight jump"):
         pushes.append(message)
+        datarec.mark_jump()
         stack.push()
         return True
     datarec.push_undo = push
@@ -215,7 +217,7 @@ def test_a_redo_is_matched_on_meshes_too():
         b_after = tuple(b.location)
         stack.move("undo")
         check_follows(stack, "undo")
-        j = datarec._jump_candidate("redo")
+        j = next((j for j in datarec._JUMPS if j["undone"]), None)
         assert j is not None and list(j["meshes"]) == [idmap.uid_of(bpy.data.objects["E"])], j["meshes"]
         he = runtime.reg().history_for(idmap.uid_of(bpy.data.objects["E"]))
         e_cursor = he.cursor

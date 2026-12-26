@@ -67,7 +67,74 @@ def test_there_and_back_over_moves_is_no_entry():
     played([2, "end"], 0)
 
 
+def test_mixed_scene_two_drags_two_undos():
+    """an armature, a ball with a material: to the start, to the end, Ctrl+Z twice, Ctrl+Shift+Z twice: the bar stands
+    where the scene stands each time, and the move after it cuts nothing the bar doesn't stand in front of"""
+    H.fresh()
+    prefs.FORCE["record_scope"] = "EVERYTHING"
+    L.track_all()
+    datarec.finish_operation("set up")
+    look()
+    C.scene.hindsight.use_global = True
+    u = RealUndo()
+
+    def shape():
+        me = C.object.data
+        me.vertices[0].co.z += 0.31
+        me.update()
+
+    def material():
+        mt = bpy.data.materials.new("Rot")
+        mt.diffuse_color = (1, 0, 0, 1)
+        C.object.data.materials.append(mt)
+    try:
+        u.op("add armature", lambda: bpy.ops.object.armature_add())
+        u.op("move armature", lambda: T.translate("Armature", (0.1, 0.7, 1.3)).run())
+        u.op("add ball", lambda: bpy.ops.mesh.primitive_uv_sphere_add(segments=32, ring_count=16))
+        u.op("move ball", lambda: T.translate("Sphere", (1.1, 0, 0)).run())
+        u.op("shape", shape)
+        u.op("material", material)
+        n, before = runtime.scrub_info(C)["len"], ids()
+        bar([1, 0])
+        bar([1, n])
+        for way, want in (("undo", 0), ("undo", n), ("redo", 0), ("redo", n), ("undo", 0), ("undo", n)):
+            label, problems = u.move(way)
+            at = runtime.scrub_info(C)["pos"]
+            print("RESULT", way, "bar", at, "of", n, "want", want, [str(p)[:200] for p in problems])
+            assert at == want, f"{way}: the bar stands at {at}, the scene at {want}"
+            assert ids() == before, "an undo or redo made or cut a step"
+        u.op("move ball again", lambda: T.translate("Sphere", (0, 0, 1)).run())
+        now = ids()
+        assert all(now[k][:len(v)] == v for k, v in before.items()), "the move after two undos cut a recorded step"
+    finally:
+        u.close()
+
+
+def test_an_undo_nobody_knows_cuts_nothing():
+    """the scene comes back to a state no step and no jump left: the bar goes to the end, the next move cuts nothing"""
+    H.fresh()
+    prefs.FORCE["record_scope"] = "EVERYTHING"
+    H.make_mesh(8, name="O")
+    L.track_all()
+    datarec.finish_operation("set up")
+    look()
+    u = RealUndo()
+    try:
+        for x in (1, 2, 3):
+            u.op("move", lambda: T.translate("O", (x, 0, 0)).run())
+        before = ids()
+        bar([2, 1])
+        C.object.location = (9, 9, 9)           # what the scene holds after the undo is none of its places
+        C.view_layer.update()
+        datarec.on_undo("undo")
+        assert ids() == before and runtime.scrub_info(C)["pos"] == 3, runtime.scrub_info(C)["pos"]
+        u.op("move", lambda: T.translate("O", (0, 1, 0)).run())
+        assert all(ids()[k][:len(v)] == v for k, v in before.items()), "a recorded step was cut"
+    finally:
+        u.close()
+
+
 if __name__ == "__main__":
-    for t in (test_there_and_back, test_to_the_start, test_one_step_back, test_there_and_back_over_moves_is_no_entry):
+    for t in (test_mixed_scene_two_drags_two_undos, test_an_undo_nobody_knows_cuts_nothing, test_there_and_back, test_to_the_start, test_one_step_back, test_there_and_back_over_moves_is_no_entry):
         H.run(t)
     H.finish()

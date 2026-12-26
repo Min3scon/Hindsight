@@ -1871,10 +1871,8 @@ def _jump(h, pos: int, final: bool, acc: dict | None, at: dict) -> dict:
     before = h.cursor
     changes = {}
     wrote_data = False
-    # A jump that may go onto Blender's undo stack: note each recorded mesh before it's written, so
-    # Blender's undo of the jump can be told apart from anything else (datarec.on_undo)
-    ids = (acc or {}).get("ids")            # a drag: its first write of a mesh, not of one its own jumps made
-    pushing = (final or ids) and not IN_HANDLER[0] and datarec.can_push()
+    # A jump that may go onto Blender's undo stack: note each recorded mesh it writes (datarec.on_undo)
+    pushing = (final or "ids" in (acc or ())) and not IN_HANDLER[0] and datarec.can_push()
     meshes = acc["meshes"] if acc is not None else {}
     # D204: objects whose mesh steps the jump crosses, which may land on a mesh another object records (one it left,
     # #156, #164): they use one now, or (D233) change mesh in between. _owner_merge writes them
@@ -1926,8 +1924,8 @@ def _jump(h, pos: int, final: bool, acc: dict | None, at: dict) -> dict:
                 with suspended(), bpy.context.temp_override(object=editor, active_object=editor):
                     bpy.ops.object.mode_set(mode="OBJECT")
             fp = pushing and ob.mode == "OBJECT" and ob.type == "MESH" and target in datarec.tracked_uids()
-            if fp and target not in meshes and (not ids or ob.session_uid in ids):
-                meshes[target] = [mesh_fingerprint(ob), None, ob.data.name]     # D205: the mesh written
+            if fp:
+                meshes.setdefault(target, ob.data.name)     # D205: the mesh written
             if ob.type == "MESH":
                 _DYN_WANT[target] = _dyn_at(h, pos)
             merged = _owner_merge(ob, target, st, mesh_keys, at["held"].get(target))
@@ -1936,8 +1934,6 @@ def _jump(h, pos: int, final: bool, acc: dict | None, at: dict) -> dict:
             elif final:
                 log.warn(OWNER_EDITED_TEXT.format(obj=ob.name, owner=datarec.mesh_owner_name(ob)))
             _after_mesh_write(ob)
-            if fp and not ids:
-                meshes[target][1] = mesh_fingerprint(ob)
             if editor is not None:
                 with suspended(), bpy.context.temp_override(object=editor, active_object=editor):
                     bpy.ops.object.mode_set(mode="EDIT")
@@ -2010,9 +2006,7 @@ def push_drag(context) -> None:
         return
     held = _leave_edit_for_push(context, True)
     if context.mode == "OBJECT" and datarec.push_undo():
-        obs = {u: find_object(u) for u in d["meshes"]}
-        datarec.note_jump(d["hists"], d["pre"], _recorded_values(), {
-            u: [m[0], mesh_fingerprint(obs[u], me=datarec._written(obs[u], m[2:])), *m[2:]] for u, m in d["meshes"].items() if obs[u]})
+        datarec.note_jump(d["hists"], d["pre"], _recorded_values(), d["meshes"])
     _reenter_edit(context, held)
 
 

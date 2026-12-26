@@ -50,6 +50,7 @@ class HINDSIGHT_PG_scene(bpy.types.PropertyGroup):
     preserve_modes: bpy.props.BoolProperty(
         name="Follow object and mode", default=True, update=_upd_preserve,
         description="When global history moves to another object's step, select that object and enter its mode")
+    undo_mark: bpy.props.IntProperty(options={"HIDDEN", "SKIP_SAVE"})     # which jump the scene stands after (datarec.mark_jump)
     movie_mode: bpy.props.BoolProperty(
         name="Movie Mode", default=False, update=_upd_movie_rig,
         description="Switch off to stop playing the time lapse on the timeline, which also removes its camera "
