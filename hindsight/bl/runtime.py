@@ -2002,8 +2002,8 @@ def _left(moves, final, compared):
 
 
 def _untold() -> dict:
-    """The datablocks Blender tells nobody of when one is made or removed (texts, unused materials, images ...)."""
-    names = {*adapters.loose._PROP_COLLS, "materials", "worlds"} - {*adapters.loose._DATA_COLLS}
+    """The datablocks Blender tells nobody of when one is made or removed (texts, unused materials, node groups, images ...)."""
+    names = {*adapters.loose._PROP_COLLS, "materials", "worlds", "node_groups"} - {*adapters.loose._DATA_COLLS}
     return {i.session_uid: idmap.uid_of(i) for n in names for i in getattr(bpy.data, n, ())}
 
 
@@ -2038,6 +2038,13 @@ def goto(context, pos: int, final: bool = True, compared: bool | list = False, f
         h = history_of(_ctx_active(context))
         if h is None:
             return
+        if not (drag and any(compared[:1])) and datarec.crossed([(h, pos)]):
+            # #838: what the last jump left is known since its end, so what a scene's record differs in by now somebody
+            # changed: a step before this jump takes the datablock off its list (not where it would cut steps ahead)
+            datarec._DIRTY.update({u: datarec._now() for u in datarec._local_scene_ids() & datarec.tracked_uids()
+                                   if (s := reg().history_for(u)) is None or s.cursor == len(s.entries)})
+            if commit_waiting():
+                return
         held = _leave_edit_for_push(context, final)
         settle = _left(() if final else [(h, pos)], final, compared)      # (a jump on its own: _goto_history reads)
         _goto_history(h, pos, final)

@@ -61,13 +61,13 @@ def move():
     D.objects["O"].location.x += 1
 
 
-def goto(tl, k):
+def goto(tl, k, objects_first=False):
     if tl == "global":
         runtime.global_goto(bpy.context, min(k, len(runtime._groups(runtime._visible_uids()))))
         look()
         return
-    for h in sorted(runtime.reg().histories.values(), key=lambda h: not isinstance(idmap.find(h.members[0]), bpy.types.Scene)):
-        if h.entries:
+    for h in sorted(runtime.reg().histories.values(), key=lambda h: not isinstance(idmap.find(h.members[0]), bpy.types.Scene), reverse=objects_first):
+        if h.entries and idmap.find(h.members[0]) is not None:      # (nobody can pick an object that is gone)
             runtime._goto_history(h, min(k, len(h.entries)), True)
             look()
 
@@ -128,13 +128,13 @@ def escape(k):
     assert runtime.scrub_info(bpy.context)["pos"] == pos, "Escape went somewhere else"
 
 
-WAYS = {"click": goto, "drag": drag, "there and back": lambda tl, k: drag(tl, k, lambda k: bar(way(k) + way(k)[::-1])),
+WAYS = {"click": goto, "objects first": lambda tl, k: goto(tl, k, True), "drag": drag, "there and back": lambda tl, k: drag(tl, k, lambda k: bar(way(k) + way(k)[::-1])),
         "escape": lambda tl, k: drag(tl, k, escape), "press": lambda tl, k: drag(tl, k, lambda k: bar(way(k)[:1]))}
 
 
-def run(*acts, how="click", seeds=(None,)):
+def run(*acts, how="click", seeds=(None,), tls=("own", "global")):
     bad = []
-    for tl, seed in ((tl, seed) for tl in ("own", "global") for seed in seeds):
+    for tl, seed in ((tl, seed) for tl in tls for seed in seeds):
         seeded(seed)
         H.fresh()
         prefs.FORCE["record_scope"] = "EVERYTHING"
@@ -274,6 +274,66 @@ def test_drag_over_moves_reads_nothing():
         assert runtime.scrub_info(bpy.context)["pos"] == 0
 
 
+def cube():
+    H.make_mesh(8, name="C")
+
+
+def nodes():
+    D.objects["C"].modifiers.new("G", "NODES").node_group = D.node_groups.new("Ng", "GeometryNodeTree")
+
+
+def test_node_group_of_an_object_taken_away():
+    """#875: before the cube nothing uses its node group: the jump left it so, also when an add-on moves another object just then"""
+    run(cube, nodes, how="objects first", seeds=SEEDS)
+    for how in ("click", "drag"):        # own history, the scene's first: #883, with any modifier
+        run(cube, nodes, how=how, seeds=SEEDS, tls=("global",))
+    want, n = steps(), runtime.scrub_info(bpy.context)["len"]
+    bar([n, 1, 0, 1, n], between=lambda: setattr(D.objects["S"], "location", (9.125, 0, 0)))
+    now = steps()
+    assert all({*v} <= {*now.get(u, ())} for u, v in want.items()), (want, now)
+    assert said("9.125") and "C" in D.objects
+
+
+def test_group_changed_between_two_drags():
+    """#838: own history, the slider before the modifier: Fake User or a new name on its unused group is one step, also
+    when the next drag puts the group back in use"""
+    for change in (lambda g: setattr(g, "use_fake_user", True), lambda g: setattr(g, "name", "Other")):
+        seeded(1)
+        H.fresh()
+        prefs.FORCE["record_scope"] = "EVERYTHING"
+        CLOCK[0] = 100.0
+        H.make_mesh(8, name="O")
+        bpy.context.view_layer.update()
+        L.track_all()
+        datarec.finish_operation("set up")
+        look()
+        bpy.context.scene.hindsight.use_global = False
+        for f in (cube, nodes, move):
+            act(f)
+        bpy.context.view_layer.objects.active = D.objects["C"]
+        bar(way(0))
+        assert not D.objects["C"].modifiers
+        was = {(u, x) for u, v in steps().items() for x in v}
+        change(D.node_groups["Ng"])
+        bar(way(1))
+        now = {(u, x) for u, v in steps().items() for x in v}
+        assert D.objects["C"].modifiers[0].node_group and was < now and len(now - was) == 1, (was, now)
+
+
+def group_in_material():
+    m = D.materials.new("Mg")
+    m.use_nodes = True
+    m.node_tree.nodes.new("ShaderNodeGroup").node_tree = D.node_groups.new("Ng", "ShaderNodeTree")
+    H.make_mesh(8, name="C").data.materials.append(m)
+
+
+def test_node_group_in_a_material():
+    """#871: the cube comes back with the group in its material"""
+    for how in ("click", "drag"):
+        run(group_in_material, how=how, seeds=SEEDS, tls=("global",))
+        assert [n.node_tree.name for n in D.objects["C"].data.materials[0].node_tree.nodes if n.type == "GROUP"] == ["Ng"]
+
+
 def said(word):
     return sum(word in repr((r.changes, [*r.changes.values()])) for h in runtime.reg().histories.values() for i in range(len(h.entries))
                for r in (getattr(h.step(i), "records", None) or ()))
@@ -282,8 +342,9 @@ def said(word):
 def test_changed_by_somebody_else_during_a_drag():
     """an add-on's timer while the bar is held: a step at the bar's place, as at any time, never written over by the next frame"""
     changes = {"9.125": lambda: setattr(D.objects["O"], "location", (9.125, 0, 0)), "0.8125": lambda: setattr(D.materials["M"], "roughness", 0.8125),
-               "'hide'": lambda: D.objects["S"].hide_set(True), "Zz": lambda: D.texts.new("Zz"),      # (Blender tells nobody of these three)
-               "Zm": lambda: setattr(D.materials.new("Zm"), "use_fake_user", True), "gone": lambda: D.texts.remove(D.texts["Q"])}
+               "'hide'": lambda: D.objects["S"].hide_set(True), "Zz": lambda: D.texts.new("Zz"),      # (Blender tells nobody of these five)
+               "Zm": lambda: setattr(D.materials.new("Zm"), "use_fake_user", True), "gone": lambda: D.texts.remove(D.texts["Q"]),
+               "Zg": lambda: group("Zg"), "gone group": lambda: D.node_groups.remove(D.node_groups["Qg"])}
     bad = []
     for word, change in changes.items():
         for others, cancel in ((True, False), (True, True), (False, False), (False, True))[:4 if word != "'hide'" else 1]:
@@ -294,6 +355,7 @@ def test_changed_by_somebody_else_during_a_drag():
             H.make_mesh(8, name="S")
             o.data.materials.append(D.materials.new("M"))
             D.texts.new("Q")
+            group("Qg")
             bpy.context.view_layer.update()
             L.track_all()
             datarec.finish_operation("set up")
@@ -304,13 +366,17 @@ def test_changed_by_somebody_else_during_a_drag():
             had, n = said(word), sum(map(len, steps().values()))
             bar(way(0), cancel, change)
             got = said(word) - had, sum(map(len, steps().values())) - n
-            if word in ("Zz", "Zm", "gone"):
-                ok = got[1] == 1 and (word == "gone" or got[0] >= 1)
+            if word in ("Zz", "Zm", "Zg", "gone", "gone group"):
+                ok = got[1] == 1 and ("gone" in word or got[0] >= 1)
             else:
                 ok = got == ((1, 1) if word == "'hide'" else (1, -3 if others else -2))       # (what is ahead of a change is cut, as ever)
             if not ok:
                 bad.append((word, others, cancel, got))
     assert not bad, bad
+
+
+def group(name):
+    D.node_groups.new(name, "GeometryNodeTree").use_fake_user = True
 
 
 def rough():
@@ -321,6 +387,7 @@ if __name__ == "__main__":
     datarec._now = lambda: CLOCK[0]
     for t in (test_unused_material, test_unused_text, test_dragged, test_there_and_back, test_escape, test_press_without_a_move,
               test_rename_after_a_slider_move, test_object_alone, test_move_reads_nothing, test_drag_over_moves_reads_nothing,
-              test_changed_by_somebody_else_during_a_drag):
+              test_node_group_of_an_object_taken_away, test_node_group_in_a_material, test_changed_by_somebody_else_during_a_drag,
+              test_group_changed_between_two_drags):
         H.run(t)
     H.finish()
