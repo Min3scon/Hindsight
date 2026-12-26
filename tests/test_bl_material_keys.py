@@ -102,6 +102,16 @@ def test_playing_is_no_step_and_a_key_at_frame_10_is_one():
         assert s.steps() == n + 1, (glob, s.steps() - n)
 
 
+def test_a_value_changed_after_its_driver_is_gone_is_a_step():
+    for glob in (False, True):
+        s, path = start("metallic", glob, False)
+        s.do("Driver", lambda: setattr(PAINT().driver_add(path).driver, "expression", "0.5"))
+        s.do("Animation cleared", lambda: PAINT().animation_data_clear())       # Blender tells nobody
+        s.do("Value", lambda: put(path, 0.1))
+        s.walk()
+        assert not s.wrong, (glob, s.wrong[:3])
+
+
 def test_a_nodes_key_changed_while_its_material_changes_owner_is_a_step():
     s, _path = start("metallic", True, True)
     s.do("Key", lambda: T.NODES().keyframe_insert(T.TARGETS["node"][2], frame=1))
