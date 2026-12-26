@@ -168,7 +168,8 @@ namespace Hindsight.Editor
             {
                 byte[] also = Encoding.UTF8.GetBytes(",\"also\":[\"" + string.Join("\",\"", step.Also) + "\"]}");
                 int end = bytes.Length - 1;
-                if (end + also.Length > HistoryCodec.MaxPayloadBytes) step.Also = null; // a later step names them
+                const int maxPayload = 4 << 20; // HistoryCodec.MaxPayloadBytes: internal to Hindsight.Data, HistoryRecord throws above it
+                if (end + also.Length > maxPayload) step.Also = null; // a later step names them
                 else { Array.Resize(ref bytes, end + also.Length); also.CopyTo(bytes, end); }
             }
             return new HistoryRecord(Guid.NewGuid(), step.UtcTicks != 0 ? step.UtcTicks : DateTime.UtcNow.Ticks,
