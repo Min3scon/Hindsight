@@ -173,7 +173,7 @@ def test_saved_in_the_middle():
 
 def test_saved_after_deleting():
     wrong = {}
-    for kind in sorted(KINDS.keys() - {"posed armature"}):      # #830: its pose is lost, saved or not
+    for kind in sorted(KINDS):
         _low, top, was = begin(kind)
         D.objects.remove(C.object); tick(); L.tick_like("Delete"); tick()
         assert length() == top + 1 and not look(), (kind, length(), top)

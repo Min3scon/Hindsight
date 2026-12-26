@@ -17,7 +17,7 @@ from tests import t1_ops as T
 from hindsight.core import globaltl
 from hindsight.core import step as stepmod
 from hindsight.core.types import SETTINGS
-from hindsight.bl import persistence, runtime
+from hindsight.bl import datarec, idmap, persistence, runtime
 
 C = bpy.context
 
@@ -484,12 +484,107 @@ def test_a_duplicate_ahead_of_the_saved_position_comes_whole():
     check(lambda: T.duplicate("A"), -1, LATER)
 
 
-for fn in (test_every_array_a_step_holds_is_read_only, test_a_state_made_from_a_step_leaves_the_step_alone,
+def rig():
+    """An armature with two bones, a goal, a mesh it deforms, and a child of its second bone."""
+    L.fresh_scene()
+    bpy.ops.object.empty_add(location=(3, 0, 1)); C.object.name = "Goal"
+    bpy.ops.object.empty_add(location=(0, 2, 0)); C.object.name = "Child"
+    bpy.ops.object.armature_add(); C.object.name = "Rig"
+    ob = C.object
+    bpy.ops.object.mode_set(mode="EDIT")
+    e = ob.data.edit_bones.new("Two")
+    e.head, e.tail, e.parent = (0, 0, 1), (0, 0, 2), ob.data.edit_bones[0]
+    bpy.ops.object.mode_set(mode="OBJECT")
+    a, child = bpy.data.objects["A"], bpy.data.objects["Child"]
+    for i, b in enumerate(ob.data.bones):
+        a.vertex_groups.new(name=b.name).add([i, i + 2], 1.0, "REPLACE")
+    a.modifiers.new("Rig", "ARMATURE").object = ob
+    child.parent, child.parent_type, child.parent_bone = ob, "BONE", "Two"
+
+
+def pose_bones():
+    one, two = bpy.data.objects["Rig"].pose.bones
+    one.location, one.scale = (1, 2, 3), (1, 2, 1)
+    two.rotation_mode, two.rotation_euler = "XYZ", (0.5, 0.25, 0)
+    two["mine"] = 0.75
+    c = one.constraints.new("COPY_ROTATION")
+    c.target, c.influence = bpy.data.objects["Goal"], 0.5
+
+
+def pose_action():
+    pose_bones()
+    two = bpy.data.objects["Rig"].pose.bones["Two"]
+    for frame, two.location in ((1, (0, 0, 0)), (11, (4, 0, 0))):
+        two.keyframe_insert("location", frame=frame)
+    C.scene.frame_set(6)
+
+
+def rig_state():
+    C.view_layer.update()
+    ob, a = bpy.data.objects.get("Rig"), bpy.data.objects["A"]
+    seen = a.evaluated_get(C.evaluated_depsgraph_get()).data
+    return {"bones": [(O.rna_dump(b, 0), b.get("mine"), [(c.type, c.name, c.target and c.target.name, c.influence)
+                      for c in b.constraints]) for b in ob.pose.bones] if ob is not None else None,
+            "world": {o.name: [round(x, 4) for r in o.matrix_world for x in r] for o in C.scene.objects},
+            "shape": [round(x, 4) for v in seen.vertices for x in v.co]}
+
+
+def test_a_deleted_armature_comes_back_in_its_pose():
+    """#830: with Global and its own history, brought back by its name, saved and opened between; posed before recording
+    or in a step, with an action, deleted alone or together with what a bone's constraint points at."""
+    import hindsight
+    print("RESULT product", hindsight.__file__, bpy.app.version_string, flush=True)
+    length = lambda: globaltl.global_length(runtime.reg(), runtime._visible_uids())
+    wrong, n = {}, 0
+    for pose in (pose_bones, pose_action):
+        for case in ("in a step", "before recording", "goal too"):
+            for way in ("global", "own", "bring back", "saved"):
+                rig()
+                if case == "before recording":
+                    pose()
+                L.track_all(); datarec.set_file_tracked(True); runtime.set_global(C, way in ("global", "saved"))
+                L.tick_like("Start")
+                if case != "before recording":
+                    pose(); C.view_layer.update(); L.tick_like("Pose")
+                was, top, uid = rig_state(), length(), idmap.uid_of(bpy.data.objects["Rig"])
+                for name in ("Rig", "Goal")[:1 + (case == "goal too")]:
+                    bpy.data.objects.remove(bpy.data.objects[name])
+                L.tick_like("Delete")
+                steps = length()
+                if way == "saved":
+                    path = os.path.join(tempfile.mkdtemp(prefix="hs_pose_"), "pose.blend")
+                    bpy.ops.wm.save_as_mainfile(filepath=path); bpy.ops.wm.open_mainfile(filepath=path)
+                if way == "own":
+                    h = runtime.reg().history_for(idmap.uid_of(C.scene))
+                    runtime._goto_history(h, h.cursor - 1, True)
+                elif way == "bring back":
+                    if case == "goal too":
+                        continue
+                    datarec.bring_back(uid)
+                    steps += 1
+                else:
+                    runtime.goto(C, top)
+                n += 1
+                got = rig_state()
+                if got != was:
+                    wrong[pose.__name__, case, way] = str(O.diff(was, got)[:3])[:200]
+                runtime._tick_once(); datarec.tick(); L.tick_like("Look")
+                if length() != steps:
+                    wrong.setdefault((pose.__name__, case, way), f"{steps} steps are {length()}")
+    for k, v in wrong.items():
+        print("RESULT", *k, "|", v, flush=True)
+    print(f"RESULT pose back {n - len(wrong)} of {n} cases", flush=True)
+    assert not wrong, f"{len(wrong)} of {n} wrong"
+
+
+for fn in (test_a_deleted_armature_comes_back_in_its_pose,
+           test_every_array_a_step_holds_is_read_only, test_a_state_made_from_a_step_leaves_the_step_alone,
            test_objects_deleted_together_keep_their_own_mesh, test_a_mesh_kept_without_its_lists_gets_its_groups,
            test_a_deleted_mesh_is_read_when_the_state_is_not_of_it,
            test_the_step_keeps_what_the_state_changes_later, test_linked_copies_keep_their_steps,
            test_what_a_deleted_mesh_leaves_in_the_step_is_read_only, test_weights_changed_in_the_operation_that_deletes,
            test_a_crash_right_after_the_delete,
            test_a_deleted_object_comes_back_whole, test_a_duplicate_ahead_of_the_saved_position_comes_whole):
-    H.run(fn)
+    if os.environ.get("HS_ONLY", "") in fn.__name__:
+        H.run(fn)
 H.finish()
