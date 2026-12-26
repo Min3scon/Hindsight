@@ -1439,7 +1439,8 @@ def on_depsgraph(scene, depsgraph=None) -> None:
 def on_frame(scene, depsgraph=None) -> None:
     if depsgraph is not None:
         datarec.adapters.drivers.wrote(depsgraph, True)
-        datarec.adapters._MAT_CACHE.clear()     # (their numbers are others now: 4.2 tells nobody)
+        for c in (datarec.adapters._OBMAT_CACHE, datarec.adapters._MAT_CACHE):      # (their numbers are others now: 4.2 tells nobody)
+            c.clear()
 
 
 @guard.guarded("recorder", where="on_depsgraph")
