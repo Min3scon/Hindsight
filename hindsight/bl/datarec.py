@@ -1724,6 +1724,15 @@ def write(idb, st: MeshState, data_keys: dict, shape: bool = False) -> None:
             baseline(ob, u)
 
 
+def last_recorded(uid, aid, path):
+    """The value a deleted object had last: its state's, or its own newest step's (a file opened after the deletion has no state)."""
+    if (aid, path) in _state(uid).values:
+        return _state(uid).values[(aid, path)]
+    h = _rt().reg().history_for(uid)
+    steps = (h.step(i) for i in range(h.cursor - 1, -1, -1) if h.entries[i].target == uid) if h else ()
+    return next((r.changes[path][1] for s in steps if s for r in s.records if r.adapter == aid and path in r.changes), None)
+
+
 def find_deleted(uid):
     """(scene, body, mesh snapshot) of the newest recorded deletion of uid at or before a scene
     history's cursor, or None."""
