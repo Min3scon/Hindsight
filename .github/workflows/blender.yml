@@ -28,7 +28,7 @@ jobs:
       - uses: actions/checkout@v4
         with: {ref: "2f3e100ce153ba061ec872c5a1ec57f98914c0af", path: product, persist-credentials: false}
       - uses: actions/checkout@v4
-        with: {ref: "e6a8248079c736a24017e444e4302c1b051ae57d", path: base, persist-credentials: false}
+        with: {ref: "a1eb94526ef441df8c8700c7f24f2649997455e8", path: base, persist-credentials: false}
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.py }}
