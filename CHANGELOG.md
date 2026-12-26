@@ -17,7 +17,11 @@ A change made soon after another one of the same setting is no longer joined to 
 
 A join (Ctrl+J) that Blender refuses no longer removes the later steps of the selected objects: they go only once the join went through. When a join would drop later steps, its question says how many (all the objects together); a script is not asked (#739).
 
+A change of a light, camera, curve, text, armature or other object data that several objects use (Alt+D) is recorded, once, with the first of them by name: before, it was not a step (a mesh's settings only when they were changed on the object that records the mesh). With thousands of objects on one datablock this costs time: with 4,000 of them, switching recording on takes about 0.13 s and a step back about 0.16 s (#780).
+
 Going back over 10 or more steps and then sculpting, painting or changing the mesh in Edit Mode no longer takes the change away: it is recorded after the later steps, and all of them stay. With Global history on, Ctrl+Z after it stays in the same mode with the same object, and redo brings the change back.
+
+An armature, light probe, hair curves object or point cloud comes back when the file was saved and opened with the slider before the step that added it, and curves and surfaces come back with the spline order they had: Blender leaves data nothing uses out of a file, and Hindsight now keeps what its steps need (#813).
 
 A file recorded with Record everything in beta 2 keeps its later steps when a slider, an object's or the scene's, goes back to a step from beta 2: before, the next update or save cut them. With a second scene in such a file, the scene's slider at its start took the scene out of the file: it stays now. An object's custom properties, which beta 2 didn't record, stay as they are at those steps.
 
@@ -38,6 +42,12 @@ A custom property changed from 0 to False or from 1 to True (or back) is a step,
 History is never dropped (decision 3, #283): the Steps per object preference and its 10,000 step cap are gone, and past the memory limit the oldest steps are no longer dropped; a warning shows instead ("Memory limit passed"). Steps go only when you ask (Delete earlier steps, or recording after going back).
 
 This build was tested headless on Blender 4.2 and 5.0 to 5.3, and in real Blender windows on 5.3 and 4.2: painting in every mode, Multires, Dyntopo, Movie Mode with its renders, the slider and the earlier test rounds. The release rounds on 5.0 to 5.2 in a window are still to come.
+
+Damage in a crash record costs as little as possible (#646): before, one damaged byte lost every unsaved step behind it, and what couldn't be read was cut off. Now only the object whose step is damaged loses its steps from there on (with the objects tied to it, such as its parent, its children, what its modifiers point at or what was joined into it; a join that was finished before the damage stays whole), the others come back complete (one large operation, such as a deletion of many tied objects, stops as a whole), a message says so, and the damaged record is kept (the newest three of each .blend).
+
+A crash record that can't be read, because another program holds it or the disk gives an error, is kept (#646): before, it counted as empty and was deleted with every unsaved step in it. Now a message asks you to open the file again, and then the steps come back.
+
+Deleting many objects at once (about ten or more) whose meshes have the objects' names is recorded whole (#646): before, recording could stop halfway, so that deletion was only partly in the history and moves of the objects left behind made no step.
 
 New:
 

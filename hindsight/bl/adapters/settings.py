@@ -89,6 +89,8 @@ def forget_selected_values() -> None:
             _EXT_CACHE.pop(o.session_uid, None)
             if o.data is not None:
                 _VAL_CACHE.pop(o.data.session_uid, None)
+                for s in _EXT_DEPS.get(o.data.session_uid, ()):     # #780: the object that records shared data
+                    _EXT_CACHE.pop(s, None)
                 _GEOM_CACHE.pop(o.data.session_uid, None)
                 _BONES_CACHE.pop(o.data.session_uid, None)
             ad = o.animation_data
