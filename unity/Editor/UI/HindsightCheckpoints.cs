@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.IO.Compression;
+using System.Linq;
 using System.Text;
 using System.Threading.Tasks;
 using UnityEditor;
@@ -1701,22 +1702,29 @@ namespace Hindsight.Editor
                 if (!target.Children.TryGetValue(parentId, out List<string> wanted)) continue;
                 // Children already in the recorded order are not set again: each set rebuilds Unity's hierarchy.
                 if (built.Children.TryGetValue(parentId, out List<string> had) && InOrder(had, wanted, fresh)) continue;
-                int index = 0;
+                // The ones out of order are moved, each once (Unity's undo mixes up two moves of one object), to their recorded place
+                // between their neighbours. The others, and every sibling that isn't recorded, are never touched (#928).
                 Transform above = wanted.ConvertAll(Find).Find(g => g != null)?.transform.parent;
-                int count = above != null ? above.childCount : Scene.rootCount;
-                // Siblings that aren't recorded keep their places: the recorded ones go last first, then each to its recorded place (#928).
-                if (live && count > wanted.Count) foreach (string id in wanted) if (Find(id) != null) Undo.SetSiblingIndex(Find(id).transform, count - 1, UndoName);
-                foreach (string id in wanted)
+                List<string> kids = wanted.FindAll(id => Find(id) != null && Find(id).transform.parent == above);
+                List<int> at = kids.ConvertAll(id => Find(id).transform.GetSiblingIndex()), ends = new List<int>();
+                HashSet<int> stay = new HashSet<int>(), moving = new HashSet<int>(at);
+                var below = new Dictionary<int, int>(); // the longest rising row of those that were here stays
+                foreach (int i in at.Where((x, n) => Old(kids[n])?.State is SceneObjectState was && (was.parentId ?? string.Empty) == parentId))
+                { int n = ~ends.BinarySearch(i); below[i] = n > 0 ? ends[n - 1] : -1; if (n < ends.Count) ends[n] = i; else ends.Add(i); }
+                for (int i = ends.Count > 0 ? ends[ends.Count - 1] : -1; i >= 0; i = below[i]) { stay.Add(i); moving.Remove(i); }
+                if (moving.Count == 0) continue;
+                List<int> now = Enumerable.Range(0, Math.Max(above != null ? above.childCount : Scene.rootCount, at.Max() + 1)).ToList(), row = now.FindAll(x => !moving.Contains(x));
+                for (int k = 0; k < kids.Count; k++)
                 {
-                    GameObject child = Find(id);
-                    if (child == null) continue;
-                    if (live && count > wanted.Count) index = Math.Min(count - 1, Math.Max(index, target.Objects[id].State.siblingIndex));
-                    if (child.transform.GetSiblingIndex() != index)
-                    {
-                        if (live) Undo.SetSiblingIndex(child.transform, index, UndoName);
-                        else child.transform.SetSiblingIndex(index);
-                    }
-                    index++;
+                    if (stay.Contains(at[k])) continue;
+                    Transform child = Find(kids[k]).transform;
+                    int next = at.FindIndex(k, stay.Contains), was = now.IndexOf(at[k]), low = k == 0 ? 0 : row.IndexOf(at[k - 1]) + 1;
+                    int index = Math.Min(next < 0 ? row.Count : row.IndexOf(at[next]), Math.Max(low, target.Objects[kids[k]].State.siblingIndex));
+                    row.Insert(index, at[k]); now.RemoveAt(was);
+                    now.Insert(index = index == 0 ? 0 : now.IndexOf(row[index - 1]) + 1, at[k]);
+                    if (index == was) continue;
+                    if (live) Undo.SetSiblingIndex(child, index, UndoName);
+                    else child.SetSiblingIndex(index);
                 }
             }
             built = target.Clone();
