@@ -465,6 +465,11 @@ def next_switch(h, uid: str, i: int):
     return None
 
 
+def turns(h, i: int) -> bool:      # #966: step i gave the object data that is no mesh, or took it away (Object > Convert)
+    return bool((h.entries[i].meta.get("extra") or {}).get("mesh")) and (step := h.step(i)) is not None and any(
+        r.adapter == "rna" and any(not isinstance(idmap.find(u), (bpy.types.Mesh, type(None))) for u in r.changes.get("data", ()) if isinstance(u, str)) for r in step.records or ())
+
+
 def _refresh_mesh_users(read=None, kept=()) -> None:
     """read: a set that gets the uid of every object whose mesh state this read again. kept: objects whose mesh state
     is of the mesh they use now (D206: Blender's undo of their "left" step), which it doesn't read again."""

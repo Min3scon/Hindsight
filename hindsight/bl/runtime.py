@@ -1801,9 +1801,14 @@ def _crossings(h, pos: int, states: dict, movers, at: dict):
     def cross(to):
         at.update(cursor=h.cursor, states=states, held={m: states[m].to_snapshot() for m in movers})
         return at["cursor"], h.goto(to, states, join_hook=_join_hook)
-    sw = [i for i in range(min(h.cursor, pos), max(h.cursor, pos)) if datarec.is_switch(es[i].meta)]
+    sw = [i for i in range(min(h.cursor, pos), max(h.cursor, pos)) if datarec.is_switch(es[i].meta) or datarec.turns(h, i)]
     for i in (sw if fwd else sw[::-1]):
         yield cross(i if fwd else i + 1)
+        if not datarec.is_switch(es[i].meta):       # #966: Object > Convert: mesh steps beside it are of a mesh used only there
+            yield cross(i + 1 if fwd else i)
+            if (ob := find_object(es[i].target)) is not None:
+                states[es[i].target] = ensure_state(ob)
+            continue
         step = h.step(i) if h.cursor == (i if fwd else i + 1) else None
         if step is None:
             return                      # a step before the switch, or the switch itself, can't be crossed
