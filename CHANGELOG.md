@@ -8,6 +8,8 @@ Record everything now covers almost everything in a file, add-ons' data included
 
 Still to come in this section as their tickets land: the history always inside the .blend (no history folder option; files saved with V1 move in at the next save), Record everything as the default, and every step kept exactly.
 
+Sculpting an object after it was given another object's mesh (picked from the Object Data list, or Link Object Data) is recorded with the mesh it was made on (#837, #722): before, moving the slider back past the change of mesh and forward again could end in an error, show a distorted mesh or change the list of steps.
+
 The first change of a material, an action or particle settings that several objects use is recorded: before, in a file just opened or just switched on, only the second change became a step, and the first was lost. What changed on a shared material while recording was off is one step once the whole file is switched on again, in the history of an object that recorded it before.
 A colour ramp, a curve (in nodes, modifiers and the view's colour management), a bevel's custom profile, the Normal node's direction and a light's nodes are recorded (#727). A file from an older version opens without a step for them. Still not recorded: a new keyframe in a light's nodes, and Video Editor strips (the notes in the panel say so when the scene has one, #732).
 

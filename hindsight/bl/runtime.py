@@ -964,6 +964,10 @@ def _shared_owner(obj, uid):
         if o is not None and o.data == me:
             return o, h.members[0]
     if h is not None and any(e.target == uid for e in h.entries):
+        ou = datarec._MESH_OWNER.get(me.as_pointer())       # #837: its steps can be of the mesh it used before
+        o, ho = (find_object(ou), _REG.history_for(ou)) if ou not in (None, uid) else (None, None)
+        if o is not None and ho is not None and ou not in _REG.disabled and datarec._mesh_steps(ho.entries, ho.cursor, False):
+            return o, ou
         return None                       # obj records this mesh itself
     best = None
     for o in bpy.data.objects:
@@ -977,6 +981,48 @@ def _shared_owner(obj, uid):
         if best is None or key < best[0]:
             best = (key, o, ou)
     return (best[1], best[2]) if best else None
+
+
+def _left_its_mesh(h) -> bool:
+    """h's object changed mesh and has no step of the new one: its state stays of the mesh it left (#156, #837, #722)"""
+    es = h.entries[:h.cursor] if h is not None else ()
+    marks = [m for e in es if (m := (e.meta.get("extra") or {}).get("mesh"))]
+    return bool(marks) and marks[-1] != datarec.READ and not datarec._mesh_steps(es, len(es), True)
+
+
+def _take_mesh(obj, uid):
+    """#837, #722: obj changed a mesh another object is to record and has no step of: obj records it from here on, from
+    the mesh as that object has it. False: nothing changed. Else its state of the mesh it left, None if it left none"""
+    ptr, h, mine = obj.data.as_pointer(), _REG.history_for(uid), _STATES.get(uid)
+    ou = datarec._MESH_OWNER[ptr]
+    was = _STATES.get(ou)
+    if h is not None and not h.enabled or was is None or not was.counts:
+        _tell_no_step(obj)
+        return False
+    s = was.to_snapshot()
+    st = MeshState(s.counts, s.arrays, mine.values if mine is not None else None)
+    if _observe(obj, st, True, "", obj.mode) is None:
+        return False
+    _STATES[uid] = st
+    datarec._MESH_OWNER[ptr], datarec._MESH_USERS[ptr], datarec._MESH_OF[uid] = uid, [uid], ptr
+    datarec._MESH_OF.pop(ou, None)
+    datarec._MESH_DIRTY.discard(ou)       # else the same change is recorded there too
+    return mine.to_snapshot() if mine is not None and _left_its_mesh(h) else None
+
+
+def _push_switch(h, uid, st, label, before) -> None:
+    """#157: the step before the first one of another mesh (before: the state of the mesh it left)"""
+    if before is None and (i := datarec.next_switch(h, uid, h.cursor)) is not None and (old := h.step(i)) is not None:
+        before = old.extra[SNAPSHOTS_KEY]["before"]     # D196: the next step cuts that switch: it is made again
+    if before is None:
+        return
+    step = _number(Step(seq=0, label=label, mode="OBJECT", target=uid, time=time.time(), kind=DATA,
+                        extra={"mesh": "switched", SNAPSHOTS_KEY: {"before": before, "after": st.to_snapshot()}}))
+    at = h.cursor
+    if removed := h.push(step):
+        _journal("TRUNC", {"hist": h.uid, "keep": at})
+        drop_back(removed)
+    _journal("STEP", {"hist": h.uid, "at": at}, step_payload(h.entries[-1]))
 
 
 def _leave_shared(obj, uid) -> None:
@@ -1012,8 +1058,11 @@ def commit(obj, label: str | None = None, mode: str | None = None, full: bool = 
             # D104: one mesh, one history. The step is the owner's (it writes the one mesh); obj
             # joins that history, so its slider shows it too.
             o, ou = shared
-            ho = _REG.history_for(ou)
-            if _REG.history_for(uid) is not ho and uid not in _REG.disabled:
+            h, ho = _REG.history_for(uid), _REG.history_for(ou)
+            if h is not None and h is not ho and any(e.target == uid for e in h.entries):
+                _STROKE_SEEN.update({ou} if stroked else ())
+                return commit(o, label=label, mode=mode or obj.mode, full=full)   # #837: its history and state stay its own
+            if h is not ho and uid not in _REG.disabled:
                 _REG.attach(uid, ho)
                 _journal("META", {"hist": ho.uid, "members": list(ho.members), "enabled": ho.enabled,
                                   "morph_target": ho.morph_target})
@@ -1030,6 +1079,10 @@ def commit(obj, label: str | None = None, mode: str | None = None, full: bool = 
     if (mode or obj.mode) == "TEXTURE_PAINT" and not texture_on():
         return None
     if uid in _REG.disabled or is_excluded(obj):
+        return None
+    before = _take_mesh(obj, uid) if (not _edit and _mr_step is None and _mesh_owned_elsewhere(obj)
+                                      and not _blocking(obj)) else None
+    if before is False:
         return None
     mode = _shared(mode or obj.mode)
     st = _STATES.get(uid)
@@ -1192,7 +1245,10 @@ def commit(obj, label: str | None = None, mode: str | None = None, full: bool = 
     if visit:
         datarec.take_uvmaps(obj, st, step)
         _DYN_NATIVE.discard(uid)
+    group, OP_GROUP[0] = OP_GROUP[0], OP_GROUP[0] or [None]     # a switch shares the place of the step in Global
+    _push_switch(h, uid, st, label, before)
     _number(step)
+    OP_GROUP[0] = group
     at = h.cursor
     removed = h.push(step)
     _apply_to_state(st, step)
@@ -1360,16 +1416,11 @@ def _enter(obj) -> None:
         multires.begin_visit(obj)
     h = _REG.history_for(uid)
     st = _STATES.get(uid)
-    if obj.mode != "EDIT" and _mesh_owned_elsewhere(obj) and h is not None and any(e.target == uid for e in h.entries):
-        # #837, #722: with steps of its own (of the mesh it used before) its strokes are steps of its own: it records
-        # this mesh now, unless another object has steps of it, and the switch (#157) keeps the two meshes apart
-        datarec._MESH_OWNER[obj.data.as_pointer()] = uid
-        datarec._refresh_mesh_users()
-        st = _STATES.get(uid)
     if _mesh_owned_elsewhere(obj):
         # D39: a linked duplicate's mesh is recorded by its owner; this object starts from the mesh
         # as it is (nothing done through the owner becomes a step here)
-        ensure_state(obj, refresh=obj.mode != "EDIT", force=True)
+        if not _left_its_mesh(h):
+            ensure_state(obj, refresh=obj.mode != "EDIT", force=True)
         return
     if obj.mode == "EDIT":
         if st is None or not st.counts:
@@ -1409,8 +1460,9 @@ def check_mode_transition() -> None:
     if prev is not None and pmode == "SCULPT" and prev.mode != "SCULPT" and multires.active(prev):
         multires.leave(prev)              # a Multires visit is one step, taken (flush) once Sculpt Mode has ended
     if prev is not None and pmode == "EDIT" and prev.mode != "EDIT":
-        if _mesh_owned_elsewhere(prev):
-            ensure_state(prev, refresh=True, force=True)    # D39: the mesh's owner records this visit
+        if _mesh_owned_elsewhere(prev):                     # D39: the mesh's owner records this visit
+            if not _left_its_mesh(_REG.history_for(obj_uid(prev))):
+                ensure_state(prev, refresh=True, force=True)
         else:
             commit(prev, label="Edit Mode", mode="EDIT", full=True)
     elif prev is not None and pmode in RECORD_MODES and obj_uid(prev) in _DIRTY:
