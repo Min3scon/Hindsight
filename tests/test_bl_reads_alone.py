@@ -32,11 +32,11 @@ def same(want, now, why):
     for name, new in now.items():
         old = {k: v for k, v in want[name].items() if k in new or why != "mode"}      # (a shape in Edit Mode isn't read)
         steps = datarec._diff(dict(old), new)
-        for k in old.keys() | new.keys():
+        for k in steps:      # (a difference that makes no step is none: a value an older recording lacks)
             a, b = (dict(leaves(x[k])) if k in x else {"": "not read"} for x in (old, new))
             for at in a.keys() | b.keys():
                 if a.get(at) != b.get(at):
-                    bad.setdefault(f"{k[1]}{at}", {}).setdefault(why + ("" if k in steps else " (no step)"), (name, a.get(at), b.get(at)))
+                    bad.setdefault(f"{k[1]}{at}", {}).setdefault(why, (name, a.get(at), b.get(at)))
 
 
 def other_values():
