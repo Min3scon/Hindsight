@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import contextlib
 import marshal
+import os
 import time
 
 import bpy
@@ -2240,6 +2241,32 @@ def _records_match(step, uid, diff: dict, inverse: bool) -> bool:
             if (x is MISSING) != (y is MISSING) or (x is not MISSING and not adapters.same(x, y, k[1])):
                 return False
     return True
+
+
+def after_save(saved: dict) -> None:
+    """#916: the paths a save rewrote are what is recorded now: the same files, no change. saved: runtime.saved_prints()."""
+    before, after, sign = saved.get("~home") or ("", os.path.dirname(bpy.data.filepath), "")
+    # (a save without "Remap Relative" leaves the paths as they are: they go with the .blend)
+    adapters.core.HOME[0] = before if before and sign and before != after and sign in bpy.utils.blend_paths() else after
+    adapters.materials.forget_materials()
+    for u, rec in saved.items():
+        idb = idmap.find(u) if isinstance(rec, dict) and rec.get("values") else None
+        now = capture(idb) if idb is not None else {}
+        for row in rec["values"] if now else ():
+            k, was = (row[0], row[1]), row[2]
+            if k in now and was != now[k] and adapters.same(was, now[k], adapters.core.FILES):
+                row[2] = now[k]
+                if _state(u).values.get(k) == was:
+                    _state(u).values[k] = now[k]
+
+
+def home_after(path: str) -> list:
+    """HOME now and after a save as path, and a relative path of the file (see after_save)."""
+    home, new, old = adapters.core.HOME[0], os.path.dirname(path), os.path.dirname(bpy.data.filepath)
+    if old and home != old:         # the .blend was moved since
+        with contextlib.suppress(ValueError):
+            new = os.path.normpath(os.path.join(home, os.path.relpath(new, old)))
+    return [home, new, next((p for p in bpy.utils.blend_paths() if p[:2] == "//"), "")]
 
 
 def rebaseline() -> None:

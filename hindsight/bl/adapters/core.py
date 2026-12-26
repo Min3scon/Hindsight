@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import bpy
 import math
+import os
 import struct
 from itertools import repeat
 from ...core.types import MISSING
@@ -185,7 +186,30 @@ def same(a, b, path="") -> bool:
     if isinstance(a, dict):
         return a.keys() == b.keys() and all(
             same(a[k], b[k], path) or _no_slot(k, a, b, path) for k in a)
-    return a == b
+    return a == b or path == FILES and type(a) is str and "//" in (a[:2], b[:2]) and _file(a) == _file(b)
+
+
+# #916: the paths a save rewrites. A relative one is recorded as "//" and its whole path with the .blend in HOME (the
+# folder it was saved in, wherever it is now), so it names the same file after a Save As, and moves with the .blend
+SAVED_PATHS = {"OceanModifier": "filepath", "MeshCacheModifier": "filepath", "FluidDomainSettings": "cache_directory",
+               "Volume": "filepath", "ShaderNodeTexIES": "filepath", "ShaderNodeScript": "filepath"}
+HOME = [""]
+FILES = "files"      # same(a, b, FILES): paths to one file are the same
+
+
+def _file(v: str) -> str:
+    p = os.path.normpath(os.path.join(HOME[0], v[2:]) if v[:2] == "//" else v) if v else ""
+    return "" if os.path.dirname(p) == p else p       # (4.2 saves an empty path as the drive)
+
+
+def blender_path(v: str) -> str:
+    """A recorded path as Blender takes it, from where the .blend is now."""
+    if v[:2] != "//" or not os.path.isabs(v[2:]):
+        return v            # (or as an older version recorded it)
+    try:
+        return "//" + os.path.relpath(v[2:], HOME[0]) if HOME[0] else v[2:]
+    except ValueError:      # on another drive
+        return v[2:]
 
 
 ENABLED_KINDS = [None]       # set of kind ids, or None for all (datarec keeps this up to date)
@@ -496,6 +520,8 @@ def struct_values(st, skip=_UI_PROPS, skip_prefix: tuple = (), anim=None) -> dic
         if is_flag:
             out[ident] = sorted(v)
             continue
+        if v and SAVED_PATHS.get(st.bl_rna.identifier) == ident and v[:2] == "//" and HOME[0]:
+            v = (p := _file(v)) and "//" + p
         out[ident] = normalise(v)
     return out
 
@@ -513,6 +539,8 @@ def set_struct_values(st, values: dict, owner=None, prefix: str = "", apath: str
         if v == ANIMATED:
             return
         cur = getattr(st, ident)
+        if SAVED_PATHS.get(st.bl_rna.identifier) == ident and type(v) is str:
+            v = blender_path(v)
         if isinstance(v, dict) and "points" in v:
             if cur is not None:
                 set_curve_values(cur, v)

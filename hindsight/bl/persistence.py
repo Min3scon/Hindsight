@@ -819,6 +819,7 @@ def on_save_pre(*args, turning_off=False) -> None:
     reg.save_id = uuid.uuid4().hex
     try:
         reg.saved = runtime.saved_prints()          # D46
+        reg.saved["~home"] = runtime.datarec.home_after(_handler_path(args))
     except Exception as e:
         log.error_once(("saved_prints", str(e)), f"could not note the recorded objects for saving: {e}", e)
     text = None
@@ -1050,6 +1051,9 @@ def on_save_post(*args) -> None:
     if current and not _same_path(path, current):
         _take_parts_back()
         return   # "Save Copy": the session file itself did not change
+    home = (runtime.reg().saved or {}).get("~home")
+    if home and home[0] != home[1]:
+        runtime.datarec.after_save(runtime.reg().saved)
     _folder_message(path)
     _end_beside(path)
     if kept:
@@ -1642,6 +1646,7 @@ def on_load_post(*args) -> None:
             guard.fail("loading", e, "could not read meshes after loading")
         try:
             from . import datarec
+            datarec.after_save(getattr(reg, "saved", None) or {})
             datarec.prime()
         except Exception as e:
             guard.fail("loading", e, "could not read recorded data after loading")
