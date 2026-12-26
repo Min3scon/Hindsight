@@ -281,10 +281,12 @@ class Journal:
             recs = [] if keep else None
             with open(self.path, "rb", buffering=_READ_BUF) as fh:
                 scan = _scan(fh, file_size, keep)
-                for _start, end, code, _h, p in (_records(scan, recs) if keep else scan):
+                for _start, end, code, h, p in (_records(scan, recs) if keep else scan):
                     self._size = end
                     if code is None:
                         self._hurt = crc32(p, self._hurt)
+                    elif h.startswith(b'{"resync":') and b'"damaged":' in h:       # a step nobody can read: its opening said so
+                        self._hurt = self._hurt or json.loads(h)["damaged"]
             if file_size > self._size:
                 os.truncate(self.path, self._size)
             if keep:
