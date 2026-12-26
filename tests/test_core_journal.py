@@ -1100,6 +1100,25 @@ def test_an_error_nobody_foresaw_is_counted():
         hurt.add(reg.replay_hurt)
     assert len(hurt) == 2 and 0 not in hurt, hurt
 
+    class Full(dict):
+        def get(self, k, *d):
+            if k == "damaged":
+                raise MemoryError
+            return super().get(k, *d)
+    try:
+        replay(_two_objects()[0], [("SAVE", {"s": "s1", "ties": 1}, b""), ("META", Full(resync=True, s="s1", had=1, ties=1), b"")])
+    except MemoryError:
+        return                  # no damage: the whole record is kept, for when there is room
+    raise AssertionError("no memory was taken for a damaged record")
+
+
+def test_deleted_steps_are_counted_and_the_last_one_named():
+    """#640: a step made right after Delete earlier steps stands on the last of them ("after")."""
+    _reg, h = _saved_history(3, 3)
+    seqs = _seqs(h)
+    h.drop_oldest(2)
+    assert (h.gone, h.below) == (2, seqs[1]), (h.gone, h.below, seqs)
+
 
 def test_an_error_in_a_record_nobody_can_place_stops_an_older_record():
     """#640: a damaged record that names no history and whose step can't be read. An older build's steps don't say what they
@@ -1533,7 +1552,7 @@ def test_many_damaged_records_are_read_in_one_pass():
 TESTS = [
     test_a_step_made_below_the_first_step_that_is_here, test_an_error_nobody_foresaw_costs_only_its_history,
     test_a_step_after_a_join_that_never_happened,
-    test_an_error_nobody_foresaw_is_counted,
+    test_an_error_nobody_foresaw_is_counted, test_deleted_steps_are_counted_and_the_last_one_named,
     test_an_error_in_a_record_nobody_can_place_stops_an_older_record, test_a_mark_of_a_newer_version_asks_for_an_update,
     test_many_damaged_records_are_read_in_one_pass, test_a_record_whose_header_is_no_object_does_not_stop_the_opening,
     test_append_read_roundtrip,

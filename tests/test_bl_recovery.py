@@ -140,19 +140,27 @@ def test_delete_earlier_steps_past_the_saved_step():
 
 def test_strokes_after_a_save_that_followed_delete_earlier_steps():
     """#640: the file starts with its first step now, so the steps after that save count from there."""
-    setup()
-    ob, after, path = start("deleted_saved", 4)
-    runtime.goto(C, 2)
-    assert runtime.delete_past(C, ob) == 2
-    runtime.goto(C, 2)
-    file_state = save(ob, path)
-    stroke(ob, 50, after)
-    stroke(ob, 51, after)
-    live = seqs(ob)
-    assert len(live) == 4
-    ob = interrupt(path)
-    assert seqs(ob) == live, (seqs(ob), live)
-    check(ob, after, file_state)
+    for n in (2, 4):                    # some, all
+        setup()
+        ob, after, path = start(f"deleted_saved{n}", 4)
+        runtime.goto(C, n)
+        assert runtime.delete_past(C, ob) == n
+        runtime.goto(C, 4 - n)
+        file_state = save(ob, path)
+        stroke(ob, 50, after)
+        stroke(ob, 51, after)
+        live = seqs(ob)
+        assert len(live) == 6 - n
+        ob = interrupt(path)
+        assert seqs(ob) == live, (n, seqs(ob), live)
+        check(ob, after, file_state)
+
+
+def test_a_session_left_on_a_full_disk_was_left():
+    """#637: "left" had no room, so it stands in "last", with the number of the last record then: nothing came after it."""
+    last = ("META", {"last": "000001", "end": "1"}, b"")
+    for no, left in ((1, True), (2, False)):
+        assert persistence._was_left([last, ("STEP", {"no": no}, b"")]) == left, no
 
 
 # D78, #637: going back past the saved state and recording there replaces the steps that lead to the file's mesh. In a
