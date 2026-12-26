@@ -21,6 +21,8 @@ Q = os.path.join(T.DIR, "moved.blend")
 def floats(m):
     """[(holder, key)] of a modifier's float inputs (5.2 on: modifier.properties.inputs.<id>.value)"""
     i = getattr(getattr(m, "properties", None), "inputs", None)
+    if not m.node_group:
+        return []
     if i is None:
         return [(m, k) for k in m.keys() if isinstance(m[k], float)]
     ids = [x.identifier for x in m.node_group.interface.items_tree if getattr(x, "socket_type", "") == "NodeSocketFloat" and x.in_out == "INPUT"] if m.node_group else []
