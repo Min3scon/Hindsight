@@ -378,6 +378,8 @@ def capture(idb, only=()) -> dict:
         # Blender's undo into a Dyntopo visit empties the list (written back, the mesh has no UV maps until redo leaves
         # the visit): no change of the user's. Lost for good, it goes with the visit's step (take_uvmaps)
         out[UVMAPS] = _state(idmap.uid_of(idb)).values.get(UVMAPS, [])
+    elif UVMAPS in out and mesh_owned_elsewhere(idb):       # #918: the mesh's own list, in its owner's steps only
+        out[UVMAPS] = _state(idmap.uid_of(idb)).values.get(UVMAPS, out[UVMAPS])
     return out
 
 
@@ -1516,8 +1518,12 @@ def scene_here(uid: str, sc, st):
     try:
         if name is None:
             if sc is not None:
+                scs = list(bpy.data.scenes)
+                for w in bpy.context.window_manager.windows if scs[1:] else ():
+                    if w.scene == sc:             # Blender 4.2 looks after the window in use only, and crashes on one left with none
+                        w.scene = scs[scs.index(sc) - 1 if scs.index(sc) else 1]   # the one Blender itself would take
                 idmap.unnote(sc)
-                bpy.data.scenes.remove(sc)        # (the window shows another scene; what only it held stays)
+                bpy.data.scenes.remove(sc)        # (what only it held stays)
             return None
         if sc is None:
             sc = bpy.data.scenes.new(name)

@@ -64,11 +64,14 @@ def guests():
     from . import runtime
     kinds = [k for k in dir(bpy.data) if isinstance(getattr(bpy.data, k), bpy.types.bpy_prop_collection)]
     ours = {d.as_pointer() for k in kinds for d in getattr(bpy.data, k)}
+    fake = [g for g in bpy.data.grease_pencils if g.use_fake_user]     # (in 4.3 to 4.5 any load turns old Grease Pencil data's off)
     with runtime.suspended():
         try:
             yield
         finally:
             bpy.data.batch_remove([d for k in kinds for d in getattr(bpy.data, k) if d.as_pointer() not in ours])
+            for g in (g for g in fake if not g.use_fake_user):
+                g.use_fake_user = True
 
 
 def snapshot_bytes(me) -> bytes:
