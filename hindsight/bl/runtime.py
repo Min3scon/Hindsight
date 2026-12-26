@@ -11,7 +11,7 @@ import bpy
 import numpy as np
 from bpy.app.handlers import persistent
 
-from ..core import delta as D, globaltl, store, topopack
+from ..core import delta as D, globaltl, persist, store, topopack
 from ..core.delta import view_bits
 from ..core.history import History, MeshState, known
 from ..core.registry import Registry, new_uid
@@ -259,8 +259,19 @@ def step_payload(entry):
         from ..core.step import step_to_bytes  # local: tests patch core.step.step_to_bytes
         return step_to_bytes(st, JOURNAL_CODEC, 0)
     fn.size = entry.nbytes()
+    fn.op, fn.step = persist._group(entry), st
     fn.on_main = MESH_STEPS_ON_MAIN and st is not None and bool((st.extra or {}).get("_snapshots"))
     return fn
+
+
+UNWRITTEN = {"fails": False, "why": None}      # a record nobody could write: said by tick, once until one is written again
+UNWRITTEN_TEXT = "Your last change could not be written to the crash record ({}). Save the file: until then a crash would lose it."
+
+
+def unwritten(e) -> None:
+    """From any thread: the person hears of it at the next tick."""
+    if not UNWRITTEN["fails"]:
+        UNWRITTEN["fails"], UNWRITTEN["why"] = True, str(e) or type(e).__name__
 
 
 def _journal(rtype, header, payload_fn=None):
@@ -269,6 +280,7 @@ def _journal(rtype, header, payload_fn=None):
             journal_hook(rtype, header, payload_fn)
         except Exception as e:  # never break recording because of IO
             log.error_once(("journal", str(e)), f"crash-recovery journal error: {e}", e)
+            unwritten(e)
 
 
 _FRESH_UIDS: set = set()     # ids given out for recording that may never happen (see drop_unused_uids)
@@ -1222,7 +1234,7 @@ def _put_back_far(obj, step: Step, hists, dirty) -> None:
         if played := x.cursor != at:         # to its end, before the error
             del x.entries[n:]
             x.cursor = at
-            _journal("TRUNC", {"hist": x.uid, "keep": n})
+            _journal("TRUNC", {"hist": x.uid, "keep": n, "alone": True})
             _journal("CURSOR", {"hist": x.uid, "cursor": at})
         x.waits = waits
         for m, (st, snap, values) in kept.items():
@@ -1298,7 +1310,7 @@ def confirm_truncate(obj) -> int:
     at = h.cursor
     n = len(h.truncate_future())
     if n:
-        _journal("TRUNC", {"hist": h.uid, "keep": at})
+        _journal("TRUNC", {"hist": h.uid, "keep": at, "alone": True})
     tag_redraw_all()
     return n
 
@@ -1558,6 +1570,9 @@ def tick() -> float:
     """Commits each stroke as it ends (or once updates settle). Never raises."""
     busy = False
     try:
+        if UNWRITTEN["why"] is not None:
+            why, UNWRITTEN["why"] = UNWRITTEN["why"], None
+            _tell("WARNING", UNWRITTEN_TEXT.format(why))
         busy = _tick_once()
         ensure_handlers()
     except Exception as e:
@@ -1807,11 +1822,14 @@ def _crossings(h, pos: int, states: dict, movers, at: dict):
 def _goto_history(h, pos: int, final: bool, acc: dict | None = None) -> dict:
     """_jump, put right when it fails."""
     waits, first = h.waits, h.waits_at()
-    if first is None or h.stuck is None and max(pos, h.cursor) > first:
-        h.waits = False     # who jumps in among the steps that wait has chosen where to go on (#496, #628)
+    if h.branch is None and (first is None or h.stuck is None and max(pos, h.cursor) > first):
+        h.waits = False     # who jumps in among the steps that wait has chosen where to go on (#496, #628), not on a branch: unseen (#637)
     at: dict = {}
     try:
-        return _jump(h, pos, final, acc, at)
+        settle = datarec.left_behind([(h, pos)] if final and acc is None else ())
+        changes = _jump(h, pos, final, acc, at)
+        settle()
+        return changes
     except Exception:
         h.waits = waits                 # it got nowhere: a change still goes after the steps ahead (#628)
         if at:
@@ -1839,6 +1857,7 @@ def _jump(h, pos: int, final: bool, acc: dict | None, at: dict) -> dict:
             _goto_history(h, p, final, acc)
         changes = _goto_history(h, pos, final, acc)
         if own:
+            datarec.let_drivers_run()
             if acc["wrote"] and final and not IN_HANDLER[0] and acc["object_mode"] and datarec.push_undo():
                 datarec.note_jump(acc["hists"], acc["vb"], acc["va"], acc["meshes"])
             datarec.resolve_missing_refs()
@@ -1938,6 +1957,8 @@ def _jump(h, pos: int, final: bool, acc: dict | None, at: dict) -> dict:
             if relink_last:
                 datarec.write(ob, st, data_keys, True)
                 wrote_data = True
+    if acc is None:
+        datarec.let_drivers_run()       # (before the jump goes onto Blender's undo stack)
     why = _refused(h, pos) or (NO_MEMORY_TEXT.format(n=h.cursor) if h.cursor != pos else "")
     if why:
         tell(why)
@@ -1986,8 +2007,22 @@ def commit_waiting() -> bool | None:
     return datarec.flush_pending()
 
 
-def goto(context, pos: int, final: bool = True, compared: bool = False, failed: set | None = None) -> None:
-    """compared: a later frame of a drag, whose first frame compared the paused objects (bridge_paused).
+def _left(moves, final, compared):
+    """#793: datarec.left_behind for a jump. The timeline bar's drag (compared is its list) reads the
+    objects once, before its first jump over more than plain numbers, and settles at the release: what it crossed, there and back too, belongs to the whole drag."""
+    if isinstance(compared, list) and not any(compared[:1]) and not final:
+        compared[:] = [datarec.left_behind((), (datarec.reach(moved), None)) if (moved := datarec.crossed(moves)) else None]
+    return compared[0] if final and isinstance(compared, list) and any(compared[:1]) else datarec.left_behind(moves if final else ())
+
+
+def _untold() -> dict:
+    """The datablocks Blender tells nobody of when one is made or removed (texts, unused materials, node groups, images ...)."""
+    names = {*adapters.loose._PROP_COLLS, "materials", "worlds", "node_groups"} - {*adapters.loose._DATA_COLLS}
+    return {i.session_uid: idmap.uid_of(i) for n in names for i in getattr(bpy.data, n, ())}
+
+
+def goto(context, pos: int, final: bool = True, compared: bool | list = False, failed: set | None = None) -> None:
+    """compared: a later frame of a drag, whose first frame compared the paused objects (bridge_paused); see _left.
     failed: see global_goto."""
     if _movie_locked(context) and not getattr(goto, "_movie", False):
         return
@@ -1999,7 +2034,17 @@ def goto(context, pos: int, final: bool = True, compared: bool = False, failed: 
     h = history_of(_ctx_active(context))
     if h is not None and not compared and not use_global(context):
         bridge_paused([h])                   # so is what was changed while paused: the jump writes over it
-    if commit_waiting():                     # #107: so is a change still waiting to settle (a filter)
+    drag = isinstance(compared, list)        # the bar's drag: what its own jumps did is told at their end, so what is told here
+    if drag:                                 # is somebody else's (an add-on's timer): recorded as ever, then read anew (#793)
+        context.view_layer.update()
+        had, there = dict(*compared[1:]), _untold()
+        if datarec._DIRTY and any(compared[:1]) or compared[1:] and had.keys() != there.keys():
+            if compared[0]:
+                compared[0](datarec._local_scene_ids(), {had[i] for i in had.keys() - there.keys()})
+            compared[:] = [None]             # (hide_set tells of the scene alone: every object is compared)
+            datarec._DIRTY.update(dict.fromkeys(datarec.tracked_uids(), datarec._now()))
+    # #107: so is a change still waiting to settle (a filter); later in the bar's drag only what its own jumps left waits (#793)
+    if not (drag and any(compared[:1])) and commit_waiting():
         return
     if use_global(context):
         global_goto(context, pos, final, compared, failed)
@@ -2007,9 +2052,21 @@ def goto(context, pos: int, final: bool = True, compared: bool = False, failed: 
         h = history_of(_ctx_active(context))
         if h is None:
             return
+        # #838: what the last jumps left is known since their end, so what is told of it anew by now somebody changed: a step
+        # before this jump takes the datablock off its list (not where it would cut steps ahead)
+        if not (drag and any(compared[:1])) and (new := {u for u in datarec.left_changed() if (s := reg().history_for(u)) is None or s.cursor == len(s.entries)}):
+            datarec._DIRTY.update(dict.fromkeys(new, datarec._now()))
+            if commit_waiting():
+                return
         held = _leave_edit_for_push(context, final)
+        settle = _left(() if final else [(h, pos)], final, compared)      # (a jump on its own: _goto_history reads)
         _goto_history(h, pos, final)
+        settle()
         _reenter_edit(context, held)
+    if drag and not final:
+        context.view_layer.update()
+        datarec._DIRTY.clear()
+        compared[1:] = [_untold()]
     tag_redraw_all()
 
 
@@ -2195,7 +2252,9 @@ def global_goto(context, g: int, final: bool = True, compared: bool = False, fai
     # the whole scene before the jump (objects it brings back or removes must not count on the wrong
     # side), for Blender's undo of a final jump only: R057, a drag doesn't read it at every event
     pre = _recorded_values() if final and not IN_HANDLER[0] else None
-    for hid, cur in globaltl.transition(_REG, g, vis, groups, _plan_index(groups)):
+    moves = list(globaltl.transition(_REG, g, vis, groups, _plan_index(groups)))
+    settle = _left([(_REG.histories[x], cur) for x, cur in moves if x in _REG.histories], final, compared)
+    for hid, cur in moves:
         h = _REG.histories.get(hid)
         if h is not None and h.cursor != cur and h not in (failed or ()):
             try:
@@ -2206,6 +2265,7 @@ def global_goto(context, g: int, final: bool = True, compared: bool = False, fai
                 failed.add(h)
                 _not_shown(h, e)
     datarec.resolve_missing_refs()          # D37: objects brought back get their references back
+    settle()
     p = _scene_props(context)
     preserve = bool(p.preserve_modes) if p is not None else _REG.preserve_modes
     new_g = _gpos(vis, groups) if preserve and final else old
@@ -2747,20 +2807,29 @@ def _leave_as_saved(h, at: int) -> None:
         h.stuck = h.waits = h.entries[h.cursor]
         h._span = None
         _GROUPS.clear()
+        _journal("META", {"hist": h.uid, "stuck": True})     # after another crash it is tried again
     else:                               # it can't go back either
         _wall_off(h, h.members[0])
         _journal("META", {"hist": h.uid, "file_at": h.cursor})
 
 
 def show_recovered(seqs: set) -> None:
-    """#496: after a crash the steps that were brought back (their numbers) are played, so the newest work is on screen
-    and the next change goes after them. In a timer: Blender's undo starts again after the load handlers, so Ctrl+Z
+    """#496: after a crash the steps that were brought back (their numbers) are played, each history up to
+    where it stood (#671), and the next change goes after them. In a timer: Blender's undo starts again after the load handlers, so Ctrl+Z
     leads back to the last save."""
-    reg = _REG
+    reg, first, to = _REG, _REG.next_seq, {}
     _wait_for(seqs)             # another add-on can change the mesh, or save, before the timer runs (#572)
 
     def ahead():
-        return [h for h in reg.all() if any(e.seq in seqs for e in h.entries[h.cursor:])]
+        return [h for h in reg.all() if any(e.seq in seqs for e in h.entries[h.cursor:to.get(h, len(h.entries))])]
+
+    def place(h):
+        if h.stood is None or any(e.seq >= first for e in h.entries):       # not touched, or changed since the file was opened
+            return h.cursor
+        if not h.stood:
+            return 0
+        end = len(h.entries) if any(e.seq in seqs for e in h.entries[h.cursor:]) else h.cursor
+        return next((i for i, e in enumerate(h.entries, 1) if e.seq == h.stood), end)
 
     def play():
         context = bpy.context
@@ -2770,7 +2839,11 @@ def show_recovered(seqs: set) -> None:
         finally:
             for h in ahead():           # only these: another one can wait since the file was saved (#628)
                 h.waits = False         # from here on it is Hindsight's own playback, never a change (#572)
-        saved, failed = {h: h.cursor for h in ahead()}, set()       # each history on its own: one that fails costs no other (#628)
+        to.update((h, place(h)) for h in reg.all())
+        saved = {h: h.cursor for h in to if h.cursor != to[h]}      # each history on its own: one that fails costs no other (#628)
+        # Global history plays those that stood at their last step together (one can bring another's object back)
+        apart = {h for h in to if to[h] != len(h.entries)}
+        failed = set(apart)
         if use_global(context) and not any(h.held() for h in saved):
             groups = _groups(_visible_uids())
             try:
@@ -2778,17 +2851,21 @@ def show_recovered(seqs: set) -> None:
                 goto(context, len(groups), failed=failed)
             except Exception as e:
                 log.error_once(("recovered", str(e)), f"could not show the steps that were brought back together: {e}", e)
-        for h in ahead():
-            if h not in failed and not h.held():
+        failed -= apart
+        for h in saved:
+            if h.cursor == to[h]:
+                continue
+            end = min(to[h], h.reach()[1]) if h.held() else to[h]       # up to one that can't be read
+            if h not in failed and end != h.cursor:
                 try:
                     if h is history_of(_ctx_active(context)) and not use_global(context):
-                        goto(context, len(h.entries))
+                        goto(context, end)
                     else:
-                        _goto_history(h, len(h.entries), True)
+                        _goto_history(h, end, True)
                 except Exception as e:
                     _not_shown(h, e)
-            if h.future_count() and (not h.held() or h.cursor == saved.get(h)):     # else shown up to one that can't be read (#643)
-                _leave_as_saved(h, saved.get(h, h.cursor))
+            if h.cursor != to[h] and h.future_count() and (not h.held() or h.cursor == saved[h]):    # else shown up to there (#643)
+                _leave_as_saved(h, saved[h])
 
     def later():
         wm = bpy.context.window_manager
@@ -2812,12 +2889,20 @@ def show_recovered(seqs: set) -> None:
             for h in stuck:
                 if h.stuck is None and not h.held():        # play() ended before it: nothing may cut its steps
                     _leave_as_saved(h, h.cursor)
+            ends = {h: h.cursor for h in stuck}         # where what can be shown ends
+            for h in reg.all():
+                if h not in ends and any(e.seq in seqs for e in h.entries[h.cursor:]):      # ahead of where it stood: read, not played
+                    at = h.cursor
+                    while at < len(h.entries) and h.step(at) is not None:
+                        at += 1
+                    ends[h] = h.reach()[1]
             datarec.mark_changed()
-        kept = {e.seq for h in stuck for e in h.entries if e.seq in seqs} - gone
+        gone |= {e.seq for h in reg.all() for e in h.entries if is_wall(e._bc[0])}      # our own mark, no step of the person's
+        kept = {e.seq for h, end in ends.items() for e in h.entries[end:] if e.seq in seqs} - gone
         if seqs - gone - kept:
             _tell("INFO", RECOVERED_TEXT.format(*_brought_back(seqs - gone - kept)))
         if kept:
-            names = [_name_of(h) for h in stuck]
+            names = [_name_of(h) for h, end in ends.items() if any(e.seq in kept for e in h.entries[end:])]
             of = names[0] if len(names) == 1 else f"{names[0]} and {len(names) - 1} more"
             _tell("WARNING", RECOVERED_STUCK_TEXT.format(*_brought_back(kept, f" of {of}")))
         bpy.app.timers.register(started, first_interval=0.0)
@@ -3059,7 +3144,10 @@ def _saved_or_dropped(rec, u, left) -> dict:
         if e.target == u and e.meta.get("label") == OUTSIDE_LABEL and _take(left, [e]):
             for r in getattr(h.step(i), "records", ()):
                 old.update({k: known(old[k], a, p) for p, (a, _b) in r.changes.items() if (k := (r.adapter, p)) in old})
-    return old
+    if not any(isinstance(v, dict) and v.get("custom") for v in old.values()):     # (looking the object up takes time)
+        return old
+    ob = idmap.find(u) or find_object(u)
+    return {k: adapters.as_in_file(ob, k[1], v) for k, v in old.items()}
 
 
 def _to_the_end(ob, u, h, st, left) -> bool:
@@ -3499,10 +3587,33 @@ def after_recovered(h, label: str | None = None, force: bool = False) -> int:
     OP_GROUP[0] = was or [None]     # one global position: the change, and the others as they were on screen with it
     try:
         for x in hists:
-            n += commit_paused(x, (label or "Change") if x is h or changed(x) else BACK_LABEL, True)
+            name = (label or "Change") if x is h or changed(x) else BACK_LABEL      # before the branch: it moves what changed() compares with
+            if x.branch is not None:
+                branch_in_memory(x)
+            n += commit_paused(x, name, True)
     finally:
         OP_GROUP[0] = was
     return n
+
+
+def branch_in_memory(h) -> None:
+    """#637: what the interrupted session went on with replaces the file's steps, and the scene stays as it was saved: a
+    change, or a save by a script, goes after them (commit_paused). Fails with everything as it was."""
+    from . import joinsep
+    states = {m: ensure_state(o) for m in h.members if (o := find_object(m)) is not None}
+    was, kept = h.cursor, {m: (st.to_snapshot(), dict(st.values)) for m, st in states.items()}
+    try:
+        h.goto(h.branch[0], states, join_hook=joinsep.join_states)
+        if h.cursor != h.branch[0]:
+            raise MemoryError(NO_MEMORY_TEXT.format(n=h.cursor))
+    except Exception:
+        h.cursor = was
+        for m, (snap, values) in kept.items():
+            states[m].set_snapshot(snap)
+            states[m].values = values
+        raise
+    h.take_branch()
+    _journal("META", {"hist": h.uid, "branch": True})
 
 
 def commit_paused(h, label="Changes While Off", always=False) -> int:

@@ -19,7 +19,7 @@ from hindsight.core.types import SETTINGS
 from tests import test_bl_first_crash as F
 from tests import test_bl_recovery as R
 from tests.test_bl_first_crash import plain, python
-from tests.test_bl_two_blenders import kill, say, wait_for
+from tests.test_bl_two_blenders import forget, kill, say, wait_for
 
 TMP = R.TMP
 RENAMED = """import sys, bpy
@@ -269,11 +269,10 @@ def crash(role, path=None):
     R.setup()
     prefs.FORCE["record_scope"] = "EVERYTHING"
     path = path or os.path.join(TMP, f"{role}.blend")
-    if os.path.exists(path + ".ready"):
-        os.remove(path + ".ready")
+    forget(path + ".ready")
     p = python(os.path.abspath(__file__), "child", role, path)
     wait_for(path + ".ready", p)
-    kill(p)
+    kill(p, path)
     named = {}              # whichever of two with one id finds the steps first, the record may not name both
     for rec in journal.headers(persistence.journal_path(path)):
         for u, name in (rec[1].get("ids") or {}).items():

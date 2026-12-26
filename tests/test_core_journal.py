@@ -6,10 +6,12 @@ Uses the real core.step / core.history / core.registry when importable; otherwis
 HS_STANDINS=1 / --standins) installs simple stand-ins so this layer is testable on its own.
 """
 import base64
+import io
 import json
 import pickle
 import shutil
 import tempfile
+import time
 import types
 
 import numpy as np
@@ -321,6 +323,46 @@ def test_append_read_roundtrip():
         shutil.rmtree(d, ignore_errors=True)
 
 
+def test_last_number_in_place():
+    """#637: the number of a step there was no room for goes into a record that is there: no byte more, the others whole.
+    Any byte of it wrong costs the number alone, never the session."""
+    from hindsight.core.journal import Journal, headers
+    d = _tmp()
+    try:
+        p = os.path.join(d, "j")
+        with Journal(p) as j:
+            j.append("SAVE", {"s": "a"})
+            j.flush()
+            at = os.path.getsize(p)
+            j.room_for_last()
+            j.append("STEP", {"no": 1}, b"x" * 5000)
+            j.flush()
+            size = os.path.getsize(p)
+            for no in (2, 31, 10**6):
+                j.last(no)
+            assert os.path.getsize(p) == size
+            j.append("STEP", {"no": 32}, b"y")
+            j.flush()
+
+            def recs(last):
+                return [("SAVE", {"s": "a"}, b""), ("META", {"last": last, **({"end": "0"} if last else {})}, b""), ("STEP", {"no": 1}, b"x" * 5000), ("STEP", {"no": 32}, b"y")]
+            assert headers(p, True) == recs("000031")
+            whole = open(p, "rb").read()
+            n = whole.index(b"000031", at)
+            for i in (*range(n, n + 6), n + 15, *range(n + 18, n + 22)):       # its digits and its checksum
+                for x in range(1, 256):
+                    with open(p, "wb") as fh:
+                        fh.write(whole[:i] + bytes([whole[i] ^ x]) + whole[i + 1:])
+                    assert headers(p, True) == recs(None), (i - n, x)
+            there = open(p, "rb").read()
+            j.last(33)                      # not as this journal wrote it: it stays as it is
+            assert open(p, "rb").read() == there
+        with Journal(p) as j:
+            assert j.read() == recs(None) and os.path.getsize(p) == len(whole), "opening it cut the session off"
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+
 def test_open_keeping_records():
     """R065: Journal(path, keep=True) reads the records in the scan that opens it; the first read() gives
     exactly what a fresh read of the file gives (a cut-off last record and a header that isn't JSON
@@ -336,8 +378,8 @@ def test_open_keeping_records():
             j.append(*r)
         j.flush()
         j.close()
-        with open(path, "ab") as fh:                 # a record cut off by a crash
-            fh.write(_HEAD.pack(MAGIC, RTYPES["STEP"], 2, 5000) + b"{}" + b"x" * 100)
+        with open(path, "ab") as fh:                 # a record cut off by a crash, as append() writes it since #646
+            fh.write(_HEAD.pack(MAGIC, RTYPES["STEP"], 12, 5000) + b'{"len":5000}' + b"x" * 100)
         k = Journal(path, keep=True)
         assert k.read() == recs
         assert k.read() == recs                      # the second read reads the file
@@ -353,7 +395,7 @@ def test_open_keeping_records():
         k.truncate(0)
         assert k.read() == []
         k.close()
-        # a header that isn't JSON: read() has always stopped there, and so do the kept records
+        # a header that isn't JSON: damaged, and what comes after it is read (#646)
         bad = os.path.join(d, "bad.hsj")
         b = Journal(bad)
         b.append("STEP", {"hist": "H", "at": 0}, b"p0")
@@ -367,7 +409,7 @@ def test_open_keeping_records():
         b.append("STEP", {"hist": "H", "at": 2}, b"p2")
         b.close()
         plain = Journal(bad).read()
-        assert plain == [("STEP", {"hist": "H", "at": 0}, b"p0")], plain
+        assert [(r[0], r[2]) for r in plain] == [("STEP", b"p0"), ("DAMAGED", None), ("STEP", b"p2")], plain
         kb = Journal(bad, keep=True)
         assert kb.read() == plain and kb.size() == os.path.getsize(bad)
         kb.close()
@@ -409,17 +451,24 @@ def test_crash_tolerance():
             assert j.read() == recs[:3] + [("CURSOR", {"hist": "H", "cursor": 2}, b"")], cut
             j.close()
 
+        # What can't be read stays in the file and is read as DAMAGED, the sound records around it come back and new
+        # ones go behind it (#646: cutting it off lost what could still be read, and every sound record after it).
+        def sound(recs):
+            return [r for r in recs if r[0] != "DAMAGED"]
+
         # 2) garbage tail
         offs, full = fresh()
         with open(path, "ab") as fh:
             fh.write(b"HSJ1" + os.urandom(77))
         j = Journal(path)
-        assert j.read() == recs and j.size() == full and os.path.getsize(path) == full
+        got = j.read()
+        assert got[:5] == recs and [r[0] for r in got[5:]] == ["DAMAGED"], [r[0] for r in got]
+        assert j.size() == os.path.getsize(path) == full + 81
         j.append("RESET", {"hist": "H"})
-        assert j.read() == recs + [("RESET", {"hist": "H"}, b"")]
+        assert j.read() == got + [("RESET", {"hist": "H"}, b"")]
         j.close()
 
-        # 3) flipped byte in a payload, in a header JSON, in the magic -> stops before that record
+        # 3) flipped byte in a payload, in a header JSON, in the magic -> costs that record only
         for where in ("payload", "json", "magic"):
             offs, full = fresh()
             pos = {"payload": offs[2] + 17 + 30 + 50, "json": offs[2] + 17 + 2, "magic": offs[2]}[where]
@@ -428,30 +477,143 @@ def test_crash_tolerance():
                 b = fh.read(1)
                 fh.seek(pos)
                 fh.write(bytes([b[0] ^ 0x40]))
-            # reading through a fresh reader (no truncation yet) stops before record 2
             j = Journal(path)
-            assert j.read() == recs[:2], where
-            assert j.size() == offs[2], where
+            got = j.read()
+            assert sound(got) == recs[:2] + recs[3:] and [r[0] for r in got].index("DAMAGED") == 2, where
+            assert j.size() == os.path.getsize(path) == full, where
             j.append("SAVE", {"blend": "x.blend"})
-            assert j.read() == recs[:2] + [("SAVE", {"blend": "x.blend"}, b"")], where
+            assert j.read() == got + [("SAVE", {"blend": "x.blend"}, b"")], where
             j.close()
 
-        # 4) corruption appearing under a live journal: read() still stops silently
+        # 4) corruption appearing under a live journal: read() passes over it
         offs, full = fresh()
         j = Journal(path)
         with open(path, "r+b") as fh:
             fh.seek(offs[1] + 20)
             fh.write(b"\xff\xff\xff\xff")
-        assert j.read() == recs[:1]
+        got = j.read()
+        assert sound(got) == recs[:1] + recs[2:] and got[1][0] == "DAMAGED", [r[0] for r in got]
         j.close()
 
         # 5) empty / non-journal file
         with open(path, "wb") as fh:
             fh.write(b"not a journal at all")
         j = Journal(path)
-        assert j.read() == [] and j.size() == 0 and os.path.getsize(path) == 0
+        assert sound(j.read()) == [] and j.size() == os.path.getsize(path) == 20
         j.close()
     finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+
+def test_a_damaged_end_is_no_half_written_one():
+    """#646: a crash in the middle of a write leaves the start of a record: it is cut off and nothing is said. Two
+    damaged bytes in a whole last record, one in its lengths, looked the same and were cut off without a word."""
+    from hindsight.core import journal
+    d = _tmp()
+    try:
+        path = os.path.join(d, "j.hsj")
+        step = b"HSS3" + bytes(range(7, 256, 5))
+        plain = b'{"hist":"H","at":2}'
+        old = journal._HEAD.pack(b"HSJ1", 1, len(plain), len(step)) + plain + step     # as written before "len"
+        old += journal._CRC.pack(journal.crc32(old) & 0xFFFFFFFF)
+
+        def end(data, file=False):
+            """What Journal() finds in data and keeps of it. Thousands of files take a minute: file for a few."""
+            if not file:
+                recs = []
+                ends = [r[1] for r in journal._records(journal._scan(io.BytesIO(data), len(data), True), recs)]
+                return [r[0] for r in recs][1:], ends[-1]
+            with open(path, "wb") as fh:
+                fh.write(data)
+            j = journal.Journal(path, keep=True)
+            try:
+                return [r[0] for r in j.read()][1:], j.size()
+            finally:
+                j.close()
+        errors = []
+        for what, last in (("step", ("STEP", {"hist": "H", "at": 2}, step)), ("cursor", ("CURSOR", {"hist": "H", "cursor": 1})),
+                           ("old step", None)):
+            if os.path.exists(path):
+                os.remove(path)
+            j = journal.Journal(path)
+            j.append("SAVE", {"blend": "x"})
+            at = j.size()
+            if last:
+                j.append(*last)
+            j.close()
+            with open(path, "rb") as fh:
+                data = fh.read() + (b"" if last else old)
+            assert end(data) == end(data, True) == ([what.split()[-1].upper()], len(data)), what
+            assert end(data[:at + 9], True) == ([], at) and os.path.getsize(path) == at, what
+            hurt = bytearray(data)
+            hurt[at + 5] ^= 0xFF
+            hurt[-9] ^= 0xFF
+            assert end(hurt, True) == (["DAMAGED"], len(data)) and os.path.getsize(path) == len(data), what
+            for cut in range(at + 1, len(data)):
+                # an old one that stops in its payload: nobody can tell, so it is kept and said
+                if end(data[:cut]) != ([], at) and (last or cut < at + journal._HEAD.size + len(plain)):
+                    errors.append(f"{what}, cut at {cut - at}: not taken for a half-written end")
+            for a in range(4, journal._HEAD.size):
+                for b in range(at + a + 1, len(data)):
+                    for x in (0xFF, 1 << b % 8):
+                        hurt = bytearray(data)
+                        hurt[at + a] ^= x
+                        hurt[b] ^= x
+                        if end(hurt) != (["DAMAGED"], len(data)):
+                            errors.append(f"{what}, bytes {a} and {b - at} ^ {x}: cut off as if half-written")
+        assert not errors, f"{len(errors)}:\n" + "\n".join(errors[:12])
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+
+def test_a_damaged_record_is_kept():
+    """#646: starting again renames a record with damage. The newest three stay; if it can't be renamed nothing is
+    emptied and the next records go behind it."""
+    from hindsight.core import journal
+    d = _tmp()
+    replace = journal.os.replace
+    try:
+        path, left = os.path.join(d, "j.hsj"), []
+
+        def hurt(n):
+            with open(path, "wb") as fh:
+                fh.write(b"HSJ1" + bytes([100 + n]) * 50)
+            os.utime(path, (1000 - n, 1000 - n))        # its time doesn't say which was renamed last
+            return journal.Journal(path)
+        for n in range(1, 6):
+            j = hurt(n)
+            j.truncate(0)
+            j.append("SAVE", {"n": n})
+            assert j.read() == [("SAVE", {"n": n}, b"")]
+            j.close()
+            left = sorted(open(os.path.join(d, f), "rb").read()[4] - 100 for f in os.listdir(d) if "-damaged-" in f)
+            assert n in left and len(left) == min(n, 3), (n, left)
+
+        # each window of a .blend has a record of its own (j-1.hsj): three together, not three each; another .blend's stay
+        path = os.path.join(d, "k.hsj")
+        hurt(1).truncate(0)
+        path = os.path.join(d, "j-1.hsj")
+        for n in (6, 7):
+            hurt(n).truncate(0)
+        left = sorted(open(os.path.join(d, f), "rb").read()[4] - 100 for f in os.listdir(d) if f.startswith("j")
+                      and "-damaged-" in f)
+        assert len(left) == 3 and 7 in left, left
+        assert [f for f in os.listdir(d) if f.startswith("k-damaged-")]
+        path = os.path.join(d, "j.hsj")
+
+        def held(*_a):
+            raise PermissionError("held")
+        j = hurt(9)
+        journal.os.replace = held
+        j.truncate(0)
+        journal.os.replace = replace
+        j.append("SAVE", {"n": 9})
+        assert [r[0] for r in j.read()] == ["DAMAGED", "SAVE"]
+        j.close()
+        with open(path, "rb") as fh:
+            assert fh.read().startswith(b"HSJ1" + bytes([109]) * 50)
+    finally:
+        journal.os.replace = replace
         shutil.rmtree(d, ignore_errors=True)
 
 
@@ -752,11 +914,12 @@ def test_replay_after_save():
         n = replay(rec, records)
         assert n == 5, n
         hr = rec.histories["H1"]
-        assert len(hr.entries) == 7, len(hr.entries)
-        expect = steps + tail[:2]
+        # the cut belongs to the step that was cut off with it: what it was to replace stays (#637)
+        assert len(hr.entries) == 8, len(hr.entries)
+        expect = steps + tail
         assert all(_steps_equal(e.load(), s) for e, s in zip(hr.entries, expect))
         assert hr.cursor == 5, "cursor must stay at the saved value"
-        assert hr.recovered_cursor == 6
+        assert hr.stood == hr.entries[5].seq
         assert rec.next_seq > 8
         assert rec.by_object == {"objA": "H1"}
     finally:
@@ -832,6 +995,294 @@ def _seqs(h):
     return [e.meta["seq"] for e in h.entries]
 
 
+def _numbered(seq, at, no, after, s="s1", **more):
+    rtype, header, payload = _step_rec(seq, at)
+    return rtype, {**header, "s": s, "no": no, "after": after, "under": 0, **more}, payload
+
+
+def _replayed(*records):
+    from hindsight.core.persist import replay
+    reg, h = _saved_history(5, 5)
+    reg.save_id = "X"
+    replay(reg, [("SAVE", {"save_id": "X", "s": "s1"}, b""), *records])
+    return _seqs(h)
+
+
+def test_a_missing_record_ends_only_what_stands_on_it():
+    """#637: record 2 (step 7) is missing. Step 8 stood on it and stays out; from step 6, where the person went back to, it goes on."""
+    six, eight = _numbered(6, 5, 1, 5), _numbered(8, 7, 3, 7)
+    assert _replayed(six, eight) == [1, 2, 3, 4, 5, 6], _replayed(six, eight)
+    on = _replayed(six, eight, _numbered(9, 6, 4, 6), _numbered(10, 7, 5, 9))
+    assert on == [1, 2, 3, 4, 5, 6, 9, 10], on
+
+
+def _on_file(recs, gone=0):
+    from hindsight.core.persist import replay
+    reg = _saved_history(3, 3)
+    reg = reg[0] if isinstance(reg, tuple) else reg
+    h = reg.histories["H1"]
+    if gone:                            # as persist._put_history leaves it when a step before the saved state is damaged
+        h.entries, h.cursor, h.gone = h.entries[gone:], h.cursor - gone, gone
+    replay(reg, [("SAVE", {"s": "s1"}, b""), *recs])
+    return _seqs(h), h.branch is not None, bool(reg.replay_report["stopped"])
+
+
+def test_left_without_saving_on_a_full_disk():
+    """#637: META "left" had no room, so it stands in "last": the saved steps stay, and no step of that session comes back.
+    Not when the session went on after it."""
+    def last(no, end):
+        return "META", {"last": f"{no:06d}", "end": end}, b""
+    branch, after = _numbered(4, 1, 1, 1), _numbered(5, 2, 2, 4)
+    again = [("META", {"resync": True, "s": "s2", "had": 1}, b""), last(0, "0"), _numbered(6, 3, 1, 3, s="s2")]
+    for end in "12":
+        left = "META", {"left": True, **({"script": True} if end == "2" else {})}, b""
+        assert _on_file([last(1, end), branch]) == _on_file([last(0, "0"), branch, left]) == ([1, 2, 3], False, True), end
+        assert _on_file([last(1, end), branch, *again]) == _on_file([last(0, "0"), branch, left, *again]) == ([1, 2, 3, 6], False, False), end
+        assert _on_file([last(1, end), branch, after]) == ([1, 2, 3], True, False), end
+    assert _on_file([last(0, "0"), branch]) == ([1, 2, 3], True, False)
+
+
+def test_a_step_on_a_damaged_saved_state():
+    """#637: the file's last step before the save can't be read. What was made straight on the saved state plays on it; what
+    stands on another step that is gone doesn't, nor what follows that."""
+    straight = _numbered(4, 3, 1, 3)
+    assert _on_file([straight], 3) == ([4], False, False)
+    assert _on_file([straight, _numbered(5, 4, 2, 4)], 3) == ([4, 5], False, False)
+    assert _on_file([_numbered(4, 2, 1, 2), _numbered(5, 3, 2, 4)], 3) == ([], False, True)
+    assert _on_file([straight, _numbered(5, 0, 2, 0)], 3) == ([4], False, True)
+    behind = _numbered(5, 3, 2, 3)           # record 1 is missing; it says itself that it was made on the saved state
+    assert _on_file([behind], 3) == ([5], False, True)
+    old = behind[0], {k: v for k, v in behind[1].items() if k != "under"}, behind[2]
+    assert _on_file([old], 3) == ([], False, True), "without its place in the file nobody can tell"
+
+
+def test_a_step_made_below_the_first_step_that_is_here():
+    """#640: the file's first step can't be read any more, a record had no room, and the person made a step at the start: its place
+    is gone. It is left out and said, never put behind the file's steps; a cut there takes none of them."""
+    at_start = _numbered(5, 0, 2, 0, lost={"H1": 3})
+    assert _on_file([at_start]) == ([1, 2, 3], True, False), _on_file([at_start])                 # all of the file's steps are here
+    cut = ("TRUNC", {"hist": "H1", "keep": 0, "after": 0, "under": 0, "s": "s1", "lost": {"H1": 3}, "alone": True}, b"")
+    for recs in ([at_start], [cut, at_start]):
+        assert _on_file(recs, gone=1) == ([2, 3], False, True), (len(recs), _on_file(recs, gone=1))
+    assert _on_file([cut], gone=1)[0] == [2, 3]
+
+
+def _two_objects():
+    from hindsight.core.history import History
+    reg, h = _saved_history(2, 2)
+    h2 = reg.histories["H2"] = History("H2", ["objB"])
+    reg.by_object["objB"] = "H2"
+    h2.entries, h2.cursor = [Entry(_delta_step(3, "objB", np.random.default_rng(3)))], 1
+    return reg, h, h2
+
+
+def test_an_error_nobody_foresaw_costs_only_its_history():
+    from hindsight.core.persist import replay
+    save = ("SAVE", {"s": "s1", "ties": 1}, b"")
+    b = _step_rec(6, 1, "H2", "objB")
+    b = b[0], {**b[1], "s": "s1", "no": 3, "after": 3, "under": 0}, b[2]
+    for bad in (("RESET", {"hist": "H2", "at": "x", "s": "s1", "no": 2, "under": 0}, b""),
+                ("CURSOR", {"hist": "H2", "cursor": "x", "s": "s1"}, b"")):
+        reg, h, h2 = _two_objects()
+        replay(reg, [save, _numbered(4, 2, 1, 2), bad, b, _numbered(7, 3, 4, 4)])
+        assert (_seqs(h), _seqs(h2)) == ([1, 2, 4, 7], [3]), (bad[0], _seqs(h), _seqs(h2))
+        assert reg.replay_report["damaged"] == {"H2": 1} and reg.replay_hurt, reg.replay_report
+
+
+def test_an_error_nobody_foresaw_is_counted():
+    """#640: a step it happened in is told as missing; the record counts as damaged, for the next "resync" too, and as read."""
+    from hindsight.core.persist import replay
+    hurt = set()
+    for bad, told in (((*_numbered(4, 2, 1, 2)[:2], 5), {"H1": 1}), (("CURSOR", {"hist": "H2", "cursor": "x", "s": "s1"}, b""), {})):
+        reg, _h, _h2 = _two_objects()
+        n = replay(reg, [("SAVE", {"s": "s1", "ties": 1}, b""), bad])
+        assert (n, reg.replay_report.get("damaged")) == (1, told), (bad[0], n, reg.replay_report)
+        hurt.add(reg.replay_hurt)
+    assert len(hurt) == 2 and 0 not in hurt, hurt
+
+    class Full(dict):
+        def get(self, k, *d):
+            if k == "damaged":
+                raise MemoryError
+            return super().get(k, *d)
+    try:
+        replay(_two_objects()[0], [("SAVE", {"s": "s1", "ties": 1}, b""), ("META", Full(resync=True, s="s1", had=1, ties=1), b"")])
+    except MemoryError:
+        return                  # no damage: the whole record is kept, for when there is room
+    raise AssertionError("no memory was taken for a damaged record")
+
+
+def test_deleted_steps_are_counted_and_the_last_one_named():
+    """#640: a step made right after Delete earlier steps stands on the last of them ("after")."""
+    _reg, h = _saved_history(3, 3)
+    seqs = _seqs(h)
+    h.drop_oldest(2)
+    assert (h.gone, h.below) == (2, seqs[1]), (h.gone, h.below, seqs)
+
+
+def test_an_error_in_a_record_nobody_can_place_stops_an_older_record():
+    """#640: a damaged record that names no history and whose step can't be read. An older build's steps don't say what they
+    stand on: none is played after it, and it is said. The same when a "resync" fails. This version's go on where they fit,
+    but not where a step was on data with more users."""
+    from zlib import crc32
+    from hindsight.core.persist import replay
+    body = bytes(8)
+    bad = ("DAMAGED", {"head": bytes(40), "raw": bytes(40)}, b"HSS3" + crc32(body).to_bytes(4, "little") + body)
+
+    class Fails(dict):
+        def get(self, k, *d):
+            return 1 // 0 if k == "damaged" else super().get(k, *d)
+    again = ("META", Fails(resync=True, s="s1", had=1), b"")
+    old, new, b = {"s": "s1"}, {"s": "s1", "ties": 1}, _step_rec(6, 1, "H2", "objB")
+    data = _numbered(4, 2, 1, 2, tied=["data 1"])
+    for n, (save, recs, want) in enumerate((
+            (old, [_step_rec(4, 2), bad, b, _step_rec(7, 3)], ([1, 2, 4], [3])),
+            (old, [_step_rec(4, 2), again, b, _step_rec(7, 3)], ([1, 2, 4], [3])),
+            (new, [data, bad, _numbered(7, 3, 3, 4)], ([1, 2, 4], [3])),
+            (new, [_numbered(4, 2, 1, 2), bad, _numbered(7, 3, 3, 4)], ([1, 2, 4, 7], [3])))):
+        reg, h, h2 = _two_objects()
+        replay(reg, [("SAVE", save, b""), *recs])
+        assert (_seqs(h), _seqs(h2)) == want, (n, _seqs(h), _seqs(h2))
+        assert "" in reg.replay_report["damaged"] and reg.replay_hurt, (n, reg.replay_report)
+
+
+def test_a_mark_of_a_newer_version_asks_for_an_update():
+    """#640: "members" above NEWER is a later build's: not read as damage of one history, the record is kept for that build."""
+    from hindsight.core.persist import NEWER, replay
+    from hindsight.core.step import UnknownEncoding
+    save = ("SAVE", {"s": "s1", "ties": 1}, b"")
+    for mark in (NEWER, NEWER + 1):
+        reg, h, _h2 = _two_objects()
+        try:
+            replay(reg, [save, ("META", {"s": "s1", "hist": "H2", "members": mark}, b""), _numbered(4, 2, 1, 2)])
+            assert mark == NEWER and _seqs(h) == [1, 2, 4], (mark, _seqs(h), reg.replay_report)
+        except UnknownEncoding:
+            assert mark > NEWER
+
+
+def test_a_step_after_a_join_that_never_happened():
+    """#640: the join's last record is damaged, so the histories are as before it, and so are the places of their steps."""
+    from hindsight.core.persist import replay
+    save = ("SAVE", {"s": "s1", "ties": 1}, b"")
+    resets = [("RESET", {"hist": u, "s": "s1", "no": n, "under": 0}, b"") for n, u in ((2, "H2"), (3, "H1"))]
+    put = [_numbered(q, i, 4 + i, a) for i, (q, a) in enumerate(((1, 0), (3, 1), (2, 3), (4, 2)))]
+    recs = [save, _numbered(4, 2, 1, 2), *resets, *put, (*_numbered(5, 4, 8, 4)[:2], b"no step")]
+    reg, h, h2 = _two_objects()
+    replay(reg, recs)
+    assert (_seqs(h), _seqs(h2)) == ([1, 2, 4], [3]), (_seqs(h), _seqs(h2))
+    again = ("META", {"resync": True, "s": "s2", "had": 8, "ties": 1, "damaged": reg.replay_hurt}, b"")
+    reg, h, h2 = _two_objects()
+    replay(reg, [*recs, again, _numbered(6, 3, 1, 4, s="s2")])
+    assert (_seqs(h), _seqs(h2)) == ([1, 2, 4, 6], [3]), (_seqs(h), _seqs(h2), reg.replay_report)
+
+
+def test_a_join_whose_first_records_are_missing_beside_a_damaged_step():
+    """#637: H1 (steps 2 and 3, 2 can't be read) took in H2 (step 1). RESET and the first step put back are missing. Step 2 put
+    back stands on step 1, H2's: it is not played on the file's step 3, neither when step 1 can be read nor when it can't."""
+    from hindsight.core.history import History
+    from hindsight.core.persist import replay
+    for damaged in (False, True):
+        reg, h = _saved_history(2, 2, first=2)
+        h.entries, h.cursor, h.gone = h.entries[1:], 1, 1
+        h2 = reg.histories["H2"] = History("H2", ["objB"])
+        reg.by_object["objB"] = "H2"
+        h2.entries, h2.cursor, h2.gone = ([], 0, 1) if damaged else ([Entry(_delta_step(1, "objB", np.random.default_rng(1)))], 1, 0)
+        reg.load_report = {"damaged": [{"uid": u} for u in (("H1", "H2") if damaged else ("H1",))]}
+        replay(reg, [("SAVE", {"s": "s1"}, b""), _numbered(2, 1, 3, 1), _numbered(3, 2, 4, 2)])
+        assert _seqs(h) == [3] and h.branch is None and reg.replay_report["stopped"].get("H1"), damaged
+
+
+def test_earlier_steps_deleted_with_a_damaged_one_among_them():
+    """#637: the file's first steps can't be read, "Delete earlier steps" after the save. The first it deleted are those that
+    are gone already: no step it left is dropped, and a stroke plays only on the shape it was made on."""
+    def drop(n):
+        return "DROP", {"hist": "H1", "n": n, "s": "s1", "no": 1, "under": n}, b""
+    assert _on_file([drop(1), _numbered(4, 2, 2, 3, under=1)], 1) == ([2, 3, 4], False, False)       # 1 can't be read, 1 deleted
+    assert _on_file([drop(2), _numbered(4, 1, 2, 3, under=2)], 1) == ([3, 4], False, False)
+    assert _on_file([drop(1), _numbered(4, 2, 2, 3, under=1)], 2) == ([3, 4], False, False)
+    assert _on_file([drop(1), _numbered(4, 2, 2, 3, under=1)], 3) == ([4], False, False)
+    assert _on_file([drop(3), _numbered(4, 0, 2, 0, under=3)], 1) == ([4], False, False)
+    assert _on_file([_numbered(4, 3, 1, 3), ("DROP", {"hist": "H1", "n": 2, "s": "s1", "no": 2, "under": 2}, b""), _numbered(5, 2, 3, 4, under=2)], 1) == (
+        [3, 4, 5], False, False)
+    first = _numbered(4, 0, 1, 0)                                                           # before every step
+    assert _on_file([first], 1) == ([2, 3], False, True), "a shape at a place it never had"
+    assert _on_file([drop(1), _numbered(4, 0, 2, 0, under=1)], 1) == ([2, 3], True, False)
+    again = [("META", {"resync": True, "s": "s2", "had": 0}, b""), _numbered(4, 0, 1, 0, s="s2", under=1)]
+    assert _on_file(again, 1) == ([2, 3], True, False), "the next session counts from what it opened with"
+
+
+def test_a_field_of_a_wrong_type_costs_no_step():
+    """#637: a changed record. A value no Hindsight writes there reads as "some steps are missing": everything there is plays and it is told."""
+    from hindsight.core.persist import replay
+    six, seven = _numbered(6, 5, 1, 5), _numbered(7, 6, 2, 6)
+
+    def on(rec, **field):
+        return rec[0], dict(rec[1], **field), rec[2]
+    places = {
+        "last": lambda v: [("META", {"last": v}, b""), six, seven],
+        "had": lambda v: [six, ("META", {"resync": True, "s": "s2", "had": v}, b""), _numbered(7, 6, 1, 6, s="s2")],
+        "had, a branch": lambda v: [_numbered(6, 2, 1, 2), ("META", {"resync": True, "s": "s2", "had": v}, b""),
+                                    ("META", {"hist": "H1", "branch": True, "members": 2, "s": "s2"}, b""), _numbered(7, 3, 1, 6, s="s2")],
+        "no": lambda v: [on(six, no=v), seven],
+        "after": lambda v: [six, on(seven, after=v)],
+        "lost": lambda v: [six, on(seven, lost=v)],
+        "from": lambda v: [six, on(seven, **{"from": v})],
+        "s": lambda v: [six, ("META", {"resync": True, "s": v, "had": 1}, b""), _numbered(7, 6, 1, 6, s=v)],
+        "left": lambda v: [_numbered(6, 2, 1, 2), _numbered(7, 3, 2, 6), ("META", {"left": v}, b"")],
+        "script": lambda v: [six, seven, ("META", {"left": True, "script": v}, b"")],
+        "alone": lambda v: [six, seven, ("TRUNC", {"hist": "H1", "keep": 6, "after": 6, "s": "s1", "no": 3, "alone": v}, b"")],
+        "stuck": lambda v: [six, seven, ("META", {"hist": "H1", "stuck": v}, b"")],
+        "branch": lambda v: [six, seven, ("META", {"hist": "H1", "branch": v, "members": 2}, b"")]}
+    right = {"last": (None, "000002"), "lost": ({"H1": -1}, {})}
+    quiet = {"from", "s", "script", "stuck", "branch"}      # these raise nothing: compared, or only yes or no
+    values = ([1], [], {}, {"a": "b"}, {"H1": "x"}, {"H1": [1]}, {"H1": None}, "x", "", "1" * 5000, "\u00b2", 1.5, True, False, None,
+              json.loads("1e999"), json.loads("NaN"))
+    wrong, n = [], 0
+    for name, records in places.items():
+        for v in values:
+            if v in right.get(name, ()) or name in ("left", "alone") and v is True or name == "s" and v != v:
+                continue
+            n += 1
+            reg, h = _saved_history(5, 5)
+            reg.save_id = "X"
+            try:
+                replay(reg, [("SAVE", {"save_id": "X", "s": "s1"}, b""), *records(v)])
+            except Exception as e:
+                wrong.append(f"{name} {str(v)[:20]!r}: {e!r}"[:150])
+                continue
+            got = [e.seq for e in (h.branch or (0, h.entries))[1]]
+            if got != ([1, 2, 6, 7] if name in ("left", "had, a branch") else [1, 2, 3, 4, 5, 6, 7]):
+                wrong.append(f"{name} {str(v)[:20]!r}: steps {got}")
+            elif name not in quiet and not reg.replay_report["stopped"]:
+                wrong.append(f"{name} {str(v)[:20]!r}: not told")
+    print(f"RESULT {n - len(wrong)} of {n} wrong types safe")
+    assert not wrong, "\n".join(wrong)
+
+
+def test_steps_after_a_missing_drop_are_kept():
+    """#637: Delete earlier steps took three away and its record is missing: the next steps count from the new start and stand on step 5."""
+    got = _replayed(_numbered(6, 2, 2, 5), _numbered(7, 3, 3, 6))
+    assert got == [1, 2, 3, 4, 5, 6, 7], got
+
+
+def test_where_it_stood_counts_a_missing_drop():
+    """#671: as above, then the slider at 3 of what was left: that is step 6 here."""
+    from hindsight.core.persist import replay
+    reg, h = _saved_history(5, 5)
+    reg.save_id = "X"
+    replay(reg, [("SAVE", {"save_id": "X", "s": "s1"}, b""), _numbered(6, 2, 2, 5), _numbered(7, 3, 3, 6),
+                 ("CURSOR", {"hist": "H1", "cursor": 3}, b"")])
+    assert h.stood == 6, h.stood
+
+
+def test_a_session_takes_over_a_record_only_at_the_same_save():
+    """#637: two Blenders, one record. The other one's steps count when it went on from this session at this save, not at another."""
+    mine = _numbered(6, 5, 1, 5)
+    for save, want in ("X", [1, 2, 3, 4, 5, 6, 7]), ("Y", [1, 2, 3, 4, 5, 6]):
+        got = _replayed(mine, _numbered(7, 6, 1, 6, s="s2", **{"from": ["s1", save]}))
+        assert got == want, (save, got)
+
+
 def test_replay_keeps_the_saved_state_through_drops():
     """D77: the session dropped more of the oldest steps than lie before the saved state. The file's
     mesh is the state at the saved cursor, so the steps after it must stay."""
@@ -869,20 +1320,32 @@ def test_replay_keeps_the_saved_state_through_drops():
 
 
 def test_replay_stops_where_the_saved_state_is_left_behind():
-    """D78, D79: a step recorded below the saved cursor, or after the history was cleared somewhere
-    else, starts from a mesh the file doesn't hold. The history keeps what it had; the rest is counted."""
+    """D79: a step recorded after the history was cleared somewhere else starts from a mesh the file doesn't hold. The
+    history keeps what it had; the rest is counted. One recorded below the saved cursor can be reached, back through the
+    file's own steps (#637, D78 said it can't): it is in h.branch, with the steps dropped there."""
     from hindsight.core.persist import replay
     reg, h = _saved_history(5, 5)
     n = replay(reg, [("CURSOR", {"hist": "H1", "cursor": 2}, b""), ("TRUNC", {"hist": "H1", "keep": 2}, b""),
                      _step_rec(6, 2), _step_rec(7, 3), ("DROP", {"hist": "H1", "n": 1}, b""),
                      ("CURSOR", {"hist": "H1", "cursor": 3}, b"")])
     assert _seqs(h) == [1, 2, 3, 4, 5] and h.cursor == 5, (_seqs(h), h.cursor)
-    assert reg.replay_report == {"stopped": {"H1": 2}} and n == 2, (reg.replay_report, n)
-    assert reg.next_seq == 8, "numbers of steps left out are never given again"
+    assert reg.replay_report == {"stopped": {}} and n == 6, (reg.replay_report, n)
+    assert h.branch[0] == 2 and [e.seq for e in h.branch[1]] == [1, 2, 6, 7], h.branch
+    assert reg.next_seq == 8
     # the same without a TRUNC record (a STEP below the cursor replaces what follows)
     reg, h = _saved_history(5, 4)
     replay(reg, [_step_rec(6, 3)])
-    assert _seqs(h) == [1, 2, 3, 4, 5] and h.cursor == 4 and reg.replay_report == {"stopped": {"H1": 1}}
+    assert _seqs(h) == [1, 2, 3, 4, 5] and h.cursor == 4 and reg.replay_report == {"stopped": {}}
+    assert h.branch[0] == 3 and [e.seq for e in h.branch[1]] == [1, 2, 3, 6], h.branch
+    # the person left without saving: not followed, and counted
+    reg, h = _saved_history(5, 4)
+    replay(reg, [_step_rec(6, 3), ("META", {"left": True}, b"")])
+    assert _seqs(h) == [1, 2, 3, 4, 5] and h.branch is None and reg.replay_report == {"stopped": {"H1": 1}}
+    # a cut that is all the person did counts, one whose step never came doesn't
+    for alone, want in ((True, [1, 2, 3, 4]), (False, [1, 2, 3, 4, 5])):
+        reg, h = _saved_history(5, 4)
+        replay(reg, [("TRUNC", {"hist": "H1", "keep": 4, "alone": alone}, b"")])
+        assert _seqs(h) == want, (alone, _seqs(h))
     # at the saved cursor itself: only steps ahead of the saved state go
     reg, h = _saved_history(5, 4)
     replay(reg, [_step_rec(6, 4)])
@@ -897,6 +1360,23 @@ def test_replay_stops_where_the_saved_state_is_left_behind():
         reg, h = _saved_history(3, 3)
         replay(reg, recs + [_step_rec(4, 0), _step_rec(5, 1)])
         assert _seqs(h) == [] and h.cursor == 0 and reg.replay_report == {"stopped": {"H1": 2}}, _seqs(h)
+
+
+def test_a_branch_an_older_version_left_out_stays_out():
+    """#637: an older version opened the file without the branch and went on from the saved state. Its "resync" has no
+    "had"; 1.x wrote none, and no session in its SAVE."""
+    from hindsight.core.persist import replay
+    _t, head, step = _step_rec(6, 2)
+    old, new = ("SAVE", {"blend": "x"}, b""), ("SAVE", {"blend": "x", "s": "s1"}, b"")
+    first, six = ("STEP", head, step), ("STEP", dict(head, s="s1"), step)
+    had, none = ("META", {"resync": True, "s": "s2", "had": 0}, b""), ("META", {"resync": True, "s": "s2"}, b"")
+    for what, recs, there, told in (("this version", [new, six], True, {}), ("opened again", [new, six, had], True, {}),
+                                    ("older", [new, six, none], False, {}), ("1.x", [old, first], False, {"H1": 1}),
+                                    ("1.x, opened again by this version", [old, first, had], False, {})):
+        reg, h = _saved_history(5, 5)
+        replay(reg, recs)
+        assert _seqs(h) == [1, 2, 3, 4, 5] and h.cursor == 5 and (h.branch is not None) == there, (what, h, h.branch)
+        assert reg.replay_report == {"stopped": told}, (what, reg.replay_report)
 
 
 def test_replay_join_rewrite_and_resync():
@@ -992,9 +1472,99 @@ def test_embed_base64():
     _assert_reg_matches(reg2, originals, reg)
 
 
+def test_a_record_whose_header_is_no_object_does_not_stop_the_opening():
+    import hindsight.core.journal as journal_mod
+    """A header that is a number or a list, with a right checksum: the record still opens, and nothing is cut off."""
+    for text in (b"7", b"[]", b"null", b'"x"'):
+        path = os.path.join(tempfile.mkdtemp(), "a-b.hsj")
+        j = journal_mod.Journal(path); j.append("STEP", {"seq": 1}, b"abc"); j.close()
+        raw = journal_mod._HEAD.pack(journal_mod.MAGIC, journal_mod.RTYPES["STEP"], len(text), 0) + text
+        with open(path, "ab") as fh:
+            fh.write(raw + journal_mod._CRC.pack(journal_mod.crc32(raw) & 0xFFFFFFFF))
+        size = os.path.getsize(path)
+        for keep in (False, True):
+            j = journal_mod.Journal(path, keep=keep)
+            assert [r[0] for r in j.read()] == ["STEP", "DAMAGED"], text       # said, not passed over
+            j.close()
+            assert os.path.getsize(path) == size, text
+
+
+def slow_records(kind, n=100_000, steps=300):
+    """A crash record of n small records nobody's session makes, on a file of `steps` steps."""
+    reg, h = _saved_history(steps, steps)
+    _t, head, step = _step_rec(steps + 1, steps // 2)
+    if kind == "branches":          # a branch, steps dropped, opened again, over and over
+        new = ("STEP", head, step), ("DROP", {"hist": "H1", "n": 0}, b""), ("META", {"resync": True, "had": 0}, b"")
+        return reg, h, [new[i % 3] for i in range(n)]
+    if kind == "stands on nothing":
+        return reg, h, [("TRUNC", {"hist": "H1", "keep": steps, "after": 10**6 + i}, b"") for i in range(n)]
+    if kind == "numbers left out":
+        own = [("META", {"hist": f"X{i}", "members": [f"o{i}"]}, b"") for i in range(n // 4)]
+        return reg, h, own + [("DROP", {"hist": "H1", "n": 0, "no": 2 * i + 2}, b"") for i in range(n - len(own))]
+    if kind == "left":              # by a script that went on with a crash's branch
+        crash = [("STEP", head, step), ("META", {"resync": True, "had": 0}, b"")]
+        new = ("META", {"hist": "H1", "branch": True}, b""), ("META", {"left": True, "script": True}, b""), ("META", {"resync": True, "had": 0}, b"")
+        return reg, h, crash + [new[i % 3] for i in range(n - 2)]
+
+
+def test_records_nobody_makes_dont_hold_the_opening_up():
+    from hindsight.core.persist import replay
+    for kind in ("branches", "stands on nothing", "numbers left out", "left"):
+        reg, h, recs = slow_records(kind)
+        t = time.perf_counter()
+        replay(reg, recs)
+        t = time.perf_counter() - t
+        assert t < 10.0, f"{kind}: {len(recs)} records took {t:.1f} s"
+        assert len(h.entries) == h.cursor == 300 and (h.branch is not None) == (kind in ("branches", "left")), (kind, h, h.branch)
+
+
+def test_many_damaged_records_are_read_in_one_pass():
+    """#646: every other record has a wrong byte: the sound ones come back, and the file isn't read again for each."""
+    import io
+    from hindsight.core import journal as J
+
+    class Counted(io.BytesIO):
+        n = 0
+
+        def read(self, size=-1):
+            out = super().read(size)
+            self.n += len(out)
+            return out
+
+    d = tempfile.mkdtemp(prefix="hs_many_")
+    try:
+        path = os.path.join(d, "m.hsj")
+        with J.Journal(path) as j:
+            for i in range(6000):
+                j.append("META", {"hist": "%016x" % i})
+        data = bytearray(open(path, "rb").read())
+        size = len(data) // 6000
+        for i in range(1, 6000, 2):
+            data[i * size + 25] ^= 1
+        fh = Counted(bytes(data))
+        found = [rec[2] for rec in J._scan(fh, len(data), True)]
+        assert (len(found) - found.count(None), found.count(None)) == (3000, 3000), len(found)
+        assert fh.n < 100 * len(data), "%d times the file" % (fh.n // len(data))
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+
 TESTS = [
+    test_a_step_made_below_the_first_step_that_is_here, test_an_error_nobody_foresaw_costs_only_its_history,
+    test_a_step_after_a_join_that_never_happened,
+    test_an_error_nobody_foresaw_is_counted, test_deleted_steps_are_counted_and_the_last_one_named,
+    test_an_error_in_a_record_nobody_can_place_stops_an_older_record, test_a_mark_of_a_newer_version_asks_for_an_update,
+    test_many_damaged_records_are_read_in_one_pass, test_a_record_whose_header_is_no_object_does_not_stop_the_opening,
     test_append_read_roundtrip,
+    test_last_number_in_place,
+    test_left_without_saving_on_a_full_disk,
+    test_a_step_on_a_damaged_saved_state,
+    test_a_join_whose_first_records_are_missing_beside_a_damaged_step,
+    test_earlier_steps_deleted_with_a_damaged_one_among_them,
     test_crash_tolerance,
+
+
+    test_crash_tolerance, test_a_damaged_end_is_no_half_written_one, test_a_damaged_record_is_kept,
     test_atomic_write,
     test_registry_roundtrip,
     test_sidecar,
@@ -1002,13 +1572,20 @@ TESTS = [
     test_rename_blend_without_folder,
     test_replay_after_save,
     test_replay_semantics,
+    test_a_missing_record_ends_only_what_stands_on_it,
+    test_a_field_of_a_wrong_type_costs_no_step,
+    test_steps_after_a_missing_drop_are_kept,
+    test_where_it_stood_counts_a_missing_drop,
+    test_a_session_takes_over_a_record_only_at_the_same_save,
     test_replay_keeps_the_saved_state_through_drops,
     test_replay_stops_where_the_saved_state_is_left_behind,
+    test_a_branch_an_older_version_left_out_stays_out,
     test_replay_join_rewrite_and_resync,
     test_replay_file_changed_without_hindsight,
     test_embed_base64,
     test_sidecar_streamed_both_ways,
     test_open_keeping_records,
+    test_records_nobody_makes_dont_hold_the_opening_up,
 ]
 
 

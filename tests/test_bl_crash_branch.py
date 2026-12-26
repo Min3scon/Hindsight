@@ -1,0 +1,488 @@
+"""#637: the slider goes back past the saved state, a new stroke replaces the steps ahead, and Blender closes unexpectedly.
+However often that happens, the file comes back as it was: the new stroke is there, the steps it replaced are not.
+Real processes: the children are the person's Blender and are killed; this one opens the file afterwards."""
+import os, sys; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+import errno
+import pickle
+
+import bpy
+import tests.harness as H
+from hindsight.bl import datarec, persistence, runtime
+from hindsight.core import journal, persist
+from tests import test_bl_first_crash as F
+from tests import test_bl_recovery as R
+from tests.test_bl_two_blenders import forget, kill, say, wait_for
+
+NAMES = "A", "B"
+
+
+def state():
+    out = {}
+    for name in NAMES:
+        h = runtime.history_of(bpy.data.objects[name])
+        out[name] = [e.seq for e in h.entries] if h is not None else []
+    return out
+
+
+def child(path, ops):
+    """ops, one word each: sA a stroke on A, 0 or 12 the slider, save, global, cut (killed before the step after it), full (no room
+    on the disk for the next cut), nostep (none for the next step), norec (none for
+    anything) until room, later (Delete later steps), undo (Ctrl+Z), leave (closed without saving)."""
+    R.setup()
+    known = {}
+    if os.path.exists(path):
+        bpy.ops.wm.open_mainfile(filepath=path)
+        with open(path + ".state", "rb") as fh:
+            known = pickle.load(fh)[1]
+    else:
+        for name in NAMES:
+            H.make_mesh(1500, name=name)
+    seed = 10 + 10 * len(known)
+    for op in ops.split():
+        if op == "global":
+            runtime.set_global(bpy.context, True)
+        elif op == "save":
+            bpy.ops.object.mode_set(mode="OBJECT")
+            bpy.ops.wm.save_as_mainfile(filepath=path)
+        elif op == "cut":
+            append = journal.Journal.append
+
+            def gone(self, rtype, header, payload=b""):
+                if rtype != "STEP":
+                    return append(self, rtype, header, payload)
+            journal.Journal.append = gone
+        elif op in ("full", "nostep"):
+            add = journal.Journal.append
+
+            def no_room(self, rtype, header, payload=b"", full="TRUNC" if op == "full" else "STEP"):
+                if rtype == full:
+                    journal.Journal.append = add
+                    raise OSError(errno.ENOSPC, "No space left on device")
+                return add(self, rtype, header, payload)
+            journal.Journal.append = no_room
+        elif op == "norec":
+            write = journal.Journal.append
+
+            def none(self, rtype, header, payload=b""):
+                raise OSError(errno.ENOSPC, "No space left on device")
+            journal.Journal.append = none
+        elif op == "room":
+            journal.Journal.append = write
+        elif op == "later":
+            assert runtime.confirm_truncate(bpy.data.objects["A"]), "nothing deleted"
+        elif op == "clear":
+            runtime.reset_history(bpy.context, bpy.data.objects["B"])
+        elif op == "undo":
+            bpy.ops.ed.undo()
+        elif op == "leave":
+            persistence._left()
+        elif op.isdigit():
+            runtime.goto(bpy.context, int(op))
+        else:
+            ob = bpy.data.objects[op[1]]
+            if bpy.context.view_layer.objects.active is not ob:
+                if bpy.context.object is not None and bpy.context.object.mode != "OBJECT":
+                    bpy.ops.object.mode_set(mode="OBJECT")
+                bpy.context.view_layer.objects.active = ob
+            H.enter(ob, "SCULPT")
+            seed += 1
+            R.stroke(ob, seed, known)
+        if "undo" in ops and op != "undo":
+            bpy.ops.ed.undo_push(message=op)
+    with open(path + ".state", "wb") as fh:
+        pickle.dump((state(), known), fh)
+    persistence.current_journal().flush()
+    say(path + ".ready")
+    F.time.sleep(100)                  # killed long before; never left behind
+
+
+def crashes(tag, *sessions):
+    path = F.new(tag)
+    for ops in sessions:
+        forget(path + ".ready")
+        p = F.python(os.path.abspath(__file__), "child", path, ops)
+        wait_for(path + ".ready", p)
+        kill(p, path)
+    return path
+
+
+class Window:
+    """bpy as persistence sees it with a window; there, the steps are shown in a timer (show_recovered)."""
+    app = type("app", (), {"background": False, "__getattr__": lambda self, k: getattr(bpy.app, k)})()
+
+    def __getattr__(self, k):
+        return getattr(bpy, k)
+
+
+def opened(path):
+    left, show = persistence._left, runtime.show_recovered
+
+    def was_background():               # the file before this one is left as what it was opened in
+        persistence.bpy = bpy
+        left()
+        persistence.bpy = Window()
+    persistence._left, persistence.bpy = was_background, Window()
+    shown = []
+    runtime.show_recovered = shown.append
+    try:
+        bpy.ops.wm.open_mainfile(filepath=path)
+    finally:
+        persistence.bpy, persistence._left, runtime.show_recovered = bpy, left, show
+    return shown
+
+
+def test_a_script_gets_the_file_as_saved_and_the_steps_wait():
+    path = crashes("script", "sA sA sA save 1 sA")
+    with open(path + ".state", "rb") as fh:
+        was, known = pickle.load(fh)
+    ob = lambda: bpy.data.objects["A"]
+    bpy.ops.wm.open_mainfile(filepath=path)                 # in the background: a render
+    H.assert_same(H.snapshot(ob()), known[3], "as saved")
+    assert state()["A"] == [1, 2, 3], state()
+    opened(path)                                            # then in a window
+    assert state() == was, (state(), was)
+    path = crashes("script_saves", "sA sA sA save 1 sA")
+    with open(path + ".state", "rb") as fh:
+        was, known = pickle.load(fh)
+    bpy.ops.wm.open_mainfile(filepath=path)
+    bpy.ops.wm.save_mainfile()                              # a script saves: the scene as it was, after the new stroke
+    H.assert_same(H.snapshot(ob()), known[3], "as saved, by the script")
+    bpy.ops.wm.open_mainfile(filepath=path)
+    h = runtime.history_of(ob())
+    assert state()["A"][:2] == was["A"] and h.cursor == len(h.entries) == 3, (state(), h.cursor)
+    H.assert_same(H.snapshot(ob()), known[3], "opened again")
+    runtime._goto_history(h, 2, True)
+    H.assert_same(H.snapshot(ob()), known[was["A"][1]], "the new stroke")
+
+
+def test_a_history_a_script_cleared_after_a_crash_stays_cleared():
+    path = crashes("script_clears", "sA sA sA save 1 sA")
+    bpy.ops.wm.open_mainfile(filepath=path)
+    ob = lambda: bpy.data.objects["A"]
+    as_saved = H.snapshot(ob())
+    runtime.reset_history(bpy.context, ob())
+    bpy.ops.wm.save_mainfile()
+    assert state()["A"] == [], state()
+    H.enter(ob(), "SCULPT")
+    R.stroke(ob(), 50, known := {})
+    bpy.ops.object.mode_set(mode="OBJECT")
+    bpy.ops.wm.save_mainfile()
+    was = state()["A"]
+    assert len(was) == 1, was
+    bpy.ops.wm.open_mainfile(filepath=path)
+    assert state()["A"] == was, (state(), was)
+    H.assert_same(H.snapshot(ob()), known[was[0]], "the stroke after it")
+    runtime._goto_history(runtime.history_of(ob()), 0, True)
+    H.assert_same(H.snapshot(ob()), as_saved, "opened again")
+
+
+def back(path, want=None):
+    """The file, opened again in a window, has the steps it had, each with its shape."""
+    with open(path + ".state", "rb") as fh:
+        was, known = pickle.load(fh)
+    opened(path)
+    assert state() == (want or was), f"{state()}, before the crash {was}"
+    assert not R.notes(), R.notes()
+    for name in NAMES:
+        ob = bpy.data.objects[name]
+        h = runtime.history_of(ob)
+        for i in range(len(h.entries) if h is not None else 0, 0, -1):
+            runtime._goto_history(h, i, True)
+            H.assert_same(H.snapshot(ob), known[h.entries[i - 1].seq], f"{name} at {i}")
+
+
+def test_a_stroke_after_the_slider_went_back():
+    back(crashes("once", "sA sA sA sA save 0 sA"))
+
+
+def test_opening_the_file_pushes_nothing_onto_blenders_undo():
+    """With a file from the command line there is no undo stack yet while it loads: a push ends Blender."""
+    path = crashes("no_push", "sA sA save 0 sA")
+    pushed, goto = [], runtime._goto_history
+
+    def going(*a):
+        pushed.append(datarec.push_undo())
+        return goto(*a)
+    runtime._goto_history, datarec.PUSH_IN_BACKGROUND[0] = going, True
+    try:
+        opened(path)
+        assert pushed == [False], pushed
+        assert datarec.push_undo(), "a jump after it goes onto Blender's undo as ever"
+    finally:
+        runtime._goto_history, datarec.PUSH_IN_BACKGROUND[0] = goto, False
+
+
+def test_the_same_with_global_history_after_a_first_crash():
+    back(crashes("twice", "global sA sA save sA sA", "save", "0 sA"))
+
+
+def test_two_objects_with_global_history():
+    back(crashes("objects", "global sA sB sA sB save 1 sA"))
+    back(crashes("other", "global sA sA sB sB save 0 sB"))
+
+
+def test_two_cuts_in_a_row_and_a_crash_after_each():
+    back(crashes("cuts", "sA sA sA sA save 3 sA 1 sA sA", "2 sA", "0 sA sA"))
+
+
+def test_back_on_the_slider_after_the_new_stroke():
+    back(crashes("undone", "sA sA sA save 1 sA sA 1"))
+
+
+def test_a_save_after_the_new_stroke():
+    back(crashes("saved", "sA sA sA save 1 sA save", "0 sA"))
+
+
+def test_a_crash_between_the_cut_and_the_new_stroke():
+    path = crashes("between", "sA sA sA save", "1 cut sA")
+    recs = journal.headers(persistence.journal_path(path, False))
+    assert [r[0] for r in recs if r[0] in ("TRUNC", "STEP")] == ["TRUNC"], recs
+    back(path, {"A": [1, 2, 3], "B": []})
+    path = crashes("between_unsaved", "sA save sA sA 1 cut sA")
+    back(path, {"A": [1, 2, 3], "B": []})
+
+
+def test_deleting_the_later_steps_is_kept():
+    back(crashes("later", "sA sA sA save 1 later"))
+    back(crashes("later_stroke", "sA sA sA save 2 later 1 sA", "0 later"))
+
+
+def test_deleting_the_later_steps_then_a_stroke_by_a_script():
+    path = crashes("later_script", "sA sA sA save 1 later", "sA")       # the second: in the background, on the shape as saved
+    with open(path + ".state", "rb") as fh:
+        was = pickle.load(fh)[0]["A"]
+    assert was == [1, 4], f"after what was left when Blender crashed comes the script's stroke, nothing else: {was}"
+    back(path)
+
+
+def test_a_script_goes_back_among_the_files_steps_then_a_stroke():
+    path = crashes("script_jump", "sA sA sA save 1 sA", "2 sA")
+    with open(path + ".state", "rb") as fh:
+        was = pickle.load(fh)[0]["A"]
+    assert was == [1, 4, 5], f"the stroke made before Blender crashed is gone or not in its place: {was}"
+    back(path)
+
+
+def test_the_steps_that_wait_begin_with_the_first_stroke_after_going_back():
+    """A save writes that place down (persist, "waits"): one further on, or none, and a later change cuts off what waits."""
+    bpy.ops.wm.open_mainfile(filepath=crashes("first_waits", "sA sA sA save 1 sA sA"))
+    h = runtime.history_of(bpy.data.objects["A"])
+    runtime.branch_in_memory(h)
+    assert state()["A"] == [1, 4, 5] and h.waits_at() == h.cursor == 1, (state(), h.waits_at(), h.cursor)
+
+
+def test_strokes_that_could_not_come_back_are_not_shown_as_back():
+    path = crashes("not_back", "sA sA sA save 1 sA")
+    jump = runtime._goto_history
+
+    def no_memory(*_a):
+        raise MemoryError("no memory")
+    runtime._goto_history = no_memory
+    try:
+        shown = opened(path)
+    finally:
+        runtime._goto_history = jump
+    assert state()["A"] == [1, 2, 3] and not shown and R.notes(), (state(), shown, R.notes())
+
+
+def test_the_last_step_of_the_session_before_is_gone_since():
+    path = crashes("gone_since", "sA save sA")
+    assert opened(path) and not R.notes(), R.notes()
+    persistence.current_journal().flush()
+    record = persistence.journal_path(path, False)
+    recs = [r[:3] for r in journal.headers(record, True)]
+    H.fresh()
+    recs.remove([r for r in recs if r[0] == "STEP"][-1])
+    forget(record)
+    j = journal.Journal(record)
+    for r in recs:
+        j.append(*r)
+    j.flush()
+    j.close()
+    opened(path)
+    assert state()["A"] == [1] and R.notes(), f"a step is gone and nobody says so: {state()}, {R.notes()}"
+
+
+def test_no_room_on_the_disk_for_the_cut():
+    back(crashes("full", "sA sA sA save 1 full sA sA"))
+
+
+def test_a_history_cleared_whose_first_step_had_no_room():
+    path = crashes("clear", "sA save sA norec sB room clear sB sA")
+    with open(path + ".state", "rb") as fh:
+        was = pickle.load(fh)[0]
+    opened(path)
+    assert (state()["A"], state()["B"]) == (was["A"], []), (state(), was)      # B's step stood on one that was never written
+    assert any("could not be brought back" in n for n in R.notes()), R.notes()
+
+
+def test_a_step_at_the_start_when_the_first_step_of_the_file_is_gone():
+    path = crashes("start_gone", "sA sA sA save nostep sA 0 sA")
+    replay = persistence.persist.replay
+
+    def damaged(reg, recs):              # as persist._put_history leaves a history whose first step can't be read
+        for h in reg.all():
+            if h.entries:
+                h.entries, h.cursor, h.gone = h.entries[1:], h.cursor - 1, 1
+        return replay(reg, recs)
+    persistence.persist.replay = damaged
+    try:
+        opened(path)
+    finally:
+        persistence.persist.replay = replay
+    assert state()["A"] == [2, 3], state()
+    assert any("'A'" in n for n in R.notes()), R.notes()
+
+
+def test_ctrl_z_after_the_new_stroke():
+    back(crashes("ctrl_z", "sA sA sA save 1 sA sA undo"))
+
+
+def test_a_save_and_another_branch_below_it():
+    back(crashes("saved_twice", "sA sA sA save 1 sA sA save 1 sA"))
+
+
+def test_closed_without_saving_stays_that_after_a_script_read_the_file():
+    for tag, *ops in (("left_read", "sA save sA leave"), ("left_read_branch", "sA sA sA save 1 sA leave"),
+                      ("left_killed", "sA save sA leave", ""), ("left_jumped", "sA sA save sA leave", "1 leave")):
+        path = crashes(tag, *ops)               # the second: a script that is killed, one that moves the slider
+        F.time.sleep(1)                                     # Windows lets go of a killed process's record a moment later
+        bpy.ops.wm.open_mainfile(filepath=path)             # in the background: a render
+        assert not opened(path), f"{ops}: steps the person didn't save were played as after a crash"
+
+
+def test_a_branch_closed_without_saving_stays_away_after_a_later_crash():
+    path = crashes("left_then_crash", "sB sA sA sA save 1 sA leave", "sB")      # the crash: work on B only
+    opened(path)
+    assert state()["A"] == [2, 3, 4], f"A's saved steps went for one the person didn't save: {state()}"
+
+
+def test_no_room_on_the_disk_for_the_new_stroke():
+    for n, (ops, want) in enumerate((
+            ("sA sA sA save 1 nostep sA sA", [1, 2, 3]), ("sA sA sA save 1 norec sA room sA", [1, 2, 3]),
+            ("sA sA sA save 1 sA norec sA room sA", [1, 4]), ("sA sA save nostep sA sA", [1, 2]),          # the last: #644
+            ("sA save sA sA 1 norec sA room sA", [1, 2, 3]), ("sA sA sA save 1 norec sA room sB", [1, 2, 3]),
+            ("sA sA sA save 1 norec sA room 0 sA", [5]))):       # replaces the lost one too: nothing is missing
+        path = crashes(f"no_step{n}", ops)
+        with open(path + ".state", "rb") as fh:
+            known = pickle.load(fh)[1]
+        opened(path)
+        ob = bpy.data.objects["A"]
+        h = runtime.history_of(ob)
+        assert [e.seq for e in h.entries] == want, f"{ops}: {[e.seq for e in h.entries]}, not {want}"
+        for i in range(len(h.entries), 0, -1):
+            runtime._goto_history(h, i, True)
+            H.assert_same(H.snapshot(ob), known[h.entries[i - 1].seq], f"{ops}: step {h.entries[i - 1].seq}")
+        assert bool(R.notes()) == (want != [5]), f"{ops}: a stroke is missing and nothing says so ({R.notes()})"
+
+
+def test_no_room_on_the_disk_for_the_record_that_the_branch_was_taken():
+    append = journal.Journal.append
+    for tag, ops in ("own", "sA sA sA save 1 sA"), ("global", "global sA sB sA sB save 2 sA sB"):
+        path = crashes("no_mark_" + tag, ops)
+        with open(path + ".state", "rb") as fh:
+            known = pickle.load(fh)[1]
+
+        def full(self, rtype, header, payload=b""):
+            if header.get("branch"):
+                journal.Journal.append = append
+                raise OSError(errno.ENOSPC, "No space left on device")
+            return append(self, rtype, header, payload)
+        journal.Journal.append = full
+        try:
+            opened(path)
+        finally:
+            journal.Journal.append = append
+        ob = bpy.data.objects["A"]
+        bpy.context.view_layer.objects.active = ob
+        for h in runtime.reg().all():                           # as the window shows them after a crash
+            runtime._goto_history(h, len(h.entries), True)
+        H.enter(ob, "SCULPT")
+        R.stroke(ob, 77, known)
+        want = [e.seq for e in runtime.history_of(ob).entries]
+        persistence.drain_journal_writer()
+        record = persistence.current_journal().path
+        kept = {f: open(f, "rb").read() for f in (path, record)}
+        H.fresh()                                               # the crash: both files as they were then
+        for f, data in kept.items():
+            with open(f, "wb") as fh:
+                fh.write(data)
+        opened(path)
+        ob = bpy.data.objects["A"]
+        h = runtime.history_of(ob)
+        assert [e.seq for e in h.entries] == want, f"{tag}: {[e.seq for e in h.entries]}, not {want}"
+        for i in range(len(h.entries), 0, -1):
+            runtime._goto_history(h, i, True)
+            H.assert_same(H.snapshot(ob), known[h.entries[i - 1].seq], f"{tag}: step {h.entries[i - 1].seq}")
+
+
+def test_a_step_nobody_could_write_is_told_at_that_moment_and_once():
+    path = crashes("told", "sA save sA")
+    opened(path)
+    ob, append, bar = bpy.data.objects["A"], journal.Journal.append, []
+    bpy.context.view_layer.objects.active = ob
+    H.enter(ob, "SCULPT")
+
+    def full(*_a, **_k):
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    def stroke(seed, room):
+        journal.Journal.append = append if room else full
+        R.stroke(ob, seed, {})
+        q = persistence._JW["q"]
+        if q is not None:
+            q.join()                        # not drain_journal_writer: nobody saves here
+        runtime.tick()
+        return [t for t in bar if "crash record (" in t]
+    was, big = runtime.flash_status, persistence.BIG_RECORD[0]
+    runtime.flash_status = lambda text, *_a: bar.append(text)
+    try:
+        for who, size in ("Blender itself", big), ("the helper", 1):
+            persistence.BIG_RECORD[0] = size
+            bar.clear()
+            assert not stroke(1, True), f"{who}: told with room on the disk: {bar}"
+            told = stroke(2, False)
+            assert len(told) == 1 and "No space left on device" in told[0] and "Save the file" in told[0], f"{who}: {bar}"
+            assert len(stroke(3, False)) == 1, f"{who}: told twice: {bar}"
+            stroke(4, True)
+            assert len(stroke(5, False)) == 2, f"{who}: full again after there was room, and nobody is told: {bar}"
+            stroke(6, True)
+    finally:
+        runtime.flash_status, persistence.BIG_RECORD[0], journal.Journal.append = was, big, append
+
+
+def test_a_record_an_older_hindsight_would_misread_says_so_to_it():
+    """Older builds take "members" as a list: a number stops their reading, they keep the record and ask for an update (#637)."""
+    wrote, was, write = [], dict(persistence._J), persistence._write
+
+    class Record:
+        closed, path = False, "none"
+
+        def append(self, rtype, header, payload=b""):
+            wrote.append((rtype, header))
+
+        def flush(self, fsync=True):
+            pass
+    try:
+        persistence._J.update(journal=Record(), lost={"h": 3}, told=True)
+        persistence._write(Record(), "STEP", {"hist": "h", "at": 4, "s": "me"}, None)
+        assert [(t, h.get("members")) for t, h in wrote] == [("META", persist.NEWER), ("STEP", None)], wrote
+        persistence._write = lambda j, rtype, header, fn: wrote.append((rtype, header))
+        persistence._on_journal("META", {"hist": "h", "branch": True})
+        assert wrote[-1][1]["members"] == persist.NEWER, wrote[-1]
+    finally:
+        persistence._write = write
+        persistence._J.clear()
+        persistence._J.update(was)
+    assert not isinstance(persist.NEWER, (list, tuple, str, dict))
+
+
+if __name__ == "__main__":
+    if "child" in sys.argv:
+        child(*sys.argv[sys.argv.index("child") + 1:])
+    else:
+        only = sys.argv[1] if sys.argv[0].endswith(".py") and len(sys.argv) > 1 else ""     # in Blender itself these are its own options
+        for name, fn in list(globals().items()):
+            if name.startswith("test_") and only in name:
+                H.run(fn)
+        H.finish()
