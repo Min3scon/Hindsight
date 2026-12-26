@@ -166,6 +166,8 @@ def every_way_out():
 def the_other_scene():
     """A scene Movie Mode isn't on in is on the same timeline: its settings are left alone too."""
     record(res)
+    off(C.scene)
+    beat()
     other = bpy.data.scenes.new("Other")
     beat()
     L.track_all()
@@ -189,6 +191,108 @@ def the_other_scene():
     datarec.commit("look", uids=[idmap.uid_of(x) for x in bpy.data.scenes])
     check("two scenes: no step gone or made", steps() == a, (len(a - steps()), len(steps() - a)))
     all_good()
+
+
+def play(s, last):
+    for f in range(s.frame_start, s.frame_end + 1):
+        s.frame_set(f)
+    s.frame_set(last)
+
+
+def one_step_at_the_end(name, a, sc, value=640):
+    """The changed setting: one step more, the last one; the value stays, there and back too."""
+    b, sc = steps(), sc.name
+
+    def now():
+        return bpy.data.scenes[sc].render.resolution_x
+    made = [e for h in runtime.reg().histories.values() for e in h.entries if (h.uid, e.seq) in b - a]
+    check(f"{name}: no step gone", not a - b, f"{len(a - b)} of {len(a)}")
+    check(f"{name}: one step made, the last", len(made) == 1 and made[0].seq == max(q for _u, q in b), len(made))
+    check(f"{name}: at the end, the value there", pos()[0] == pos()[1] and now() == value, (pos(), now()))
+    n = pos()[1]
+    runtime.goto(C, n - 1)
+    beat()
+    before = now()
+    runtime.goto(C, 0)
+    beat()
+    runtime.goto(C, n)
+    beat()
+    check(f"{name}: there again after the slider", now() == value and before != value, (before, now()))
+    check(f"{name}: the slider makes and cuts nothing", steps() == b, (len(b), len(steps())))
+
+
+def a_setting_changed_in_movie_mode():
+    """The person sets the film's resolution while Movie Mode is on: one step at the end, none cut (#989)."""
+    for change in (res, None):
+        for at in ("first", "middle", "last"):
+            for last in (True, False):
+                record(change)
+                a, s = steps(), C.scene
+                play(s, {"first": s.frame_start, "middle": (s.frame_start + s.frame_end) // 2, "last": s.frame_end}[at])
+                beat()
+                s.render.resolution_x = 640
+                beat()
+                check("no step while Movie Mode is on", steps() == a, len(steps() ^ a))
+                play(s, s.frame_end if last else s.frame_start)
+                off(s)
+                beat()
+                one_step_at_the_end(f"{change and 'recorded'}, changed at the {at} frame, off at the {'last' if last else 'first'}", a, s)
+    all_good()
+
+
+def changed_before_the_next_look():
+    """Movie Mode off and a setting changed at once, and a change before the first frame plays."""
+    for first in (True, False):
+        record(res)
+        a, s = steps(), C.scene
+        if not first:
+            play(s, s.frame_start)
+            off(s)
+        s.render.resolution_x = 640
+        if first:
+            s.update_tag()
+            play(s, s.frame_start)
+            off(s)
+        beat()
+        one_step_at_the_end("before the first frame" if first else "right after it went off", a, s)
+    all_good()
+
+
+def another_scene_changed_meanwhile():
+    """Of two scenes Movie Mode isn't on in one is changed while it plays, the other isn't. At the start they aren't made yet."""
+    another_scene(False)
+    another_scene(True)
+    all_good()
+
+
+def another_scene(at_start):
+    record(res)
+    off(C.scene)
+    beat()
+    two = [bpy.data.scenes.new(n) for n in ("Changed", "Unchanged")]
+    beat()
+    L.track_all()
+    for o in two:
+        o.render.resolution_x = 320
+        o.update_tag()
+        datarec.commit("Resolution", uids=[idmap.uid_of(o)])
+        beat()
+    bpy.ops.hindsight.create_time_lapse()
+    beat()
+    a, s = steps(), C.scene
+    play(s, s.frame_start)
+    s.frame_set(s.frame_end)            # (at the start they are not made yet)
+    two = [bpy.data.scenes[n] for n in ("Changed", "Unchanged")]
+    two[0].render.resolution_x = 640
+    two[0].update_tag()
+    beat()
+    s.frame_set(s.frame_start if at_start else s.frame_end - 1)
+    off(s)
+    beat()
+    datarec.commit("look", uids=[idmap.uid_of(x) for x in bpy.data.scenes])
+    two = [bpy.data.scenes[n] for n in ("Changed", "Unchanged")]
+    check("the unchanged scenes stay", (s.render.resolution_x, two[1].render.resolution_x) == (320, 320))
+    one_step_at_the_end(f"another scene, off at the start: {at_start}", a, two[0])
 
 
 def what_a_person_does_is_a_step():
@@ -217,4 +321,7 @@ if __name__ == "__main__":
     H.run(every_way_out)
     H.run(the_other_scene)
     H.run(what_a_person_does_is_a_step)
+    H.run(a_setting_changed_in_movie_mode)
+    H.run(changed_before_the_next_look)
+    H.run(another_scene_changed_meanwhile)
     H.finish()

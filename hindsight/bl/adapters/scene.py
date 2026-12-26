@@ -38,8 +38,9 @@ class SceneAdapter(Adapter):
         if not _movie_on(idb):
             # D116: while Movie Mode is on it sets the camera and the frame range itself; the
             # settings aren't read then (their coming and going is no step, datarec._owner_moves)
-            out["settings"] = scene_settings(idb)
             out.update(owned_world(idb))
+        if not any(map(_movie_on, bpy.data.scenes)):    # #989: no scene's while one plays: datarec._after_movie
+            out["settings"] = scene_settings(idb)
         # #104: read with Movie Mode on too: data that stopped being read would count as deleted
         _upd(out, "node groups", scene_groups, idb)              # D133
         _upd(out, "data no object uses", scene_loose, idb)       # D151
