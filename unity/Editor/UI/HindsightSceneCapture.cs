@@ -1330,7 +1330,7 @@ namespace Hindsight.Editor
                 {
                     var root = SessionId.Find(id) as GameObject;
                     if (root == null || !IsCaptureScene(root.scene)) continue;
-                    Walk(root.transform, gameObject => AddCreated(gameObject, steps, created));
+                    Walk(root.transform, gameObject => Take(gameObject, () => AddCreated(gameObject, steps, created)));
                 }
 
                 foreach (SessionId id in dirtyObjects)
@@ -1342,11 +1342,14 @@ namespace Hindsight.Editor
                     string sceneId = SceneIdOf(gameObject.scene);
                     if (!knownObjects.TryGetValue(GetObjectId(gameObject, sceneId), out ObjectSnapshot before))
                     {
-                        AddCreated(gameObject, steps, created);
+                        Take(gameObject, () => AddCreated(gameObject, steps, created));
                         continue;
                     }
-                    ObjectChange change = Compare(gameObject, sceneId, before);
-                    if (change != null) Add(steps, sceneId, change);
+                    Take(gameObject, () =>
+                    {
+                        ObjectChange change = Compare(gameObject, sceneId, before);
+                        if (change != null) Add(steps, sceneId, change);
+                    });
                 }
 
                 if (settingsDirty) AddSettings(steps);
@@ -1429,14 +1432,20 @@ namespace Hindsight.Editor
                     writer?.Write(step);
                     if (!replay && writer is EngineStepWriter engine) HindsightUndoSteps.instance.Recorded(pendingGroup, step.SceneId, engine.BranchOf(step.SceneId), engine.Position(step.SceneId));
                 }
-                catch (Exception exception) { ReportCaptureError(exception); }
+                catch (Exception exception)
+                {
+                    SceneObjectState first = step.Objects.Count > 0 ? step.Objects[0].After ?? step.Objects[0].Before : null;
+                    ReportCaptureError(exception, "\"" + step.Name + "\" on " + (first?.name ?? "the scene") + (step.Objects.Count > 1 ? " and " + (step.Objects.Count - 1) + " more" : ""));
+                    resync.Add(step.SceneId); // the state at the position is the scene as it is now, so later steps fit it
+                }
             }
             if (resync.Count > 0 && writer is ISceneCheckpointWriter checkpoints)
                 for (int i = 0; i < SceneManager.sceneCount; i++)
                 {
                     Scene scene = SceneManager.GetSceneAt(i);
-                    if (IsCaptureScene(scene) && resync.Contains(SceneIdOf(scene)))
-                        checkpoints.Baseline(SceneIdOf(scene), StateToKeep(scene, checkpoints));
+                    if (!IsCaptureScene(scene) || !resync.Contains(SceneIdOf(scene))) continue;
+                    try { checkpoints.Baseline(SceneIdOf(scene), StateToKeep(scene, checkpoints)); }
+                    catch (Exception exception) { ReportCaptureError(exception, "the state of " + scene.name); }
                 }
             resync.Clear();
         }
@@ -2168,11 +2177,30 @@ namespace Hindsight.Editor
             HistoryChanged?.Invoke();
         }
 
-        private static void ReportCaptureError(Exception exception)
+        private static readonly HashSet<string> said = new HashSet<string>(StringComparer.Ordinal);
+
+        /// <summary>A step that can't be made is said, and the next change is recorded as always (#858). Only a history
+        /// that can't be written stops the recording.</summary>
+        internal static void ReportCaptureError(Exception exception, string what = null)
         {
-            captureError = exception;
-            Debug.LogError("Hindsight scene capture failed: " + exception.Message);
+            if (exception is IOException || exception is UnauthorizedAccessException) captureError = exception;
+            string message = captureError != null ? "Hindsight scene capture failed: " + exception.Message
+                : "Hindsight could not record " + (what ?? "a change") + " (" + exception.Message + "). It is not on the timeline; the next change is recorded as always.";
+            if (what != null || said.Add(message)) Debug.LogError(message);
             NotifyStatusChanged();
+        }
+
+        /// <summary>One object that can't be read doesn't take the others' changes with it: it is known as it is now.</summary>
+        private static void Take(GameObject gameObject, Action read)
+        {
+            try { read(); }
+            catch (Exception exception)
+            {
+                ReportCaptureError(exception, "a change of " + gameObject.name);
+                string sceneId = SceneIdOf(gameObject.scene);
+                SetKnown(CaptureSnapshot(gameObject, sceneId, null, false));
+                resync.Add(sceneId);
+            }
         }
 
         private static void NotifyStatusChanged() => StatusChanged?.Invoke();

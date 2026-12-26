@@ -1224,10 +1224,14 @@ namespace Hindsight.Editor
                 SceneStep step = recorded?.StepTo(state, sceneId, catchUp, leftOut);
                 if (step != null && step.Objects.Count > 0)
                 {
-                    Write(step);
-                    h.Current = state.Clone();
-                    WriteCheckpoint(sceneId, h, h.Current, h.Steps.Count);
-                    return;
+                    try
+                    {
+                        Write(step);
+                        h.Current = state.Clone();
+                        WriteCheckpoint(sceneId, h, h.Current, h.Steps.Count);
+                        return;
+                    }
+                    catch (ArgumentException e) { HindsightSceneCapture.ReportCaptureError(e, "\"" + catchUp + "\""); } // too big: adopted at the position (#545)
                 }
                 // Only left-out objects changed: adopted at the position, as below.
             }
