@@ -35,7 +35,7 @@ from ..core.journal import Journal
 from ..core.registry import Registry
 from ..core.step import ids_in
 from ..core.types import SETTINGS
-from . import adapters, guard, idmap, log, runtime
+from . import guard, idmap, log, runtime
 
 TEXT_NAME = ".hindsight_history"
 DATA_PROP = "hindsight_data"            # base64 text: earlier builds (read; never written since R061)
@@ -907,7 +907,7 @@ def _hold_unused(text) -> None:
                 if not d.users and (u := idmap.uid_of(d) if d.library is None else getattr(d, "is_linked_packed", False) and idmap.ref_of(d))
                 and idmap.find(u) == d}         # not a copy with its id. Linked data: only what is packed (Blender 5), its file can't go missing
         if idle := {u: d for d in bpy.data.meshes if not d.users and d.library is None and (u := idmap.uid_of(d))}:
-            made = adapters.MADE.union((e.meta.get("extra") or {}).get("mesh_made") for h in runtime.reg().all() for e in h.entries)
+            made = {(e.meta.get("extra") or {}).get("mesh_made") for h in runtime.reg().all() for e in h.entries}
             left.update({u: d for u, d in idle.items() if u in made})
         steps = [e for h in runtime.reg().all() for e in reversed(h.entries)] if left else []
         live = set(steps)
@@ -1520,7 +1520,6 @@ def on_load_post(*args) -> None:
     _UNLISTED[0] = False
     reg = _load_registry(path, text)
     if text is not None and not _PROTECT["embed"]:
-        adapters.MADE.update(idmap.uid_of(d) for d in (text.get(KEPT_PROP) or {}).values() if isinstance(d, bpy.types.Mesh))
         text.pop(KEPT_PROP, None)
     if older_copy:
         _note("WARNING", NEWER_SEEN_TEXT if _UNLISTED[0] else OLDER_COPY_TEXT)
