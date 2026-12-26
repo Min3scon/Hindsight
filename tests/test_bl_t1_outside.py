@@ -885,12 +885,13 @@ def test_global_weights_ahead_on_a_copy_with_its_own_mesh():
 
 
 def test_global_what_a_step_on_a_shared_mesh_leaves_out():
-    """#497: as above, with shape keys: the step made at opening has neither weights nor shape keys where the copy came."""
-    back, made = lambda: runtime.global_goto(C, where()[1] - 1), []         # noqa: E731
+    """#497: as above, with shape keys: the step made at opening has neither weights nor shape keys where the copy came.
+    The copy is painted on itself: a stroke on A isn't kept a second time as a step of the copy (#837)."""
+    made = []
     with swapped("_append_outside", lambda real: lambda h, step, *a: made.append(step) or real(h, step, *a)):
         weights_ahead_and_opened(lambda: (
-            lambda: op(T.duplicate("A", linked=True)), lambda: painted("A", .3), lambda: op(T.delete(["A"])), back,
-            lambda: painted("A", .9), lambda: painted("A", .6, "h"), lambda: op(T.delete(["A"]))), keys=True)
+            lambda: op(T.duplicate("A", linked=True)), lambda: painted("A", .3), lambda: op(T.delete(["A"])),
+            lambda: painted("A.001", .9), lambda: painted("A.001", .6, "h")), keys=True)
     after = [s.after.arrays for s in made if s.kind == runtime.TOPO]
     assert after and all(after), [s.kind for s in made]
     kept = [k for arrays in after for k in arrays if k.startswith((runtime.meshio.VG_PREFIX, runtime.meshio.SK_PREFIX))]
