@@ -12,6 +12,7 @@ Moving a slider cuts far fewer steps: what the move itself leaves behind (a mate
 
 Going back with the slider no longer cuts the Edit Mode step of an imported OBJ or of a mesh without a UV map, and an object with an empty mesh no longer stops it (#918, #955, #956).
 With Global history, going back with the slider past an added shape key no longer brings the key back and cuts the steps ahead when the mesh was changed in Edit Mode after it (#987).
+Going back with the slider in a file saved by an earlier version no longer cuts steps at the place where a mesh got its first UV map (#984).
 Opening a file with unused data kept by a fake user (a mesh, a brush, a material) no longer makes Blender crash, at once or a while later (#868).
 In Blender 5, moving the slider back and forward over Shade Auto Smooth no longer loses its node group and the steps after it. Such a group is also still there after saving and opening with the slider at a place that doesn't use it.
 Deleting a material whose nodes have keyframes no longer crashes Blender 4.4 and newer a moment later (#899).
