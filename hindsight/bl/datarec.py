@@ -1839,8 +1839,15 @@ def sync_taken_names() -> None:
         for k in _NAME_KEYS:
             if st.values.get(k) == wanted and idb.name != wanted:
                 st.values[k] = idb.name
+                _GIVEN[u] = wanted, idb.name
+    for u, (wanted, given) in list(_GIVEN.items()):     # made again on the way, and the name was free: it has its own
+        idb = idmap.find(u)
+        if idb is not None and idb.name == wanted:
+            _state(u).values.update({k: wanted for k in _NAME_KEYS if _state(u).values.get(k) == given})
+            del _GIVEN[u]
 
 
+_GIVEN: dict = {}       # datablock -> (its recorded name, the one Blender gave it, recorded instead)
 _NAME_KEYS = (("rna", "name"), ("scene", adapters.SCENE_NAME))     # a scene's name is its own key (#110)
 
 
@@ -2448,6 +2455,7 @@ def forget() -> None:
     adapters.WANTED.clear()
     adapters.REF_NAMES.clear()
     adapters.NAME_TAKEN.clear()
+    _GIVEN.clear()
     adapters.COLL_NAMES.clear()
     adapters._RECREATED.clear()
     _OPS["marker"] = None
