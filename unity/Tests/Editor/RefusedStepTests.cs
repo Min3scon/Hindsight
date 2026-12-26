@@ -124,6 +124,26 @@ namespace Hindsight.Editor.Tests
         }
 
         [UnityTest]
+        public IEnumerator ASceneSavedWithARefusedChangeSaysSoWhenItIsOpenedAgain()
+        {
+            Assert.IsTrue(EditorSceneManager.SaveScene(scene, ScenePath));
+            yield return Quiet();
+            id = HindsightSceneCapture.GetSceneIdForHistory(scene);
+            yield return Refused(() => Label(big, Huge));
+            Assert.IsTrue(EditorSceneManager.SaveScene(scene));
+            yield return Quiet();
+            yield return Refused(() =>
+            {
+                EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+                scene = EditorSceneManager.OpenScene(ScenePath, OpenSceneMode.Single);
+            }, 2); // closed and opened are steps that change no object
+            big = GameObject.Find("HS_Big").GetComponent<HindsightFieldFixture>();
+            other = GameObject.Find("HS_Other").transform;
+            Assert.AreEqual(Huge.Length, big.waypoints[0].label.Length, "the scene is the file's");
+            yield return NextIsRecorded();
+        }
+
+        [UnityTest]
         public IEnumerator BehindTheNewestStepEveryPlaceAheadKeepsItsValues()
         {
             for (int x = 1; x <= 3; x++) { Move(other, x); yield return Quiet(); }

@@ -310,7 +310,14 @@ namespace Hindsight.Editor
             foreach (string id in ids)
                 if (find(id) is GameObject at && at != null) { live.ReadTree(at.transform, idOf, false); state.Objects[id] = live.Objects[idOf(at)]; }
                 else state.Objects.Remove(id);
-            state.Children.Clear(); // their order now isn't known here: SyncTo then looks at the scene's own
+            foreach (string id in ids) // one no longer between its recorded neighbours: SyncTo then looks at the scene's own order
+            {
+                if (!Objects.TryGetValue(id, out RecordedObject old) || old.State == null || !Children.TryGetValue(old.State.parentId ?? string.Empty, out List<string> list)) continue;
+                int At(int n) => find(list[n]) is GameObject at && at != null ? at.transform.GetSiblingIndex() : -1;
+                int i = list.IndexOf(id);
+                if (i < 0 || !state.Objects.TryGetValue(id, out RecordedObject now) || (now.State.parentId ?? string.Empty) != (old.State.parentId ?? string.Empty)
+                    || (i > 0 && At(i - 1) > At(i)) || (i + 1 < list.Count && At(i) > At(i + 1))) state.Children.Remove(old.State.parentId ?? string.Empty);
+            }
             return state;
         }
 
