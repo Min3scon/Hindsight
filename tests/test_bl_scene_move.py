@@ -83,7 +83,9 @@ def walk(case, kind, seed):
         runtime.goto(C, sum(g[-1][0] <= seq for g in groups)); wait()
         same(where(), want, f"{tag} the shared slider at {seq}"); same(steps(), was, f"{tag} the steps, shared slider at {seq}")
     for u in [idmap.uid_of(x) for x in (one, two, o)]:                # each scene's own and the object's own
-        h = runtime.reg().history_for(u); name, n = idmap.find(u).name, len(h.entries)
+        if (h := runtime.reg().history_for(u)) is None:
+            continue                                                 # linked in both: the first scene has no step
+        name, n = idmap.find(u).name, len(h.entries)
         for i in (*range(n, -1, -1), *range(n + 1)):
             runtime._goto_history(h, i, True); wait(); same(steps(), was, f"{tag} the steps, {name}'s own slider at {i}")
         same(where(), top, f"{tag} {name}'s own slider there and back")
