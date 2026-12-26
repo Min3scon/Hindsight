@@ -4,7 +4,7 @@ from __future__ import annotations
 import contextlib
 
 import bpy
-from .. import idmap
+from .. import guard, idmap
 from .drivers import _fcurves, _live
 from .keys import ACT_PREFIX, LMAT_PREFIX, LWORLD_PREFIX, MAT_PREFIX, NG_PREFIX, WORLD_PREFIX
 from .materials import _set_socket, _socket_value
@@ -69,6 +69,7 @@ def _end(h):
     return (h.entries[-1], bpy.context.scene.frame_current_final) if h and h.entries and h.cursor == len(h.entries) else None
 
 
+@guard.guarded("keyed")       # (an error here must not cost the person's step)
 def take_curves(idb, vals, new) -> bool:
     """#912: a keyed number that changed is the curve's only if it equals the curve now and the frame, the action or the
     curve changed since the recorded one was set: the record takes it. Else it is the person's; so is the recorded number
