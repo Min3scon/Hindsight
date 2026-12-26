@@ -6,12 +6,14 @@ import contextlib
 import bpy
 from .. import idmap
 from .drivers import _fcurves, _live
-from .keys import ANIMATED, LMAT_PREFIX, LWORLD_PREFIX, MAT_PREFIX, NG_PREFIX, WORLD_PREFIX, _MAT_CACHE
+from .keys import ACT_PREFIX, ANIMATED, LMAT_PREFIX, LWORLD_PREFIX, MAT_PREFIX, NG_PREFIX, WORLD_PREFIX, _MAT_CACHE
 from .materials import _TREE_MAT, _set_socket, _socket_value
 
-FRAMES = [0]            # how often Blender changed the frame (1, 20 and 1 again is a change too)
+_FRAME = [None]         # the frame the timer saw last
 _NOTED: dict = {}       # node tree -> what its curves played when its recorded numbers were set
-_BEFORE: dict = {}      # node tree -> its keyed numbers when this jump started
+_BEFORE: dict = {}      # node tree this jump touches -> its keyed numbers before
+_TOUCHED: dict = {}     # (datablock, key) of such a tree -> the state, did the jump write the tree?
+_LEFT: dict = {}        # history -> the last step and the frame when the slider left the end (None: of the one that jumps)
 _END: dict = {}         # node tree -> the last step, the frame and its keyed numbers when the slider left the end
 _TREES = (MAT_PREFIX, NG_PREFIX, LMAT_PREFIX, WORLD_PREFIX, LWORLD_PREFIX)
 
@@ -43,7 +45,7 @@ def _curves(nt) -> dict:
 def _note(nt, curves) -> bool:
     """Note what plays now. -> was it something else when the recorded numbers were set?"""
     ad = nt.animation_data
-    now = (FRAMES[0], bpy.context.scene.frame_current_final, ad.action.session_uid, getattr(ad, "action_slot_handle", 0), curves)
+    now = (bpy.context.scene.frame_current_final, ad.action.session_uid, getattr(ad, "action_slot_handle", 0), curves)
     was, _NOTED[nt.session_uid] = _NOTED.get(nt.session_uid), now
     return was != now
 
@@ -88,14 +90,40 @@ def take_curves(idb, vals, new) -> bool:
     return took
 
 
-def leave(h, states) -> None:
-    """A jump starts: the keyed numbers as they are now. The end of the slider shows them again, at the same frame."""
-    for st in states.values():
-        for _aid, p in st.values:
-            if (nt := tree_of(p)) is not None:
-                nums = _BEFORE.setdefault(nt.session_uid, _live_numbers(nt, _curves(nt)))
-                if (end := _end(h)) is not None:
-                    _END[nt.session_uid] = (end, nums)
+def look() -> None:
+    """The timer: frame 1, 5 and 1 again is a change too (what is noted holds only the frame of the last commit)."""
+    if (frame := bpy.context.scene.frame_current) != _FRAME[0]:
+        _FRAME[0] = frame
+        _LEFT.clear()
+        _NOTED.update(dict.fromkeys(_NOTED))
+
+
+def leave(h) -> None:
+    """A jump of this history starts."""
+    if (end := _end(h)) is not None:
+        _LEFT[h.uid] = end
+    _LEFT[None] = _LEFT.get(h.uid)
+
+
+def touch(idb, uid, st, keys) -> None:
+    """The jump is about to write these values: note the trees Blender plays for it (written, their action written, or of a
+    hidden object that may be shown) and their numbers as they are now: the end of the slider shows them again."""
+    ids = {p.partition(":")[2].partition("|")[0] for ps in keys.values() for p in ps if ":" in p}
+    hidden = isinstance(idb, bpy.types.Object) and not idb.visible_get()
+    if None not in _LEFT or not (ids or hidden):
+        return
+    every = hidden or any(p.startswith(ACT_PREFIX) for ps in keys.values() for p in ps)
+    for k in list(st.values) if every else [(a, t + i) for a in keys for i in ids for t in _TREES]:
+        if k not in st.values or not k[1].startswith(_TREES):
+            continue
+        nt = tree_of(k[1])
+        if hidden or k[1].rpartition(":")[2] in ids or nt is not None and idmap.uid_of(nt.animation_data.action) in ids:
+            _TOUCHED.setdefault((uid, k), [st, False])[1] |= k[1] in keys.get(k[0], ())
+            if nt is not None and nt.session_uid not in _BEFORE:
+                nums, end, u = _live_numbers(nt, _curves(nt)), _LEFT[None], nt.session_uid
+                _BEFORE[u] = nums
+                if end and end[1] == bpy.context.scene.frame_current_final and _END.get(u, (0,))[0] is not end:
+                    _END[u] = (end, nums)
 
 
 def settle_curves(vals, k, nt, wrote, h) -> None:

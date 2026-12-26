@@ -12,7 +12,6 @@ from . import reg
 from bpy.app.handlers import persistent
 
 from . import guard, runtime
-from .adapters import keyed
 
 DATA_PATH = "hindsight.movie_step"
 _BUSY = [False]   # re-entrancy guard (goto / keying write meshes and the Step value)
@@ -170,7 +169,6 @@ def follow_new_steps() -> None:
 
 @guard.guarded("movie")      # #113: not persistent, so loading a file takes it away (start() puts it back)
 def on_frame_change(scene, depsgraph=None) -> None:
-    keyed.FRAMES[0] += scene == bpy.context.scene
     sh = _props(scene)
     if not _active(sh):
         return  # off (or no global history): playback paused, keyframes stay

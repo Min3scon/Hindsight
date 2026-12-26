@@ -882,6 +882,7 @@ def tick(flush: bool = False) -> None:
     the object an update); otherwise only those that changed, once changes settle. flush (before a
     jump, which runs suspended): changes are recorded without waiting for them to settle."""
     rt = _rt()
+    keyed.look()
     if not flush and (rt._SUSPEND[0] or _operation_running()):
         return
     idle = not any_tracked()
@@ -1606,7 +1607,6 @@ NOT_SHOWN_TEXT = "Could not show this step on '{}': it stays as it was. No step 
 NOT_ALL_SHOWN_TEXT = "Could not show all of this step on '{}': what is missing stays as it was. No step is lost."
 
 
-_WROTE: dict = {}       # datablock this jump wrote -> its state, the values it wrote
 _PLAYED: dict = {}      # datablock whose keyframes or drivers this jump wrote -> its recorded values, did it write a driver?
 
 
@@ -1624,9 +1624,8 @@ def let_drivers_run() -> None:
                       for u in (uid, k[1].rpartition(":")[2])]      # (a material is recorded with the object)
     played = list(_PLAYED.items())
     _PLAYED.clear()
-    trees = [(st.values, k, nt, k in wrote, _rt().reg().history_for(uid)) for uid, (st, wrote) in _WROTE.items()
-             for k in st.values if (nt := keyed.tree_of(k[1])) is not None]
-    _WROTE.clear()
+    trees = [(st.values, k, nt, wrote, _rt().reg().history_for(uid)) for (uid, k), (st, wrote) in keyed._TOUCHED.items()
+             if k in st.values and (nt := keyed.tree_of(k[1])) is not None]
     ran = False
     with _rt().suspended():
         for x in again:
@@ -1662,7 +1661,9 @@ def let_drivers_run() -> None:
         for tree in trees:
             with contextlib.suppress(Exception):
                 keyed.settle_curves(*tree)
-    keyed._BEFORE.clear()
+    for d in (keyed._BEFORE, keyed._TOUCHED):
+        d.clear()
+    keyed._LEFT.pop(None, None)
 
 
 def write(idb, st: MeshState, data_keys: dict, shape: bool = False) -> None:
@@ -1675,6 +1676,8 @@ def write(idb, st: MeshState, data_keys: dict, shape: bool = False) -> None:
     whole = False       # did one fail as a whole?
     adapters.REFUSED.clear()
     drivers = adapters.core.DRIVERS_WRITTEN[0]
+    with contextlib.suppress(Exception):
+        keyed.touch(idb, idmap.uid_of(idb), st, data_keys)
     with rt.suspended():
         for aid, paths in items:
             a = adapters.ADAPTERS.get(aid)
@@ -1690,7 +1693,6 @@ def write(idb, st: MeshState, data_keys: dict, shape: bool = False) -> None:
             else:
                 if (len(adapters.REFUSED), adapters.NEAREST[0]) != before:
                     failed[aid] = set(adapters.REFUSED[before[0]:])
-        _WROTE.setdefault(idmap.uid_of(idb), (st, set()))[1].update((aid, p) for aid, ps in data_keys.items() for p in ps)
         if any(_plays(p) for ps in data_keys.values() for p in ps):
             uid = idmap.uid_of(idb)
             _PLAYED[uid] = (st, adapters.core.DRIVERS_WRITTEN[0] != drivers or _PLAYED.get(uid, (0, False))[1])
@@ -2429,8 +2431,7 @@ def forget() -> None:
     _SWITCHES.clear()
     _RECENT.clear()
     _LEFT.clear()
-    _WROTE.clear()
-    for d in (keyed._NOTED, keyed._BEFORE, keyed._END):
+    for d in (keyed._NOTED, keyed._BEFORE, keyed._TOUCHED, keyed._LEFT, keyed._END):
         d.clear()
     _UNUSED.clear()
     adapters.loose._KEPT.clear()
