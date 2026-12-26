@@ -2044,14 +2044,15 @@ def mark_changed() -> None:
         prefs.is_dirty = unsaved
 
 
-def note_jump(hists: dict, values_before: dict, values_after: dict, meshes: dict | None = None) -> None:
+def note_jump(hists: dict, values_before: dict, values_after: dict, meshes: dict | None = None, movie=False) -> None:
     """Remember a jump that was pushed onto Blender's undo stack (see on_undo). hists: history uid
     -> [cursor before, cursor after, length] for every history the jump moved; meshes: object uid ->
     [mesh fingerprint before, after] for every recorded mesh it wrote. Jumps undone in Blender and
-    not redone are dropped: a new jump starts a new line of redo."""
+    not redone are dropped: a new jump starts a new line of redo. movie: of Create time lapse, whose frames move the
+    cursors on without a jump of their own: they needn't be where it left them."""
     drop_undone_jumps()
     _JUMPS.append({"hists": {k: list(v) for k, v in hists.items()}, "vb": values_before,
-                   "va": values_after, "meshes": dict(meshes or {}), "undone": False})
+                   "va": values_after, "meshes": dict(meshes or {}), "undone": False, "movie": movie})
     del _JUMPS[:-_jumps_max()]
 
 
@@ -2094,7 +2095,7 @@ def _jump_matches(j, seen: dict) -> bool:
     back = not j["undone"]
     for hid, (cb, ca, n) in j["hists"].items():
         h = rt.reg().histories.get(hid)
-        if h is None or len(h.entries) != n or h.cursor != (ca if back else cb):
+        if h is None or len(h.entries) != n or h.cursor != (ca if back else cb) and not j.get("movie"):
             return False
     want = j["vb"] if back else j["va"]
     if not want and not j["meshes"]:
@@ -2170,6 +2171,9 @@ def _on_undo(direction: str):
                 if owner is not None:
                     rt.refresh_state_any_mode(owner)    # D204: the jump wrote into its state too
         j["undone"] = not j["undone"]
+    # Movie Mode keeps a scene it goes back over the making of: what Blender's undo brings there is beside no step
+    kept = any(("scene", adapters.SCENE_NAME) in _state(u).values and (h := rt.reg().history_for(u)) is not None
+               and h.cursor < len(h.entries) and (h.entries[h.cursor].meta.get("extra") or {}).get("scene") == "made" for u in seen)
     for uid, vals in seen.items():
         st = _state(uid)
         h = rt.reg().history_for(uid)
@@ -2184,7 +2188,7 @@ def _on_undo(direction: str):
         key = ("scene", adapters.SCENE_NAME)
         # a scene that came or went: everything comes or goes with it (no ownership moves, see _commit)
         diff = _diff(st.values, vals) if (key in st.values) != (key in vals) else _data_diff(st.values, vals)
-        if (diff or mesh_step is not None) and h is not None and h.uid not in moved:
+        if (diff or mesh_step is not None) and h is not None and h.uid not in moved and not kept:
             # the direction Blender went first: after a step that returned to an earlier state,
             # both neighbours can match
             order = ((h.cursor, False), (h.cursor - 1, True)) if direction == "redo" else \
