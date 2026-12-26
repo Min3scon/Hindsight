@@ -8,8 +8,8 @@ import tempfile
 import tests.harness as H
 import bpy
 from tests import t1_gate_lib as L
-from hindsight.bl import datarec, prefs, runtime
-from hindsight.bl.adapters import scene
+from hindsight.bl import datarec, idmap, prefs, runtime
+from hindsight.bl.adapters import objects, scene
 
 OTHER = "\\" if os.sep == "/" else "/"
 F = os.path.join(tempfile.mkdtemp(), "slashes.blend")
@@ -171,6 +171,18 @@ def test_a_change_after_the_opening_stays():
     assert not wrong, wrong
 
 
+def test_an_object_made_again_and_gone_ends_no_jump():
+    """The file has it no more as the jump ends, or nothing is known of it: the jump goes on."""
+    fresh()
+    modifier("MESH_CACHE")
+    tick()
+    uid, states = idmap.uid_of(bpy.context.object), runtime._STATES
+    states["gone"] = states.pop(uid)        # one known and not in the file, one in the file and not known
+    objects.AGAIN.update(("gone", uid))
+    datarec.resolve_missing_refs()
+    assert not objects.AGAIN
+
+
 def test_other_text_is_a_change():
     fresh()
     bpy.ops.mesh.primitive_cube_add()
@@ -327,6 +339,7 @@ def test_a_deleted_scene_comes_back_on_another_computer():
 if __name__ == "__main__":
     H.run(test_turned_slashes_make_no_step)
     H.run(test_a_change_after_the_opening_stays)
+    H.run(test_an_object_made_again_and_gone_ends_no_jump)
     H.run(test_other_text_is_a_change)
     H.run(test_real_changes_without_hindsight_are_a_step)
     H.run(test_slashes_changed_by_hand_are_a_step)
