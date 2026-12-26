@@ -186,6 +186,8 @@ def test_a_deleted_scene_comes_back_on_another_computer():
         for gone in (True, False):          # deleted when the file is opened, or there
             fresh()
             scene.scene_settings = other
+            L.track_all()
+            L.tick_like("baseline")
             sc = bpy.data.scenes.new("Second")
             sc.render.filepath, sc.render.resolution_x = PATHS[0], 640
             L.tick_like("New Scene")
