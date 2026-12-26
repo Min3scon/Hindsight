@@ -1102,14 +1102,16 @@ def _moves_only(changes: dict) -> list:
 _MAT_PATHS = (adapters.MAT_PREFIX, adapters.MATP_PREFIX, adapters.MATA_PREFIX)
 
 
-def _owner_moves(st, changes: dict) -> None:
+def _owner_moves(st, changes: dict, uid: str) -> None:
     """Values an object records for data it owns (its mesh's properties, the materials it records)
     come and go with the ownership: another user deleted, a material put in a slot. That isn't a change
     of the data, so it only becomes the new baseline (no step)."""
     for k in _moves_only(changes):
-        _a, b = changes.pop(k)
+        a, b = changes.pop(k)
         if b is MISSING:
             st.values.pop(k, None)
+            if k == _SETTINGS:
+                _KEPT.setdefault(uid, [a, a, None])
         else:
             st.values[k] = b
 
@@ -1145,7 +1147,53 @@ def flush_pending() -> bool | None:
     position and throw away every step after it. #309: True when one still waits for memory: no jump then."""
     _WAITS.clear()
     tick(flush=True)
+    if _KEPT and not adapters._movie_playing():
+        _after_movie(True)
     return bool(_WAITS)
+
+
+_SETTINGS = ("scene", "settings")
+_KEPT: dict = {}     # scene -> [its settings when Movie Mode went on, what the history holds, those a frame removed it with]
+
+
+def _after_movie(jump: bool = False) -> None:
+    """#989: no frame has a hold on these scenes' settings any more: Movie Mode is off, whichever way, or it is on in another
+    scene and everything stands at the end, or the person moves the slider. What they changed meanwhile is one step at the end."""
+    rt, changed, now = _rt(), {}, {}
+    jump = jump or not any(map(adapters._movie_on, bpy.data.scenes)) or all(h.cursor == len(h.entries) for h in rt.reg().histories.values())
+    for uid in [u for u in _KEPT if jump and not adapters._movie_on(idmap.find(u))]:
+        (was, _held, gone), sc = _KEPT[uid], idmap.find(uid)
+        now[uid] = new = gone if sc is None else adapters.scene_settings(sc)
+        if new and all(_diff({_SETTINGS: _own(v, new)}, {_SETTINGS: new}) for v in (was, _state(uid).values.get(_SETTINGS)) if v):
+            changed[uid] = new
+    try:
+        if changed:
+            with idmap.frame():
+                _commit("Change", None, True)       # what else waits is of the place shown
+            for uid in filter(idmap.find, changed):
+                _state(uid).values[_SETTINGS] = _KEPT[uid][1]
+            rt.goto._movie = True                   # the settings stay as they are on the way
+            with rt.suspended():
+                rt.global_goto(bpy.context, len(rt._groups(frozenset(rt._visible_uids()))))
+    finally:
+        rt.goto._movie = False
+        held = {uid: _KEPT.pop(uid)[1] for uid in now}
+    for uid in filter(idmap.find, now):
+        _state(uid).values[_SETTINGS] = _own(held[uid], now[uid]) if uid in changed else now[uid]
+    if changed:
+        with idmap.frame():
+            _commit("Change", list(changed), True)
+
+
+def kept(uid: str) -> dict:
+    """#989: for a file saved with Movie Mode on: the settings from before, so a change made meanwhile is a step after opening."""
+    return {_SETTINGS: _KEPT[uid][0]} if uid in _KEPT else {}
+
+
+def _own(old: dict, now: dict) -> dict:
+    """old with what Movie Mode sets itself (camera, frame range, Lock Interface) as it is now."""
+    mine = {"scene": ("camera", "frame_start", "frame_end"), "render": ("use_lock_interface",)}
+    return {**old, **{s: {**old[s], **{k: now[s][k] for k in ks if k in now[s]}} for s, ks in mine.items()}}
 
 
 @guard.guarded("datarec")
@@ -1153,6 +1201,8 @@ def commit(label: str = "Change", uids=None, mesh: bool = True, settled: bool = 
     """Record what changed on the dirty (or given) datablocks as one step per history. With mesh,
     a tracked mesh object in Object Mode whose mesh got an update is compared too, and what changed
     goes into the same step."""
+    if _KEPT and not adapters._movie_playing():
+        _after_movie()
     with idmap.frame():
         return _commit(label, uids, mesh, settled)
 
@@ -1256,7 +1306,7 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
             # #715: just opened, Blender calls a broken driver valid until it has run it: the value stays as saved
             changes = {k: (a, b if a is MISSING else adapters.drivers.with_current(b, a)) for k, (a, b) in changes.items()}
         if changes and not (made or gone):
-            _owner_moves(st, changes)         # (made or deleted: everything comes or goes with it)
+            _owner_moves(st, changes, uid)         # (made or deleted: everything comes or goes with it)
         if changes:
             adapters.drop_changed_refs(uid, changes)
         if changes and uid in _BODIES and isinstance(idb, bpy.types.Object):
@@ -1459,6 +1509,9 @@ def scene_here(uid: str, sc, st):
     try:
         if name is None:
             if sc is not None:
+                if adapters._movie_playing():
+                    now = adapters.scene_settings(sc)
+                    _KEPT.setdefault(uid, [now, now, None])[2] = now
                 scs = list(bpy.data.scenes)
                 for w in bpy.context.window_manager.windows if scs[1:] else ():
                     if w.scene == sc:             # Blender 4.2 looks after the window in use only, and crashes on one left with none
@@ -1470,6 +1523,8 @@ def scene_here(uid: str, sc, st):
             sc = bpy.data.scenes.new(name)
             sc[idmap.UID_PROP] = uid
             idmap.note(sc, uid)
+            if uid in _KEPT and _KEPT[uid][2]:
+                adapters.write_scene_settings(sc, _KEPT[uid][2])
         elif sc.name != name:
             sc.name = name
         adapters.note_name(sc, name)              # D47: another scene may hold the name (#123)
@@ -1717,6 +1772,8 @@ def write(idb, st: MeshState, data_keys: dict, shape: bool = False) -> None:
             if k in now and (k[1] in dna or not k[1].startswith(adapters.keys.DNA_PREFIX)):
                 inv = k[1] in (adapters.INV_LOOSE, adapters.INV_GROUPS)
                 st.values[k] = [u for u in now[k] if u not in waits] if inv else now[k]
+    if adapters._movie_playing() and (held := st.values.pop(_SETTINGS, None)):     # #989: a frame leaves them alone
+        _KEPT.setdefault(idmap.uid_of(idb), [adapters.scene_settings(idb), held, None])[1] = held
     _DIRTY.pop(idmap.uid_of(idb), None)
     objects = st.values.get(("scene", "objects")) if "objects" in data_keys.get("scene", ()) else None
     if isinstance(objects, (list, tuple, set, frozenset)):
@@ -1834,8 +1891,15 @@ def sync_taken_names() -> None:
         for k in _NAME_KEYS:
             if st.values.get(k) == wanted and idb.name != wanted:
                 st.values[k] = idb.name
+                _GIVEN[u] = wanted, idb.name
+    for u, (wanted, given) in list(_GIVEN.items()):     # made again on the way, and the name was free: it has its own
+        idb = idmap.find(u)
+        if idb is not None and idb.name == wanted:
+            _state(u).values.update({k: wanted for k in _NAME_KEYS if _state(u).values.get(k) == given})
+            del _GIVEN[u]
 
 
+_GIVEN: dict = {}       # datablock -> (its recorded name, the one Blender gave it, recorded instead)
 _NAME_KEYS = (("rna", "name"), ("scene", adapters.SCENE_NAME))     # a scene's name is its own key (#110)
 
 
@@ -2416,6 +2480,7 @@ def forget() -> None:
     _SWITCHES.clear()
     _RECENT.clear()
     _LEFT.clear()
+    _KEPT.clear()
     _UNUSED.clear()
     adapters.loose._KEPT.clear()
     _CLOCK.update(last=None, gap=0.0, batch=None)
@@ -2437,6 +2502,7 @@ def forget() -> None:
     adapters.WANTED.clear()
     adapters.REF_NAMES.clear()
     adapters.NAME_TAKEN.clear()
+    _GIVEN.clear()
     adapters.COLL_NAMES.clear()
     adapters._RECREATED.clear()
     _OPS["marker"] = None
