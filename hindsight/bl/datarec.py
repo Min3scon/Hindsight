@@ -2212,7 +2212,7 @@ def _on_undo(direction: str):
             seen[uid] = {}        # #110: Blender's undo took a scene away (its making, or a jump's)
     if not seen:
         return set()
-    moved = set()
+    moved, unknown = set(), []
     # Blender's undo reaches the newest jump not undone yet, its redo the oldest undone one; it
     # counts only while the histories are where that jump left them and the data (values and
     # meshes) is exactly the state on its other side.
@@ -2274,9 +2274,21 @@ def _on_undo(direction: str):
                         h.cursor += d
                     moved.add(h.uid)
                     break
+            else:
+                if h.cursor < len(h.entries):
+                    unknown.append((h, st, vals, mesh_step))
+                    continue
         st.values = vals
         if mesh_step is not None:
             rt._apply_to_state(st, mesh_step)
+    ended = {h.uid for h in {x[0].uid: x[0] for x in unknown}.values() if h.uid not in moved and rt.to_end(h)}
+    for h, st, vals, mesh_step in unknown:
+        if h.uid not in ended:
+            st.values = vals
+            if mesh_step is not None:
+                rt._apply_to_state(st, mesh_step)
+            if h.uid not in moved:
+                h.cursor = len(h.entries)       # across a change of mesh: the scene's state, as before
     for uid in set(_SWITCHES) - queued:
         h = rt.reg().history_for(uid)
         if h is not None and h.uid in moved and not _of_another_mesh(h):
