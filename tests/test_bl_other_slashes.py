@@ -46,6 +46,15 @@ def test_turned_slashes_are_no_change_another_path_is():
         assert sum(n for _u, _c, n in now) == sum(n for _u, _c, n in was) + more, (was, now)
 
 
+def test_only_paths_and_as_blender_leaves_them():
+    """Windows keeps the first two characters of a path, Linux and macOS those of \\\\server; any other text was changed."""
+    for a, b in (("/tmp/", "/tmp\\"), ("//tex/a.png", "//tex\\a.png"), ("\\\\pc\\a.png", "\\\\pc/a.png")):
+        for name, same in (("filepath", True), ("cache_directory", True), ("body", False), ("expression", False), ("default_value", False)):
+            for was, now in (({("scene", name): a}, {("scene", name): b}), ({("scene", "x"): [{name: a}]}, {("scene", "x"): [{name: b}]})):
+                assert runtime.turned(was, now) == (now if same else was), (name, a, b)
+
+
 if __name__ == "__main__":
     H.run(test_turned_slashes_are_no_change_another_path_is)
+    H.run(test_only_paths_and_as_blender_leaves_them)
     H.finish()

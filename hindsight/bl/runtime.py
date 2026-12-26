@@ -3144,14 +3144,22 @@ def _to_the_end(ob, u, h, st, left) -> bool:
     return True
 
 
-def turned(was, now):
+_PATHS: set = set()     # the names of the properties that hold a path, asked of Blender once
+
+
+def turned(was, now, name=""):
     """#901: was, with the paths as Blender writes them when it opens a file from another system: /tmp\\ is /tmp/ on Linux
-    and macOS. Only the slashes differ, and only this system's way: nobody changed that."""
+    and macOS, //a/b is //a\\b on Windows. Only the slashes of a path differ: nobody changed that. Other text did change."""
     if isinstance(was, dict) and isinstance(now, dict):
-        return {k: turned(v, now[k]) if k in now else v for k, v in was.items()}
+        return {k: turned(v, now[k], k[-1] if isinstance(k, tuple) else k) if k in now else v for k, v in was.items()}
     if type(was) is type(now) and isinstance(was, (list, tuple)) and len(was) == len(now):
-        return type(was)(map(turned, was, now))
-    return now if isinstance(was, str) and isinstance(now, str) and was.replace("/\\".replace(os.sep, ""), os.sep) == now else was
+        return type(was)(turned(a, b, name) for a, b in zip(was, now))
+    if not (isinstance(was, str) and isinstance(now, str) and was != now and was.replace("\\", "/") == now.replace("\\", "/")):
+        return was
+    if not _PATHS:      # (default_value: a text socket has that name too)
+        _PATHS.update(p.identifier for t in dir(bpy.types) for p in getattr(getattr(bpy.types, t), "bl_rna", bpy.types.ID.bl_rna).properties
+                      if getattr(p, "subtype", "") in ("FILE_PATH", "DIR_PATH") and p.identifier != "default_value")
+    return now if name in _PATHS else was
 
 
 def _values_changed(old, now) -> bool:
