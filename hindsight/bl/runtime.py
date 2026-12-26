@@ -2976,7 +2976,7 @@ def saved_prints() -> dict:
             if isinstance(ob, bpy.types.Object) and ob.type == "MESH" and ob.data is not None:
                 rec["mesh"] = mesh_fingerprint(ob)
             if u in tracked:
-                rec["values"] = [[a, p, v] for (a, p), v in sorted(datarec.capture(ob).items())]
+                rec["values"] = [[a, p, v] for (a, p), v in sorted({**datarec.capture(ob), **datarec.kept(u)}.items())]
                 # D57: references still waiting for a deleted object to come back
                 miss = [[path, ref, a, ap, adapters.WANTED[(u, a, ap)], datarec.ref_label(ref)]
                         for path, (ref, a, ap) in sorted((adapters.MISSING_REFS.get(u) or {}).items())
@@ -3417,7 +3417,7 @@ def _check_outside(ob, u, rec, left, changed, copy, back, same) -> bool:
                 and not (isinstance(ob, bpy.types.Object) and is_excluded(ob))):
             now = datarec.capture(ob)
             changes = datarec._diff(st.values, now)
-            datarec._owner_moves(st, changes)
+            datarec._owner_moves(st, changes, u)
             if (changes or h in back) and not _to_the_end(ob, u, h, st, left):
                 st.values = dict(old)
                 if _after_all(h, left):
