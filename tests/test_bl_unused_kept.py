@@ -51,12 +51,18 @@ def test_cleared_or_deleted_at_the_start_wins():
         m = bpy.data.materials.get("Kept"); assert m is None or act is MAT[2] and not m.use_fake_user, "back by itself"
 
 
+def test_one_held_drag_there_and_back():
+    h, c = start(*MAT)[1], []; end = len(h.entries)
+    for pos, final in ((0, False), (end, False), (end, True)): runtime.goto(bpy.context, pos, final=final, compared=c); done()
+    assert bpy.data.materials["Kept"].use_fake_user and len(h.entries) == end
+
+
 def test_an_action_kept_with_a_fake_user():
     walk("actions", lambda ob: (ob.keyframe_insert("location", frame=1), setattr(ob.animation_data.action, "name", "Kept")), lambda ob: setattr(ob.animation_data, "action", None))
     ob = bpy.context.object; ob.animation_data.action = a = bpy.data.actions["Kept"]; adapters.loose._KEPT[idmap.claim(a)] = False
     adapters.loose._queue_left_action(ob, lambda path: []); assert not adapters.loose._LOOSE_GONE, "goes with its object"
 
 
-for fn in (test_a_material_kept_with_a_fake_user, test_cleared_or_deleted_at_the_start_wins, test_an_action_kept_with_a_fake_user):
+for fn in (test_a_material_kept_with_a_fake_user, test_one_held_drag_there_and_back, test_cleared_or_deleted_at_the_start_wins, test_an_action_kept_with_a_fake_user):
     H.run(fn)
 H.finish()

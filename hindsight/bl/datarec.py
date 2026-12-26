@@ -1973,6 +1973,8 @@ def left_behind(moves, first=None, gone=()):
                 now = {("scene", p): v for f in (adapters.scene_loose, adapters.scene_groups) for p, v in f(idb, uid).items() if p != adapters.keys.COMP_TREE}
                 keys = now.keys() ^ {k for k in was if k[1].startswith(_LOOSE)}
                 keys |= {(i, x) for i in invs if i in now and i in was for x in {*now[i]} ^ {*was[i]}}
+            if mine is None and not thing:       # a held drag goes there and back before it settles
+                adapters.loose._KEPT.update({k[1][len(adapters.keys.META_PREFIX):]: True for k, v in was.items() if k[1].startswith(adapters.keys.META_PREFIX) and v[0] == "lm" and v[2]})
             keys = {k for k in keys if k[1].rpartition(":")[2] not in gone}
             found |= {(thing and u, k) for k in keys}
             rest = {k for k in keys if (thing and u, k) not in mine} if mine is not None else set()
