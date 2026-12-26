@@ -265,7 +265,8 @@ def another_scene_changed_meanwhile():
     all_good()
 
 
-def another_scene(at_start):
+def two_more_scenes():
+    """A time lapse with two more scenes on its timeline, each with a setting of its own; the last frame shows them."""
     record(res)
     off(C.scene)
     beat()
@@ -282,6 +283,11 @@ def another_scene(at_start):
     a, s = steps(), C.scene
     play(s, s.frame_start)
     s.frame_set(s.frame_end)            # (at the start they are not made yet)
+    return a, s
+
+
+def another_scene(at_start):
+    a, s = two_more_scenes()
     two = [bpy.data.scenes[n] for n in ("Changed", "Unchanged")]
     two[0].render.resolution_x = 640
     two[0].update_tag()
@@ -295,6 +301,58 @@ def another_scene(at_start):
     two = [bpy.data.scenes[n] for n in ("Changed", "Unchanged")]
     check("the unchanged scenes stay", (s.render.resolution_x, two[1].render.resolution_x) == (320, 320))
     one_step_at_the_end(f"another scene, off at the start: {at_start}", a, two[0])
+
+
+def another_scene_changed_in_movie_mode():
+    """Movie Mode stays on: a setting of another scene is a step at once at the last frame, further back when Movie Mode
+    goes off (the slider doesn't move before that). Looking at a scene the frames moved is none."""
+    for at_end in (True, False):
+        a, s = two_more_scenes()
+        h = runtime.reg().history_for(idmap.uid_of(bpy.data.scenes["Changed"]))
+        while not at_end and h.cursor == len(h.entries):
+            s.frame_set(s.frame_current - 1)
+        name = f"another scene in Movie Mode, at the end: {at_end}"
+        datarec.commit("look", uids=[idmap.uid_of(x) for x in bpy.data.scenes])
+        check(f"{name}: a look makes and cuts nothing", steps() == a, (len(a - steps()), len(steps() - a)))
+        o = bpy.data.scenes["Changed"]
+        o.render.resolution_x = 640
+        o.update_tag()
+        beat()
+        if not at_end:
+            off(s)
+            beat()
+        check(f"{name}: one step made, none gone", len(steps() - a) == 1 and not a - steps(), (len(a - steps()), len(steps() - a)))
+        check(f"{name}: the value stays", bpy.data.scenes["Changed"].render.resolution_x == 640)
+        off(s)
+        beat()
+    all_good()
+
+
+def renamed_before_the_next_look():
+    """An object renamed between two frames, or right after Movie Mode went off: the person's step, and the name stays."""
+    for how in ("between two frames", "at the last frame", "right after it went off"):
+        record(None)
+        a, s = steps(), C.scene
+        play(s, s.frame_end)
+        if how == "between two frames":
+            s.frame_set(s.frame_end - 1)
+        elif how == "right after it went off":
+            off(s)
+        s.objects["Cube"].name = "Moon"
+        if how == "between two frames":
+            s.frame_set(s.frame_end)
+        off(s)
+        beat()
+        runtime.goto(C, pos()[1])
+        beat()
+        b = steps()
+        check(f"renamed {how}: one step made, none gone", len(b - a) == 1 and not a - b, (len(a - b), len(b - a)))
+        runtime.goto(C, 0)
+        beat()
+        runtime.goto(C, pos()[1])
+        beat()
+        check(f"renamed {how}: the name is there again", "Moon" in s.objects and steps() == b, sorted(o.name for o in s.objects))
+    all_good()
 
 
 def save_and_open():
@@ -413,6 +471,8 @@ if __name__ == "__main__":
     H.run(a_setting_changed_in_movie_mode)
     H.run(changed_before_the_next_look)
     H.run(another_scene_changed_meanwhile)
+    H.run(another_scene_changed_in_movie_mode)
+    H.run(renamed_before_the_next_look)
     H.run(the_person_works_in_another_scene)
     H.run(saved_with_a_changed_setting)
     H.finish()
