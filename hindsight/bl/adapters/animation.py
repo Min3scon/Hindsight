@@ -1,6 +1,8 @@
 """Data adapters: actions, drivers and NLA (see ADAPTERS.md)."""
 from __future__ import annotations
 
+from collections import Counter
+
 import bpy
 from .. import idmap
 from .core import DRIVERS_WRITTEN, refused, _UI_PROPS, set_struct_values, struct_values
@@ -231,6 +233,22 @@ def action_owner_map() -> dict:
     if fc is not None:
         fc["act_owner"] = out
     return out
+
+
+def slot_players(action, slot) -> int:
+    """How many datablocks play this slot of the action. Never slot.users(): Blender still lists a deleted material's node
+    tree there, and touching that crashes (#899). Counted from the datablocks that exist, once a recorder frame."""
+    fc = {} if (fc := idmap.frame_cache()) is None else fc
+    if "slot_players" not in fc:
+        n = fc["slot_players"] = Counter()
+        for a, users in bpy.data.user_map(key_types={"ACTION"}).items():
+            for b in users if a.users > 1 + bool(a.use_fake_user) else ():      # (one user: nobody asks)
+                played = [{getattr(p.action_slot, "handle", None) for p in (ad, *(s for t in ad.nla_tracks for st in t.strips
+                                                                                 for s in (st, *st.strips))) if p.action == a}
+                          for x in (b, getattr(b, "node_tree", None)) if (ad := getattr(x, "animation_data", None)) is not None]
+                for hs in played if any(played) else [{s.handle for s in a.slots}]:     # (a constraint: any slot)
+                    n.update((a.session_uid, h) for h in hs)
+    return fc["slot_players"][action.session_uid, slot.handle]
 
 
 def owned_action(ob) -> dict:
