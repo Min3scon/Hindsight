@@ -57,6 +57,20 @@ def _tmp_path() -> str:
     return path
 
 
+@contextlib.contextmanager
+def guests():
+    """What this block loads into the open file goes again at its end, also after an error. (Never Blender's temporary
+    data for that: it damages Blender's memory by itself, in 4.2 to 5.3, and Blender ends at some later time.)"""
+    from . import runtime
+    kinds = [k for k in dir(bpy.data) if isinstance(getattr(bpy.data, k), bpy.types.bpy_prop_collection)]
+    ours = {d.as_pointer() for k in kinds for d in getattr(bpy.data, k)}
+    with runtime.suspended():
+        try:
+            yield
+        finally:
+            bpy.data.batch_remove([d for k in kinds for d in getattr(bpy.data, k) if d.as_pointer() not in ours])
+
+
 def snapshot_bytes(me) -> bytes:
     """The mesh datablock as the bytes of a .blend file."""
     path = _tmp_path()

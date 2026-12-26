@@ -163,7 +163,8 @@ def _file_snapshots(out: dict, inv: list, recorded=None, claim=idmap.claim) -> N
         rec = recorded(SNAP_PREFIX + u)
         if isinstance(rec, list):
             _UNMATCHED.discard(u)
-            if len(rec) >= 5 and rec != seen[u][1] and _same_as_recorded(u, seen[u], rec, recorded):
+            if len(rec) >= 5 and rec != seen[u][1] and (d := idmap.find(u)) and d.users and _same_as_recorded(
+                    d, seen[u], rec, recorded):
                 seen[u][1] = rec
     _SNAP_READ[0] = True
     _SNAPS.clear()
@@ -203,39 +204,40 @@ def _with_dna(rec, values, recorded):
     return raw
 
 
-def _same_as_recorded(uid, c, rec, recorded) -> bool:
+def _same_as_recorded(idb, c, rec, recorded) -> bool:
     """D156: after a file is opened, a datablock is unchanged when its digest is its recorded snapshot's, or
-    that snapshot's once Blender reads it (4.2 gives a brush with no cavity curve one; another Blender's
-    snapshot is read with its own DNA): loaded into a separate main and written again from there."""
+    when Blender reads both the same (4.2 gives a brush with no cavity curve one; another Blender's snapshot is
+    read with its own DNA): each loaded into the file for a moment and written again from there, so both get
+    the same new names in it. Loading clears the fake user: compared by itself, as the name is."""
     from .. import multires
     raw = _unb64(rec[2])
     if _digest(raw, multires.blend_blocks(raw), _DINFO.get(rec[1], ((), {}))) == c[2]:
         return True
     raw = _with_dna(rec, {}, recorded)
-    if raw is None or not hasattr(bpy.data, "temp_data"):
+    if raw is None or rec[3:5] != [idb.name, bool(idb.use_fake_user)]:
         return False
-    src_path, out = multires._tmp_path(), multires._tmp_path()
     try:
-        with open(src_path, "wb") as fh:
-            fh.write(raw)
-        with bpy.data.temp_data() as td:
-            with td.libraries.load(src_path, link=False) as (src, dst):
-                setattr(dst, rec[0], list(getattr(src, rec[0])))
-            x = next((i for i in getattr(td, rec[0]) if i.get(idmap.UID_PROP) == uid), None)
-            if x is None:
-                return False
-            x.use_fake_user = bool(rec[4])      # #868: 4.2 gives a brush it loads one
-            td.libraries.write(out, {x}, fake_user=False)
-        with open(out, "rb") as fh:
-            w = fh.read()
+        return _read_again(rec, raw) == _read_again(rec, multires.snapshot_bytes(idb))
     except Exception as e:      # then it reads as changed: a step, never a lost change
         log.error_once(("snap_reread", str(e)), f"could not compare {rec[3]} with its snapshot: {e}", e)
         return False
+
+
+def _read_again(rec, raw: bytes) -> bytes:
+    """The digest of rec's datablock in the snapshot raw once this Blender has read it."""
+    from .. import multires
+    path = multires._tmp_path()
+    try:
+        with open(path, "wb") as fh:
+            fh.write(raw)
+        with multires.guests():
+            with bpy.data.libraries.load(path, link=False) as (_src, dst):
+                setattr(dst, rec[0], [rec[3]])
+            w = multires.snapshot_bytes(getattr(dst, rec[0])[0])
     finally:
-        for f in (src_path, out):
-            with contextlib.suppress(OSError):
-                os.remove(f)
-    return _dna_digest(w, multires.blend_blocks(w))[2] == c[2]
+        with contextlib.suppress(OSError):
+            os.remove(path)
+    return _dna_digest(w, multires.blend_blocks(w))[2]
 
 
 def _load_snapshot(uid, rec, values, recorded):
