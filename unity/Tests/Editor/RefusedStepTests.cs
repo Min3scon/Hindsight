@@ -307,6 +307,8 @@ namespace Hindsight.Editor.Tests
         [UnityTest]
         public IEnumerator AfterUndoOfTheNextChangeEveryPlaceShowsItsOwnValues([Values(0, 1, 2, 3)] int undos)
         {
+            if (undos == 3) Assert.IsTrue(EditorSceneManager.SaveScene(scene, ScenePath)); yield return Quiet(); // its objects keep their IDs with Record off and on
+            id = HindsightSceneCapture.GetSceneIdForHistory(scene);
             for (int x = 1; x <= 2; x++) { Move(other, x); yield return Quiet(); }
             int at = Writer.Position(id);
             yield return Refused(() => Label(big, Huge));
@@ -321,7 +323,11 @@ namespace Hindsight.Editor.Tests
             {
                 LogAssert.Expect(LogType.Error, NotRecorded);
                 HindsightSceneCapture.refused.Clear();
-                foreach (bool on in new[] { false, true }) { HindsightSettings.Preferences.recordingEnabled = on; HindsightSettings.Save(); yield return Quiet(); }
+                foreach (bool on in new[] { false, true }) { HindsightSettings.Preferences.recordingEnabled = on; HindsightSettings.Save(); yield return null; } // no writer while it is off
+                yield return CheckpointTests.WaitUntil(() => HindsightSceneCapture.IsRecording, "recording");
+                yield return Quiet();
+                Assert.IsTrue(HindsightSceneCapture.refused.ContainsKey(id), "the scene was compared, and the change refused again");
+                Assert.AreEqual(at, Writer.Position(id), "no step nobody made");
             }
             foreach (int step in undos == 0 ? new[] { at, at - 1, at + 1 } : new[] { at - 1, at + 1, at })
             {
@@ -329,7 +335,7 @@ namespace Hindsight.Editor.Tests
                 Assert.AreEqual(step > at ? Huge.Length : 1, big.waypoints[0].label.Length, "the text at place " + (step - at));
                 CheckpointTests.AssertSame(CheckpointTests.Live(scene), Here(), "the scene is that place's state");
             }
-            yield return NextIsRecorded(); // on a branch of its own
+            yield return Recorded(() => Move(other, 9)); // 7 is where the next step has it: no change
         }
 
         [UnityTest]
@@ -349,7 +355,7 @@ namespace Hindsight.Editor.Tests
         [Test]
         public void IdsWithAQuoteAreReadBackAsTheyAre()
         {
-            var step = new SceneStep { SceneId = id, Name = "Edit", Also = new[] { "a\"b" } };
+            var step = new SceneStep { SceneId = id, Name = "Edit", Scene = new SceneEvent { kind = "saved", sceneId = id }, Also = new[] { "a\"b" } };
             CollectionAssert.AreEqual(new[] { "a\"b" }, SceneState.ObjectIds(JournalStepWriter.ToRecord(step).CopyPayload()));
         }
 
