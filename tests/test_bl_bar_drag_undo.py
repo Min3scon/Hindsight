@@ -67,7 +67,80 @@ def test_there_and_back_over_moves_is_no_entry():
     played([2, "end"], 0)
 
 
+def leap(way, n):
+    """n of Blender's undos or redos in one, as Edit > Undo History does: its handlers run once"""
+    lists = [getattr(bpy.app.handlers, f"{w}_{p}") for w in ("undo", "redo") for p in ("pre", "post")]
+    held = [list(x) for x in lists]
+    runtime.before_undo()
+    for x in lists:
+        x.clear()
+    try:
+        for _ in range(n):
+            getattr(bpy.ops.ed, way)()
+    finally:
+        for x, y in zip(lists, held):
+            x.extend(y)
+    getattr(runtime, "on_" + way)()
+
+
+def landed(acts, want):
+    """three moves, then acts: a number is a drag of the bar there, "move" a move, (way, n) n of Blender's undos in one. The bar
+    stands at want ("end": its end) and the move after it cuts nothing the bar doesn't stand in front of"""
+    H.fresh()
+    prefs.FORCE["record_scope"] = "EVERYTHING"
+    H.make_mesh(8, name="O")
+    L.track_all()
+    datarec.finish_operation("set up")
+    look()
+    C.scene.hindsight.use_global = True
+    u, x = RealUndo(), iter(range(1, 99))
+
+    def move():
+        u.op("move", lambda: T.translate("O", (next(x), 0, 0)).run())
+    try:
+        for _ in range(3):
+            move()
+        for a in acts:
+            if a == "move":
+                move()
+            elif isinstance(a, int):
+                bar([runtime.scrub_info(C)["pos"], a])
+            else:
+                before = ids()
+                leap(*a)
+                assert ids() == before, f"{a} made or cut a step"
+        at = runtime.scrub_info(C)
+        assert at["pos"] == (at["len"] if want == "end" else want), f"the bar is at {at['pos']} of {at['len']}, not {want}"
+        kept = [s for v in ids().values() for s in v][:at["pos"]]
+        move()
+        assert [s for v in ids().values() for s in v][:-1] == kept, "the move after it cut a step"
+    finally:
+        u.close()
+
+
+def test_undo_history_to_a_place_no_step_shows():
+    """the bar goes to its end with the end's state: the next change cuts nothing (#578)"""
+    landed([1, "move", ("undo", 2), ("redo", 2)], "end")
+    landed([1, 3, "move", ("undo", 5)], "end")
+    landed([("undo", 1), 1, ("undo", 2)], 1)                  # the scene is the one after move 1: the bar stands where it shows
+    landed([1, ("undo", 1), ("redo", 1)], 1)
+    landed([1, 2, ("undo", 1)], 1)
+
+
+def test_a_mode_seen_inside_an_undo_makes_no_step():
+    runtime.before_undo()
+    seen = []
+    active, runtime._active = runtime._active, lambda: seen.append(1)
+    try:
+        runtime.check_mode_transition()
+        assert not seen, "it looked at the mode before the slider followed"
+        runtime._after_native_undo()
+        assert not runtime._IN_UNDO[0]
+    finally:
+        runtime._active = active
+
+
 if __name__ == "__main__":
-    for t in (test_there_and_back, test_to_the_start, test_one_step_back, test_there_and_back_over_moves_is_no_entry):
+    for t in (test_undo_history_to_a_place_no_step_shows, test_a_mode_seen_inside_an_undo_makes_no_step, test_there_and_back, test_to_the_start, test_one_step_back, test_there_and_back_over_moves_is_no_entry):
         H.run(t)
     H.finish()

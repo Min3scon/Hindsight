@@ -1154,6 +1154,8 @@ def commit(obj, label: str | None = None, mode: str | None = None, full: bool = 
             # or drops later ones: put the mesh back and say so.
             _put_back_after_native_undo(obj, st, step, NATIVE_UNDO_EDIT_TEXT)
             return None
+        if _undo and to_end(h):
+            return None
     if visit and native and _undo:           # 5.2.6 has an undo stop with Dyntopo off and the mesh in triangles (#579)
         snap = meshio.read_snapshot(obj.data, ob=obj, extras=extras_on(obj) or topo_extras_on(obj))
         _PAUSED.add(uid)
@@ -1396,6 +1398,8 @@ def _enter(obj) -> None:
 
 
 def check_mode_transition() -> None:
+    if _IN_UNDO[0]:
+        return                 # a step made now would cut the ones after a slider that hasn't followed; the tick looks again
     if _SUSPEND[0]:
         return
     obj = _active()
@@ -1469,6 +1473,7 @@ def _on_depsgraph(scene, depsgraph=None) -> None:
 
 @guard.guarded("recorder")
 def _tick_once() -> bool:
+    _IN_UNDO[0] = False        # no timer runs inside an undo: one that never ended stops nothing
     check_mode_transition()
     painting = _watch_image_paint()
     multires.flush()
@@ -1587,8 +1592,15 @@ def tick() -> float:
 
 
 OP_GROUP = [None]             # [first step number] while one operator's changes are recorded (D52)
+_IN_UNDO = [False]            # between undo_pre and undo_post: the scene is the new one, the slider not yet (check_mode_transition)
 UNDO_DIRECTION = ["undo"]      # which way Blender's last undo or redo went (see commit, datarec.on_undo)
 UNDO_MOVES = [0]               # histories moved by Blender's undo or redo: Movie Mode's Step value follows (#107)
+
+
+@persistent
+@guard.guarded("undo_sync")
+def before_undo(*_a) -> None:
+    _IN_UNDO[0] = True
 
 
 @persistent
@@ -1607,8 +1619,21 @@ def on_redo(*_a) -> None:
     _after_native_undo()
 
 
+def to_end(h) -> bool:
+    """Blender's undo went to a place no step beside h's slider shows: the slider goes to the end and the end's state is
+    held, so the next change cuts no step and holds what differs. False: nothing done, it is there or a change of mesh lies between"""
+    if h.cursor >= len(h.entries) or any(datarec.is_switch(e.meta) for e in h.entries[h.cursor:]):
+        return False
+    h.goto(len(h.entries), {m: _STATES[m] for m in h.members if m in _STATES})
+    _journal("CURSOR", {"hist": h.uid, "cursor": h.cursor})
+    UNDO_MOVES[0] += 1
+    tag_redraw_all()
+    return True
+
+
 def _after_native_undo() -> None:
     """Compare the mesh with our state (commit() detects the match)."""
+    _IN_UNDO[0] = False
     _GEN[0] += 1
     try:
         idmap.restore_after_undo()        # D42: ids set after Blender's undo push come back first
@@ -1638,7 +1663,8 @@ def _after_native_undo() -> None:
             commit_edit(obj, "Edit")
 
 
-_HANDLERS = (("depsgraph_update_post", on_depsgraph), ("undo_post", on_undo), ("redo_post", on_redo))
+_HANDLERS = (("depsgraph_update_post", on_depsgraph), ("undo_pre", before_undo), ("redo_pre", before_undo),
+             ("undo_post", on_undo), ("redo_post", on_redo))
 
 
 def ensure_handlers() -> list:
