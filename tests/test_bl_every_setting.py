@@ -260,7 +260,7 @@ def settle():
 
 def takes(get, path, i):
     """Which other value stays, in a Blender without Hindsight (None: it is computed, or there is nothing to choose)."""
-    if i == "seed" and not val(get(path), i):
+    if i == "seed" and isinstance(get(path), T.FieldSettings) and not val(get(path), i):
         put(get(path), i, 1)     # a new force field takes its seed from the clock: 0 can't be put back
     a, old = val(get(path), i), getattr(get(path), i)
     old = old if isinstance(old, T.ID) else a
