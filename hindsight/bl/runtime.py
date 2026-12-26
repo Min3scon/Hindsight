@@ -1391,6 +1391,8 @@ def _enter(obj) -> None:
 
 
 def check_mode_transition() -> None:
+    if _IN_UNDO[0]:
+        return                 # a step made now would cut the ones after a slider that hasn't followed; the tick looks again
     if _SUSPEND[0]:
         return
     obj = _active()
@@ -1464,6 +1466,7 @@ def _on_depsgraph(scene, depsgraph=None) -> None:
 
 @guard.guarded("recorder")
 def _tick_once() -> bool:
+    _IN_UNDO[0] = False        # no timer runs inside an undo: one that never ended stops nothing
     check_mode_transition()
     painting = _watch_image_paint()
     multires.flush()
@@ -1582,6 +1585,7 @@ def tick() -> float:
 
 
 OP_GROUP = [None]             # [first step number] while one operator's changes are recorded (D52)
+_IN_UNDO = [False]            # between undo_pre and undo_post: the scene is the new one, the slider not yet (check_mode_transition)
 UNDO_DIRECTION = ["undo"]      # which way Blender's last undo or redo went (see commit, datarec.on_undo)
 UNDO_MOVES = [0]               # histories moved by Blender's undo or redo: Movie Mode's Step value follows (#107)
 
@@ -1591,6 +1595,7 @@ UNDO_MOVES = [0]               # histories moved by Blender's undo or redo: Movi
 def before_undo(*_a) -> None:
     """Before Blender's undo or redo: the number in the scenes (datarec._crossed)."""
     datarec._MARK[2] = datarec._mark()
+    _IN_UNDO[0] = True
 
 
 @persistent
@@ -1611,6 +1616,7 @@ def on_redo(*_a) -> None:
 
 def _after_native_undo() -> None:
     """Compare the mesh with our state (commit() detects the match)."""
+    _IN_UNDO[0] = False
     _GEN[0] += 1
     try:
         idmap.restore_after_undo()        # D42: ids set after Blender's undo push come back first
