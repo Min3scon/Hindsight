@@ -2126,6 +2126,18 @@ def _on_undo(direction: str):
     return moved
 
 
+def groups_after_jump() -> None:
+    """A node group whose object a jump took away or brought back joins or leaves the scene's own list (D133): not a
+    change, or the next look records it and cuts every step ahead (#838)."""
+    for sc in bpy.data.scenes:
+        if sc.library is None and is_tracked(sc) and ("scene", adapters.INV_GROUPS) in (vals := _state(idmap.uid_of(sc)).values):
+            now = {("scene", k): v for k, v in adapters.scene.scene_groups(sc).items() if k != adapters.keys.COMP_TREE}
+            for k in [k for k, v in vals.items() if k[1].startswith((adapters.keys.NG_PREFIX, adapters.keys.NGA_PREFIX))
+                      or k[1].startswith(adapters.keys.META_PREFIX) and v[0] == "ng"]:
+                del vals[k]
+            vals.update(now)
+
+
 def _left_crossed(direction: str) -> dict:
     """D206: object uid -> the mesh its #164 "left" step next to its cursor (the one Blender's undo or redo crosses) is
     of. Its mesh state is of that mesh (#156), whichever it uses now and whoever records it, so the undo compares the

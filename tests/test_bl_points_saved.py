@@ -269,8 +269,25 @@ def test_what_was_purged_or_no_step_names_leaves():
         assert max(sizes) - min(sizes) < 4096, (how, sizes)
 
 
+def test_a_group_whose_object_the_slider_takes_away():
+    """The group has no object then and joins the scene's own list: no step, or "add cube" and all after it go."""
+    H.fresh()
+    datarec.set_file_tracked(True); runtime.set_global(C, True); tick()
+    low = length(True)
+    for label, do in (("Add", cube), ("Modifier", lambda: bpy.ops.object.modifier_add(type="NODES")),
+                      ("New", bpy.ops.node.new_geometry_node_group_assign), ("Move", lambda: bpy.ops.transform.translate(value=(3, 0, 0)))):
+        do(); tick(); L.tick_like(label); tick()
+    top = length(True)
+    for p in (low, top, low, low + 1, low + 2, low + 3, top):
+        go(p)
+        assert length(True) == top, (p, top, length(True))
+        assert len(D.objects) == (p > low), p
+    ob = D.objects[0]
+    assert ob.modifiers[0].node_group and round(ob.location.x) == 3
+
+
 if __name__ == "__main__":
     print("RESULT product", hindsight.__file__, flush=True)
-    for t in (test_global, test_own, test_what_was_purged_or_no_step_names_leaves):
+    for t in (test_a_group_whose_object_the_slider_takes_away, test_global, test_own, test_what_was_purged_or_no_step_names_leaves):
         H.run(t)
     H.finish()

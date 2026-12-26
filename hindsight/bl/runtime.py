@@ -2013,6 +2013,8 @@ def goto(context, pos: int, final: bool = True, compared: bool = False, failed: 
         held = _leave_edit_for_push(context, final)
         _goto_history(h, pos, final)
         _reenter_edit(context, held)
+    if final:
+        datarec.groups_after_jump()
     tag_redraw_all()
 
 
