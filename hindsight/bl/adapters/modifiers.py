@@ -97,6 +97,17 @@ def write_modifiers(ob, values: dict, recorded=None) -> None:
                 refused(("modifier_values", str(e)), f"could not restore {m.name}: {e}", e)
 
 
+def as_in_file(ob, path, rec):
+    """What was recorded for path, as the opened file can hold it: below Blender 5.2 a file keeps True and False of a
+    Geometry Nodes modifier as 1 and 0, which is no change (#715)."""
+    if not path.startswith(MOD_PREFIX) or not isinstance(rec, dict) or not rec.get("custom"):
+        return rec
+    m = getattr(ob, "modifiers", {}).get(path[len(MOD_PREFIX):])
+    now = _id_props(m) if m is not None else {}
+    return {**rec, "custom": {k: now[k] if {type(v), type(now.get(k))} == {bool, int} and v == now[k] else v
+                              for k, v in rec["custom"].items()}}
+
+
 def _set_modifier(ob, m, rec: dict) -> None:
     vals = rec.get("values") or {}
     if "node_group" in vals:                    # the node group first: the inputs are its sockets

@@ -3062,7 +3062,8 @@ def _saved_or_dropped(rec, u, left) -> dict:
         if e.target == u and e.meta.get("label") == OUTSIDE_LABEL and _take(left, [e]):
             for r in getattr(h.step(i), "records", ()):
                 old.update({k: known(old[k], a, p) for p, (a, _b) in r.changes.items() if (k := (r.adapter, p)) in old})
-    return old
+    ob = (idmap.find(u) or find_object(u)) if old else None
+    return {k: adapters.as_in_file(ob, k[1], v) for k, v in old.items()}
 
 
 def _to_the_end(ob, u, h, st, left) -> bool:
@@ -3303,8 +3304,6 @@ def _check_outside(ob, u, rec, left, changed, copy, back, same) -> bool:
             raise ValueError("no note of its mesh that can be read")
         rec, changed = {k: v for k, v in (rec or {}).items() if k != "mesh"} if isinstance(rec, dict) else {}, False
     old, outside = _saved_or_dropped(rec, u, left), False
-    now = datarec._state(u).values      # below 5.2 a file holds True in a Geometry Nodes modifier as 1: no change (#715)
-    old = old and {k: now[k] if k[1].startswith("mod:") and now.get(k) == v else v for k, v in old.items()}
     if fp is not None and h is not None:
         if changed and _mesh_steps_elsewhere(ob):
             ensure_state(ob, refresh=ob.mode != "EDIT")
