@@ -4,7 +4,7 @@ O = os.environ["HS_OUT"]; HERE = os.path.dirname(os.path.abspath(__file__)); mod
 T = {"n": (os.environ["HS_W"], os.environ["HS_ENG"]), "b": (os.environ["HS_BASE"], os.environ["HS_BASE_ENG"])}
 def go(w, tag, *cmd, wait=False, **more):
     env = dict(os.environ, PYTHONHASHSEED="0", PYTHONPATH=os.pathsep.join(T[w]), HSV=T[w][0], **more)
-    p = subprocess.Popen([sys.executable, *cmd], env=env, cwd=T[w][0], stdout=open(f"{O}/{tag}.txt", "w"), stderr=subprocess.STDOUT)
+    p = subprocess.Popen([sys.executable, HERE + "/e17_who.py", *cmd], env=env, cwd=T[w][0], stdout=open(f"{O}/{tag}.txt", "w"), stderr=subprocess.STDOUT)
     return p.wait() if wait else p
 def show(tag, rx, cut=600):
     for l in open(f"{O}/{tag}.txt", errors="replace").read().splitlines():

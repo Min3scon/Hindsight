@@ -3,7 +3,9 @@ import os, re, statistics as st, subprocess, sys
 H = os.path.dirname(os.path.abspath(__file__)); O = os.environ["HS_OUT"]; mode, *a = sys.argv[1:]
 T = {"n": (os.environ["HS_W"], os.environ["HS_ENG"]), "b": (os.environ["HS_BASE"], os.environ["HS_BASE_ENG"])}
 def go(w, *c):
-    p = subprocess.run([sys.executable, *c], cwd=T[w][0], env=dict(os.environ, HSV=T[w][0], PYTHONHASHSEED="0", PYTHONPATH=os.pathsep.join((*T[w], H))), capture_output=True, text=True, errors="replace")
+    p = subprocess.run([sys.executable, H + "/e17_who.py", *c], cwd=T[w][0], env=dict(os.environ, HSV=T[w][0], PYTHONHASHSEED="0", PYTHONPATH=os.pathsep.join((*T[w], H))), capture_output=True, text=True, errors="replace")
+    f = re.findall(r"RESULT (?:FILE|WRONG TREE) .*", p.stdout); print(w, f[:1] or "NO FILE LINE", flush=True)
+    assert f and f[0].startswith("RESULT FILE"), (w, f, p.stdout[-300:] + p.stderr[-300:])
     return p.returncode, p.stdout + p.stderr
 if mode == "price":
     for n in a:
