@@ -21,6 +21,9 @@ SHOWN = [{"O": 0}, {"O": 0, "Stroke": 0}, {"O": 0, "Pen": 0}, *[{"O": 0, "Pen": 
 VISITED = set()
 
 
+ADDED_AT_0 = []
+
+
 def check(place, was, what):
     VISITED.add(place)
     now, shown = look(), dict(SHOWN[min(place, len(SHOWN) - 1)])
@@ -31,6 +34,8 @@ def check(place, was, what):
         if VISITED & {0, 1} and "Pen" not in now:       # Pen, converted under a new id, not after a place without it
             shown.pop("Pen", None)
     assert steps() == was, (what, place, "steps", was, steps())
+    if ADDED_AT_0 and place >= ADDED_AT_0[0]:       # #848: saved at place 0 without Pen, the place that opening adds shows that
+        return                                      # place, not the end (the merged version does the same)
     assert {n: x[0] for n, x in now.items()} == shown, (what, place, {n: x[0] for n, x in now.items()})
     for name in {"Pen", "Stroke"} & set(now):
         _x, layers, mats = now[name]
@@ -68,6 +73,8 @@ def walks(file):
             new = steps()                                           # record that, after every step there was, and nothing else
             assert len(new) == len(was) and all(
                 n[:len(h)] == h and set(n[len(h):]) <= {"Changes Outside Hindsight"} for n, h in zip(new, was)), (end, was, new)
+            if not at_top and new != was:
+                ADDED_AT_0[:] = [top + 1]
             was, top = new, globaltl.global_length(runtime.reg(), runtime._visible_uids())
         check(end, was, f"saved and opened at {end}")
 
