@@ -1998,7 +1998,7 @@ def _left(moves, final, compared):
     if isinstance(compared, list) and (any(compared[:1]) or not final):
         was, read = any(compared[:1]) and compared[0], compared[0].read if any(compared[:1]) else set()
         ids = datarec.reach(moved) if read is not None and (moved := datarec.crossed(moves)) else set()
-        if ids is None or ids - read:
+        if ids is None or ids - (read or set()):         # (read None: all of them)
             new = datarec.left_behind((), (ids and ids - read, None))
             compared[:1] = [lambda *x: (was and was(*x), x and was or new(*x))]      # (x: the scenes alone, which the first one read)
             compared[0].read = ids and ids | read
