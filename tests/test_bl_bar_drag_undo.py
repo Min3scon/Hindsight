@@ -113,6 +113,66 @@ def test_mixed_scene_two_drags_two_undos():
         u.close()
 
 
+def leap(way, n):
+    """n of Blender's undos or redos in one, as Edit > Undo History does: its handlers run once"""
+    lists = [getattr(bpy.app.handlers, f"{w}_{p}") for w in ("undo", "redo") for p in ("pre", "post")]
+    held = [list(x) for x in lists]
+    runtime.before_undo()
+    for x in lists:
+        x.clear()
+    try:
+        for _ in range(n):
+            getattr(bpy.ops.ed, way)()
+    finally:
+        for x, y in zip(lists, held):
+            x.extend(y)
+    getattr(runtime, "on_" + way)()
+
+
+def landed(acts, want):
+    """three moves, then acts: a number is a drag of the bar there, "move" a move, (way, n) n of Blender's undos in one. The bar
+    stands at want ("end": its end) and the move after it cuts nothing the bar doesn't stand in front of"""
+    H.fresh()
+    prefs.FORCE["record_scope"] = "EVERYTHING"
+    H.make_mesh(8, name="O")
+    L.track_all()
+    datarec.finish_operation("set up")
+    look()
+    C.scene.hindsight.use_global = True
+    u, x = RealUndo(), iter(range(1, 99))
+
+    def move():
+        u.op("move", lambda: T.translate("O", (next(x), 0, 0)).run())
+    try:
+        for _ in range(3):
+            move()
+        for a in acts:
+            if a == "move":
+                move()
+            elif isinstance(a, int):
+                bar([runtime.scrub_info(C)["pos"], a])
+            else:
+                before = ids()
+                leap(*a)
+                assert ids() == before, f"{a} made or cut a step"
+        at = runtime.scrub_info(C)
+        assert at["pos"] == (at["len"] if want == "end" else want), f"the bar is at {at['pos']} of {at['len']}, not {want}"
+        kept = [s for v in ids().values() for s in v][:at["pos"]]
+        move()
+        assert [s for v in ids().values() for s in v][:-1] == kept, "the move after it cut a step"
+    finally:
+        u.close()
+
+
+def test_undo_history_far_beyond_a_jump():
+    """the number in the scene tells the jump crossed, not how far beyond it Blender went (#578)"""
+    landed([1, "move", ("undo", 2), ("redo", 2)], "end")        # there again: the scene shows the move, not the jump
+    landed([1, 3, "move", ("undo", 5)], "end")                  # older than both drags
+    landed([("undo", 1), 1, ("undo", 2)], "end")                # Ctrl+Z put it before its end, not a jump
+    landed([1, ("undo", 1), ("redo", 1)], 1)                    # certain: it stands where the scene is
+    landed([1, 2, ("undo", 1)], 1)
+
+
 def test_an_undo_nobody_knows_cuts_nothing():
     """the scene comes back to a state no step and no jump left: the bar goes to the end and says so, the next move cuts nothing"""
     H.fresh()
@@ -224,6 +284,6 @@ def test_a_save_holds_no_number():
 
 
 if __name__ == "__main__":
-    for t in (test_a_save_holds_no_number, test_scenes_without_the_number, test_mixed_scene_two_drags_two_undos, test_an_undo_nobody_knows_cuts_nothing, test_there_and_back, test_to_the_start, test_one_step_back, test_there_and_back_over_moves_is_no_entry):
+    for t in (test_undo_history_far_beyond_a_jump, test_a_save_holds_no_number, test_scenes_without_the_number, test_mixed_scene_two_drags_two_undos, test_an_undo_nobody_knows_cuts_nothing, test_there_and_back, test_to_the_start, test_one_step_back, test_there_and_back_over_moves_is_no_entry):
         H.run(t)
     H.finish()
