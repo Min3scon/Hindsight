@@ -78,7 +78,7 @@ def seeded(seed):
     registry.uuid = types.SimpleNamespace(uuid4=lambda: uuid.UUID(int=r.getrandbits(128), version=4))
 
 
-def bar(path, cancel=False):
+def bar(path, cancel=False, between=None):
     """the timeline bar's own drag: the press at the first place, the moves, the release; the timer runs between"""
     d = scrubber._Drag(None, runtime.scrub_info(bpy.context))
     old = scrubber.pos_from_x, scrubber._clock, datarec._operation_running
@@ -87,9 +87,11 @@ def bar(path, cancel=False):
     try:
         d.begin(bpy.context, path[0])
         look()
-        for x in path[1:]:
+        for i, x in enumerate(path[1:]):
             d.move(bpy.context, x)
             look()
+            if i == 1 and between:
+                between()
         d.end(bpy.context, cancel)
         look()
     finally:
@@ -272,9 +274,47 @@ def test_drag_over_moves_reads_nothing():
         assert runtime.scrub_info(bpy.context)["pos"] == 0
 
 
+def said(word):
+    return sum(word in repr((r.changes, [*r.changes.values()])) for h in runtime.reg().histories.values() for i in range(len(h.entries))
+               for r in (getattr(h.step(i), "records", None) or ()))
+
+
+def test_changed_by_somebody_else_during_a_drag():
+    """an add-on's timer while the bar is held: a step at the bar's place, as at any time, never written over by the next frame"""
+    changes = {"9.125": lambda: setattr(D.objects["O"], "location", (9.125, 0, 0)), "0.8125": lambda: setattr(D.materials["M"], "roughness", 0.8125),
+               "'hide'": lambda: D.objects["S"].hide_set(True)}
+    bad = []
+    for word, change in changes.items():
+        for others, cancel in ((True, False), (True, True), (False, False), (False, True))[:4 if word != "'hide'" else 1]:
+            seeded(1)
+            H.fresh()
+            prefs.FORCE["record_scope"] = "EVERYTHING"
+            o = H.make_mesh(8, name="O")
+            H.make_mesh(8, name="S")
+            o.data.materials.append(D.materials.new("M"))
+            bpy.context.view_layer.update()
+            L.track_all()
+            datarec.finish_operation("set up")
+            look()
+            for f in (move, move, *((scene, text) if others else ()), *(rough, move) * 3):
+                act(f)
+            bpy.context.scene.hindsight.use_global = True
+            had, n = said(word), sum(map(len, steps().values()))
+            bar(way(0), cancel, change)
+            got = said(word) - had, sum(map(len, steps().values())) - n
+            if got != ((1, 1) if word == "'hide'" else (1, -3 if others else -2)):       # (what is ahead of a change is cut, as ever)
+                bad.append((word, others, cancel, got))
+    assert not bad, bad
+
+
+def rough():
+    D.materials["M"].roughness += 0.01
+
+
 if __name__ == "__main__":
     datarec._now = lambda: CLOCK[0]
     for t in (test_unused_material, test_unused_text, test_dragged, test_there_and_back, test_escape, test_press_without_a_move,
-              test_rename_after_a_slider_move, test_object_alone, test_move_reads_nothing, test_drag_over_moves_reads_nothing):
+              test_rename_after_a_slider_move, test_object_alone, test_move_reads_nothing, test_drag_over_moves_reads_nothing,
+              test_changed_by_somebody_else_during_a_drag):
         H.run(t)
     H.finish()
