@@ -23,7 +23,8 @@ COLLECTIONS = ("objects", "meshes", "materials", "node_groups", "worlds", "scene
                # D151: datablocks whose custom properties and add-on data the scene records
                "palettes", "brushes", "linestyles", "masks", "movieclips", "cache_files", "paint_curves",
                "textures", "pointclouds", "volumes",
-               "annotations")     # D176: 5.0 on (4.2: grease_pencils)
+               "annotations",      # D176: 5.0 on (4.2: grease_pencils)
+               "grease_pencils_v3")     # #809: 4.3 to 4.5, the objects' (there grease_pencils holds annotations)
 
 _cache: dict = {}        # uid -> (collection name, datablock name)
 _owner: dict = {}        # uid -> as_pointer() of the datablock that owns it this session
