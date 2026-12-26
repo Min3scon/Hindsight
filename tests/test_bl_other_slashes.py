@@ -57,6 +57,7 @@ def fresh():
     F = os.path.join(tempfile.mkdtemp(), "slashes.blend")      # its own: 5.3 brings the steps of the file saved over
     H.fresh()
     prefs.FORCE["record_scope"] = "EVERYTHING"
+    bpy.context.scene.hindsight.use_global = True       # one position for all: only then does an opening ask _back_together
     reopen()
 
 
@@ -90,8 +91,12 @@ def test_turned_slashes_make_no_step():
             bpy.context.scene.frame_end = 77            # another history with a step ahead: it stays where it is (_back_together)
             tick()
             was = steps()
-            for at in (1, END):
+            for at in (0, 1, END):          # (0 first: the object is made again at 1 with its paths as recorded)
                 slider(at)
+                for o in bpy.data.objects:
+                    o.update_tag()
+                tick()
+                assert steps() == was, (kind, path, "to", at, set(steps()) ^ set(was))
                 place = cursors()
                 reopen()
                 assert steps() == was, (kind, path, at, "opened", set(steps()) ^ set(was))
@@ -150,7 +155,8 @@ def test_real_changes_without_hindsight_are_a_step():
             assert get() == a, (a, get())
             reopen(lambda: put(b))
             now = steps()
-            assert len(set(now) - set(was)) == 1 and set(was) <= set(now), (a, b, back, set(now) ^ set(was))
+            own = 1 + (back and len(cursors()) > 1)       # (one back: every history goes to its end, and the scene's frame_end on screen is a step too)
+            assert len(set(now) - set(was)) == own and set(was) <= set(now), (a, b, back, set(now) ^ set(was))
             for at in (0, END):
                 slider(at)
                 assert steps() == now, (a, b, back, at, set(steps()) ^ set(now))
