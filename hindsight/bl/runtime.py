@@ -1990,11 +1990,11 @@ def commit_waiting() -> bool | None:
 
 
 def _left(moves, final, compared):
-    """#793: datarec.left_behind for a jump. The timeline bar's drag (compared is its list) reads once, before its first
-    move, and settles at the release: what it crossed on the way, there and back too, belongs to the whole drag."""
-    if compared == [] and not final:
-        compared.append(datarec.left_behind((), (None, None)))
-    return compared[0] if final and isinstance(compared, list) and compared else datarec.left_behind(moves if final else ())
+    """#793: datarec.left_behind for a jump. The timeline bar's drag (compared is its list) reads once, before the
+    first jump over more than plain numbers, and settles at the release: what it crossed, there and back too, belongs to the whole drag."""
+    if isinstance(compared, list) and not any(compared) and not final:
+        compared[:] = [datarec.left_behind((), (None, None)) if datarec.crossed(moves) else None]
+    return compared[0] if final and isinstance(compared, list) and any(compared) else datarec.left_behind(moves if final else ())
 
 
 def goto(context, pos: int, final: bool = True, compared: bool | list = False, failed: set | None = None) -> None:
@@ -2011,7 +2011,7 @@ def goto(context, pos: int, final: bool = True, compared: bool | list = False, f
     if h is not None and not compared and not use_global(context):
         bridge_paused([h])                   # so is what was changed while paused: the jump writes over it
     # #107: so is a change still waiting to settle (a filter); later in the bar's drag only what its own jumps left waits (#793)
-    if not (isinstance(compared, list) and compared) and commit_waiting():
+    if not (isinstance(compared, list) and any(compared)) and commit_waiting():
         return
     if use_global(context):
         global_goto(context, pos, final, compared, failed)
@@ -2020,7 +2020,7 @@ def goto(context, pos: int, final: bool = True, compared: bool | list = False, f
         if h is None:
             return
         held = _leave_edit_for_push(context, final)
-        settle = _left((), final, compared)      # (a jump on its own: _goto_history reads)
+        settle = _left(() if final else [(h, pos)], final, compared)      # (a jump on its own: _goto_history reads)
         _goto_history(h, pos, final)
         settle()
         _reenter_edit(context, held)

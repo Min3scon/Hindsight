@@ -1840,13 +1840,19 @@ def _numbers(step) -> bool:
     return step is None or all(r.adapter == "rna" and not {*repr([*r.changes.values()])} & {"'", '"', "{"} for r in step.records)
 
 
+def crossed(moves) -> list:
+    """The histories in which a jump of these (history, position) crosses more than plain numbers."""
+    scenes = _local_scene_ids()
+    return [h for h, p in moves if any(h.entries[i].meta.get("kind") == DATA and (not scenes.isdisjoint(h.members) or not _numbers(h.entries[i].step or h.step(i)))
+                                       for i in range(len(h.entries))[min(h.cursor, p):max(h.cursor, p)])]
+
+
 def left_behind(moves, first=None):
     """#793: call it before a jump of these (history, position) and its answer after: loose data that came or went, and collections
     and hiding of the objects moved (of all if a scene's history moves), that differ from the record only then are the state now: the jump left them,
     no step cuts what is ahead. No id is given (uid_of): a jump takes away what has one and no step."""
     scenes = _local_scene_ids()
-    moved = [h for h, p in moves if any(h.entries[i].meta.get("kind") == DATA and (not scenes.isdisjoint(h.members) or not _numbers(h.entries[i].step or h.step(i)))
-                                        for i in range(len(h.entries))[min(h.cursor, p):max(h.cursor, p)])]
+    moved = crossed(moves)
     if not moved and first is None:
         return lambda: None
     ids = {m for h in moved for m in h.members}

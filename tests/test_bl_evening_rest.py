@@ -2,14 +2,20 @@ import os, sys; sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..")
 """#793: what a slider jump leaves different by itself (what a scene records of unused data, an object's collections) is
 no step, or it would cut every recorded step ahead. Few acts, then both sliders to 0, 1, 0 and the end, each followed by
 Blender's whole timer."""
+import random
+import types
+import uuid
+
 import bpy
 
 import tests.harness as H
 from tests import t1_gate_lib as L
-from hindsight.bl import adapters, datarec, idmap, prefs, runtime
+from hindsight.bl import adapters, datarec, idmap, prefs, runtime, scrubber
+from hindsight.core import registry
 
 D = bpy.data
 CLOCK = [100.0]
+SEEDS = (1, 2, 3)        # each of 1 to 10 lost steps before #793's rule
 
 
 def look():
@@ -66,9 +72,68 @@ def goto(tl, k):
             look()
 
 
-def run(*acts):
+def seeded(seed):
+    """the ids decide whether a step is lost: the same ones at every run"""
+    r = random.Random(seed)
+    registry.uuid = types.SimpleNamespace(uuid4=lambda: uuid.UUID(int=r.getrandbits(128), version=4))
+
+
+def bar(path, cancel=False):
+    """the timeline bar's own drag: the press at the first place, the moves, the release; the timer runs between"""
+    d = scrubber._Drag(None, runtime.scrub_info(bpy.context))
+    old = scrubber.pos_from_x, scrubber._clock, datarec._operation_running
+    scrubber.pos_from_x, scrubber._clock = lambda x, lay, n: max(0, min(x, n)), lambda: CLOCK[0]
+    datarec._operation_running = lambda own=False: True
+    try:
+        d.begin(bpy.context, path[0])
+        look()
+        for x in path[1:]:
+            d.move(bpy.context, x)
+            look()
+        d.end(bpy.context, cancel)
+        look()
+    finally:
+        scrubber.pos_from_x, scrubber._clock, datarec._operation_running = old
+    look()
+
+
+def way(k):
+    """five moves from here to k"""
+    i = runtime.scrub_info(bpy.context)
+    a, b = int(i["pos"]), min(k, int(i["len"]))
+    return [round(a + (b - a) * x / 5) for x in range(6)]
+
+
+def drag(tl, k, first=None):
+    if tl == "global":
+        if first:
+            first(k)
+        bar(way(k))
+        return
+    for h in sorted(runtime.reg().histories.values(), key=lambda h: not isinstance(idmap.find(h.members[0]), bpy.types.Scene)):
+        ob = idmap.find(h.members[0])
+        if h.entries and isinstance(ob, bpy.types.Object) and ob.name in bpy.context.view_layer.objects:
+            bpy.context.view_layer.objects.active = ob
+            bar(way(k))
+        elif h.entries:
+            runtime._goto_history(h, min(k, len(h.entries)), True)
+            look()
+
+
+def escape(k):
+    pos = runtime.scrub_info(bpy.context)["pos"]
+    bar(way(k), cancel=True)
+    assert runtime.scrub_info(bpy.context)["pos"] == pos, "Escape went somewhere else"
+
+
+WAYS = {"click": goto, "drag": drag, "there and back": lambda tl, k: drag(tl, k, lambda k: bar(way(k) + way(k)[::-1])),
+        "escape": lambda tl, k: drag(tl, k, escape), "press": lambda tl, k: drag(tl, k, lambda k: bar(way(k)[:1]))}
+
+
+def run(*acts, how="click", seeds=(None,)):
     bad = []
-    for tl in ("own", "global"):
+    for tl, seed in ((tl, seed) for tl in ("own", "global") for seed in seeds):
+        seeded(seed)
         H.fresh()
         prefs.FORCE["record_scope"] = "EVERYTHING"
         H.make_mesh(8, name="O")
@@ -83,19 +148,63 @@ def run(*acts):
         want = steps()
         assert want, "nothing was recorded"
         for k in (0, 1, 0, 99):
-            goto(tl, k)
+            WAYS[how](tl, k)
             if steps() != want:
-                bad.append((tl, k, want, steps()))
+                bad.append((how, tl, seed, k, want, steps()))
                 break
     assert not bad, bad
 
 
 def test_unused_material():
-    run(material, scene)
+    run(material, scene, seeds=SEEDS)
 
 
 def test_unused_text():
-    run(text, scene)
+    run(text, scene, seeds=SEEDS)
+
+
+def test_dragged():
+    run(material, scene, how="drag", seeds=SEEDS)
+    run(text, scene, how="drag", seeds=SEEDS)
+
+
+def test_there_and_back():
+    run(material, scene, how="there and back", seeds=SEEDS)
+
+
+def test_escape():
+    run(material, scene, how="escape", seeds=SEEDS)
+
+
+def test_press_without_a_move():
+    run(material, scene, how="press", seeds=SEEDS)
+
+
+def test_rename_after_a_slider_move():
+    """renaming a material nothing uses is one step after a slider move too, and it holds the name and the record"""
+    for seed in SEEDS:
+        seeded(seed)
+        H.fresh()
+        prefs.FORCE["record_scope"] = "EVERYTHING"
+        H.make_mesh(8, name="O")
+        D.materials.new("Kept").use_fake_user = True
+        bpy.context.view_layer.update()
+        L.track_all()
+        datarec.finish_operation("set up")
+        look()
+        for f in (material, scene, move):
+            act(f)
+        for h in list(runtime.reg().histories.values()):    # no look between the move and the rename
+            if h.entries:
+                runtime._goto_history(h, 0, True)
+        was = {(h.uid, e.seq) for h in runtime.reg().histories.values() for e in h.entries}
+        D.materials["Kept"].name = "Kx"
+        look()
+        act(lambda: None)
+        new = [(h, i) for h in runtime.reg().histories.values() for i, e in enumerate(h.entries) if (h.uid, e.seq) not in was]
+        assert len(new) == 1, (seed, len(new))
+        keys = {str(p) for h, i in new for r in (h.entries[i].step or h.step(i)).records for p in r.changes}
+        assert all(any(x in k for k in keys) for x in ("@lx:", "@lm:")), (seed, keys)
 
 
 def test_object_alone():
@@ -140,8 +249,32 @@ def test_move_reads_nothing():
         assert bool(calls) == reads, (acts, calls)
 
 
+def test_drag_over_moves_reads_nothing():
+    """a drag over plain moves doesn't read the unused data; once it gets to a new scene it does, once"""
+    for acts, reads in ((move, move, move), False), ((scene, move, move), True):
+        H.fresh()
+        prefs.FORCE["record_scope"] = "EVERYTHING"
+        H.make_mesh(8, name="O")
+        bpy.context.view_layer.update()
+        L.track_all()
+        datarec.finish_operation("set up")
+        look()
+        for f in acts:
+            act(f)
+        bpy.context.scene.hindsight.use_global = True
+        real, calls = datarec.left_behind, []
+        datarec.left_behind = lambda moves, first=None: (calls.append(1) if first == (None, None) else None, real(moves, first))[1]
+        try:
+            bar(way(0))
+        finally:
+            datarec.left_behind = real
+        assert len(calls) == reads, (reads, calls)
+        assert runtime.scrub_info(bpy.context)["pos"] == 0
+
+
 if __name__ == "__main__":
     datarec._now = lambda: CLOCK[0]
-    for t in (test_unused_material, test_unused_text, test_object_alone, test_move_reads_nothing):
+    for t in (test_unused_material, test_unused_text, test_dragged, test_there_and_back, test_escape, test_press_without_a_move,
+              test_rename_after_a_slider_move, test_object_alone, test_move_reads_nothing, test_drag_over_moves_reads_nothing):
         H.run(t)
     H.finish()
