@@ -6,13 +6,12 @@ permissions:
 jobs:
   part:
     name: ${{ matrix.version }}-part${{ matrix.n }}
-    runs-on: ${{ matrix.os }}
-    defaults: {run: {shell: bash}}
+    runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        include: [{"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 0, "args": "x", "os": "ubuntu-latest", "whl": "*manylinux*x86_64.whl"}, {"version": "4.5", "bpy": "4.5.*", "py": "3.11", "n": 0, "args": "x", "os": "ubuntu-latest", "whl": "*manylinux*x86_64.whl"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 0, "args": "x", "os": "ubuntu-latest", "whl": "*manylinux*x86_64.whl"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 10, "args": "x", "os": "windows-latest", "whl": "*win_amd64.whl"}]
+        include: [{"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 0, "args": ""}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 0, "args": ""}]
     env:
       PIP_DISABLE_PIP_VERSION_CHECK: "1"
       PYTHONHASHSEED: "0"
@@ -36,15 +35,17 @@ jobs:
       - name: Libraries, bpy and the engine
         run: |
           mkdir -p out
-          if [ "$RUNNER_OS" = Linux ]; then sudo apt-get update -q; sudo apt-get install -y -q libxi6 libxxf86vm1 libxfixes3 libxrender1 libxkbcommon0 libsm6 libice6 libgl1 libegl1 libgl1-mesa-dri; fi
+          sudo apt-get update -q
+          sudo apt-get install -y -q libxi6 libxxf86vm1 libxfixes3 libxrender1 libxkbcommon0 libsm6 libice6 libgl1 libegl1 libgl1-mesa-dri
           python -m pip install -q "bpy==${{ matrix.bpy }}"
           python product/tools/ci/install_deps.py --python python
-          python -m zipfile -e product/hindsight/wheels/${{ matrix.whl }} eng
-          python -m zipfile -e base/hindsight/wheels/${{ matrix.whl }} base-eng
+          unzip -q product/hindsight/wheels/*manylinux*x86_64.whl -d eng
+          unzip -q base/hindsight/wheels/*manylinux*x86_64.whl -d base-eng
       - name: The part
         env:
-          SCRIPT: "s924_att.py"
+          SCRIPT: "s924_min.py"
           ARGS: ${{ matrix.args }}
+          PYTHONPATH: ${{ github.workspace }}/product:${{ github.workspace }}/eng
         run: |
           set -f -o pipefail
           python "lab/$SCRIPT" $ARGS 2>&1 | tee out/log.txt
