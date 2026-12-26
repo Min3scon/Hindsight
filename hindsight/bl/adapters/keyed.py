@@ -92,6 +92,8 @@ def take_curves(idb, vals, new) -> bool:
 
 def look() -> None:
     """The timer: frame 1, 5 and 1 again is a change too (what is noted holds only the frame of the last commit)."""
+    _BEFORE.clear()     # (a jump that failed left them; one never runs over a tick)
+    _TOUCHED.clear()
     if (frame := bpy.context.scene.frame_current) != _FRAME[0]:
         _FRAME[0] = frame
         _LEFT.clear()

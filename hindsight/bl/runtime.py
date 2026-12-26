@@ -1824,9 +1824,6 @@ def _goto_history(h, pos: int, final: bool, acc: dict | None = None) -> dict:
                     _jump(h, at["cursor"], final, {"hists": {}, "vb": {}, "va": {}, "meshes": {}, "wrote": False,
                                                    "object_mode": True}, {})
             _put_right(h, at)
-        if acc is None:
-            with contextlib.suppress(Exception):
-                datarec.let_drivers_run()       # #912: a failed jump ends too: no number of it is kept for the next one
         raise
 
 
@@ -2251,8 +2248,6 @@ def global_goto(context, g: int, final: bool = True, compared: bool = False, fai
                 _goto_history(h, cur, final, acc)
             except Exception as e:
                 if failed is None:
-                    with contextlib.suppress(Exception):
-                        datarec.let_drivers_run()
                     raise
                 failed.add(h)
                 _not_shown(h, e)

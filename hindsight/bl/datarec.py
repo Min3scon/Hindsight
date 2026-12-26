@@ -1236,7 +1236,6 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
         _MADE.discard(uid)
         if not st.values and not made:
             st.values = capture(idb)          # first sight: just a baseline, but what its mesh changed is a step (#643)
-            keyed.take_curves(idb, {}, st.values)
             if is_scene:
                 refresh_bodies(idb)
             if mesh_step is None:
@@ -1659,8 +1658,10 @@ def let_drivers_run() -> None:
                 except Exception as e:
                     _adapter_failed(aid, e, "apply")
         for tree in trees:
-            with contextlib.suppress(Exception):
+            try:
                 keyed.settle_curves(*tree)
+            except Exception as e:
+                log.error_once(("keyed", str(e)), f"could not put a keyed number back after a jump: {e}", e)
     for d in (keyed._BEFORE, keyed._TOUCHED):
         d.clear()
     keyed._LEFT.pop(None, None)
@@ -1676,8 +1677,10 @@ def write(idb, st: MeshState, data_keys: dict, shape: bool = False) -> None:
     whole = False       # did one fail as a whole?
     adapters.REFUSED.clear()
     drivers = adapters.core.DRIVERS_WRITTEN[0]
-    with contextlib.suppress(Exception):
+    try:
         adapters.keyed.touch(idb, idmap.uid_of(idb), st, data_keys)     # (keyed is another thing below)
+    except Exception as e:
+        log.error_once(("keyed", str(e)), f"could not note the keyed numbers before a jump: {e}", e)
     with rt.suspended():
         for aid, paths in items:
             a = adapters.ADAPTERS.get(aid)
