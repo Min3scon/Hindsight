@@ -26,10 +26,9 @@ def keys(idb):
 def start():
     H.fresh(); prefs.FORCE["record_scope"] = "EVERYTHING"
     ob = D.objects.new("Lamp", D.lights.new("Lamp", "POINT")); C.scene.collection.objects.link(ob)
-    C.view_layer.objects.active = ob; C.view_layer.update(); runtime._tick_once(); datarec.finish_operation("Add"); settle()
-    ob.data.energy = 10; settle()
+    C.view_layer.objects.active = ob; ob.data.energy = 10; datarec.set_file_tracked(True); settle(); n = steps()
     ob.data.keyframe_insert("energy", frame=1); ob.keyframe_insert("location", frame=1); settle()
-    assert steps() and datarec.tracked_uids(), "nothing is recorded"
+    assert steps() > n, "nothing is recorded"
     return ob
 
 

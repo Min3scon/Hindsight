@@ -1633,6 +1633,7 @@ def _after_native_undo() -> None:
             commit_edit(obj, "Edit")
 
 
+@persistent
 @guard.guarded("recorder")
 def on_frame_change(*_a) -> None:
     """#888: a frame change evaluates what is still waiting without telling depsgraph_update_post, so a value or a key
