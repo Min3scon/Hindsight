@@ -1675,6 +1675,7 @@ def write(idb, st: MeshState, data_keys: dict, shape: bool = False) -> None:
             if d != was:        # new data holds nothing yet: all of its own is written, not only what differs
                 for o in [o for o in bpy.data.objects if o.data == was]:        # Convert turned every user's data
                     adapters.with_data(o, d)
+                idmap.unnote(was)       # its new id is nobody's: the crash record would tell it of the file's data
                 if was.users == was.use_fake_user:
                     bpy.data.curves.remove(was)
                 data_keys = dict(data_keys, object={*data_keys.get("object", ()), *(
