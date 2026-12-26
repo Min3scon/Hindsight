@@ -15,6 +15,8 @@ A change made soon after another one of the same setting is no longer joined to 
 
 A join (Ctrl+J) that Blender refuses no longer removes the later steps of the selected objects: they go only once the join went through. When a join would drop later steps, its question says how many (all the objects together); a script is not asked (#739).
 
+A change of a light, camera, curve, text, armature or other object data that several objects use (Alt+D) is recorded, once, with the first of them by name: before, it was not a step (a mesh's settings only when they were changed on the object that records the mesh). With thousands of objects on one datablock this costs time: with 4,000 of them, switching recording on takes about 0.13 s and a step back about 0.16 s (#780).
+
 Going back over 10 or more steps and then sculpting, painting or changing the mesh in Edit Mode no longer takes the change away: it is recorded after the later steps, and all of them stay. With Global history on, Ctrl+Z after it stays in the same mode with the same object, and redo brings the change back.
 
 A file recorded with Record everything in beta 2 keeps its later steps when a slider, an object's or the scene's, goes back to a step from beta 2: before, the next update or save cut them. With a second scene in such a file, the scene's slider at its start took the scene out of the file: it stays now. An object's custom properties, which beta 2 didn't record, stay as they are at those steps.

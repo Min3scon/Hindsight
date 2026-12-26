@@ -955,6 +955,201 @@ def test_another_object_that_was_played_already_is_as_on_screen():
         assert tuple(b.location) == place, (tuple(b.location), place)
 
 
+def test_shared_data_with_its_first_user_switched_off_and_on_again():
+    """#780: A and B use one light, A is switched off, B changes it (a step), A is switched on again: no step nobody
+    made, and Global shows at every place the value it had there."""
+    D, C = bpy.data, bpy.context
+    H.fresh()
+    d = D.lights.new("X", "POINT")
+    d.energy = 3.0
+    for x in "AB":
+        C.scene.collection.objects.link(D.objects.new(x, d))
+    for x in "AB":
+        datarec.set_tracked(D.objects[x], True)
+    C.view_layer.objects.active = D.objects["B"]
+
+    def settle(label):
+        C.view_layer.update()
+        datarec.finish_operation(label)
+        runtime._tick_once()
+        datarec.tick()
+        return sum(len(h.entries) for h in runtime.reg().all())
+    settle("Look")
+    d.energy = 7.0
+    n = settle("Set")
+    assert n == 1, f"{n} steps after the first change"
+    datarec.set_tracked(D.objects["A"], False)
+    settle("Off")
+    d.energy = 11.0
+    n = settle("Set")
+    assert n == 2, f"{n} steps after the second change"
+    datarec.set_tracked(D.objects["A"], True)
+    n = settle("Look")
+    runtime.set_global(C, True)
+    runtime.global_goto(C, 2)
+    assert (n, d.energy) == (2, 11.0), f"{n} steps for 2 changes, place 2 shows {d.energy}, it was 11"
+
+
+def test_changes_of_shared_data_by_hand_are_steps_of_the_right_object():
+    """#780: A is renamed and the camera A, B and C share is changed; B is active and the voxel size of the mesh it
+    shares with A is changed (Blender tells nobody); a linked duplicate that comes first by name is made of B; only the
+    objects are recorded and their Grease Pencil's property is changed: each change is one step, Back brings it back."""
+    D, C = bpy.data, bpy.context
+
+    def settle(label="Set"):
+        C.view_layer.update()
+        datarec.finish_operation(label)
+        runtime._tick_once()
+        datarec.tick()
+        return sum(len(h.entries) for h in runtime.reg().all())
+
+    def build(make, names, active):
+        H.fresh()
+        d = make()
+        for x in names:
+            C.scene.collection.objects.link(D.objects.new(x, d))
+        C.view_layer.update()
+        C.view_layer.objects.active = D.objects[active]
+        for x in names:
+            datarec.set_tracked(D.objects[x], True)
+        settle("Look")
+        return d
+    d = build(lambda: D.cameras.new("X"), "ABC", "A")
+    d.lens = 60.0
+    settle()
+    D.objects["A"].name = "Z"
+    n = settle("Rename")
+    d.lens = 70.0
+    assert settle() == n + 1, "renamed: the change of the camera is no step"
+    C.view_layer.objects.active = D.objects["B"]
+    runtime.goto(C, 0)
+    assert d.lens == 60.0, ("renamed", d.lens)
+
+    d = build(lambda: D.meshes.new("X"), "AB", "B")
+    n = settle("Look")
+    d.remesh_voxel_size = 0.5
+    assert settle() == n + 1, "the voxel size changed on the second user is no step"
+
+    d = build(lambda: D.meshes.new("X"), "B", "B")
+    for v in (0.5, 0.25):
+        d.remesh_voxel_size = v
+        settle()
+    o = D.objects.new("A", d)
+    C.scene.collection.objects.link(o)
+    datarec.set_tracked(o, True)
+    n = settle("Duplicate Linked")
+    d.remesh_voxel_size = 0.75
+    assert settle() == n + 1, "duplicated: the change of the mesh is no step"
+    runtime.goto(C, n)
+    assert d.remesh_voxel_size == 0.25, ("duplicated: B's own Back", d.remesh_voxel_size)
+
+    d = build(lambda: getattr(D, "grease_pencils_v3", D.grease_pencils).new("X"), "AB", "A")
+    d["k"] = 1
+    n = settle()
+    d["k"] = 2
+    assert settle() == n + 1, "only the objects are recorded: the Grease Pencil's property is no step"
+
+
+def test_a_custom_property_of_a_shared_grease_pencil_is_one_step():
+    """#780: two objects use one Grease Pencil: its own history records the property, not an object too."""
+    D, C = bpy.data, bpy.context
+    H.fresh()
+    prefs.FORCE["record_scope"] = "EVERYTHING"
+    d = getattr(D, "grease_pencils_v3", D.grease_pencils).new("X")
+    d["k"] = 1
+    for x in "AB":
+        C.scene.collection.objects.link(D.objects.new(x, d))
+    C.view_layer.objects.active = D.objects["B"]
+    datarec.set_file_tracked(True)
+    datarec.finish_operation("Look")
+    n = sum(len(h.entries) for h in runtime.reg().all())
+    d["k"] = 2
+    C.view_layer.update()
+    datarec.finish_operation("Set")
+    m = sum(len(h.entries) for h in runtime.reg().all())
+    assert m == n + 1, f"{m - n} steps for one change"
+
+
+def test_a_change_of_data_two_objects_use_is_one_step():
+    """#780: a light, a camera, ... two objects use: each change is one step, own and Global Back bring the value
+    back, also when the object that records it is hidden, renamed or deleted; no step nobody made."""
+    D, C = bpy.data, bpy.context
+    kinds = {"light": (lambda: D.lights.new("X", "POINT"), "energy", (3.0, 7.0)),
+             "camera": (lambda: D.cameras.new("X"), "lens", (20.0, 90.0)),
+             "speaker": (lambda: D.speakers.new("X"), "volume", (0.5, 0.25)),
+             "probe": (lambda: D.lightprobes.new("X", "SPHERE"), "clip_end", (9.0, 5.0)),
+             "curve": (lambda: D.curves.new("X", "CURVE"), "bevel_depth", (0.5, 0.25)),
+             "surface": (lambda: D.curves.new("X", "SURFACE"), "resolution_u", (5, 7)),
+             "text": (lambda: D.curves.new("X", "FONT"), "size", (2.0, 3.0)),
+             "metaball": (lambda: D.metaballs.new("X"), "threshold", (0.5, 0.25)),
+             "lattice": (lambda: D.lattices.new("X"), "interpolation_type_u", ("KEY_LINEAR", "KEY_CARDINAL")),
+             "armature": (lambda: D.armatures.new("X"), "display_type", ("STICK", "WIRE")),
+             "volume": (lambda: D.volumes.new("X"), "velocity_scale", (0.5, 0.25)),
+             "point cloud": (lambda: D.pointclouds.new("X"), '["k"]', (1, 2)),
+             "hair curves": (lambda: D.hair_curves.new("X"), "surface_uv_map", ("a", "b")),
+             "grease pencil": (lambda: getattr(D, "grease_pencils_v3", D.grease_pencils).new("X"), "stroke_depth_order", ("3D", "2D")),
+             "mesh": (lambda: D.meshes.new("X"), "remesh_voxel_size", (0.5, 0.25))}
+
+    def total():
+        return sum(len(h.entries) for h in runtime.reg().all())
+
+    def settle(label=None):
+        C.view_layer.update()
+        if label:
+            datarec.finish_operation(label)
+        runtime._tick_once()
+        datarec.tick()
+
+    def build(make, prop, first, n):
+        H.fresh()
+        prefs.FORCE["record_scope"] = "EVERYTHING"
+        d = make()
+        put(d, prop, first)
+        for x in "ABC"[:n]:
+            C.scene.collection.objects.link(D.objects.new(x, d))
+        C.view_layer.objects.active = D.objects["B"]
+        datarec.set_file_tracked(True)
+        settle()
+
+    def put(d, prop, v):
+        if prop[0] == "[":
+            d["k"] = v
+        else:
+            setattr(d, prop, v)
+
+    def value():
+        return d_["k"] if (d_ := D.objects["B"].data) and prop[0] == "[" else getattr(d_, prop)
+    for kind, (make, prop, (one, two)) in kinds.items():
+        for glob in (False, True):
+            build(make, prop, one, 2)
+            put(D.objects["B"].data, prop, two)
+            n = total()
+            settle("Set")
+            assert total() == n + 1, (kind, glob, total() - n)
+            if glob:
+                runtime.set_global(C, True)
+            C.view_layer.objects.active = D.objects["A"]
+            (runtime.global_goto if glob else runtime.goto)(C, 0)
+            assert value() == one, (kind, glob, value())
+            n = total()
+            settle("Look")
+            assert total() == n, (kind, glob, "a step nobody made")
+    for how in ("hidden", "renamed", "deleted"):
+        build(*kinds["light"][:2], 3.0, 3)
+        if how == "hidden":
+            D.objects["A"].hide_viewport = True
+        elif how == "renamed":
+            D.objects["B"].name = "0"
+        else:
+            D.objects.remove(D.objects["A"])
+        settle(how)
+        n = total()
+        D.objects["C"].data.energy = 7.0
+        C.view_layer.update()
+        datarec.tick(True)
+        assert total() == n + 1, (how, total() - n)
+
+
 def test_first_change_of_a_shared_material_is_a_step():
     """Two materials, each used by two objects: the first change after the button or after opening the file is a step,
     and Back gives the value the file had."""
@@ -1203,6 +1398,10 @@ if __name__ == "__main__":
               test_a_shared_change_two_recorded_is_taken_in_once,
               test_a_shared_mesh_two_recorded_keeps_its_places,
               test_next_change_of_a_shared_action_is_one_step,
-              test_a_shared_group_and_particles_changed_while_off_are_taken_in):
+              test_a_shared_group_and_particles_changed_while_off_are_taken_in,
+              test_a_change_of_data_two_objects_use_is_one_step,
+              test_shared_data_with_its_first_user_switched_off_and_on_again,
+              test_a_custom_property_of_a_shared_grease_pencil_is_one_step,
+              test_changes_of_shared_data_by_hand_are_steps_of_the_right_object):
         H.run(t)
     H.finish()
