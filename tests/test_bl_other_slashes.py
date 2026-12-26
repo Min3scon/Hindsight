@@ -7,6 +7,7 @@ import tempfile
 
 import tests.harness as H
 import bpy
+from tests import t1_gate_lib as L
 from hindsight.bl import datarec, prefs, runtime
 from hindsight.bl.adapters import scene
 
@@ -186,17 +187,16 @@ def test_a_deleted_scene_comes_back_on_another_computer():
             fresh()
             scene.scene_settings = other
             sc = bpy.data.scenes.new("Second")
-            tick()
-            for name, value in (("filepath", PATHS[0]), ("resolution_x", 640)):
-                setattr(sc.render, name, value)
-                tick()
-                bpy.context.scene.frame_end += 1        # (two changes of one value in a row can be one step)
-                tick()
-            there = len(steps())
+            sc.render.filepath, sc.render.resolution_x = PATHS[0], 640
+            L.tick_like("New Scene")
+            sc.frame_end = 77
+            L.tick_like("change")
+            there = L.max_seq()
             bpy.data.scenes.remove(sc)
+            L.tick_like("Delete Scene")
             tick()
             was = steps()
-            assert len(was) > there and "Second" not in bpy.data.scenes, was
+            assert L.max_seq() > there > 1 and "Second" not in bpy.data.scenes, was
             if not gone:
                 slider(there)
                 assert "Second" in bpy.data.scenes
@@ -206,7 +206,7 @@ def test_a_deleted_scene_comes_back_on_another_computer():
             seen = set()
             for to in (END, *range(there + 2), END, there, 0, END):
                 slider(to)
-                assert steps() == was, (gone, "slider", to, set(steps()) ^ set(was))
+                assert steps() == was, (gone, "slider", to, there, set(steps()) ^ set(was))
                 s = bpy.data.scenes.get("Second")
                 seen.add(s and (s.render.resolution_x, s.render.filepath.replace("\\", "/")))
             assert None in seen and (640, PATHS[0].replace("\\", "/")) in seen and "Second" not in bpy.data.scenes, (gone, seen)
