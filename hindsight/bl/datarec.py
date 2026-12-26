@@ -2221,6 +2221,10 @@ def on_undo(direction: str = "undo") -> None:
 
 def _on_undo(direction: str):
     rt = _rt()
+    # #1018: with Global Undo off Blender's undo reads every mesh again, at another address: it is the mesh its state is of
+    was, at = dict(*rt._IN_UNDO[1:]), {me.session_uid: me.as_pointer() for me in bpy.data.meshes}
+    _MESH_OF.update({u: at.get(was.get(p), p) for u, p in _MESH_OF.items()})
+    _MESH_OWNER.update({at[was[p]]: u for p, u in list(_MESH_OWNER.items()) if was.get(p) in at})
     left, queued = _left_crossed(direction), set(_SWITCHES)
     _refresh_mesh_users(kept={u for u, me in left.items() if me == getattr(idmap.find(u), "data", None)})
     seen = {}

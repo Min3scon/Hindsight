@@ -226,6 +226,59 @@ def test_an_ordinary_undo_makes_no_step():
             u.close()
 
 
+def test_global_undo_off_reads_every_mesh_at_another_address():
+    """The slider forward with Global Undo off, Ctrl+Z, the slider back: the shape of each place stays its own."""
+    L.fresh_scene()
+    L.track_all()
+    C.scene.hindsight.use_global = True
+    was = datarec.push_undo, datarec.PUSH_IN_BACKGROUND[0]
+    datarec.push_undo, datarec.PUSH_IN_BACKGROUND[0] = lambda message="": bool(bpy.ops.ed.undo_push(message=message)), True
+    ball = lambda: bpy.data.objects["Ball"]
+    shape = lambda: [round(x, 3) for v in ball().data.vertices for x in v.co]
+
+    def op(label, fn):
+        fn()
+        C.view_layer.update()
+        bpy.ops.ed.undo_push(message=label)
+        L.tick_like(label)
+
+    def add():
+        bpy.ops.mesh.primitive_uv_sphere_add()
+        C.object.name = "Ball"
+
+    def stroke():
+        for v in list(ball().data.vertices)[:40]:
+            v.co = v.co * 1.13
+        ball().data.update()
+
+    def step_x():
+        bpy.data.objects["A"].location.x += 1
+    try:
+        op("add", add)
+        places = [shape()]
+        for _ in range(2):
+            op("stroke", stroke)
+            places.append(shape())
+        h = runtime.history_of(ball())
+        runtime.global_goto(C, 2, True)
+        assert h.cursor == 1 and shape() == places[1], h.cursor
+        op("move", step_x)
+        op("move", step_x)
+        C.preferences.edit.use_global_undo = False
+        runtime.global_goto(C, 5, True)
+        assert h.cursor == 2 and shape() == places[2], h.cursor
+        bpy.ops.ed.undo()
+        C.view_layer.update()
+        assert shape() == places[h.cursor], f"after Ctrl+Z the slider is at {h.cursor}, the shape is of another place"
+        for g in (2, 5, 2, 5):
+            runtime.global_goto(C, g, True)
+            assert shape() == places[h.cursor], f"global place {g}: Ball at {h.cursor} has the shape of another place"
+        assert len(h.entries) == 2, len(h.entries)
+    finally:
+        C.preferences.edit.use_global_undo = True
+        datarec.push_undo, datarec.PUSH_IN_BACKGROUND[0] = was
+
+
 for name, fn in list(globals().items()):
     if name.startswith("test_"):
         H.run(fn)
