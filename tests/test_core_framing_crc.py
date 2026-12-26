@@ -203,15 +203,16 @@ def test_journal_truncated_and_flipped_everywhere():
             assert outcome_journal(journal, bad) == outcome_journal(rjournal, bad), (plen, hlen)
             bad2 = data[:40] + bad
             assert outcome_journal(journal, bad2) == outcome_journal(rjournal, bad2), (plen, hlen)
-    # records with the CRC recomputed after damage (the damage is then not detectable by the CRC): a header that
-    # is not JSON stops read() the same way in both
+    # a record with the CRC recomputed after damage (the CRC then can't show it), whose header is not JSON: the
+    # reference stops reading there; now it is given as damaged and every record behind it is read (#646)
     hb = b"{not json"
     prefix = head.pack(b"HSJ1", 1, len(hb), 3) + hb + b"abc"
     rec = prefix + struct.pack("<I", zlib.crc32(prefix))
     data3 = data + rec + data
     pa, pb = os.path.join(d, "a.j"), os.path.join(d, "b.j")
     open(pa, "wb").write(data3); open(pb, "wb").write(data3)
-    assert read_all(journal, pa) == read_all(rjournal, pb)
+    assert read_all(rjournal, pb) == (len(data3), want)
+    assert read_all(journal, pa) == (len(data3), want + [("DAMAGED", {"head": None, "raw": hb}, None)] + want)
     print(f"  test_journal_truncated_and_flipped_everywhere ({tests} damaged journals read the same)")
 
 
