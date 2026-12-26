@@ -24,13 +24,16 @@ import queue
 import shutil
 import tempfile
 import threading
+import time
 import uuid
+import weakref
 
 import bpy
 
 from ..core import journal, persist
 from ..core.journal import Journal
 from ..core.registry import Registry
+from ..core.step import ids_in
 from ..core.types import SETTINGS
 from . import guard, idmap, log, runtime
 
@@ -58,6 +61,7 @@ HELD_TEXT = ". What you change on '{obj}' is recorded after {them}"
 LEFT_OUT_TEXT = ("{n} step{s} of '{obj}' from the interrupted session could not be brought back. "
                  "They were made after going back past the last save. '{obj}' is as you saved it")
 UNREADABLE_PROP = "hindsight_data_unreadable"
+KEPT_PROP = "hindsight_kept"     # data only the history still needs, in the file while it is saved: see _hold_unused
 SAVED_IN_PROP = "saved_in"       # the Blender (5, 4) that wrote the history: see _may_be_older_copy
 SAVE_ID_PROP = "save_id"         # which save of the history this .blend goes with (older builds ignore it)
 KEPT_LAST_SAVE_TEXT = ("The history could not be stored, so the .blend keeps the history of the save before "
@@ -676,6 +680,7 @@ def on_save_pre(*args, turning_off=False) -> None:
         if text is None:
             text = bpy.data.texts.new(TEXT_NAME)
         text.use_fake_user = True
+        _hold_unused(text)
         if not _PROTECT["embed"]:          # else: history from a newer Hindsight, kept exactly as it was
             # Format 5 (dev/FORMAT5_LAYOUT.md): the stub, and the parts, which on_save_post takes back. Anything
             # that can go wrong in building them happens here, before the stored copy is touched.
@@ -732,8 +737,53 @@ def on_save_pre(*args, turning_off=False) -> None:
             guard.fail("saving", e2, "could not put the last save's history back in the .blend")
 
 
+_READ = weakref.WeakSet()       # the recorded steps _hold_unused has read (a step never changes)
+_NAMED: dict = {}               # an id in them: one step it is in, not all (a list can name every object in every step)
+READ_S = 0.004                  # how long a save may read steps for this; the next one reads on
+
+
+def _hold_unused(text) -> None:
+    """Blender leaves data without a user out of a save, also what an object the slider can bring back uses: the Text
+    uses it while the file is written. Not meshes and volumes: the record holds them whole (and Blender would write a
+    volume's empty file path as another one, #816)."""
+    if _PROTECT["embed"]:
+        return
+    from .adapters import loose
+    try:
+        text.pop(KEPT_PROP, None)
+        colls = {*loose._DATA_COLLS, "grease_pencils", "grease_pencils_v3"} - {"meshes", "volumes"}
+        left = {u: d for c in colls for d in getattr(bpy.data, c, ())
+                if not d.users and d.library is None and (u := idmap.uid_of(d)) and idmap.find(u) == d}   # not a copy with its id
+        steps = [e for h in runtime.reg().all() for e in reversed(h.entries)] if left else []
+        live = set(steps)
+        if any(u in _NAMED and _NAMED[u]() not in live for u in left):      # that step is gone: another may name it
+            _READ.clear()
+            _NAMED.clear()
+        extra = left.keys() - _NAMED.keys()     # what no step read so far names
+        unread = [e for e in steps if e not in _READ] if extra else ()
+        stop = time.perf_counter() + READ_S     # (after that: a slow computer reads on at every save too)
+        for e in unread:
+            if not extra:
+                break
+            try:
+                ids = ids_in(e) if time.perf_counter() < stop else None
+            except Exception:
+                ids = None
+            if ids is None:         # a step not read (yet) may name any of them
+                extra = ()
+                break
+            _READ.add(e)
+            _NAMED.update(dict.fromkeys(ids, weakref.ref(e)))       # the oldest one: a change made further back takes the newest
+            extra -= ids
+        need = {u: d for u, d in left.items() if u not in extra}
+        if need:
+            text[KEPT_PROP] = need
+    except Exception as e:
+        guard.fail("saving", e, "could not keep the data of objects the slider can bring back")
+
+
 _STORED = (DATA_PROP, DATA_BIN_PROP, SAVE_ID_PROP, PARTS_PROP)      # what a save replaces on the Text
-OWN_PROPS = (*_STORED, SIDECAR_PROP, SAVED_IN_PROP, UNREADABLE_PROP, UNREADABLE_PARTS_PROP)        # all Hindsight keeps on it
+OWN_PROPS = (*_STORED, KEPT_PROP, SIDECAR_PROP, SAVED_IN_PROP, UNREADABLE_PROP, UNREADABLE_PARTS_PROP)        # all Hindsight keeps on it
 
 
 def _drop_second_copies(imported=None) -> None:
@@ -799,6 +849,8 @@ def _take_parts_back() -> None:
     if _PROTECT["embed"]:
         return                          # a newer Hindsight's history: kept on the Text exactly as it was
     text = bpy.data.texts.get(TEXT_NAME)
+    if text is not None:
+        text.pop(KEPT_PROP, None)
     group = text.get(PARTS_PROP) if text is not None else None
 
     def take(uid, i):
@@ -1300,6 +1352,8 @@ def on_load_post(*args) -> None:
     older_there = older_copy or _may_be_older_copy(text, (4,), tuple(bpy.data.version))      # when Blender 4.5 opens it
     _UNLISTED[0] = False
     reg = _load_registry(path, text)
+    if text is not None and not _PROTECT["embed"]:
+        text.pop(KEPT_PROP, None)
     if older_copy:
         _note("WARNING", NEWER_SEEN_TEXT if _UNLISTED[0] else OLDER_COPY_TEXT)
     if _J["bare"] and _recovery() == "INTERRUPTED":
