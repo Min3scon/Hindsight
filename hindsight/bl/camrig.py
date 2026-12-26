@@ -332,6 +332,11 @@ def ensure(scene, reframe: bool = True, take: bool = False) -> dict:
     res = {"created": [], "removed": [], "framed": False}
     if _props(scene) is None:
         return res
+    sh, render = scene.hindsight, scene.render
+    if sh.movie_mode and not render.use_lock_interface:     # a render plays the steps in its own thread: Blender
+        render.use_lock_interface = sh.movie_locked = True  # crashes when the window draws what is replaced
+    elif not sh.movie_mode and sh.movie_locked:
+        render.use_lock_interface = sh.movie_locked = False
     want = wanted(scene)
     have = rig(scene)
     if not want:
@@ -379,6 +384,7 @@ def remove(scene) -> int:
             _delete(ob)
             n += 1
         _give_camera_back(scene, ours)
+        scene.render.use_lock_interface &= not scene.hindsight.movie_locked
     return n
 
 
@@ -1260,7 +1266,7 @@ def tick() -> None:
     if runtime.IN_HANDLER[0] or _render_running() or _playing() or datarec._operation_running():
         return                              # never in the middle of a render, playback, a stroke or a drag
     keep_user_camera(scene)
-    if needs_attention(scene):
+    if needs_attention(scene) or not scene.render.use_lock_interface:
         res = ensure(scene, reframe=False)
         if res["created"] or res["removed"]:
             log.info(f"Movie Mode camera and lighting: added {res['created']}, removed {res['removed']}")
