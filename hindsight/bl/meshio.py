@@ -485,7 +485,9 @@ def adds_up(c: dict, arrays: dict) -> bool:
     def inside(key, n):
         a = arrays.get(key)
         return a is None or not a.size or (int(a.min()) >= 0 and int(a.max()) < n)
-    if any(int(c.get(d, -1)) < 0 for d in ("POINT", "EDGE", "FACE", "CORNER")) or POSITION_KEY not in arrays:
+    if any(int(c.get(d, -1)) < 0 for d in ("POINT", "EDGE", "FACE", "CORNER")):
+        return False
+    if c["POINT"] and POSITION_KEY not in arrays:       # #918: a mesh that never had a point has no such array
         return False
     if any(c[d] and k not in arrays for d, k in (("EDGE", EDGE_VERTS_KEY), ("CORNER", CORNER_VERT_KEY),
                                                  ("CORNER", CORNER_EDGE_KEY), ("FACE", FACE_OFFSETS_KEY))):
@@ -577,7 +579,8 @@ def write_snapshot(me, snap: Snapshot, ob=None) -> None:
     me.edges.add(c["EDGE"])
     me.loops.add(c["CORNER"])
     me.polygons.add(c["FACE"])
-    me.attributes["position"].data.foreach_set("vector", a[POSITION_KEY])
+    if c["POINT"]:
+        me.attributes["position"].data.foreach_set("vector", a[POSITION_KEY])
     if c["EDGE"]:
         _set_ints(me, ".edge_verts", "EDGE", "INT32_2D", c["EDGE"], a[EDGE_VERTS_KEY], me.edges, "vertices")
     if c["CORNER"]:
