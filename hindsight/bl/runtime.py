@@ -1996,9 +1996,15 @@ def commit_waiting() -> bool | None:
 def _left(moves, final, compared):
     """#793: datarec.left_behind for a jump. The timeline bar's drag (compared is its list) reads once, before the
     first jump over more than plain numbers, and settles at the release: what it crossed, there and back too, belongs to the whole drag."""
-    if isinstance(compared, list) and not any(compared) and not final:
+    if isinstance(compared, list) and not any(compared[:1]) and not final:
         compared[:] = [datarec.left_behind((), (None, None)) if datarec.crossed(moves) else None]
-    return compared[0] if final and isinstance(compared, list) and any(compared) else datarec.left_behind(moves if final else ())
+    return compared[0] if final and isinstance(compared, list) and any(compared[:1]) else datarec.left_behind(moves if final else ())
+
+
+def _untold() -> dict:
+    """The datablocks Blender tells nobody of when one is made or removed (texts, unused materials, images ...)."""
+    names = {*adapters.loose._PROP_COLLS, "materials", "worlds"} - {*adapters.loose._DATA_COLLS}
+    return {i.session_uid: idmap.uid_of(i) for n in names for i in getattr(bpy.data, n, ())}
 
 
 def goto(context, pos: int, final: bool = True, compared: bool | list = False, failed: set | None = None) -> None:
@@ -2017,12 +2023,14 @@ def goto(context, pos: int, final: bool = True, compared: bool | list = False, f
     drag = isinstance(compared, list)        # the bar's drag: what its own jumps did is told at their end, so what is told here
     if drag:                                 # is somebody else's (an add-on's timer): recorded as ever, then read anew (#793)
         context.view_layer.update()
-        if datarec._DIRTY and any(compared):
-            compared[0](datarec._local_scene_ids())
+        had, there = dict(*compared[1:]), _untold()
+        if datarec._DIRTY and any(compared[:1]) or compared[1:] and had.keys() != there.keys():
+            if compared[0]:
+                compared[0](datarec._local_scene_ids(), {had[i] for i in had.keys() - there.keys()})
             compared[:] = [None]             # (hide_set tells of the scene alone: every object is compared)
             datarec._DIRTY.update(dict.fromkeys(datarec.tracked_uids(), datarec._now()))
     # #107: so is a change still waiting to settle (a filter); later in the bar's drag only what its own jumps left waits (#793)
-    if not (drag and any(compared)) and commit_waiting():
+    if not (drag and any(compared[:1])) and commit_waiting():
         return
     if use_global(context):
         global_goto(context, pos, final, compared, failed)
@@ -2038,6 +2046,7 @@ def goto(context, pos: int, final: bool = True, compared: bool | list = False, f
     if drag and not final:
         context.view_layer.update()
         datarec._DIRTY.clear()
+        compared[1:] = [_untold()]
     tag_redraw_all()
 
 
