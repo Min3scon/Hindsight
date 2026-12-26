@@ -8,11 +8,13 @@ saving and reopening, and after Remove Hindsight data. It is never a step.
 import os, sys; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import shutil
 import tempfile
+import threading
+import time
 
 import bpy
 
 import tests.harness as H
-from hindsight.bl import camrig, datarec, runtime
+from hindsight.bl import camrig, datarec, guard, movie, runtime
 
 C = bpy.context
 TMP = tempfile.mkdtemp(prefix="hs_lock_")
@@ -119,8 +121,45 @@ def test_remove_hindsight_data():
         assert sc.render.use_lock_interface == lock
 
 
+def test_the_main_thread_shows_the_frames_of_a_render():
+    sc = scene(False)
+    sc.hindsight.movie_mode = True
+    sc.hindsight.movie_step = 1
+    seen, real, wait = [], movie._apply, movie.WAIT
+
+    def frame(main_thread_lives):
+        t = threading.Thread(target=movie.on_frame_change, args=(sc,), daemon=True)
+        t.start()
+        end = time.monotonic() + 10
+        while t.is_alive() and time.monotonic() < end:
+            if main_thread_lives:
+                camrig._timer()
+            time.sleep(0.005)
+        assert not t.is_alive() and movie._ASKED == []
+
+    def broken(_context, _value):
+        raise ValueError("planted")
+    try:
+        movie._apply = lambda _context, value: seen.append((threading.current_thread(), value))
+        frame(True)
+        assert seen == [(threading.main_thread(), 1)], seen
+        movie.WAIT = 0.1
+        frame(False)                # the main thread waits for the render: the render goes on, and it is told
+        camrig._timer()
+        assert len(seen) == 1 and runtime._TOLD[0] == movie.LATE_TEXT.format(sc.frame_current), seen
+        movie.WAIT = wait
+        movie._apply = broken
+        frame(True)
+        assert [f[0] for f in guard.failed()] == ["movie"]
+    finally:
+        movie._apply, movie.WAIT = real, wait
+        guard.reset("movie")
+        sc.hindsight.movie_mode = False
+
+
 for f in [test_on_and_off, test_the_user_turns_it_on_later, test_after_a_render_that_ends_fails_or_is_stopped,
-          test_save_and_reopen, test_remove_hindsight_data]:
+          test_save_and_reopen, test_remove_hindsight_data,
+          test_the_main_thread_shows_the_frames_of_a_render]:
     H.run(f)
 shutil.rmtree(TMP, ignore_errors=True)
 H.finish()

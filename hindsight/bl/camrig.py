@@ -1274,6 +1274,10 @@ def tick() -> None:
 
 
 def _timer():
+    from . import movie
+    movie.answer()
+    if _render_running():
+        return 0.0          # the next frame waits for this timer
     try:
         tick()
     except Exception as e:                     # Blender drops a timer that raises

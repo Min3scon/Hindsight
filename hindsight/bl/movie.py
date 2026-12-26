@@ -5,6 +5,7 @@ Movie Mode only plays history back, it never changes it: no step is ever recorde
 import contextlib
 import inspect
 import math
+import threading
 
 import bpy
 
@@ -169,9 +170,41 @@ def follow_new_steps() -> None:
 
 @guard.guarded("movie")      # #113: not persistent, so loading a file takes it away (start() puts it back)
 def on_frame_change(scene, depsgraph=None) -> None:
-    sh = _props(scene)
-    if not _active(sh):
+    if not _active(_props(scene)):
         return  # off (or no global history): playback paused, keyframes stay
+    if threading.current_thread() is threading.main_thread():
+        return _show_frame(scene, depsgraph)
+    # a render's own thread: Blender's lists (objects, notices, timers) have no lock, so the main thread does it
+    done = threading.Event()
+    _ASKED.append((scene, depsgraph, done))
+    if not done.wait(WAIT):
+        try:
+            _ASKED.pop()
+        except IndexError:
+            done.wait()             # the main thread is at it
+        else:                       # it may be waiting for this render to end (Blender closes): go on
+            runtime.tell(LATE_TEXT.format(scene.frame_current))
+
+
+_ASKED = []     # the frame a render waits for, until the main thread takes it
+WAIT = 2.0      # seconds without a sign of life from the main thread
+LATE_TEXT = "Blender's window was busy while frame {} rendered: that picture can show the step before it. Render it again"
+
+
+def answer() -> None:
+    """camrig's timer, in the main thread: show the frame a render waits for."""
+    while _ASKED:
+        with contextlib.suppress(IndexError):       # given up just now
+            scene, depsgraph, done = _ASKED.pop()
+            try:
+                _show_frame(scene, depsgraph)
+            finally:
+                done.set()
+
+
+@guard.guarded("movie", where="on_frame_change")
+def _show_frame(scene, depsgraph) -> None:
+    sh = _props(scene)
     frame = scene.frame_current
     if scene.frame_subframe and _SHOWN.get("frame") in (frame, frame + 1) and \
             _SHOWN.get("histories") == _histories_now():
