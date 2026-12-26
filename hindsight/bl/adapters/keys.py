@@ -14,7 +14,6 @@ class Evaluated(float):
     """A number Blender's animation gave (drivers.evaluated): never a change of the person's (#912)."""
 
 
-
 # The parts of an object's record the depsgraph reports changes of (its settings, pose, bones,
 # animation, node groups, particle settings, its data's settings, shape and animation): kept per
 # object until the object or something it depends on changes (datarec.on_update calls

@@ -33,6 +33,13 @@ def test_a_drag_without_a_key_is_a_step():
     begin(); done("Start"); C.view_layer.update(); C.scene.frame_set(1); done("Frame"); n = size(); move(0)
     out(0).default_value = 0.7; done("Drag"); assert size() == n + 2, "the drag made no step"
     move(1); assert size() == n + 3
+def test_curves():
+    """A modifier on the curve is Blender's too, a muted curve gives nothing: any number there is the person's."""
+    begin(); a = D.materials["M0"].node_tree.animation_data; slot = getattr(a, "action_slot", None)
+    f = a.action.fcurves[0] if hasattr(a.action, "fcurves") else a.action.layers[0].strips[0].channelbag(slot).fcurves[0]
+    m = f.modifiers.new("GENERATOR"); m.use_additive = True; m.coefficients = (0.25, 0.0); f.update(); a.action.update_tag(); C.scene.frame_set(1); done("Start"); n = size()
+    C.scene.frame_set(20); done(); assert abs(out(0).default_value - 1.25) < 1e-5 and size() == n, (out(0).default_value, size() - n)
+    f.mute = True; a.action.update_tag(); done("Mute"); n = size(); out(0).default_value = 0.4; done("Drag"); assert size() == n + 1; slide(size())
 if __name__ == "__main__":
-    for t in (test_shared_slot_cuts_nothing, test_a_drag_without_a_key_is_a_step): H.run(t)
+    for t in (test_shared_slot_cuts_nothing, test_a_drag_without_a_key_is_a_step, test_curves): H.run(t)
     H.finish()

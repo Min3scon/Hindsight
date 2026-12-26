@@ -176,7 +176,7 @@ def same(a, b, path="") -> bool:
     """Exact equality for normalised values: floats bit for bit (so -0.0 differs from 0.0 and a NaN
     equals the same NaN), lists element by element, everything else by type and value.
     path: where they are recorded (see _no_slot)."""
-    if type(a) is not type(b):
+    if type(a) is not type(b) and not (isinstance(a, float) and isinstance(b, float)):       # (an Evaluated number is one)
         return False
     if isinstance(a, float):
         return a == b != 0.0 or _F64.pack(a) == _F64.pack(b)      # (equal and not zero: the bits are the same)
@@ -281,17 +281,18 @@ class Adapter:
 _MAY_LACK = {"in": [], "extrapolation": ANIMATED, "modified": ANIMATED}      # a record without it: no rows; not known
 
 
-def _without_animated(a, b, path="") -> bool:
-    """True if a and b differ outside what an animation sets (ANIMATED, at any depth)."""
-    if a == ANIMATED or b == ANIMATED or type(b) is Evaluated or type(a) is Evaluated and a == b or same(a, b, path):
+def _without_animated(a, b, path="", back=False) -> bool:
+    """True if a and b differ outside what an animation sets (ANIMATED, at any depth). A number Blender's keyframes gave (b) is
+    no change of the person's (#912); back: is there another one to write back? Then it counts."""
+    if a == ANIMATED or b == ANIMATED or not back and type(b) is Evaluated or same(a, b, path):
         return False
     if isinstance(a, dict) and isinstance(b, dict) and a.keys() ^ b.keys() <= _MAY_LACK.keys():
-        return any(_without_animated(a.get(k, _MAY_LACK.get(k)), b.get(k, _MAY_LACK.get(k)), path)
+        return any(_without_animated(a.get(k, _MAY_LACK.get(k)), b.get(k, _MAY_LACK.get(k)), path, back)
                    and not _no_slot(k, a, b, path) for k in a.keys() | b.keys())
     if isinstance(a, list) and isinstance(b, list):
         if len(a) != len(b):        # a step from before #715 has no row for a node's input with one driven item
             a, b = ([x for x in rows if not _partly_driven(x)] for rows in (a, b))
-        return len(a) != len(b) or any(map(_without_animated, a, b, repeat(path)))
+        return len(a) != len(b) or any(map(_without_animated, a, b, repeat(path), repeat(back)))
     return True
 
 

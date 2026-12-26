@@ -113,13 +113,22 @@ def driven_sockets(nt, anim) -> dict:
     return out
 
 
-def evaluated(idb, path, v):
-    """#912: v (what is at path now) with the numbers its F-curves give at this frame marked as Blender's own.
-    shortcut: the playing action only, a number an NLA strip gives counts as the person's: read the strips if that cuts steps."""
-    ad, now, out = idb.animation_data, bpy.context.scene.frame_current_final, v if isinstance(v, list) else [v]
+def playing(idb) -> dict:
+    """RNA path -> the F-curves of the playing action that set it."""
+    ad, out = idb.animation_data, {}
     for f in _fcurves(ad.action, getattr(ad, "action_slot", None)) if ad.action is not None else ():
+        if _live(f):
+            out.setdefault(f.data_path, []).append(f)
+    return out
+
+
+def evaluated(curves, v):
+    """#912: v (a value now) with the numbers its F-curves give at this frame marked as Blender's own.
+    shortcut: the playing action only, a number an NLA strip gives counts as the person's: read the strips if that cuts steps."""
+    now, out = bpy.context.scene.frame_current_final, v if isinstance(v, list) else [v]
+    for f in curves:
         i = f.array_index
-        if f.data_path == path and _live(f) and i < len(out) and type(out[i]) is float and math.isclose(f.evaluate(now), out[i], rel_tol=1e-6, abs_tol=1e-6):
+        if i < len(out) and type(out[i]) is float and math.isclose(f.evaluate(now), out[i], rel_tol=1e-6, abs_tol=1e-6):
             out[i] = Evaluated(out[i])
     return out if isinstance(v, list) else out[0]
 
