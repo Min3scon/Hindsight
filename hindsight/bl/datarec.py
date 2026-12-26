@@ -55,6 +55,7 @@ _PASSIVE_PREFIXES = ("VIEW3D_OT_rotate", "VIEW3D_OT_move", "VIEW3D_OT_zoom", "VI
                      "SCREEN_OT_", "WM_OT_", "UI_OT_", "IMAGE_OT_view", "NODE_OT_view",
                      "GRAPH_OT_view", "ACTION_OT_view", "ANIM_OT_change_frame")
 
+_LOOSE = (*adapters.keys.LOOSE_PREFIXES, adapters.INV_LOOSE, "@lx:", adapters.keys.SNAP_PREFIX, adapters.keys.DNA_PREFIX)
 _DIRTY: dict = {}            # uid -> time of the last update seen
 _BODIES: dict = {}           # object uid -> its latest body, packed (see _body): to bring it back if deleted
 _BODY_DIRTY: set = set()     # object uids whose body must be read again
@@ -1027,8 +1028,9 @@ def _diff(old: dict, new: dict) -> dict:
                     continue    # identical (see _same_values): the adapter would find no change
             except Exception:
                 pass
-        if (whole := known(a, b, k[1])) is not a:
-            a = old[k] = whole      # what a record from an older version doesn't hold: known from now on, no change
+        if (whole := known(a, b, k[1])) is not a or a is not MISSING and b is not MISSING:
+            # what a record from an older version doesn't hold: known from now on, no change. Nor is a struct that is gone, alone
+            a = old[k] = b if whole != b and known(b, whole, k[1]) == whole else whole
         try:
             changed = a is MISSING or b is MISSING or adapters.ADAPTERS[aid].changed(k[1], a, b)
         except Exception as e:
@@ -1581,6 +1583,7 @@ def write(idb, st: MeshState, data_keys: dict, shape: bool = False) -> None:
     whole = False       # did one fail as a whole?
     driven = adapters.animated_slots(idb) if any(_plays(p) for ps in data_keys.values() for p in ps) else {}
     adapters.REFUSED.clear()
+    adapters.UNFOUND.clear()
     with rt.suspended():
         for aid, paths in items:
             a = adapters.ADAPTERS.get(aid)
@@ -1715,10 +1718,17 @@ def sync_missing_refs(idb, st: MeshState, data_keys: dict) -> None:
     recorded value waits with the note (resolve_missing_refs puts it in when that object is back) and
     the state is what Blender has, so the next operation doesn't record the difference as a change."""
     ou = idmap.uid_of(idb)
-    d = adapters.MISSING_REFS.get(ou)
+    d = adapters.MISSING_REFS.setdefault(ou, {})
+    cap = capture(idb) if adapters.UNFOUND else None
+    for aid, p in [(aid, p) for aid, ps in data_keys.items() for p in ps] if d or cap else ():
+        for name in [n for n, (ref, *at) in d.items() if at == [aid, p] and n == f"{p} {ref}"]:
+            del d[name]           # this part is written again
+        for ref in adapters.UNFOUND if (aid, p) in (cap or ()) else ():
+            if repr({"ref": ref})[1:-1] in repr(st.values.get((aid, p))):
+                d[f"{p} {ref}"] = (ref, aid, p)      # a struct without an owner: the recorded part that names it
     if not d:
+        adapters.MISSING_REFS.pop(ou, None)
         return
-    cap = None
     # D164: once per recorded value; two references it waits for (two slots) would set WANTED to the capture
     for aid, apath in {(aid, apath) for _ref, aid, apath in d.values()}:
         if apath not in data_keys.get(aid, ()) or (aid, apath) not in st.values:
@@ -1832,6 +1842,46 @@ def resolve_missing_refs() -> None:
         elif owner is None:
             adapters.MISSING_REFS.pop(ou, None)
     adapters.drop_recreated_orphans()
+
+
+def _numbers(step) -> bool:
+    """Only numbers of an object change in it (a move): they name no datablock, so a jump over it leaves none behind (#793)."""
+    return step is None or all(r.adapter == "rna" and not {*repr([*r.changes.values()])} & {"'", '"', "{"} for r in step.records)
+
+
+def left_behind(moves, first=None):
+    """#793: call it before a jump of these (history, position) and its answer after: loose data that came or went, and collections
+    and hiding of the objects moved (of all if a scene's history moves), that differ from the record only then are the state now: the jump left them,
+    no step cuts what is ahead. No id is given (uid_of): a jump takes away what has one and no step."""
+    scenes = _local_scene_ids()
+    moved = [h for h, p in moves if any(h.entries[i].meta.get("kind") == DATA and (not scenes.isdisjoint(h.members) or not _numbers(h.entries[i].step or h.step(i)))
+                                        for i in range(len(h.entries))[min(h.cursor, p):max(h.cursor, p)])]
+    if not moved and first is None:
+        return lambda: None
+    ids = {m for h in moved for m in h.members}
+    only, mine = first or (ids | scenes if scenes.isdisjoint(ids) else None, None)
+    found, uid, inv, A = set(), idmap.uid_of, ("scene", adapters.INV_LOOSE), adapters.objects
+    with idmap.frame():
+        refs = {c: uid(c) or "" for c in bpy.data.collections} | {s.collection: f"scene:{uid(s)}" for s in bpy.data.scenes}
+        for u in tracked_uids() if only is None else tracked_uids() & only:
+            idb, was = idmap.find(u), _state(u).values
+            if idb is None or not was or is_linked(idb):
+                continue
+            if thing := isinstance(idb, bpy.types.Object):
+                now = {("object", "hide"): A._hidden(idb), ("object", "collections"): sorted(refs[c] for c in A.users_collection(idb))}
+                keys = {k for k in now if was.get(k, now[k]) != now[k]}
+            else:
+                now = {("scene", p): v for p, v in adapters.scene_loose(idb, uid).items()}
+                keys = now.keys() ^ {k for k, v in was.items() if k[1].startswith(_LOOSE) and not (k[1][:4] == "@lx:" and v[0] == "ng")}
+                keys |= {*now[inv]} ^ {*was[inv]} if inv in now and inv in was else set()
+            found |= {(thing and u, k) for k in keys}
+            rest = {k for k in keys if (thing and u, k) not in mine} if mine is not None else set()
+            for k in rest - now.keys():
+                was.pop(k, None)        # (an id of the inventory is no key)
+            if ids := {k for k in rest if isinstance(k, str)}:
+                was[inv] = sorted({*was[inv]} ^ ids)
+            was.update({k: now[k] for k in rest & now.keys()})
+    return lambda: left_behind((), (only, found))
 
 
 def _recorded(st: MeshState, aid: str, path: str):

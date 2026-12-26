@@ -6,15 +6,15 @@ from hindsight.bl import adapters
 # Every name hindsight/bl/adapters.py had before it became a package (#84).
 OLD_NAMES = """
     ACT_PREFIX ADAPTERS ALLOWLIST ANIMATED ANIM_KEY Adapter BONES COLL_NAMES COLL_SETTINGS COMP_TREE DATA_PREFIX
-    DATA_STRUCTS DATA_VALUES DEPENDENTS ENABLED_KINDS GEOM IDPROPS_KEY INV_GROUPS INV_LOOSE KINDS LMAT_PREFIX
+    DATA_TYPES DATA_VALUES DEPENDENTS ENABLED_KINDS GEOM IDPROPS_KEY INV_GROUPS INV_LOOSE KINDS LMAT_PREFIX
     LOOSE_PREFIXES LOOSE_READ_MAX LPROPS_PREFIX LWORLD_PREFIX MATA_PREFIX MATP_PREFIX MAT_PREFIX META_PREFIX
     MISSING_REFS MOD_PREFIX NAME_TAKEN NGA_PREFIX NG_PREFIX OBJECT_TYPES_REMADE ObjectAdapter PART_PREFIX
-    POSE_KEY REF_KEY REF_NAMES RNAAdapter SCENE_STRUCTS SETTINGS_KEY SK_PREFIX SYSPROPS_KEY SceneAdapter
+    POSE_KEY REF_KEY REF_NAMES RNAAdapter SETTINGS_KEY SK_PREFIX SYSPROPS_KEY SceneAdapter
     TEXT_PREFIX WANTED WORLDP_PREFIX WORLD_PREFIX _ACT_CACHE _AD_SKIP _ATTR_KEY _BEZ_3 _BEZ_INT _BODY_SKIP
     _BONES_CACHE _BONE_SKIP _COLL_SKIP _DATA_SKIP _EXT_CACHE _EXT_DEPS _F64 _FAILED _GEOM_CACHE _GEOM_TYPES
     _GPL_SKIP _GPP_FIELDS _GPS_SKIP _ID_EMPTY4 _ID_EMPTY5 _ID_SKIP _IFACE_SKIP _ITEM_COLLS_SKIP _ITEM_SKIP
     _KEY_1 _KEY_2 _KEY_INT _LC_FLAGS _LOOSE_COLL _LOOSE_GONE _LOOSE_REC _LOOSE_TURN _MAT_CACHE _MAT_GROUPS
-    _MAT_OWNER_OF _MAT_SKIP _MB_SKIP _MOD_SKIP _MOD_STRUCTS _NODE_SKIP _NONE _NOT_REMADE _NO_ANIM _NO_SLOTS
+    _MAT_OWNER_OF _MAT_SKIP _MB_SKIP _MOD_SKIP _NODE_SKIP _NONE _NOT_REMADE _NO_ANIM _NO_SLOTS
     _OBJECT_KINDS _OBJ_SETTINGS_SKIP _OBMAT_CACHE _OWN_PATHS _PART_SKIP _PENDING_UV _PLAIN _POSE_FIELDS _PROPS
     _PROP_COLLS _PT_1 _RECREATED _REMAKE _RT_SKIP _SCENE_SKIP _SIMPLE_PATH _SK_FIELDS _SLOT_TYPES _SPLINE_SKIP
     _STRIP_SKIP _TARGET_SKIP _TEXT_PROPS _TREE_MAT _UC_DIRECT _UI_PROPS _VAL_CACHE _VL_SKIP _anim_base
@@ -24,7 +24,7 @@ OLD_NAMES = """
     _kept_by_record _keys_of _live _loose_mats _loose_meta _loose_owner _make_loose_again _mark_animated
     _movie_on _movie_playing _nested_values _nla_values _node_items _note_ref _own_prop _owned_refs _owns_data
     _part _particles _physics _props _put _queue_loose_removals _read_geometry _recreate_object _remake_data
-    _remove_object _reorder _scene_struct _set_gn_inputs _set_hidden _set_id_props _set_keys _set_modifier
+    _remove_object _reorder _set_gn_inputs _set_hidden _set_id_props _set_keys _set_modifier
     _set_physics _set_physics_modifier _set_socket _skip_with_runtime _slot_of _sock_index _socket_value _split
     _stroke_sizes _sys_group _unused _upd _walk_colls _without_animated _write_attrs _write_collection_tree
     _write_constraints _write_drawing _write_drivers _write_gp _write_group _write_hair _write_items

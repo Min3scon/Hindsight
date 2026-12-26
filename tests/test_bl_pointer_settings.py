@@ -1,6 +1,6 @@
 """A setting that points at another datablock, which is deleted later: no slider move cuts or makes a step, and the setting
 points at it again wherever it exists. Every pointer the struct reader records one level deeper, Own and Global."""
-import os, sys; os.environ["HS_SAY"] = "1"; sys.path.insert(0, os.environ.get("HS_W") or os.environ["FX_TREE"])
+import os, sys; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import bpy
 import tests.harness as H
 from tests import t1_gate_lib as L
@@ -18,6 +18,10 @@ def _tick():
 
 def _obj():
     bpy.ops.mesh.primitive_cube_add(location=(5, 0, 0)); bpy.context.object.name = "Target"; return D.objects["Target"]
+
+
+def _domain():      # (Blender takes no other object as a guide)
+    ob = _obj(); ob.modifiers.new("F", "FLUID").fluid_type = "DOMAIN"; return ob
 
 
 def _coll():
@@ -92,7 +96,7 @@ CASES = [
     ("fluid domain", _mod("FLUID", "domain_settings", fluid_type="DOMAIN"), "fluid_group", _coll),
     ("fluid domain", _mod("FLUID", "domain_settings", fluid_type="DOMAIN"), "effector_group", _coll),
     ("fluid domain", _mod("FLUID", "domain_settings", fluid_type="DOMAIN"), "force_collection", _coll),
-    ("fluid domain", _mod("FLUID", "domain_settings", fluid_type="DOMAIN"), "guide_parent", _obj),
+    ("fluid domain", _mod("FLUID", "domain_settings", fluid_type="DOMAIN"), "guide_parent", _domain),
     ("fluid domain weights", _mod("FLUID", "domain_settings.effector_weights", fluid_type="DOMAIN"), "collection", _coll),
     ("fluid flow", _mod("FLUID", "flow_settings", fluid_type="FLOW"), "noise_texture", _tex),
     ("particle weights", _particles("effector_weights"), "collection", _coll),
@@ -115,11 +119,10 @@ def _case(make, attr, target, glob):
     at = make(); t = target(); uid = None
     L.track_all(); S().hindsight.use_global = glob; _tick()
     groups = lambda: len(runtime._groups(runtime._visible_uids()))
-    g0 = groups()
-    before = _seqs()
+    g0, n0 = groups(), len(_seqs())
     setattr(at(), attr, t); _tick()
+    assert getattr(at(), attr) == t and len(_seqs()) > n0, "not set, or not recorded"
     uid = idmap.uid_of(t)
-    rec = len(_seqs() - before)
     first = _seqs()
     P().location.x = 3.0; S().render.bake.margin = 5; _tick()      # a step after it, in the owner's own history whoever that is
     D.batch_remove([t]); _tick()
@@ -148,7 +151,7 @@ def _case(make, attr, target, glob):
             for p in [*range(top - 1, -1, -1), *range(1, top + 1)]:
                 runtime._goto_history(h, p, True); _tick(); look(f"own place {p} of {top}", False)
     if os.environ.get("HS_SAY"):
-        print("RESULT", "global" if glob else "own", make.__qualname__[:18], attr, "recorded", rec, "steps", len(steps), "places with the target", seen, wrong[:2], flush=True)
+        print("RESULT", "global" if glob else "own", attr, "steps", len(steps), "places with the target", seen, wrong[:2], flush=True)
     return wrong
 
 
