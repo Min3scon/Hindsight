@@ -10,7 +10,7 @@ from .keys import (
     ANIM_KEY, BONES, DATA_PREFIX, DATA_VALUES, POSE_KEY, SETTINGS_KEY, SK_PREFIX, _EXT_CACHE, _EXT_DEPS)
 from .materials import groups_of, owned_groups
 from .particles import owned_particles
-from .settings import DATA_TYPES, _DATA_SKIP, _OBJ_SETTINGS_SKIP
+from .settings import DATA_STRUCTS, _DATA_SKIP, _OBJ_SETTINGS_SKIP
 
 
 def _part(what: str, fn, *args):
@@ -70,8 +70,9 @@ def _ext_part(idb) -> dict:
     d = idb.data
     if d is not None and d.library is None and _owns_data(idb, d):
         deps.append(d)
-        if d.bl_rna.identifier in DATA_TYPES:
-            _put(e, DATA_PREFIX + DATA_VALUES, "the data's settings", settings.settings_of, d, _DATA_SKIP)
+        nested = DATA_STRUCTS.get(d.bl_rna.identifier)
+        if nested is not None:
+            _put(e, DATA_PREFIX + DATA_VALUES, "the data's settings", settings.settings_of, d, _DATA_SKIP, nested)
         # the shape (D121, D131) is read in capture: geometry_of checks its own counts every time
         # D125: always there (None without animation), so the first keyframe is a change
         if hasattr(d, "animation_data"):
