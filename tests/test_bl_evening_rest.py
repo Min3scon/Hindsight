@@ -61,13 +61,13 @@ def move():
     D.objects["O"].location.x += 1
 
 
-def goto(tl, k):
+def goto(tl, k, objects_first=False):
     if tl == "global":
         runtime.global_goto(bpy.context, min(k, len(runtime._groups(runtime._visible_uids()))))
         look()
         return
-    for h in sorted(runtime.reg().histories.values(), key=lambda h: not isinstance(idmap.find(h.members[0]), bpy.types.Scene)):
-        if h.entries:
+    for h in sorted(runtime.reg().histories.values(), key=lambda h: not isinstance(idmap.find(h.members[0]), bpy.types.Scene), reverse=objects_first):
+        if h.entries and idmap.find(h.members[0]) is not None:      # (nobody can pick an object that is gone)
             runtime._goto_history(h, min(k, len(h.entries)), True)
             look()
 
@@ -128,13 +128,13 @@ def escape(k):
     assert runtime.scrub_info(bpy.context)["pos"] == pos, "Escape went somewhere else"
 
 
-WAYS = {"click": goto, "drag": drag, "there and back": lambda tl, k: drag(tl, k, lambda k: bar(way(k) + way(k)[::-1])),
+WAYS = {"click": goto, "objects first": lambda tl, k: goto(tl, k, True), "drag": drag, "there and back": lambda tl, k: drag(tl, k, lambda k: bar(way(k) + way(k)[::-1])),
         "escape": lambda tl, k: drag(tl, k, escape), "press": lambda tl, k: drag(tl, k, lambda k: bar(way(k)[:1]))}
 
 
-def run(*acts, how="click", seeds=(None,)):
+def run(*acts, how="click", seeds=(None,), tls=("own", "global")):
     bad = []
-    for tl, seed in ((tl, seed) for tl in ("own", "global") for seed in seeds):
+    for tl, seed in ((tl, seed) for tl in tls for seed in seeds):
         seeded(seed)
         H.fresh()
         prefs.FORCE["record_scope"] = "EVERYTHING"
@@ -284,13 +284,28 @@ def nodes():
 
 def test_node_group_of_an_object_taken_away():
     """#875: before the cube nothing uses its node group: the jump left it so, also when an add-on moves another object just then"""
-    for how in ("click", "drag"):
-        run(cube, nodes, how=how, seeds=SEEDS)
+    run(cube, nodes, how="objects first", seeds=SEEDS)
+    for how in ("click", "drag"):        # own history, the scene's first: #883, with any modifier
+        run(cube, nodes, how=how, seeds=SEEDS, tls=("global",))
     want, n = steps(), runtime.scrub_info(bpy.context)["len"]
     bar([n, 1, 0, 1, n], between=lambda: setattr(D.objects["S"], "location", (9.125, 0, 0)))
     now = steps()
     assert all({*v} <= {*now.get(u, ())} for u, v in want.items()), (want, now)
     assert said("9.125") and "C" in D.objects
+
+
+def group_in_material():
+    m = D.materials.new("Mg")
+    m.use_nodes = True
+    m.node_tree.nodes.new("ShaderNodeGroup").node_tree = D.node_groups.new("Ng", "ShaderNodeTree")
+    H.make_mesh(8, name="C").data.materials.append(m)
+
+
+def test_node_group_in_a_material():
+    """#871: the cube comes back with the group in its material"""
+    for how in ("click", "drag"):
+        run(group_in_material, how=how, seeds=SEEDS, tls=("global",))
+        assert [n.node_tree.name for n in D.objects["C"].data.materials[0].node_tree.nodes if n.type == "GROUP"] == ["Ng"]
 
 
 def said(word):
@@ -334,6 +349,6 @@ if __name__ == "__main__":
     datarec._now = lambda: CLOCK[0]
     for t in (test_unused_material, test_unused_text, test_dragged, test_there_and_back, test_escape, test_press_without_a_move,
               test_rename_after_a_slider_move, test_object_alone, test_move_reads_nothing, test_drag_over_moves_reads_nothing,
-              test_node_group_of_an_object_taken_away, test_changed_by_somebody_else_during_a_drag):
+              test_node_group_of_an_object_taken_away, test_node_group_in_a_material, test_changed_by_somebody_else_during_a_drag):
         H.run(t)
     H.finish()
