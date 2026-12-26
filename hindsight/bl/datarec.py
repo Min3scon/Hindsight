@@ -1677,7 +1677,7 @@ def write(idb, st: MeshState, data_keys: dict, shape: bool = False) -> None:
     adapters.REFUSED.clear()
     drivers = adapters.core.DRIVERS_WRITTEN[0]
     with contextlib.suppress(Exception):
-        keyed.touch(idb, idmap.uid_of(idb), st, data_keys)
+        adapters.keyed.touch(idb, idmap.uid_of(idb), st, data_keys)     # (keyed is another thing below)
     with rt.suspended():
         for aid, paths in items:
             a = adapters.ADAPTERS.get(aid)
