@@ -1549,11 +1549,31 @@ def pack_idle_states(wait: bool = False) -> int:
     return done
 
 
+_REST = [None, 0.0]              # what _at_rest saw last, and since when it is the same
+
+
+def _at_rest(p) -> bool:
+    """#481: for TOPO_PACK_IDLE_S nothing was recorded or changed, no operator ran, no view moved, nothing played."""
+    wm = bpy.context.window_manager
+    seen = [p._last_submit, p._last_activity, _GEN[0], len(wm.operators), wm.operators[-1].as_pointer() if wm.operators else 0]
+    for win in wm.windows:
+        seen += [op.bl_idname for op in getattr(win, "modal_operators", ())]
+        seen += [win.scene.frame_current, win.workspace.as_pointer()]
+        for a in win.screen.areas:
+            seen.append(a.ui_type)
+            if a.type == "VIEW_3D" and a.spaces.active.region_3d is not None:
+                seen += [v for row in a.spaces.active.region_3d.view_matrix for v in row]
+    now = time.monotonic()
+    if seen != _REST[0]:
+        _REST[:] = seen, now
+    return now - _REST[1] >= TOPO_PACK_IDLE_S
+
+
 def _maybe_pack() -> None:
     p = packer
     idle = p._user_idle_for() if p is not None else TOPO_PACK_IDLE_S
-    if NO_THREADS and p is not None and not stroke_running() and time.monotonic() - p._last_submit >= store.QUIET_S:
-        p._run(once=True)
+    if NO_THREADS and p is not None and p.pending() and _at_rest(p) and not _DIRTY and not stroke_running():
+        p._run(once=True)                      # one step (up to 0.2 s at 1M points), then look again
     if _PACKING or (idle >= TOPO_PACK_IDLE_S and not _DIRTY and not stroke_running()):
         pack_idle_states()
 

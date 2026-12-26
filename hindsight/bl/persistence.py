@@ -825,7 +825,8 @@ def on_save_pre(*args, turning_off=False) -> None:
     old = None           # #48: the last save's copy, held until the new one is in
     try:
         drain_journal_writer()             # R079: a crash while the save is built or written loses no step
-        if not turning_off:         # #11 review 8: quitting turns Hindsight off; unpacked steps go quick
+        # #11 review 8: quitting turns Hindsight off; unpacked steps go quick. Without a packer thread (#481) always
+        if not turning_off and not runtime.NO_THREADS:
             _drain_packer()
         text = bpy.data.texts.get(TEXT_NAME)
         if text is None:

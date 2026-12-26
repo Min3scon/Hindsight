@@ -23,7 +23,7 @@ _NUDGE = object()      # wakes the worker to look at its idle work again
 
 QUIET_S = 0.3         # pack only once no new step has arrived for this long (the main thread is
                       # busy right after a commit; packing then would compete with it for Python)
-WAITING_MAX = 16      # without a thread: more steps than this never wait unpacked
+WAITING_MAX = [512 << 20]      # without a thread: bytes of steps that may wait unpacked before one is packed at once
 IDLE_S = 1.0          # recompress only after the packer has been idle this long
 USER_IDLE_S = 5.0     # and nothing was recorded or jumped to for this long (note_activity): the
                       # strong setting costs 3 to 50 ms of one core per step, which belongs to the
@@ -62,6 +62,7 @@ class Packer:
         self._q = queue.SimpleQueue()
         self._cond = threading.Condition()
         self._pending = 0
+        self._waiting = 0                # bytes of the steps in _q
         self._inflight = set()           # id(entry) queued and not yet processed
         self._stopped = False
         self.errors = 0
@@ -108,9 +109,11 @@ class Packer:
                 return
             self._inflight.add(id(entry))
             self._pending += 1
+            size = entry.nbytes()
+            self._waiting += size
         self._last_submit = time.monotonic()
-        self._q.put((entry, codec))
-        if self._thread is None and self._pending > WAITING_MAX:
+        self._q.put((entry, codec, size))
+        while self._thread is None and self._waiting > WAITING_MAX[0]:
             self._run(once=True)
 
     def pending(self) -> int:
@@ -149,7 +152,7 @@ class Packer:
                 return
             if item is _NUDGE:
                 continue
-            entry, codec = item
+            entry, codec, size = item
             while not once and not self._stopped and not self._hurry and time.monotonic() - self._last_submit < QUIET_S:
                 time.sleep(0.05)
             try:
@@ -169,6 +172,7 @@ class Packer:
                 with self._cond:
                     self._inflight.discard(id(entry))
                     self._pending -= 1
+                    self._waiting -= size
                     if self._pending == 0:
                         self._cond.notify_all()
 
