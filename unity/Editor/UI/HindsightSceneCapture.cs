@@ -529,7 +529,7 @@ namespace Hindsight.Editor
             }
         }
 
-        private static void SeedScene(Scene scene)
+        private static void SeedScene(Scene scene, bool savedAs = false)
         {
             string sceneId = GetSceneId(scene);
             // Saved for the first time while an error had stopped the capture: the steps are still under the untitled scene's ID.
@@ -552,7 +552,9 @@ namespace Hindsight.Editor
                 {
                     sceneReads.TryGetValue(sceneId, out int reads);
                     sceneReads[sceneId] = reads + 1;
-                    checkpoints.Baseline(sceneId, state = SceneState.Read(scene, GetObjectIdForHistory), catchUpName, catchUpName != null ? LeftOutIds(scene) : null);
+                    state = SceneState.Read(scene, GetObjectIdForHistory);
+                    // A copy of a scene with a change that was too big: that was said, and the next step holds it (#858).
+                    if (!savedAs || !refused.Contains(sceneId)) checkpoints.Baseline(sceneId, state, catchUpName, catchUpName != null ? LeftOutIds(scene) : null);
                     // As its file holds it (opened, or saved under a new ID): opened again after closing without saving, it is here.
                     if (!scene.isDirty && !string.IsNullOrEmpty(scene.path)) checkpoints.Saved(sceneId, opened: true, file: file);
                 }
@@ -696,7 +698,7 @@ namespace Hindsight.Editor
                 }
                 if (continues) ContinueHistory(scene, known, sceneId, (StepWriter ?? defaultWriter) as EngineStepWriter);
                 ForgetScene(SessionId.Of(scene));
-                SeedScene(scene);
+                SeedScene(scene, continues);
                 if (!continues) return;
                 ((StepWriter ?? defaultWriter) as ISceneCheckpointWriter)?.Saved(sceneId, file: SceneFileFingerprint(scene.path));
                 HistoryChanged?.Invoke();
@@ -751,10 +753,13 @@ namespace Hindsight.Editor
         private static void ContinueHistory(Scene scene, string from, string to, EngineStepWriter writer)
         {
             if (writer == null) return;
-            if (refused.Contains(from)) refused.Add(to); // the new file holds that change too (#858)
             bool untitled = from.StartsWith("session:", StringComparison.Ordinal);
             var fresh = new FreshIds(from, to);
-            try { writer.Continue(from, to, untitled, fresh); }
+            try
+            {
+                writer.Continue(from, to, untitled, fresh);
+                if (refused.Contains(from)) refused.Add(to); // the new file holds that change too (#858)
+            }
             catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
             {
                 Debug.LogError("Hindsight could not carry the steps of " + scene.name + " over to its new file (" + e.Message + "). They are kept in " + EngineJournalPath + ".");
@@ -2195,7 +2200,8 @@ namespace Hindsight.Editor
             if (exception is IOException || exception is UnauthorizedAccessException || exception is ObjectDisposedException) captureError = exception;
             string message = captureError != null ? "Hindsight scene capture failed: " + exception.Message
                 : written ? "Hindsight recorded " + what + ", but an error came after it: " + exception.Message
-                : "Hindsight could not record " + (what ?? "a change") + " (" + exception.Message + "). It is not on the timeline; the next change is recorded as always.";
+                : "Hindsight could not record " + (what ?? "a change") + " (" + exception.Message + "). It is not on the timeline; the next change is recorded as always."
+                    + (what != null ? " Until then, going to another step takes it out of the scene, and only Undo brings it back." : "");
             if (what != null || said.Add(message)) Debug.LogError(message);
             NotifyStatusChanged();
         }
