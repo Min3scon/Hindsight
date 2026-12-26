@@ -587,7 +587,12 @@ def set_struct_values(st, values: dict, owner=None, prefix: str = "", apath: str
         if isinstance(v, dict) and "ref" in v:
             ref = v["ref"]
             v = idmap.find(ref) if ref else None
-            _note_ref(owner, prefix + ident, ref, v, "object", apath)
+            _note_ref(owner, prefix + ident, ref, v, "scene" if isinstance(owner, bpy.types.Scene) else "object", apath)
+            world = v is None and cur is not None and isinstance(st, bpy.types.RigidBodyWorld)
+            if world or v is None and ref and owner is None:
+                refused()         # what is there instead is no change the person made
+            if world:
+                return            # (without its collection every body in it is lost)
             if cur == v:
                 return            # unchanged: no write (Blender reports some writes as errors)
         elif isinstance(v, list) and getattr(st.bl_rna.properties.get(ident), "is_enum_flag", False):

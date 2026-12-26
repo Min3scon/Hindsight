@@ -171,7 +171,7 @@ def write_scene_settings(sc, rec) -> None:
             for part in up:
                 at = at.setdefault(part, {})
             at[last] = dict(rec[path])
-        set_struct_values(sc, vals)
+        set_struct_values(sc, vals, sc, "", "settings")
         if isinstance(rec.get("anim"), dict):
             write_anim_of(sc, rec["anim"])
         want = rec.get("view_layers") or {}       # #110: view layers made, deleted or renamed since
@@ -187,7 +187,7 @@ def write_scene_settings(sc, rec) -> None:
             r = (rec.get("view_layers") or {}).get(vl.name)
             if not isinstance(r, dict):
                 continue
-            set_struct_values(vl, {**(r.get("values") or {}), "eevee": r.get("eevee") or {}})
+            set_struct_values(vl, {**(r.get("values") or {}), "eevee": r.get("eevee") or {}}, sc, f"{vl.name}.", "settings")
             write_id_props(vl, r)
     except Exception as e:
         refused(("scene_settings", str(e)), f"could not restore the scene settings: {e}", e)
