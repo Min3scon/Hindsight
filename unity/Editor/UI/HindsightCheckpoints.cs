@@ -1607,6 +1607,7 @@ namespace Hindsight.Editor
                 }
                 changed.Add(new KeyValuePair<string, RecordedObject>(id, wanted));
             }
+            GameObject ParentOf(SceneObjectState state) => Find(state.parentId) ?? (live ? HindsightSceneCapture.FindUnrecorded(state.parentId, Scene) : null);
             void SetParent(Transform child, Transform to)
             {
                 if (live) Undo.SetTransformParent(child, to, UndoName);
@@ -1620,7 +1621,7 @@ namespace Hindsight.Editor
                 GameObject gameObject = Find(pair.Key);
                 HashSet<string> keys = SyncComponents(gameObject, old != null ? old.State.componentTypes : null, pair.Value.State.componentTypes);
                 if (keys != null) remade[pair.Key] = keys;
-                GameObject parent = Find(pair.Value.State.parentId);
+                GameObject parent = ParentOf(pair.Value.State);
                 Transform parentTransform = parent != null ? parent.transform : null;
                 if (gameObject.transform.parent != parentTransform)
                 {
@@ -1628,7 +1629,7 @@ namespace Hindsight.Editor
                     if (parentTransform != null && parentTransform.IsChildOf(gameObject.transform))
                         foreach (KeyValuePair<string, RecordedObject> other in changed)
                         {
-                            GameObject child = Find(other.Key), its = Find(other.Value.State.parentId);
+                            GameObject child = Find(other.Key), its = ParentOf(other.Value.State);
                             if (child.transform.parent != null && child.transform.parent != (its != null ? its.transform : null)) SetParent(child.transform, null);
                         }
                     SetParent(gameObject.transform, parentTransform);
@@ -1703,6 +1704,9 @@ namespace Hindsight.Editor
                 {
                     GameObject child = Find(id);
                     if (child == null) continue;
+                    // Among siblings that aren't recorded each goes to its recorded place, so those keep theirs (#928).
+                    Transform row = child.transform.parent;
+                    if ((row != null ? row.childCount : Scene.rootCount) > wanted.Count) index = Math.Max(index, target.Objects[id].State.siblingIndex);
                     if (child.transform.GetSiblingIndex() != index)
                     {
                         if (live) Undo.SetSiblingIndex(child.transform, index, UndoName);

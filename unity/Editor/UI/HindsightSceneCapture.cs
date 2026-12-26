@@ -342,6 +342,15 @@ namespace Hindsight.Editor
         internal static GameObject FindLive(string objectId, Scene scene)
             => objectId != null && knownObjects.TryGetValue(objectId, out ObjectSnapshot known) && known.Target != null && known.Target.scene == scene ? known.Target : null;
 
+        /// <summary>The parent of a recorded object, when it isn't recorded itself (#928).</summary>
+        internal static GameObject FindUnrecorded(string objectId, Scene scene)
+        {
+            if (!string.IsNullOrEmpty(objectId))
+                foreach (KeyValuePair<SessionId, string> pair in objectIds)
+                    if (pair.Value == objectId && SessionId.Find(pair.Key) is GameObject found && found.scene == scene) return found;
+            return null;
+        }
+
         /// <summary>Commits the operation being gathered now, so a jump never takes it in.</summary>
         internal static void CommitNow()
         {
@@ -1530,6 +1539,8 @@ namespace Hindsight.Editor
                 created.Add(SessionId.Of(gameObject));
                 return;
             }
+            // Reported with its siblings, but never recorded: as an object made in this step, the click before it destroyed it (#928).
+            if (Hidden(gameObject.transform)) { leftOut.Add(SessionId.Of(gameObject)); return; }
             ObjectSnapshot snapshot = CaptureSnapshot(gameObject, sceneId, null, true);
             ApplyOverrides(snapshot, gameObject);
             SetKnown(snapshot);
@@ -1980,6 +1991,10 @@ namespace Hindsight.Editor
             visit(gameObject, objectId, parentId);
             for (int i = 0; i < transform.childCount; i++) WalkIds(transform.GetChild(i), sceneId, objectId, visit);
         }
+
+        /// <summary>Whether the walks pass the object by: it or one of its parents is hidden in the Hierarchy.</summary>
+        private static bool Hidden(Transform transform)
+            => transform != null && ((transform.gameObject.hideFlags & HideFlags.HideInHierarchy) != 0 || Hidden(transform.parent));
 
         private static void Walk(Transform transform, Action<GameObject> visit)
         {
