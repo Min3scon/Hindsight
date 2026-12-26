@@ -344,7 +344,11 @@ class HINDSIGHT_OT_create_time_lapse(bpy.types.Operator):
             _BUSY[0] = False
         camrig.on_settings_changed(context)     # placed for the whole history, before the jump (whose
                                                 # lamps check then finds them made)
+        old, pre = {u: h.cursor for u, h in runtime.reg().histories.items()}, runtime._recorded_values()
         _apply(context, sh.movie_step)
+        # Blender's undo of this operator goes back over that jump: the cursors too, or the next change cuts every step
+        runtime.datarec.note_jump({u: [old[u], h.cursor, len(h.entries)] for u, h in runtime.reg().histories.items() if u in old},
+                                  pre, runtime._recorded_values(), movie=True)
         runtime.tag_redraw_all()
         self.report({'INFO'}, f"Keyed steps 0-{n} on frames {f0}-{f1}")
         return {'FINISHED'}
