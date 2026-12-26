@@ -3524,6 +3524,7 @@ BACK_LABEL = globaltl.BACK_LABEL
 
 def drop_back(removed) -> None:
     """removed: steps a new one just replaced. The "Back" steps of their operation go with them: nobody made those."""
+    datarec.adapters.loose.forget_kept()
     ops = {globaltl._group_key(e) for e in removed if e.meta.get("label") != BACK_LABEL}
     for x in _REG.all():
         # shortcut: a Back with a later step after it stays, that step is made on it

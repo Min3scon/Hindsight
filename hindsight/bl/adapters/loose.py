@@ -502,6 +502,11 @@ def queue_left(idb, kind: str) -> None:
         _LOOSE_GONE.setdefault(u, kind)
 
 
+def forget_kept() -> None:
+    for u in [u for u in _KEPT if (d := idmap.find(u)) is None or _unused(d)]:
+        del _KEPT[u]                # a person took it off or deleted it since the jump: that wins
+
+
 def _recorded_loose():
     """The loose inventory the scene that records it is at (None when none is recorded)."""
     from .. import datarec, runtime
