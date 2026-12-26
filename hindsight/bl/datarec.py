@@ -1903,6 +1903,8 @@ def jump_written(own: bool = True) -> None:
                                  unheld_before() if adapters.objects._LEFT else ())
     made, adapters.objects._MADE = adapters.objects._MADE, set()
     for u in made if own else ():
+        if not getattr(_rt().reg().history_for(u), "entries", None):
+            continue        # no step of its own: the step that made it is all there is
         ob, st, keys = idmap.find(u), _state(u), {}
         cap = capture(ob) if ob is not None and st.values else {}
         for aid, p in (k for k, v in cap.items() if st.values.get(k, v) != v):
