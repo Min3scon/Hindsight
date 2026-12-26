@@ -1,6 +1,6 @@
 """f918c_lab.py I K: part I of K of the test files that make, edit or go back over mesh topology; one RESULT line each."""
 import os, re, subprocess, sys, time
-NAMES = """object_back evening_rest jump_silent_change no_silent_loss quick_two dyntopo multires t0_gate camrig regressions
+NAMES = """empty_mesh object_back evening_rest jump_silent_change no_silent_loss quick_two dyntopo multires t0_gate camrig regressions
 runtime_topo t1_geometry topo_extras topo_pack t1_meshdata t1_lists linked_dup never_drop edit_cap t1_outside face_offsets
 far_undo join morph morph_target_cache kinds_saved recorder recovery recovery_faults t1_real_undo t1_settings t1_jumps
 t1_added t1_warn t1_file_datablocks tier1 paused_work own_ids menu metadata panels ramps record_file refused_value

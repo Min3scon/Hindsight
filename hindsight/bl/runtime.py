@@ -799,7 +799,7 @@ def _observe(obj, st: MeshState, full: bool, label: str, mode: str, me=None, dee
             if old.size != new.size:
                 continue
             d = D.diff(key, old, new, (True, True))
-        if d is not None:
+        if d is not None and (len(d.vals) or key != "sharp_face|FACE|BOOLEAN"):      # #918: no sharp face and no such list: one thing
             deltas.append(d)
     meshio.keep_buffers(keys)
     if not deltas:
@@ -1190,8 +1190,9 @@ def commit(obj, label: str | None = None, mode: str | None = None, full: bool = 
         h = _REG.create(uid)
         _journal("META", {"hist": h.uid, "members": list(h.members), "enabled": True,
                           "morph_target": None})
-    if visit or step.kind == TOPO:
+    if visit or step.kind == TOPO:      # #918: a mesh without a UV map gets one with the first shape added in Edit Mode
         datarec.take_uvmaps(obj, st, step)
+    if visit:
         _DYN_NATIVE.discard(uid)
     _number(step)
     at = h.cursor
