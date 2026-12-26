@@ -800,6 +800,7 @@ def on_save_pre(*args, turning_off=False) -> None:
         try:
             bpy.context.view_layer.update()     # Ctrl+S in the moment a stroke ends: its update hasn't come yet
             runtime.commit_waiting()
+            runtime.datarec.commit_unseen()
         except Exception as e:
             guard.fail("saving", e, "could not record the last change before saving")
     runtime.drop_unused_uids()
