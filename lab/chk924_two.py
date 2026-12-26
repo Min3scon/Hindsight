@@ -10,5 +10,5 @@ for tag, tree, eng in (("without", B, "HS_BASE_ENG"), ("with", W, "HS_ENG")):
         o = r.stdout + r.stderr
         lines = re.findall(r"^RESULT .*", o, re.M)
         print("RESULT", sys.platform, tag, f, "exit", r.returncode, "" if lines or f != T else " | ".join(re.findall(r"(?:FAIL|PASS|\w+Error).*", o)[:3])[:300], flush=True)
-        for l in lines: print("  ", l[:420], flush=True)
+        for l in lines: print("  ", l[:900], flush=True)
         if f == "probe" and "RESULT end" not in o: print("   TAIL", o[-900:], flush=True)
