@@ -17,6 +17,7 @@ from hindsight.core import globaltl, journal, persist
 from hindsight.core.journal import headers
 from hindsight.core.step import with_encoding
 from tests import t1_gate_lib as L
+from tests import test_bl_crash_objects as T
 from tests import test_bl_first_crash as F
 from tests import test_bl_recovery as R
 
@@ -881,6 +882,48 @@ def test_an_object_is_tied_to_what_its_constraints_modifiers_and_drivers_point_a
     assert want <= own_tied(a)
     last.constraints.new("COPY_LOCATION").target = ob          # round in a circle
     assert want <= own_tied(a)
+
+
+def test_the_parent_of_four_objects_cleared_at_once_comes_back_for_all_or_none():
+    """One operation, a step for each object. Only the length of a record damaged: its step is whole, nothing is lost."""
+    H.fresh()
+    R.setup()
+    top, family, *kids = [H.make_mesh(60, name=n, location=(3 * i, 0, 0)) for i, n in enumerate("GFBCDE")]
+    for ob, parent in ((family, top), *((k, family) for k in kids)):
+        ob.parent = parent
+
+    def tick():
+        for _ in range(3):
+            bpy.context.view_layer.update()
+            runtime._tick_once()
+            datarec.tick()
+    path = os.path.join(F.TMP, "four.blend")
+    with mock.patch.dict(prefs.FORCE, record_scope="EVERYTHING"):
+        tick()
+        bpy.ops.wm.save_as_mainfile(filepath=path)
+        T.opened(path)
+        tick()
+        for n in "BCDE":
+            bpy.data.objects[n].parent = None
+        tick()
+        datarec.commit("clear")
+        tick()
+        persistence.current_journal().flush()
+        with open(persistence.current_journal().path, "rb") as fh:
+            whole = fh.read()
+        for i, (_t, start, body, end) in enumerate([r for r in records(whole) if r[0] == "STEP"][-4:]):
+            for at, want in ((start + HEAD.size - 1, "BCDE"), ((body + end) // 2, "")):
+                data = bytearray(whole)
+                data[at] ^= 0x40
+                persistence._close_journal()
+                copy = os.path.join(F.TMP, f"four{i}{want}.blend")
+                shutil.copy2(path, copy)          # with its time: another time is another save
+                with open(persistence.journal_path(copy), "wb") as fh:
+                    fh.write(data)
+                T.opened(copy)
+                tick()
+                free = "".join(n for n in "BCDE" if bpy.data.objects[n].parent is None)
+                assert free == want, (i, at - start, free)
 
 
 if __name__ == "__main__":
