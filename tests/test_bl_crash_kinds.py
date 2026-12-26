@@ -7,7 +7,7 @@ from tests import oracle as O
 from tests import t1_gate_lib as L
 from tests import test_bl_crash_objects as T
 from hindsight.core import globaltl
-from hindsight.bl import datarec, prefs, runtime
+from hindsight.bl import datarec, persistence, prefs, runtime
 
 C, D, ops = bpy.context, bpy.data, bpy.ops
 TMP = tempfile.mkdtemp(prefix="hs_crash_kinds_")
@@ -53,8 +53,12 @@ def look():
             for ob in C.scene.objects if ob.name in KINDS}
 
 
+def setup():
+    H.fresh(); T.SETTINGS.crash_recovery = "INTERRUPTED"; prefs.FORCE["record_scope"] = "EVERYTHING"
+
+
 def work(place, path):
-    prefs.FORCE["record_scope"] = "EVERYTHING"
+    setup()         # its own Blender: without this Hindsight is off in it and nothing is in the crash record
     T.opened(path); L.track_all(); datarec.set_file_tracked(True); runtime.set_global(C, True); tick()
     for name, (add, change) in KINDS.items():
         add(); C.object.name = name; tick(); L.tick_like("Add"); tick()
@@ -63,12 +67,13 @@ def work(place, path):
     with open(path + ".truth", "wb") as f:
         pickle.dump((top, look()), f)
     go({"start": 0, "middle": top // 2, "end": top}[place])
-    open(path + ".ready", "w").close()
-    time.sleep(600)
+    persistence.current_journal().flush()
+    T.say(path + ".ready")
+    time.sleep(100)                  # killed long before; never left behind
 
 
 def killed(place):
-    H.fresh(); T.SETTINGS.crash_recovery = "INTERRUPTED"; prefs.FORCE["record_scope"] = "EVERYTHING"
+    setup()
     path = os.path.join(TMP, place + ".blend")
     bpy.ops.wm.save_as_mainfile(filepath=path)
     p = T.python(os.path.abspath(__file__), "child", place, path)
@@ -76,7 +81,7 @@ def killed(place):
     T.kill(p)
     with open(path + ".truth", "rb") as f:
         top, was = pickle.load(f)
-    T.opened(path); tick()
+    T.opened(path); runtime.set_global(C, True); tick()
     assert length() == top, f"steps {top} -> {length()}"
     for _ in range(2):
         go(0)
