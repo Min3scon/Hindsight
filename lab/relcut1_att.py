@@ -150,6 +150,9 @@ def main():
         if MODE == "undo":
             for p in sorted({low + 1, low, top - 1}):
                 runtime.global_goto(C, top); tick(); compare(f"to top before {p}", "timer"); O.ed.undo_push(message="slid"); runtime.global_goto(C, p); look(f"undo: slid to {p}", p); O.ed.undo(); look(f"undo of the jump to {p}", top)
+        if MODE == "undo2":     # as a person: slider, Ctrl+Z at once, then the next act
+            for p in sorted({low + 1, low, top - 1}):
+                runtime.global_goto(C, top); tick(); compare(f"to top before {p}", "timer"); O.ed.undo_push(message="slid"); runtime.global_goto(C, p); tick(); O.ed.undo(); look(f"undo at once of the jump to {p}", top)
         if MODE == "attack": own(["Thing"], True)
         if MODE == "own": own([o.name for o in C.scene.objects])
         out("SAME STEPS")
