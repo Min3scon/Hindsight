@@ -4,12 +4,12 @@ if len(sys.argv) < 2:
     got = {"w": [], "l": []}
     for i in range(5):
         for t, w, e in (("w", os.environ["HS_W"], os.environ["HS_ENG"]), ("l", os.environ["HS_BASE"], os.environ["HS_BASE_ENG"])):
-            for what in ("20000", "400000", "kill"):
+            for what in ("20000", "100000", "400000"):
                 r = subprocess.run([sys.executable, __file__, what], cwd=w, env=dict(os.environ, PYTHONPATH=w + os.pathsep + e), capture_output=True, text=True)
                 l = [x for x in r.stdout.splitlines() if x.startswith("ONE ")]
                 print("RESULT", t, what, l[-1] if l else r.stderr[-500:], flush=True)
                 if l and what != "kill": got[t].append((what, json.loads(l[-1][4:])["ms"]))
-    for what in ("20000", "400000"):
+    for what in ("20000", "100000", "400000"):
         for k in ("commit middle", "commit worst", "tick worst", "save"):
             print("RESULT middle", what, k, *(f"{t} {st.median(m[k] for w, m in got[t] if w == what):.2f}" for t in got if got[t]), flush=True)
     sys.exit()
@@ -19,7 +19,7 @@ from hindsight.bl import runtime, persistence
 from hindsight.core.types import SETTINGS
 H.fresh(); SETTINGS.crash_recovery = "INTERRUPTED"; SETTINGS.raw_steps = 2
 kill = sys.argv[1] == "kill"; pts = 400000 if kill else int(sys.argv[1])
-ob = H.make_mesh(200000 if kill else 1000 * 1000, name="W"); H.enter(ob, "SCULPT")
+bpy.ops.mesh.primitive_grid_add(x_subdivisions=999, y_subdivisions=999); ob = bpy.context.object; H.enter(ob, "SCULPT")
 if kill: pts = 190000
 C, T = [], []
 for s in range(20 if kill else 40):
