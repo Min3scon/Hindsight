@@ -1811,7 +1811,10 @@ def _goto_history(h, pos: int, final: bool, acc: dict | None = None) -> dict:
         h.waits = False     # who jumps in among the steps that wait has chosen where to go on (#496, #628)
     at: dict = {}
     try:
-        return _jump(h, pos, final, acc, at)
+        settle = datarec.left_behind([(h, pos)] if final and acc is None else ())
+        changes = _jump(h, pos, final, acc, at)
+        settle()
+        return changes
     except Exception:
         h.waits = waits                 # it got nowhere: a change still goes after the steps ahead (#628)
         if at:
@@ -1989,8 +1992,16 @@ def commit_waiting() -> bool | None:
     return datarec.flush_pending()
 
 
-def goto(context, pos: int, final: bool = True, compared: bool = False, failed: set | None = None) -> None:
-    """compared: a later frame of a drag, whose first frame compared the paused objects (bridge_paused).
+def _left(moves, final, compared):
+    """#793: datarec.left_behind for a jump. The timeline bar's drag (compared is its list) reads once, before the
+    first jump over more than plain numbers, and settles at the release: what it crossed, there and back too, belongs to the whole drag."""
+    if isinstance(compared, list) and not any(compared) and not final:
+        compared[:] = [datarec.left_behind((), (None, None)) if datarec.crossed(moves) else None]
+    return compared[0] if final and isinstance(compared, list) and any(compared) else datarec.left_behind(moves if final else ())
+
+
+def goto(context, pos: int, final: bool = True, compared: bool | list = False, failed: set | None = None) -> None:
+    """compared: a later frame of a drag, whose first frame compared the paused objects (bridge_paused); see _left.
     failed: see global_goto."""
     if _movie_locked(context) and not getattr(goto, "_movie", False):
         return
@@ -2002,7 +2013,15 @@ def goto(context, pos: int, final: bool = True, compared: bool = False, failed: 
     h = history_of(_ctx_active(context))
     if h is not None and not compared and not use_global(context):
         bridge_paused([h])                   # so is what was changed while paused: the jump writes over it
-    if commit_waiting():                     # #107: so is a change still waiting to settle (a filter)
+    drag = isinstance(compared, list)        # the bar's drag: what its own jumps did is told at their end, so what is told here
+    if drag:                                 # is somebody else's (an add-on's timer): recorded as ever, then read anew (#793)
+        context.view_layer.update()
+        if datarec._DIRTY and any(compared):
+            compared[0](datarec._local_scene_ids())
+            compared[:] = [None]             # (hide_set tells of the scene alone: every object is compared)
+            datarec._DIRTY.update(dict.fromkeys(datarec.tracked_uids(), datarec._now()))
+    # #107: so is a change still waiting to settle (a filter); later in the bar's drag only what its own jumps left waits (#793)
+    if not (drag and any(compared)) and commit_waiting():
         return
     if use_global(context):
         global_goto(context, pos, final, compared, failed)
@@ -2011,10 +2030,13 @@ def goto(context, pos: int, final: bool = True, compared: bool = False, failed: 
         if h is None:
             return
         held = _leave_edit_for_push(context, final)
+        settle = _left(() if final else [(h, pos)], final, compared)      # (a jump on its own: _goto_history reads)
         _goto_history(h, pos, final)
+        settle()
         _reenter_edit(context, held)
-    if final:
-        datarec.groups_after_jump()
+    if drag and not final:
+        context.view_layer.update()
+        datarec._DIRTY.clear()
     tag_redraw_all()
 
 
@@ -2200,7 +2222,9 @@ def global_goto(context, g: int, final: bool = True, compared: bool = False, fai
     # the whole scene before the jump (objects it brings back or removes must not count on the wrong
     # side), for Blender's undo of a final jump only: R057, a drag doesn't read it at every event
     pre = _recorded_values() if final and not IN_HANDLER[0] else None
-    for hid, cur in globaltl.transition(_REG, g, vis, groups, _plan_index(groups)):
+    moves = list(globaltl.transition(_REG, g, vis, groups, _plan_index(groups)))
+    settle = _left([(_REG.histories[x], cur) for x, cur in moves if x in _REG.histories], final, compared)
+    for hid, cur in moves:
         h = _REG.histories.get(hid)
         if h is not None and h.cursor != cur and h not in (failed or ()):
             try:
@@ -2211,6 +2235,7 @@ def global_goto(context, g: int, final: bool = True, compared: bool = False, fai
                 failed.add(h)
                 _not_shown(h, e)
     datarec.resolve_missing_refs()          # D37: objects brought back get their references back
+    settle()
     p = _scene_props(context)
     preserve = bool(p.preserve_modes) if p is not None else _REG.preserve_modes
     new_g = _gpos(vis, groups) if preserve and final else old
