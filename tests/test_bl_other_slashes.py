@@ -115,12 +115,14 @@ def test_slashes_changed_by_hand_are_a_step():
         a, b = "/x/y", "/x\\y"
         setattr(get(), name, a)
         tick()
+        bpy.context.scene.frame_end = 77        # (two changes of one value in a row can be one step)
+        tick()
         was = steps()
         setattr(get(), name, b)
         tick()
         assert len(set(steps()) - set(was)) == 1 and set(was) <= set(steps()), (kind, was, steps())
-        n, was = sum(1 for _ in steps()), steps()
-        for at, path in ((n - 1, a), (n, b), (0, None), (n, b)):
+        was = steps()
+        for at, path in ((1, a), (END, b), (0, None), (END, b)):
             slider(at)
             assert path is None or getattr(get(), name) == path, (kind, at, getattr(get(), name))
             assert steps() == was, (kind, at)
