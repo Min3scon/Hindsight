@@ -264,27 +264,17 @@ def disk_full():
     """The crash record can't be written while the strokes are recorded."""
     a, = scene("A", mode="SCULPT", everything=False)
 
-    class J:
-        def __getattr__(self, n):
-            def f(*_a, **_k):
-                raise OSError(28, "No space left on device")
-            return f
-    spots = [k for k in ("JOURNAL", "_JOURNAL", "_JOURNAL_SINK", "journal_sink") if hasattr(runtime, k)]
-    olds = {k: getattr(runtime, k) for k in spots}
-    for k, v in olds.items():
-        if isinstance(v, list):
-            setattr(runtime, k, [J()])
-        else:
-            setattr(runtime, k, J())
-    try:
+    def full(*_a, **_k):
+        full.n += 1
+        raise OSError(28, "No space left on device")
+    full.n = 0
+    spots = full
+    with mock.patch.object(runtime, "journal_hook", full):
         stroke(a, 1)
         stroke(a, 2)
         both()
-    finally:
-        for k, v in olds.items():
-            setattr(runtime, k, v)
     stroke(a, 3)
-    return len(seqs(a)) == 3 and len(set(seqs(a))) == 3, f"places={spots} steps={len(seqs(a))} told={runtime._TOLD[0][:70]!r} after={names()}"
+    return len(seqs(a)) == 3 and len(set(seqs(a))) == 3, f"refused writes={spots.n} steps={len(seqs(a))} told={runtime._TOLD[0][:70]!r} after={names()}"
 
 
 ALL = (es_plain, es_enter, es_enter_stroke, es_first_plain, es_first_enter, es_first_enter_stroke, deleted, deleted_paint,
