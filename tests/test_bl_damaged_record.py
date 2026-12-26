@@ -333,21 +333,43 @@ def kept_when_saved(record):
         assert fh.read().startswith(before), "the record with the step nobody could read isn't kept"
 
 
+def unreadable(i):
+    """The i-th step has a wrong byte, and its record's checksum is right."""
+    def how(data):
+        step = [r for r in records(data) if r[0] == "STEP"][i]
+        blob = bytearray(data[step[2]:step[3] - 4])
+        blob[len(blob) // 2] ^= 0xFF
+        respell(data, step, blob)
+    return how
+
+
 def test_a_whole_record_with_a_step_that_cannot_be_read_costs_its_object_only():
     for i, want in ((0, {R.NAME: 1, OTHER: 3}), (1, {R.NAME: 2, OTHER: 3}), (3, {R.NAME: 3, OTHER: 2})):
         path, shapes = two_objects(f"unreadable{i}")
-
-        def how(data):
-            step = [r for r in records(data) if r[0] == "STEP"][i]
-            blob = bytearray(data[step[2]:step[3] - 4])
-            blob[len(blob) // 2] ^= 0xFF
-            respell(data, step, blob)
-        record = change(path, how)
+        record = change(path, unreadable(i))
         said = opened(path, shapes, want)
         obj = R.NAME if i < 2 else OTHER
         assert said == [persistence.CRASH_DAMAGED_TEXT.format(obj=obj, folder=persistence.journal_dir())], said
         assert not [t for t in R.notes() if "Update Hindsight" in t], R.notes()
         opened(path, shapes, want)              # a second crash: the same steps
+        kept_when_saved(record)
+
+
+def test_a_record_with_a_step_that_cannot_be_read_is_kept_after_off_and_on():
+    """Every checksum in it is right: only what its opening wrote into it says that a step is missing."""
+    for again in (False, True):                 # again: a step before the save
+        path, shapes = two_objects(f"unreadable_off{again}")
+        record = change(path, unreadable(1))
+        opened(path, shapes, {R.NAME: 2, OTHER: 3})
+        sys.modules["hindsight"].unregister()
+        sys.modules["hindsight"].register()
+        prefs.FORCE["record_scope"] = "EVERYTHING"
+        if again:
+            ob = bpy.data.objects[OTHER]
+            H.enter(ob, "SCULPT")
+            R.stroke(ob, 9, {})
+            H.enter(ob, "OBJECT")
+            persistence.current_journal().flush()
         kept_when_saved(record)
 
 
