@@ -283,7 +283,11 @@ def catch_up(idb, label: str = CHANGES_WHILE_OFF) -> list:
     refresh_mesh_users()
     if isinstance(idb, bpy.types.Object) and idb.type == "MESH" and idb.mode == "OBJECT":
         _MESH_DIRTY.add(uid)
-    return commit(label=label, uids={uid}, mesh=True)
+    try:
+        return commit(label=label, uids={uid}, mesh=True)
+    except Exception as exc:        # the caller stops (a jump would write over the change): said here, whoever called
+        guard.again("datarec", exc, "datarec")
+        raise
 
 
 def tracked_uids() -> set:

@@ -347,6 +347,30 @@ def test_an_operation_that_told_nobody_is_looked_at_again():
     assert len(seqs(a) - had) == 1, (had, seqs(a))
 
 
+def test_a_change_made_while_paused_stops_the_jump_and_is_told():
+    """The jump would write over it. The slider only writes such an error to the log: the person is told all the same."""
+    a, = tracked("A")
+    for x in (1, 2):
+        a.location.x = x
+        op()
+    runtime.turn_off(bpy.context, a)
+    a.location.x, had = 7, seqs(a)
+    runtime._TOLD[:] = "", 0.0, False
+    with mock.patch.object(datarec, "_commit", side_effect=boom):
+        try:
+            runtime.goto(bpy.context, 0)
+        except RuntimeError:
+            pass
+    assert a.location.x == 7 and seqs(a) == had, (a.location.x, had, seqs(a))
+    assert "may not be recorded" in runtime._TOLD[0], runtime._TOLD
+    later()
+    runtime.goto(bpy.context, 0)
+    assert a.location.x != 7 and len(seqs(a) - had) == 1 and had <= seqs(a), (a.location.x, had, seqs(a))
+    assert not guard.waiting() and not guard.failed(), (guard.waiting(), guard.failed())
+    runtime.goto(bpy.context, len(seqs(a)))
+    assert a.location.x == 7, a.location.x
+
+
 def test_an_error_that_is_over_is_not_named_and_a_shared_mesh_stops_both():
     a, b = tracked("Bad", "B")
     b.data = a.data; op()
