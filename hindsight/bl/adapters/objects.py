@@ -9,7 +9,8 @@ from . import settings
 from .animation import write_action, write_anim
 from .bones import write_bones, write_pose
 from .core import (
-    Adapter, _note_ref, animated_paths, kind_on, note_name, refused, set_struct_values, struct_values, to_rna)
+    Adapter, _note_ref, kind_on, note_name, refused, set_struct_values, struct_values, to_rna)
+from .drivers import animated_paths
 from .extparts import _FAILED, _ext_part, _part, _put, _upd
 from .geometry import _GEOM_TYPES, geometry_of, write_geometry
 from .idprops import (
@@ -282,6 +283,7 @@ def _recreate_object(scene, uid, body, snap):
         return ob
     if not isinstance(body, dict):
         log.warn("an object can't be brought back: its details weren't recorded")
+        refused(path=uid)       # as below: the next look makes no step of it
         return None
     data = idmap.find(body["data"]) if body.get("data") else None
     if data is None and body.get("type") == "MESH" and snap is not None:
@@ -295,9 +297,14 @@ def _recreate_object(scene, uid, body, snap):
             refused(("remake", str(e)), f"could not make {body.get('name')}'s data again: {e}", e)
             data = None
     if data is None and body.get("type") not in ("EMPTY",):
-        log.warn(f"{body.get('name')} can't be brought back: its data is gone")
+        from .. import persistence
+        persistence._warn_once(f"{body.get('name')} can't be brought back: its data is gone")
+        refused(path=uid)       # the next look makes no step of it; a path of its own: the line above has said it
         return None
-    ob = bpy.data.objects.new(body.get("name") or "Object", data)
+    picture = isinstance(data, bpy.types.Image)     # an empty's: objects.new() refuses it
+    ob = bpy.data.objects.new(body.get("name") or "Object", None if picture else data)
+    if picture:
+        ob.data = data
     ob[idmap.UID_PROP] = uid
     idmap.note(ob, uid)
     note_name(ob, body.get("name") or "Object")

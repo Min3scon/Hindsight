@@ -187,9 +187,9 @@ def wrong_after(dress, o, at):
     return wrong
 
 
-def check(o, at, later):
+def check(o, at, later, alone=()):
     bad = {}
-    for dress in (*((k,) for k in KINDS), [k for k in KINDS if k not in later]):
+    for dress in (*((k,) for k in KINDS), [k for k in KINDS if k not in later and k not in alone]):
         w = wrong_after(dress, o, at)
         if w:
             bad[dress[0].__name__ if len(dress) == 1 else "all"] = (sorted(w, key=str), next(iter(w.values())))
@@ -477,7 +477,7 @@ def test_a_crash_right_after_the_delete():
 
 
 def test_a_deleted_object_comes_back_whole():
-    check(lambda: T.delete(["A"]), 0, {**LATER, action: "#507", own_material: "#509"})
+    check(lambda: T.delete(["A"]), 0, LATER, (own_material,))      # not together with an action: #917
 
 
 def test_a_duplicate_ahead_of_the_saved_position_comes_whole():
