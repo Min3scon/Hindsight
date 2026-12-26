@@ -2255,13 +2255,26 @@ def _on_undo(direction: str):
                 if owner is not None:
                     rt.refresh_state_any_mode(owner)    # D204: the jump wrote into its state too
         j["undone"] = not j["undone"]
+    from . import movie
+    sh, walked = bpy.context.scene.hindsight, set()
+    framed = movie.undone_frame(sh.id_data) and sh.movie_mode and sh.use_global and not moved
+    if framed:
+        # the scene says which step the frame shows (two steps can look the same). The states walk there, so the compare
+        # below finds a step made just after the scene's word: Blender keeps its undo before the timer moves the Step value
+        vis = frozenset(rt._visible_uids())
+        for hid, cur in globaltl.plan_global_goto(rt.reg(), sh.movie_step, vis, rt._groups(vis)).items():
+            h = rt.reg().histories[hid]
+            cur = min(cur, h.reach()[1])
+            if any(is_switch(e.meta) for e in h.entries[min(cur, h.cursor):max(cur, h.cursor)]):
+                h.cursor = cur          # across a change of mesh: the scene's state
+                moved.add(hid)
+            else:
+                h.goto(cur, {m: rt._STATES[m] for m in h.members if m in rt._STATES})
+                walked.add(hid)
     # Movie Mode keeps a scene it goes back over the making of: what Blender's undo brings there is beside no step
     # (unless it brings back a frame that shows a later step: then the cursors go there)
-    sh = bpy.context.scene.hindsight
-    kept = not (sh.movie_mode and sh.movie_step) and any(("scene", adapters.SCENE_NAME) in _state(u).values and (h := rt.reg().history_for(u)) is not None
+    kept = (framed or not (sh.movie_mode and sh.movie_step)) and any(("scene", adapters.SCENE_NAME) in (seen[u] if framed else _state(u).values) and (h := rt.reg().history_for(u)) is not None
                and h.cursor < len(h.entries) and (h.entries[h.cursor].meta.get("extra") or {}).get("scene") == "made" for u in seen)
-    from . import movie
-    framed, lost = movie.undone_frame(sh.id_data), False
     for uid, vals in seen.items():
         st = _state(uid)
         h = rt.reg().history_for(uid)
@@ -2279,7 +2292,7 @@ def _on_undo(direction: str):
         if (diff or mesh_step is not None) and h is not None and h.uid not in moved and not kept:
             # the direction Blender went first: after a step that returned to an earlier state,
             # both neighbours can match
-            order = ((h.cursor, False), (h.cursor - 1, True)) if direction == "redo" else \
+            order = ((h.cursor, False), (h.cursor - 1, True)) if direction == "redo" or framed else \
                 ((h.cursor - 1, True), (h.cursor, False))
             for idx, inverse in order:
                 d = -1 if inverse else 1
@@ -2292,18 +2305,10 @@ def _on_undo(direction: str):
                         h.cursor += d
                     moved.add(h.uid)
                     break
-            else:
-                lost = True
         st.values = vals
         if mesh_step is not None:
             rt._apply_to_state(st, mesh_step)
-    if lost and framed and sh.movie_mode and sh.use_global:
-        # a frame over two or more steps, beside no neighbour: the scene says which step it shows
-        vis = frozenset(rt._visible_uids())
-        for hid, cur in globaltl.plan_global_goto(rt.reg(), sh.movie_step, vis, rt._groups(vis)).items():
-            h = rt.reg().histories[hid]
-            h.cursor = min(cur, h.reach()[1])
-            moved.add(hid)
+    moved |= walked
     for uid in set(_SWITCHES) - queued:
         h = rt.reg().history_for(uid)
         if h is not None and h.uid in moved and not _of_another_mesh(h):

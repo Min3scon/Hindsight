@@ -285,6 +285,53 @@ def test_blenders_undo_of_a_frame_over_several_steps_takes_the_slider_along():
     _undo_of_frames(move, lambda: bpy.data.objects["Filmed"].location.x)
 
 
+def test_blenders_undo_of_a_frame_goes_to_the_step_the_scene_says():
+    """There and back, two steps look the same: the slider went to the wrong one of the two."""
+    def move(i):
+        bpy.data.objects["Filmed"].location.x = 1.0 + i % 2
+
+    _undo_of_frames(move, lambda: bpy.data.objects["Filmed"].location.x)
+
+
+def test_a_step_made_in_movie_mode_stays_after_an_undo_of_a_later_frame():
+    """Blender keeps its undo before the timer moves the Step value onto the new step: the slider went one step short,
+    and the next change cut the new one."""
+    def move():
+        bpy.data.objects["Filmed"].location.y += 7.0
+
+    def stroke():
+        me = bpy.data.objects["Filmed"].data
+        me.vertices[7].co.z += 3.0
+        me.update()
+
+    def shape():
+        ob = bpy.data.objects["Filmed"]
+        return ob.location.x, ob.location.y, ob.data.vertices[7].co.z
+
+    for act in (move, stroke):
+        for back in (2, 5):
+            _lapse_of(lambda i: setattr(bpy.data.objects["Filmed"].location, "x", i + 1.0), shape)
+            bpy.context.scene.frame_set(6)
+            bpy.ops.ed.undo_push(message="Change Frame")
+            L.tick_like("look")
+            act()
+            bpy.context.view_layer.update()
+            bpy.ops.ed.undo_push(message="Change")
+            L.tick_like("Change")
+            want = shape()
+            bpy.context.scene.frame_set(back)
+            bpy.ops.ed.undo_push(message="Change Frame")
+            L.tick_like("look")
+            bpy.ops.ed.undo()
+            bpy.context.view_layer.update()
+            L.tick_like("look")
+            ids = {(h.uid, e.seq) for h in runtime.reg().histories.values() for e in h.entries}
+            assert (runtime.scrub_info(bpy.context)["pos"], shape()) == (6, want), (act.__name__, back, runtime.scrub_info(bpy.context), shape())
+            bpy.data.objects["Filmed"].location.z = 5.0
+            L.tick_like("Later")
+            assert ids <= {(h.uid, e.seq) for h in runtime.reg().histories.values() for e in h.entries}, (act.__name__, back, "a step is gone")
+
+
 def test_a_change_after_blenders_undo_of_a_frame_change_cuts_no_shown_step():
     """Frame 1 stands before the scene was made. Blender's undo of going there brings a later step back, and the cursors
     stayed at the start: the next change of an object cut the steps it shows."""
@@ -668,6 +715,8 @@ if __name__ == "__main__":
     H.run(test_a_change_after_blenders_undo_of_a_frame_change_cuts_no_shown_step)
     H.run(test_blenders_undo_of_a_frame_takes_slider_and_strokes_together)
     H.run(test_blenders_undo_of_a_frame_over_several_steps_takes_the_slider_along)
+    H.run(test_blenders_undo_of_a_frame_goes_to_the_step_the_scene_says)
+    H.run(test_a_step_made_in_movie_mode_stays_after_an_undo_of_a_later_frame)
     H.run(test_the_first_scene_deleted)
     H.run(test_a_deleted_scene_comes_back_after_save_and_reload)
     H.run(test_a_scene_made_again_while_another_holds_its_name)
