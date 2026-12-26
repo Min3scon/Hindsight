@@ -50,6 +50,8 @@ def reopen(change=None):
 
 
 def fresh():
+    global F
+    F = os.path.join(tempfile.mkdtemp(), "slashes.blend")      # its own: 5.3 brings the steps of the file saved over
     H.fresh()
     prefs.FORCE["record_scope"] = "EVERYTHING"
     reopen()
