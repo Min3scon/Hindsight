@@ -2037,6 +2037,13 @@ def goto(context, pos: int, final: bool = True, compared: bool | list = False, f
         h = history_of(_ctx_active(context))
         if h is None:
             return
+        if not (drag and any(compared[:1])) and datarec.crossed([(h, pos)]):
+            # #838: what the last jump left is known since its end, so what a scene's record differs in by now somebody
+            # changed: a step before this jump takes the datablock off its list (not where it would cut steps ahead)
+            datarec._DIRTY.update({u: datarec._now() for u in datarec._local_scene_ids() & datarec.tracked_uids()
+                                   if (s := reg().history_for(u)) is None or s.cursor == len(s.entries)})
+            if commit_waiting():
+                return
         held = _leave_edit_for_push(context, final)
         settle = _left(() if final else [(h, pos)], final, compared)      # (a jump on its own: _goto_history reads)
         _goto_history(h, pos, final)

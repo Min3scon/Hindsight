@@ -294,6 +294,32 @@ def test_node_group_of_an_object_taken_away():
     assert said("9.125") and "C" in D.objects
 
 
+def test_group_changed_between_two_drags():
+    """#838: own history, the slider before the modifier: Fake User or a new name on its unused group is one step, also
+    when the next drag puts the group back in use"""
+    for change in (lambda g: setattr(g, "use_fake_user", True), lambda g: setattr(g, "name", "Other")):
+        seeded(1)
+        H.fresh()
+        prefs.FORCE["record_scope"] = "EVERYTHING"
+        CLOCK[0] = 100.0
+        H.make_mesh(8, name="O")
+        bpy.context.view_layer.update()
+        L.track_all()
+        datarec.finish_operation("set up")
+        look()
+        bpy.context.scene.hindsight.use_global = False
+        for f in (cube, nodes, move):
+            act(f)
+        bpy.context.view_layer.objects.active = D.objects["C"]
+        bar(way(0))
+        assert not D.objects["C"].modifiers
+        was = {(u, x) for u, v in steps().items() for x in v}
+        change(D.node_groups["Ng"])
+        bar(way(1))
+        now = {(u, x) for u, v in steps().items() for x in v}
+        assert D.objects["C"].modifiers[0].node_group and was < now and len(now - was) == 1, (was, now)
+
+
 def group_in_material():
     m = D.materials.new("Mg")
     m.use_nodes = True
@@ -355,6 +381,7 @@ if __name__ == "__main__":
     datarec._now = lambda: CLOCK[0]
     for t in (test_unused_material, test_unused_text, test_dragged, test_there_and_back, test_escape, test_press_without_a_move,
               test_rename_after_a_slider_move, test_object_alone, test_move_reads_nothing, test_drag_over_moves_reads_nothing,
-              test_node_group_of_an_object_taken_away, test_node_group_in_a_material, test_changed_by_somebody_else_during_a_drag):
+              test_node_group_of_an_object_taken_away, test_node_group_in_a_material, test_changed_by_somebody_else_during_a_drag,
+              test_group_changed_between_two_drags):
         H.run(t)
     H.finish()
