@@ -11,7 +11,6 @@ from .materials import _TREE_MAT, _set_socket, _socket_value
 
 FRAMES = [0]            # how often Blender changed the frame (1, 20 and 1 again is a change too)
 _NOTED: dict = {}       # node tree -> what its curves played when its recorded numbers were set
-ASKED: dict = {}        # datablock -> FRAMES when take_curves looked at it
 _BEFORE: dict = {}      # node tree -> its keyed numbers when this jump started
 _END: dict = {}         # node tree -> the last step, the frame and its keyed numbers when the slider left the end
 _TREES = (MAT_PREFIX, NG_PREFIX, LMAT_PREFIX, WORLD_PREFIX, LWORLD_PREFIX)
@@ -66,11 +65,11 @@ def _end(h):
     return (h.entries[-1], bpy.context.scene.frame_current_final) if h and h.entries and h.cursor == len(h.entries) else None
 
 
-def take_curves(idb, uid, vals, new) -> bool:
+def take_curves(idb, vals, new) -> bool:
     """#912: a keyed number that changed is the curve's only if it equals the curve now and the frame, the action or the
     curve changed since the recorded one was set: the record takes it. Else it is the person's; so is the recorded number
     typed again after Blender played another one: the record takes the played one. -> did it take one?"""
-    took, ASKED[uid] = False, FRAMES[0]
+    took = False
     for k, b in new.items():
         a = vals.get(k)
         if a is b or not isinstance(b, dict) or (nt := tree_of(k[1])) is None:
