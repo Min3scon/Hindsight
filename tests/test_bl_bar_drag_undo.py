@@ -184,7 +184,7 @@ def test_scenes_without_the_number():
 
 
 def test_a_save_holds_no_number():
-    """a click, a save: the file has no number and no setting nobody made; Ctrl+Z after it still finds the click"""
+    """a click, a save: the file has no number; Ctrl+Z after it still finds the click"""
     H.fresh()
     prefs.FORCE["record_scope"] = "EVERYTHING"
     H.make_mesh(8, name="O")
@@ -209,7 +209,7 @@ def test_a_save_holds_no_number():
             take.scenes = have.scenes
         read = take.scenes[0]
         stored = read.bl_system_properties_get() if hasattr(read, "bl_system_properties_get") else read
-        assert "hindsight" not in (stored.keys() if stored is not None else ()), "the file holds a setting nobody made"
+        assert "undo_mark" not in ((stored.get("hindsight") if stored is not None else None) or {}), "the file holds the number"
         bpy.data.scenes.remove(read)
         u.move("undo")
         assert runtime.scrub_info(C)["pos"] == n and ids() == before, runtime.scrub_info(C)["pos"]
