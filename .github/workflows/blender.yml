@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include: [{"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 0, "args": "6 80"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 1, "args": "7 80"}]
+        include: [{"version": "4.5", "bpy": "4.5.*", "py": "3.11", "n": 0, "args": "8 80"}]
     env:
       PIP_DISABLE_PIP_VERSION_CHECK: "1"
       PYTHONHASHSEED: "0"
