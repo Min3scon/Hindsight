@@ -702,12 +702,11 @@ def sidecar_missing(blend_path: str, expected: bool) -> bool:
 # ---------------------------------------------------------------------------
 # journal replay
 # ---------------------------------------------------------------------------
-def damage_seen(records: list) -> int:
-    """A checksum of the damaged bytes in these records, 0 without any (#646)."""
-    crc = 0
-    for rtype, header, _p in records:
-        if rtype == "DAMAGED":
-            crc = crc32(header["raw"], crc)
+def damage_seen(records: list, crc: int = 0) -> int:
+    """A checksum of the damaged bytes in these records, 0 without any (#646). crc: of those before them."""
+    for _t, header, _p in records:
+        if type(raw := (header or {}).get("raw")) is bytes:         # no header read from JSON has bytes
+            crc = crc32(raw, crc)
     return crc
 
 
@@ -836,6 +835,20 @@ def _said(raw):
         return None
 
 
+def _proven(rtype, header, payload):
+    """A record whose checksum says that it is whole plays as what it is, also when only its type or lengths were damaged
+    ("type", journal.damaged) or a step's names are no names: then nobody knows what it is tied to ("data unknown": any
+    damage stops all). "raw" stays in its header: damage all the same (damage_seen)."""
+    header = header or {}
+    raw = header.get("raw") if rtype == "DAMAGED" else None
+    if raw and header.get("type", "SAVE") != "SAVE" and header["head"][:1] == b"{":      # a SAVE: _save_point looks for it
+        rtype, header = header["type"], json.loads(header["head"].decode("utf-8", "replace"))
+    if rtype == "STEP" and _said(header) is None:
+        raw = raw or json.dumps(header, separators=(",", ":")).encode()
+        header = {**{k: v for k, v in header.items() if k not in ("was", "op")}, "tied": ["data unknown"]}
+    return rtype, {**header, "raw": raw} if raw else header, payload
+
+
 def _names(header) -> list:
     """What a step's objects are tied to after it and were before it."""
     return [*header.get("tied", ()), *header.get("was", ())]
@@ -915,6 +928,7 @@ def replay(reg, records: list) -> int:
       knew of the damage ("damaged", damage_seen): else its steps start from steps that are lost.
     - A whole record whose step can't be read (damaged before it was written) counts as one. A newer version's step is no
       damage: UnknownEncoding, and the caller keeps the whole record for that version (reg may be half changed then).
+    - A record whose checksum is right plays whatever is wrong with its type, its lengths or its names (``_proven``).
     - Both rules at once: a step plays when no damage stopped its history and the step it names is there. A whole step whose
       record has one wrong byte in its header plays if the rest is what the records before it say it must be (``meant``);
       else it names none: it is left out and said. It stops the others only if its header may have named ties.
@@ -935,8 +949,7 @@ def replay(reg, records: list) -> int:
     from .history import History
     from .step import CorruptStep, UnknownEncoding, is_unknown, is_wall, step_from_bytes
 
-    records = [("DAMAGED", dict.fromkeys(("head", "raw"), json.dumps(h, separators=(",", ":")).encode()), p) if rt == "STEP" and _said(h or {}) is None
-               else (rt, h, p) for rt, h, p in records]         # a whole step whose names are no names
+    records = [_proven(*r) for r in records]
     strings = {}                     # label, mode, target and kind values shared between the steps
     start = _save_point(records, getattr(reg, "save_id", None), _save_ids(reg)) + 1
     owner = (records[start - 1][1] or {}).get("s") if start else None
@@ -1250,8 +1263,9 @@ def replay(reg, records: list) -> int:
             resync()
         if payload and is_unknown(payload) and not is_wall(payload) and _sound(payload):
             raise UnknownEncoding("a step of a newer version")
+        knew = crc                  # what a "resync" can have known of: not its own damage
+        crc = damage_seen([(rtype, header, None)], crc)
         if rtype == "DAMAGED":
-            crc = crc32(header["raw"], crc)
             head = header["head"] or b""
             key = _starts(head, _KEYS)
             if key == b'{"last":' and not head.startswith(key) and b'"end":' not in head:
@@ -1320,7 +1334,7 @@ def replay(reg, records: list) -> int:
             try:
                 entry = _journal_entry(payload, strings, step_from_bytes)
             except (CorruptStep, UnknownEncoding):
-                crc = crc32(json.dumps(header).encode() + payload[:2 ** 16], crc)
+                crc = crc32(json.dumps(header, default=repr).encode() + payload[:2 ** 16], crc)
                 hurt(uid, header)
                 damaged[uid] += 1
                 applied += 1
@@ -1515,7 +1529,7 @@ def replay(reg, records: list) -> int:
             if not uid:
                 if header.get("resync"):
                     resync()
-                    if header.get("damaged", 0) == crc:
+                    if header.get("damaged", 0) == knew:
                         if everything[0]:
                             damaged.setdefault("", 0)
                         told.update({u: n for u, n in damaged.items() if n or not u})

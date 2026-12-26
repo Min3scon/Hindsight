@@ -109,10 +109,11 @@ def _next_sound(fh, pos: int, limit: int, work: int):
 
 def damaged(raw: bytes) -> list:
     """The damaged records in raw, the bytes between two sound records, as ("DAMAGED", {"head": its header's bytes,
-    "raw": its first bytes}, its payload). head and payload are None where nobody can say that it is one record."""
+    "raw": its first bytes}, its payload). head and payload are None where nobody can say that it is one record.
+    "type" is there too where the checksum says that only its type or its lengths are damaged: the rest is whole."""
     out, p = [], 0
     while p < len(raw):
-        head = body = None
+        head = body = whole = None
         if p + _HEAD.size <= len(raw):
             _m, code, hlen, plen = _HEAD.unpack_from(raw, p)
             end = p + _HEAD.size + hlen + plen + _CRC.size
@@ -130,9 +131,9 @@ def damaged(raw: bytes) -> list:
                 for code in [code] if code in RTYPE_NAMES else RTYPE_NAMES:
                     first = _HEAD.pack(MAGIC, code, cut - p - _HEAD.size, end - _CRC.size - cut)
                     if crc32(rest, crc32(first)) & 0xFFFFFFFF == crc:
-                        head, body = raw[p + _HEAD.size:cut], raw[cut:end - _CRC.size]
+                        head, body, whole = raw[p + _HEAD.size:cut], raw[cut:end - _CRC.size], RTYPE_NAMES[code]
                         break
-        out.append(("DAMAGED", {"head": head, "raw": raw[p:min(end, p + 2 ** 16)]}, body))
+        out.append(("DAMAGED", {"head": head, "raw": raw[p:min(end, p + 2 ** 16)], **({"type": whole} if whole else {})}, body))
         p = end
     return out
 
