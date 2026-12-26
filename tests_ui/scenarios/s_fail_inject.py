@@ -67,17 +67,18 @@ def run(d):
     yield from C.real_stroke(d, 3)
     log = d.console_since(mark)
     d.check("recorder failure logged once", log.count("Traceback") == 1, log[-800:])
-    d.check("recorder switched off, history kept", not guard.ok("recorder") and C.info(d)["len"] == 2, C.info(d))
-    d.shot("recorder_off")
+    d.check("the recorder goes on and says what fails, history kept",
+            guard.ok("recorder") and bool(guard.waiting()) and C.info(d)["len"] == 2, (guard.waiting(), C.info(d)))
+    d.shot("recorder_fails")
     rt._observe = real_obs
     with d.override():
         bpy.ops.hindsight.self_check()
     yield from C.real_stroke(d, 4)
-    # D46, D95: the two strokes made while the recorder was off become one step of their own, then the
-    # new stroke is the next: nothing made while it was off is lost
+    # D46, D95: the two strokes made while it couldn't record become one step of their own, then the
+    # new stroke is the next: nothing made meanwhile is lost
     h = rt.history_of(bpy.context.active_object)
     labels = [e.meta.get("label") for e in h.entries] if h else None
-    d.check("recording resumes after self-check; the strokes made while it was off are one step",
+    d.check("recording resumes after self-check; the strokes made while it failed are one step",
             guard.ok("recorder") and C.info(d)["len"] == 4, (C.info(d), labels))
 
     # ---------------------------------------------------------------- File > Open keeps recording

@@ -167,16 +167,22 @@ def _startup_errors():
 def _draw_problems(layout, context, units=None):
     """A short box when part of the add-on is switched off or failed to start."""
     failed = guard.failed()
-    off = [lbl for name, lbl, _, _ in failed if name not in guard.SOFT]
+    off = [lbl for name, lbl, _, _ in failed if not guard.ok(name) and name not in guard.SOFT]
+    on = guard.waiting() or [lbl for name, lbl, _, _ in failed if name in guard.KEEP_ON]
     soft = [lbl for name, lbl, _, _ in failed if name in guard.SOFT and name != "registration"]
     start = _startup_errors()
-    if not (off or soft or start):
+    if not (off or on or soft or start):
         return
     box = layout.box()
     if start:
         wrap(box, context, "Some parts did not start: " + ", ".join(start) + ".", 'ERROR', units)
     if off:
         wrap(box, context, "Switched off after an error: " + ", ".join(off) + ".", 'ERROR', units)
+    if on:
+        wrap(box, context, "An error in: " + ", ".join(on) + ". Recording goes on and tries it again. What you change there "
+             "until it works can be missing from the timeline: you can't go back to a value that wasn't recorded." + (
+                 " Its slider doesn't move yet. If it never works: leave it out with Collection Filtering, or delete it "
+                 "and make it anew." if guard.failing() else ""), 'ERROR', units)
     if soft:
         wrap(box, context, "Last error: " + ", ".join(soft) + ". Your history is safe in memory.", 'INFO', units)
     col = box.column(align=True)

@@ -11,7 +11,7 @@ import bpy
 import numpy as np
 from bpy.app.handlers import persistent
 
-from ..core import delta as D, globaltl, store, topopack
+from ..core import delta as D, globaltl, persist, store, topopack
 from ..core.delta import view_bits
 from ..core.history import History, MeshState, known
 from ..core.registry import Registry, new_uid
@@ -124,10 +124,10 @@ def end_paused(now: bool = False) -> None:
         if stroke_running():
             continue
         # straight from Sculpt Mode to Edit Mode: the visit is its own step, before the edit's
-        commit(ob, label=DYNTOPO_VISIT_LABEL, mode="SCULPT", full=True, _pause_end=True, _edit=ob.mode == "EDIT",
-               _undo=not now)
-        if uid not in _UNDONE:
-            _PAUSED.discard(uid)
+        if guard.attempt(("paused", uid), commit, ob, label=DYNTOPO_VISIT_LABEL, mode="SCULPT", full=True,
+                         _pause_end=True, _edit=ob.mode == "EDIT", _undo=not now, since=time.time() if now else 0.0,
+                         what=RECORDING_TEXT.format(ob.name)) is not guard.FAILED and uid not in _UNDONE:
+            _PAUSED.discard(uid)       # (after an error still paused: tried again)
 
 
 def _mode_recorded(mode) -> bool:
@@ -224,6 +224,8 @@ def set_registry(r: Registry) -> None:
     WEIGHTS_CLAMPED.clear()
     _TOLD[:] = "", 0.0, False       # the status bar is another one after opening a file
     _TRACK.update(name=None, uid=None, mode=None)
+    _LEAVING.clear()
+    guard.healed(*guard._TRIES)
     with contextlib.suppress(Exception):
         datarec.forget()
         idmap.forget(session=True)
@@ -259,6 +261,7 @@ def step_payload(entry):
         from ..core.step import step_to_bytes  # local: tests patch core.step.step_to_bytes
         return step_to_bytes(st, JOURNAL_CODEC, 0)
     fn.size = entry.nbytes()
+    fn.op, fn.step = persist._group(entry), st
     fn.on_main = MESH_STEPS_ON_MAIN and st is not None and bool((st.extra or {}).get("_snapshots"))
     return fn
 
@@ -592,15 +595,17 @@ def _watch_image_paint() -> bool:
             _STROKE_SEEN.add(uid)      # a stroke ended: committed at once
         else:
             ob = find_object(uid)      # D144: painted in an Image Editor, the object stays in Object Mode
-            if ob is not None and ob.mode == "OBJECT":
-                commit(ob, label="Texture Paint", mode="TEXTURE_PAINT")
+            if ob is not None and ob.mode == "OBJECT" and guard.attempt(
+                    ("paint", uid), commit, ob, label="Texture Paint", mode="TEXTURE_PAINT",
+                    what=RECORDING_TEXT.format(ob.name)) is guard.FAILED:
+                _PAINTING[0] = held        # still to be recorded
     elif obj is not None and obj_uid(obj) not in _DIRTY:
         if not in_mode:
             uid = obj_uid(obj, create=True)
             st = _STATES.get(uid)
             if st is None or not st.counts:
-                ensure_state(obj, refresh=True)     # a baseline before the first stroke
-        _read_new_images(obj)
+                guard.attempt(("baseline", uid), ensure_state, obj, refresh=True)     # before the first stroke
+        guard.attempt(("images", obj_uid(obj)), _read_new_images, obj)
     return obj is not None
 
 
@@ -993,7 +998,29 @@ def _leave_shared(obj, uid) -> None:
     ensure_state(obj, refresh=obj.mode != "EDIT")
 
 
-def commit(obj, label: str | None = None, mode: str | None = None, full: bool = False, _edit: bool = False,
+RECORDING_TEXT = "Recording '{}'"
+
+
+def commit(obj, *args, **kwargs):
+    """_commit; an error in it loses no mark: unless its step is there already, the change is recorded at the next try."""
+    uid = obj_uid(obj) if obj is not None else None
+    dirty, undone, seq = _DIRTY.get(uid), _UNDONE.get(uid), _REG.next_seq
+    marks = [s for s in (_STROKE_SEEN, _PAUSED, _BACK_IN, _NATIVE_PENDING) if uid in s]
+    try:
+        return _commit(obj, *args, **kwargs)
+    except Exception:
+        h = _REG.history_for(uid) if uid is not None else None
+        if h is None or not h.entries or h.entries[-1].seq < seq:
+            if dirty is not None:
+                _DIRTY.setdefault(uid, dirty)
+            if undone is not None:
+                _UNDONE.setdefault(uid, undone)
+            for s in marks:
+                s.add(uid)
+        raise
+
+
+def _commit(obj, label: str | None = None, mode: str | None = None, full: bool = False, _edit: bool = False,
            _mr_step=None, _deep: bool = True, _pause_end: bool = False, _undo: bool = False, _ask: bool = False):
     """Record what changed on obj since the last commit as ONE step. Returns the Step or None. _undo: the change may
     be Blender's undo stopping inside a paused visit, which is no step. _ask: only say what the running visit changed."""
@@ -1389,17 +1416,47 @@ def _enter(obj) -> None:
         refresh_images(obj)
 
 
+_LEAVING: dict = {}         # object uid -> {the modes it left}, in order, until what was done in them is recorded
+
+
 def check_mode_transition() -> None:
     if _SUSPEND[0]:
         return
     obj = _active()
     name = obj.name if obj is not None else None
     mode = obj.mode if obj is not None else None
-    if _TRACK["name"] == name and _TRACK["mode"] == mode:
+    same = _TRACK["name"] == name and _TRACK["mode"] == mode
+    if same and not _LEAVING:
         return
-    prev = find_object(_TRACK["uid"]) if _TRACK["uid"] else None
-    pmode = _TRACK["mode"]
-    _TRACK.update(name=name, uid=obj_uid(obj) if obj is not None else None, mode=mode)
+    if not same:
+        left = _TRACK["mode"] or _TRACK.get("tried")        # its start couldn't be read: a stroke made there is still one
+        if _TRACK["uid"] and left and (name, mode) != (_TRACK["name"], left):
+            _LEAVING.setdefault(_TRACK["uid"], {})[left] = True      # beside one that still waits, never in its place
+            guard.healed(("enter", _TRACK["uid"]))        # nothing waits for its start any more
+        _TRACK.update(name=name, uid=obj_uid(obj) if obj is not None else None, mode=mode, tried=None)
+    for uid, modes in list(_LEAVING.items()):
+        prev = find_object(uid)
+        if prev is None or all(guard.attempt(("leave", uid), _leave, prev, m, since=0.0 if same else time.time(),
+                                             what=RECORDING_TEXT.format(prev.name)) is not guard.FAILED for m in modes):
+            _LEAVING.pop(uid, None)
+            guard.healed(("leave", uid), ("commit", uid))      # recorded, or gone: named no more
+    if not same and obj is not None and obj.type == "MESH" and mode in TRACK_MODES \
+            and (mode != "TEXTURE_PAINT" or texture_on()) and not is_excluded(obj):
+        part = "enter", _TRACK["uid"]
+        if mode == "VERTEX_PAINT" and not len(obj.data.color_attributes):
+            # Blender adds a colour layer on entering Vertex Paint; 5.3 does it after the mode's first
+            # update. The mesh is read once it is there, so that layer is never taken for a change.
+            _TRACK["mode"] = None
+        elif _TRACK["uid"] in _DIRTY and (part in guard._TRIES or _TRACK["uid"] in _LEAVING):
+            _TRACK.update(mode=None, tried=mode)    # a stroke still waits: it is recorded first, never read as the start
+        elif guard.attempt(part, _enter, obj, what=RECORDING_TEXT.format(obj.name)) is guard.FAILED:
+            _TRACK.update(mode=None, tried=mode)    # entered again at the next try
+        else:
+            _TRACK["uid"] = obj_uid(obj)
+
+
+def _leave(prev, pmode) -> None:
+    """prev was in pmode and isn't active in it any more: what was done there is recorded."""
     if prev is not None and pmode == "SCULPT" and prev.mode != "SCULPT" and multires.active(prev):
         multires.leave(prev)              # a Multires visit is one step, taken (flush) once Sculpt Mode has ended
     if prev is not None and pmode == "EDIT" and prev.mode != "EDIT":
@@ -1412,15 +1469,6 @@ def check_mode_transition() -> None:
     if prev is not None and pmode in RECORD_MODES and prev.mode != pmode and obj_uid(prev) in _SHAPES_STALE \
             and not is_paused(obj_uid(prev)):
         refresh_extras(prev, shapes_only=True)
-    if obj is not None and obj.type == "MESH" and mode in TRACK_MODES and (mode != "TEXTURE_PAINT" or texture_on()) \
-            and not is_excluded(obj):
-        if mode == "VERTEX_PAINT" and not len(obj.data.color_attributes):
-            # Blender adds a colour layer on entering Vertex Paint; 5.3 does it after the mode's first
-            # update. The mesh is read once it is there, so that layer is never taken for a change.
-            _TRACK["mode"] = None
-            return
-        _enter(obj)
-        _TRACK["uid"] = obj_uid(obj)
 
 
 _GEN = [0]       # counts depsgraph updates, undo and file loads (scrub_info's cache for drawing)
@@ -1463,14 +1511,16 @@ def _on_depsgraph(scene, depsgraph=None) -> None:
 
 @guard.guarded("recorder")
 def _tick_once() -> bool:
-    check_mode_transition()
-    painting = _watch_image_paint()
-    multires.flush()
+    now = time.time()                        # since=now: cheap, tried at every tick
+    guard.attempt("mode", check_mode_transition, since=now)
+    painting = guard.attempt("texture stroke", _watch_image_paint, since=now) is True
+    if multires._ENDING:
+        guard.attempt("multires", multires.flush)
     if _PAUSED:
-        end_paused()                         # D153
+        guard.attempt("paused visit", end_paused)     # D153
     ob_ = _active()
     if ob_ is not None and ob_.mode == "SCULPT" and multires.active(ob_) and not stroke_running():
-        multires.tick(ob_)
+        guard.attempt("multires level", multires.tick, ob_)
     if _DIRTY and stroke_running():
         return painting   # never split a stroke, even if a slow modifier stack pauses its updates
     _commit_dirty(DEBOUNCE)
@@ -1478,18 +1528,23 @@ def _tick_once() -> bool:
 
 
 def _commit_dirty(wait: float) -> None:
+    """One object that fails doesn't keep the others from being recorded. wait 0 (before a jump): it is tried now."""
     now = time.time()
     for uid, t in list(_DIRTY.items()):
+        if uid in _LEAVING:
+            continue        # recorded by _leave, in the mode it was made in
         # A stroke that has finished is committed at once, so quick strokes stay separate steps.
         # Changes without a stroke operator (filters run from a menu, scripts) wait for the
         # updates to settle.
-        if uid in _STROKE_SEEN or now - t >= wait:
-            ob = find_object(uid)
+        if (uid in _STROKE_SEEN or now - t >= wait) and (not wait or guard.due(("commit", uid), t)):
+            ob = find_object(uid)       # (looks through all objects: not at every tick while it waits)
             if ob is None or not _mode_recorded(ob.mode):
                 _DIRTY.pop(uid, None)
                 _STROKE_SEEN.discard(uid)
+                guard.healed(("commit", uid))
                 continue
-            commit(ob, _undo=True)
+            guard.attempt(("commit", uid), commit, ob, _undo=True, since=t if wait else time.time(),
+                          what=RECORDING_TEXT.format(ob.name))
 
 
 # R069: a baseline's topology (edge and corner indices: about 50 MB at 1M vertices) is packed on a helper
@@ -1569,7 +1624,7 @@ def tick() -> float:
             log.error_once(("topo_pack_tick", str(e)), f"could not pack a mesh's topology: {e}", e)
     try:
         datarec.tick()
-        busy = busy or bool(datarec._DIRTY)
+        busy = busy or _soon()
     except Exception as e:
         log.error_once(("datarec_tick", str(e)), f"data recorder error: {e}", e)
     try:
@@ -1577,7 +1632,13 @@ def tick() -> float:
         movie.follow_new_steps()        # #107; the camera check has its own timer now (#113, camrig.start)
     except Exception as e:
         log.error_once(("movie_follow", str(e)), f"Movie Mode error: {e}", e)
-    return 0.02 if (_DIRTY or busy) else 0.1
+    return 0.02 if busy else 0.1
+
+
+def _soon() -> bool:
+    """Is a change marked that is to be tried now? One that waits after an error needs no quick timer."""
+    return (any(guard.due(("leave" if u in _LEAVING else "commit", u), t) for u, t in _DIRTY.items())
+            or any(guard.due(("data", u), t) for u, t in datarec._DIRTY.items()))
 
 
 OP_GROUP = [None]             # [first step number] while one operator's changes are recorded (D52)
@@ -1722,6 +1783,9 @@ DAMAGED_TEXT = "You can't go {way} past step {n}: the mesh saved in the step the
 
 
 NO_MEMORY_TEXT = "There wasn't enough memory to go past step {n}. Nothing is lost: close something and try again"
+NOT_YET_TEXT = "{} still fails. The history doesn't move over a change that isn't recorded: it is tried again by itself"
+STAYS_TEXT = ("{} still fails, so it stays as it is and its history doesn't move; it is tried again by itself. If it never "
+              "works: leave it out with Collection Filtering, or delete it and make it anew")
 WAITS_TEXT = "There isn't enough memory to record your change yet. Close something: it is tried again by itself"
 # D221: a Multires snapshot is a mesh datablock, not arrays
 History.adds_up = staticmethod(lambda counts, arrays: arrays.keys() == {multires.MR_KEY} or meshio.adds_up(counts, arrays))
@@ -1811,7 +1875,10 @@ def _goto_history(h, pos: int, final: bool, acc: dict | None = None) -> dict:
         h.waits = False     # who jumps in among the steps that wait has chosen where to go on (#496, #628)
     at: dict = {}
     try:
-        return _jump(h, pos, final, acc, at)
+        settle = datarec.left_behind([(h, pos)] if final and acc is None else ())
+        changes = _jump(h, pos, final, acc, at)
+        settle()
+        return changes
     except Exception:
         h.waits = waits                 # it got nowhere: a change still goes after the steps ahead (#628)
         if at:
@@ -1839,6 +1906,7 @@ def _jump(h, pos: int, final: bool, acc: dict | None, at: dict) -> dict:
             _goto_history(h, p, final, acc)
         changes = _goto_history(h, pos, final, acc)
         if own:
+            datarec.let_drivers_run()
             if acc["wrote"] and final and not IN_HANDLER[0] and acc["object_mode"] and datarec.push_undo():
                 datarec.note_jump(acc["hists"], acc["vb"], acc["va"], acc["meshes"])
             datarec.resolve_missing_refs()
@@ -1938,6 +2006,8 @@ def _jump(h, pos: int, final: bool, acc: dict | None, at: dict) -> dict:
             if relink_last:
                 datarec.write(ob, st, data_keys, True)
                 wrote_data = True
+    if acc is None:
+        datarec.let_drivers_run()       # (before the jump goes onto Blender's undo stack)
     why = _refused(h, pos) or (NO_MEMORY_TEXT.format(n=h.cursor) if h.cursor != pos else "")
     if why:
         tell(why)
@@ -1979,15 +2049,47 @@ def stroke_running() -> bool:
     return False
 
 
-def commit_waiting() -> bool | None:
-    """#107: a change the timer hasn't recorded yet becomes a step now, before a jump or a save. True when one
-    still waits for memory (datarec.flush_pending)."""
+def _stopped() -> dict:
+    """{history: what fails}: a change that can't be recorded stops its object's history and those that write the
+    same mesh; an error in the recorder itself stops all."""
+    out = {}
+    for u, what in guard.failing().items():
+        me = getattr(_find_any(u), "data", None) if u else None
+        out.update({h: what for h in _REG.all() if u is None or u in h.members
+                    or me is not None and any(getattr(_find_any(m), "data", None) == me for m in h.members)})
+    return out
+
+
+def commit_waiting(h=None) -> bool | None:
+    """#107: a change the timer hasn't recorded yet becomes a step now, before a jump (of h; None: Global) or a save.
+    True: no jump, because one still waits for memory (datarec.flush_pending) or one of h's own fails (it is said)."""
+    if guard.hurry():       # what failed before is tried once more
+        _tick_once()
+        end_paused(now=True)
     _commit_dirty(0.0)
-    return datarec.flush_pending()
+    waits, left = datarec.flush_pending(), guard.failing()
+    stop = None in left or h is not None and h in _stopped()
+    if left and (stop or h is None):
+        tell((NOT_YET_TEXT if None in left else STAYS_TEXT).format(", ".join(sorted(set(left.values())))))
+    return bool(waits or stop)
 
 
-def goto(context, pos: int, final: bool = True, compared: bool = False, failed: set | None = None) -> None:
-    """compared: a later frame of a drag, whose first frame compared the paused objects (bridge_paused).
+def _left(moves, final, compared):
+    """#793: datarec.left_behind for a jump. The timeline bar's drag (compared is its list) reads the
+    objects once, before its first jump over more than plain numbers, and settles at the release: what it crossed, there and back too, belongs to the whole drag."""
+    if isinstance(compared, list) and not any(compared[:1]) and not final:
+        compared[:] = [datarec.left_behind((), (datarec.reach(moved), None)) if (moved := datarec.crossed(moves)) else None]
+    return compared[0] if final and isinstance(compared, list) and any(compared[:1]) else datarec.left_behind(moves if final else ())
+
+
+def _untold() -> dict:
+    """The datablocks Blender tells nobody of when one is made or removed (texts, unused materials, node groups, images ...)."""
+    names = {*adapters.loose._PROP_COLLS, "materials", "worlds", "node_groups"} - {*adapters.loose._DATA_COLLS}
+    return {i.session_uid: idmap.uid_of(i) for n in names for i in getattr(bpy.data, n, ())}
+
+
+def goto(context, pos: int, final: bool = True, compared: bool | list = False, failed: set | None = None) -> None:
+    """compared: a later frame of a drag, whose first frame compared the paused objects (bridge_paused); see _left.
     failed: see global_goto."""
     if _movie_locked(context) and not getattr(goto, "_movie", False):
         return
@@ -1999,7 +2101,17 @@ def goto(context, pos: int, final: bool = True, compared: bool = False, failed: 
     h = history_of(_ctx_active(context))
     if h is not None and not compared and not use_global(context):
         bridge_paused([h])                   # so is what was changed while paused: the jump writes over it
-    if commit_waiting():                     # #107: so is a change still waiting to settle (a filter)
+    drag = isinstance(compared, list)        # the bar's drag: what its own jumps did is told at their end, so what is told here
+    if drag:                                 # is somebody else's (an add-on's timer): recorded as ever, then read anew (#793)
+        context.view_layer.update()
+        had, there = dict(*compared[1:]), _untold()
+        if datarec._DIRTY.keys() - guard.failing().keys() and any(compared[:1]) or compared[1:] and had.keys() != there.keys():
+            if compared[0]:
+                compared[0](datarec._local_scene_ids(), {had[i] for i in had.keys() - there.keys()})
+            compared[:] = [None]             # (hide_set tells of the scene alone: every object is compared)
+            datarec._DIRTY.update(dict.fromkeys(datarec.tracked_uids(), datarec._now()))
+    # #107: so is a change still waiting to settle (a filter); later in the bar's drag only what its own jumps left waits (#793)
+    if not (drag and any(compared[:1])) and commit_waiting(None if use_global(context) else h):
         return
     if use_global(context):
         global_goto(context, pos, final, compared, failed)
@@ -2007,9 +2119,22 @@ def goto(context, pos: int, final: bool = True, compared: bool = False, failed: 
         h = history_of(_ctx_active(context))
         if h is None:
             return
+        # #838: what the last jumps left is known since their end, so what is told of it anew by now somebody changed: a step
+        # before this jump takes the datablock off its list (not where it would cut steps ahead)
+        if not (drag and any(compared[:1])) and (new := {u for u in datarec.left_changed() if (s := reg().history_for(u)) is None or s.cursor == len(s.entries)}):
+            datarec._DIRTY.update(dict.fromkeys(new, datarec._now()))
+            if commit_waiting(h):
+                return
         held = _leave_edit_for_push(context, final)
+        settle = _left(() if final else [(h, pos)], final, compared)      # (a jump on its own: _goto_history reads)
         _goto_history(h, pos, final)
+        settle()
         _reenter_edit(context, held)
+    if drag and not final:
+        context.view_layer.update()
+        for u in datarec._DIRTY.keys() - guard.failing().keys():     # what fails stays marked
+            del datarec._DIRTY[u]
+        compared[1:] = [_untold()]
     tag_redraw_all()
 
 
@@ -2182,9 +2307,11 @@ def _position(vis, groups) -> int:
 def global_goto(context, g: int, final: bool = True, compared: bool = False, failed: set | None = None) -> None:
     """Move the global timeline to position g. Steps are undone and redone across histories in
     step-number order (globaltl.transition), and the whole jump is one entry on Blender's undo.
-    failed: a history whose move fails is put in it and the others go on (#628); without it the jump ends there."""
+    failed: a history whose move fails is put in it and the others go on (#628); without it the jump ends there.
+    A history whose object's change can't be recorded stays where it is (_stopped)."""
     if _PAUSED:
         end_paused(now=True)                 # D153
+    stay = _stopped()
     vis = _visible_uids()
     if not compared:
         bridge_paused([h for h in list(_REG.histories.values()) if not vis.isdisjoint(h.members)])
@@ -2195,7 +2322,9 @@ def global_goto(context, g: int, final: bool = True, compared: bool = False, fai
     # the whole scene before the jump (objects it brings back or removes must not count on the wrong
     # side), for Blender's undo of a final jump only: R057, a drag doesn't read it at every event
     pre = _recorded_values() if final and not IN_HANDLER[0] else None
-    for hid, cur in globaltl.transition(_REG, g, vis, groups, _plan_index(groups)):
+    moves = [m for m in globaltl.transition(_REG, g, vis, groups, _plan_index(groups)) if _REG.histories.get(m[0]) not in stay]
+    settle = _left([(_REG.histories[x], cur) for x, cur in moves if x in _REG.histories], final, compared)
+    for hid, cur in moves:
         h = _REG.histories.get(hid)
         if h is not None and h.cursor != cur and h not in (failed or ()):
             try:
@@ -2206,6 +2335,7 @@ def global_goto(context, g: int, final: bool = True, compared: bool = False, fai
                 failed.add(h)
                 _not_shown(h, e)
     datarec.resolve_missing_refs()          # D37: objects brought back get their references back
+    settle()
     p = _scene_props(context)
     preserve = bool(p.preserve_modes) if p is not None else _REG.preserve_modes
     new_g = _gpos(vis, groups) if preserve and final else old
@@ -2770,7 +2900,7 @@ def show_recovered(seqs: set) -> None:
         finally:
             for h in ahead():           # only these: another one can wait since the file was saved (#628)
                 h.waits = False         # from here on it is Hindsight's own playback, never a change (#572)
-        saved, failed = {h: h.cursor for h in ahead()}, set()       # each history on its own: one that fails costs no other (#628)
+        saved, failed = {h: h.cursor for h in ahead()}, set(_stopped())       # each history on its own: one that fails costs no other (#628)
         if use_global(context) and not any(h.held() for h in saved):
             groups = _groups(_visible_uids())
             try:
@@ -2843,6 +2973,7 @@ def _override_key(idb):
     return [type(idb).__name__, idmap.lib_path(lib), ref.name]
 
 
+UNUSED_KEY = "~unused"   # #868: in Registry.saved, the ids of the data without a user
 OVERRIDES_KEY = "~overrides"   # D109: in Registry.saved, {id: [type, library file, name]} of overrides
 
 
@@ -2921,6 +3052,22 @@ def saved_prints() -> dict:
     return out
 
 
+def _settle_unused(saved) -> None:
+    """#868: which data without a user is in a file is Blender's doing (it drops it, and writes what only that used), nobody's
+    change: the note takes it as the file has it, its values too. What has a user, if only its fake one, is compared."""
+    K, free = adapters.keys, set(saved.get(UNUSED_KEY) or ())
+    for u in filter(datarec._is_scene_uid, datarec.tracked_uids().intersection(k for k, r in saved.items() if r)):
+        old = datarec._state(u).values = _saved_values(saved[u])
+        now, invs = datarec.capture(idmap.find(u)), [("scene", K.INV_LOOSE), ("scene", K.INV_GROUPS)]
+        was, there = ({i for k in invs for i in v.get(k) or ()} for v in (old, now))
+        moved = (was - there) & free | {i for i in there if (d := idmap.find(i)) and not d.users}
+        new = {k: v for vals, own in ((old, False), (now, True)) for k, v in vals.items()
+               if (k[1].partition(":")[2] in moved) == own or own and k[1].startswith(K.DNA_PREFIX) and k not in old}
+        new.update({k: sorted(set(old[k]) - moved | moved.intersection(now.get(k) or ())) for k in invs if k in old})
+        dna = {K.DNA_PREFIX + v[1] for (_a, p), v in new.items() if p.startswith(K.SNAP_PREFIX)}
+        saved[u]["values"] = [[a, p, v] for (a, p), v in new.items() if p in dna or not p.startswith(K.DNA_PREFIX)]
+
+
 def _copy_meshes(ids) -> dict:
     """{id: its mesh} of the objects ids in the copy Blender keeps of the file as it was before the last save (<file>.blend1,
     Save Versions). {} when there is none, or it unpacks to more than an opening may cost."""
@@ -2932,22 +3079,15 @@ def _copy_meshes(ids) -> dict:
         size = _blend_size(path + "1")
         if size is None or size > min(OPENING_COPY, 4 * (_blend_size(path) or 0)):
             return {}
-        # Not bpy.data.temp_data(): in Blender 4.2 memory of ours was overwritten after it, and it crashed. So what the
-        # copy brings along is in the open file for a moment, and all of it goes again
         now = {u: idmap.find(u) or find_object(u) for u in ids}
-        kinds = [k for k in dir(bpy.data) if isinstance(getattr(bpy.data, k), bpy.types.bpy_prop_collection)]
-        ours = {d.as_pointer() for k in kinds for d in getattr(bpy.data, k)}
-        with suspended():
-            try:
-                with bpy.data.libraries.load(path + "1", link=False) as (src, dst):
-                    dst.objects = list(src.objects)
-                for was in dst.objects:
-                    u = was.get(UID_PROP) if was is not None and was.type == "MESH" else None
-                    if isinstance(u, str) and now.get(u) is not None and u not in out:
-                        # with the copy's own vertex groups: their numbers mean nothing in the object as it is now
-                        out[u] = meshio.read_snapshot(was.data, ob=was, extras=extras_on(now[u])).copy()
-            finally:
-                bpy.data.batch_remove([d for k in kinds for d in getattr(bpy.data, k) if d.as_pointer() not in ours])
+        with multires.guests():
+            with bpy.data.libraries.load(path + "1", link=False) as (src, dst):
+                dst.objects = list(src.objects)
+            for was in dst.objects:
+                u = was.get(UID_PROP) if was is not None and was.type == "MESH" else None
+                if isinstance(u, str) and now.get(u) is not None and u not in out:
+                    # with the copy's own vertex groups: their numbers mean nothing in the object as it is now
+                    out[u] = meshio.read_snapshot(was.data, ob=was, extras=extras_on(now[u])).copy()
     except Exception as e:
         log.error_once(("blend1_bridge", type(e).__name__), f"could not read the backup copy of the file ({type(e).__name__})")
         return {}
@@ -3059,7 +3199,10 @@ def _saved_or_dropped(rec, u, left) -> dict:
         if e.target == u and e.meta.get("label") == OUTSIDE_LABEL and _take(left, [e]):
             for r in getattr(h.step(i), "records", ()):
                 old.update({k: known(old[k], a, p) for p, (a, _b) in r.changes.items() if (k := (r.adapter, p)) in old})
-    return old
+    if not any(isinstance(v, dict) and v.get("custom") for v in old.values()):     # (looking the object up takes time)
+        return old
+    ob = idmap.find(u) or find_object(u)
+    return {k: adapters.as_in_file(ob, k[1], v) for k, v in old.items()}
 
 
 def _to_the_end(ob, u, h, st, left) -> bool:
@@ -3374,6 +3517,8 @@ def check_outside_changes(saved: dict) -> None:
             copies.append(_copy_meshes([u for u, c in changed.items() if c]))
         return copies[0]
     same: set = set()
+    with contextlib.suppress(Exception):        # (then all of it is compared)
+        _settle_unused(saved)
     try:
         back = _back_together(saved, changed, left, same)
     except Exception as e:
@@ -3475,6 +3620,7 @@ BACK_LABEL = globaltl.BACK_LABEL
 
 def drop_back(removed) -> None:
     """removed: steps a new one just replaced. The "Back" steps of their operation go with them: nobody made those."""
+    datarec.adapters.loose.forget_kept()
     ops = {globaltl._group_key(e) for e in removed if e.meta.get("label") != BACK_LABEL}
     for x in _REG.all():
         # shortcut: a Back with a later step after it stays, that step is made on it

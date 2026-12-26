@@ -57,6 +57,20 @@ def _tmp_path() -> str:
     return path
 
 
+@contextlib.contextmanager
+def guests():
+    """What this block loads into the open file goes again at its end, also after an error. (Never Blender's temporary
+    data for that: it damages Blender's memory by itself, in 4.2 to 5.3, and Blender ends at some later time.)"""
+    from . import runtime
+    kinds = [k for k in dir(bpy.data) if isinstance(getattr(bpy.data, k), bpy.types.bpy_prop_collection)]
+    ours = {d.as_pointer() for k in kinds for d in getattr(bpy.data, k)}
+    with runtime.suspended():
+        try:
+            yield
+        finally:
+            bpy.data.batch_remove([d for k in kinds for d in getattr(bpy.data, k) if d.as_pointer() not in ours])
+
+
 def snapshot_bytes(me) -> bytes:
     """The mesh datablock as the bytes of a .blend file."""
     path = _tmp_path()
@@ -191,6 +205,14 @@ def hash_of(raw: bytes) -> bytes:
     struct = u8[(pos + so)[:, None] + np.arange(4)].any(axis=1)        # SDNA number 0 is raw data
     out = u8.copy()
     out[(pos + 8)[:, None] + np.arange(8)] = 0                          # the blocks' addresses
+    # 4.5 writes a material under a new address each time: in raw data the mesh itself points to (its list of them) read by number
+    words = lambda b: out[b[0] + hs:b[0] + b[2] - (b[2] - hs) % 8].view(np.uint64)
+    held = np.unique(np.concatenate([words(keep[i]) for i in np.flatnonzero(struct) if keep[i][1] in _OWN_IDS]))
+    ids = [a for a in (raw[b[0] + 8:b[0] + 16] for b in blocks if b[1] != b"DATA") if any(a)]
+    was = u8[(pos + 8)[:, None] + np.arange(8)].view(np.uint64).ravel()
+    for i in np.flatnonzero((held[np.searchsorted(held, was) % len(held)] == was) & ~struct):   # np.isin sorts every block: 5 % more
+        for k, a in enumerate(ids, 1):
+            words(keep[i])[words(keep[i]) == np.frombuffer(a, np.uint64)] = k
     structs = [keep[i] for i in np.flatnonzero(struct)]
     for p, _c, n in structs:
         out[p + hs:p + n] = 0                                           # read below, pointers by block number
@@ -207,6 +229,9 @@ def begin_visit(obj) -> None:
     uid = runtime.obj_uid(obj, create=True)
     if (uid in _BASE or uid in _PLAIN) and runtime.is_paused(uid):
         return                         # compared with the mesh as it was when the recording was paused
+    if uid in _BASE and uid in _ENDING:
+        _ENDING.discard(uid)           # the last visit's step couldn't be taken: this one goes on from its start
+        return
     raw = _mesh_bytes(obj)
     _BASE[uid] = (hash_of(raw), pack(raw))
     m = modifier(obj)
@@ -238,6 +263,7 @@ def changed(obj) -> bool:
     return base is not None and hash_of(_mesh_bytes(obj)) != base[0]
 
 
+_STALE: set = set()       # uids whose step is there, but the mesh wasn't read again after it
 _ENDING: set = set()      # uids whose Sculpt Mode just ended: the step is taken at the next flush, when the
                           # mesh has settled (inside the mode change Blender hasn't written sculpt data back)
 
@@ -258,7 +284,9 @@ def flush() -> None:
         _ENDING.discard(uid)
         ob = runtime.find_object(uid)
         if ob is not None and ob.mode != "SCULPT" and active(ob):
-            end_visit(ob)
+            if runtime.guard.attempt(("multires", uid), end_visit, ob,
+                                     what=runtime.RECORDING_TEXT.format(ob.name)) is runtime.guard.FAILED:
+                _ENDING.add(uid)       # the others' visits are recorded; this one is tried again
 
 
 def end_visit(obj, label: str = "Multires Sculpt"):
@@ -274,6 +302,9 @@ def end_visit(obj, label: str = "Multires Sculpt"):
     raw = _mesh_bytes(obj)
     digest = hash_of(raw)
     if not added and digest == base[0]:
+        if uid in _STALE:
+            runtime.ensure_state(obj, refresh=True)
+            _STALE.discard(uid)
         return None
     after = pack(raw)
     before = st.to_snapshot() if added else _snap(obj, base[1])
@@ -283,9 +314,17 @@ def end_visit(obj, label: str = "Multires Sculpt"):
                 before=before, after=_snap(obj, after), extra={"multires": 1})
     if st is None or not st.counts:
         runtime.ensure_state(obj, refresh=True)
-    r = runtime.commit(obj, label=label, mode="SCULPT", _mr_step=step)
-    runtime.ensure_state(obj, refresh=True)     # D221: the state is the mesh, not the snapshot alone
+    _STALE.add(uid)
+    try:
+        r = runtime.commit(obj, label=label, mode="SCULPT", _mr_step=step)
+    except Exception:
+        h = runtime.reg().history_for(uid)
+        if h is not None and h.entries and h.entries[-1].seq == step.seq:
+            rebase(uid, after, raw)             # the step is there: never twice
+        raise
     rebase(uid, after, raw)
+    runtime.ensure_state(obj, refresh=True)     # D221: the state is the mesh, not the snapshot alone
+    _STALE.discard(uid)
     if not active(obj):
         _PLAIN.add(uid)            # read only while paused: it can be added again
         del _BASE[uid]             # applied or removed: from here on it is recorded as any mesh

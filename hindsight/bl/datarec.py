@@ -55,6 +55,7 @@ _PASSIVE_PREFIXES = ("VIEW3D_OT_rotate", "VIEW3D_OT_move", "VIEW3D_OT_zoom", "VI
                      "SCREEN_OT_", "WM_OT_", "UI_OT_", "IMAGE_OT_view", "NODE_OT_view",
                      "GRAPH_OT_view", "ACTION_OT_view", "ANIM_OT_change_frame")
 
+_LOOSE = (*adapters.keys.LOOSE_PREFIXES, adapters.INV_LOOSE, adapters.INV_GROUPS, adapters.keys.NG_PREFIX, adapters.keys.NGA_PREFIX, "@lx:", adapters.keys.SNAP_PREFIX, adapters.keys.DNA_PREFIX)
 _DIRTY: dict = {}            # uid -> time of the last update seen
 _BODIES: dict = {}           # object uid -> its latest body, packed (see _body): to bring it back if deleted
 _BODY_DIRTY: set = set()     # object uids whose body must be read again
@@ -98,14 +99,17 @@ def is_tracked(idb) -> bool:
     return uid is not None and uid in rt.reg().everything and uid not in rt.reg().disabled
 
 
-def adapter_ok(aid: str) -> bool:
-    return guard.ok("adapter:" + aid)
+def _adapter_failed(aid: str, exc, where: str, uid: str | None = None) -> None:
+    """An adapter raised: it is said, and everything else carries on. uid: the datablock whose change may not be
+    recorded: it stays marked and is tried again, after growing waits or at once when it changes."""
+    if uid is None or where == "apply":
+        return guard.fail("adapter:" + aid, exc, where)
+    guard.again(("data", uid), exc, "adapter:" + aid,
+                f"{guard.LABELS['adapter:' + aid]} of '{getattr(idmap.find(uid), 'name', '')}'")
+    _DIRTY.setdefault(uid, guard._TRIES["data", uid][1])
 
 
-def _adapter_failed(aid: str, exc, where: str) -> None:
-    """An adapter raised: switch off that adapter only (one log line, a message in the sidebar).
-    Everything it recorded stays in the history; sculpting and the other adapters carry on."""
-    guard.fail("adapter:" + aid, exc, where)
+_UNREAD: set = set()      # (datablock, adapter) whose first values couldn't be read: the first ones read are no change
 
 
 def file_candidates() -> list:
@@ -203,10 +207,7 @@ def set_tracked(idb, on: bool, _refresh: bool = True) -> None:
         if not was_on and h is not None and h.entries and _state(uid).values:
             # D46: switched on again: what changed while it was off becomes one step, so every
             # position of its history is a state that existed
-            refresh_mesh_users()
-            if isinstance(idb, bpy.types.Object) and idb.type == "MESH" and idb.mode == "OBJECT":
-                _MESH_DIRTY.add(uid)
-            commit(label=CHANGES_WHILE_OFF, uids={uid}, mesh=True)
+            catch_up(idb)
         baseline(idb, uid, refresh=True)
     else:
         rt.reg().everything.discard(uid)
@@ -273,10 +274,20 @@ def catch_up(idb, label: str = CHANGES_WHILE_OFF) -> list:
     uid = idmap.uid_of(idb)
     if uid is None or not uid_tracked(uid) or not _state(uid).values:
         return []
+    d = getattr(idb, "data", None)
+    by = adapters._MAT_OWNER_OF.get(d.session_uid) if d is not None else None
+    if by not in (None, uid):       # #780: what another object recorded of the data they share is no change
+        mine, theirs = _state(uid).values, _state(by).values
+        mine.update((k, theirs[k]) for k in mine.keys() & theirs.keys() if adapters.owned_path(*k))
+        adapters._EXT_CACHE.pop(idb.session_uid, None)      # read again: from now on this one may record it
     refresh_mesh_users()
     if isinstance(idb, bpy.types.Object) and idb.type == "MESH" and idb.mode == "OBJECT":
         _MESH_DIRTY.add(uid)
-    return commit(label=label, uids={uid}, mesh=True)
+    try:
+        return commit(label=label, uids={uid}, mesh=True)
+    except Exception as exc:        # the caller stops (a jump would write over the change): said here, whoever called
+        guard.again("datarec", exc, "datarec")
+        raise
 
 
 def tracked_uids() -> set:
@@ -322,8 +333,8 @@ def enabled_kinds():
     return None if kinds is None else {k.lower() for k in kinds}
 
 
-def capture(idb) -> dict:
-    """(adapter, path) -> value for every adapter that handles this datablock and is switched on."""
+def capture(idb, only=()) -> dict:
+    """(adapter, path) -> value for every adapter (or only these) that handles this datablock and is switched on."""
     fc = idmap.frame_cache()
     if fc is None:
         adapters.ENABLED_KINDS[0] = enabled_kinds()
@@ -339,13 +350,22 @@ def capture(idb) -> dict:
             ads = fc[key] = adapters.for_datablock(idb)
     out = {}
     for a in ads:
-        if not adapter_ok(a.id):
+        if only and a.id not in only:
             continue
         try:
             vals = a.capture(idb)
-        except Exception as e:
-            _adapter_failed(a.id, e, "capture")
+        except Exception as e:          # its values stay what they were: nothing added, removed or lost
+            uid = idmap.uid_of(idb)
+            _adapter_failed(a.id, e, "capture", uid)
+            had = getattr(_rt()._STATES.get(uid), "values", None)
+            if not had:
+                _UNREAD.add((uid, a.id))
+            out.update((k, v) for k, v in (had or {}).items() if k[0] == a.id)
             continue
+        if _UNREAD and (first := (idmap.uid_of(idb), a.id)) in _UNREAD:
+            _UNREAD.discard(first)
+            if (st := _rt()._STATES.get(first[0])) is not None and st.values:
+                st.values.update(((a.id, p), v) for p, v in vals.items())
         keys = _KEYS.get(a.id)
         if keys is None:
             keys = _KEYS[a.id] = {}
@@ -628,8 +648,9 @@ def on_update(depsgraph) -> None:
                 _DIRTY[ou] = now
             continue
         uid = idmap.uid_of(orig)
-        if uid in uids:
-            _DIRTY[uid] = now
+        for ou in (uid, adapters._MAT_OWNER_OF.get(orig.session_uid)):      # #780: or the object that records it
+            if ou in uids:
+                _DIRTY[ou] = now
         if isinstance(orig, bpy.types.Mesh) and u.is_updated_geometry:
             if orig.as_pointer() not in _MESH_USERS:
                 _MESH_NEW.add(orig.as_pointer())
@@ -868,15 +889,19 @@ def _last_label(default: str = "Change") -> str:
     return default
 
 
-@guard.guarded("datarec")
 def tick(flush: bool = False) -> None:
+    """_tick by itself: after an error it is tried again after a while, before a jump at once."""
+    guard.attempt("datarec", _tick, flush, since=_now() if flush else max(_DIRTY.values(), default=0.0), name="datarec")
+
+
+def _tick(flush: bool = False):
     """Called from the runtime timer: commit when an operation has ended. When an operator finishes,
     every tracked datablock is compared (some operators, such as hiding in the viewport, don't send
     the object an update); otherwise only those that changed, once changes settle. flush (before a
     jump, which runs suspended): changes are recorded without waiting for them to settle."""
     rt = _rt()
     if not flush and (rt._SUSPEND[0] or _operation_running()):
-        return
+        return guard.FAILED                     # not tried: what waits after an error goes on waiting
     idle = not any_tracked()
     if not idle:
         check_exclusion()
@@ -887,9 +912,19 @@ def tick(flush: bool = False) -> None:
                 and marker[0] > 0)
     if marker is not None and _OPS["marker"] is None:
         _OPS["marker"] = marker
-    if not _DIRTY and not finished:
+    for uid in list(_EDIT_AGAIN):
+        ob = rt.find_object(uid)
+        if ob is None or ob.mode != "EDIT":     # leaving Edit Mode recorded it
+            _EDIT_AGAIN.discard(uid)
+            guard.healed(("edit", uid))
+        elif not finished:
+            _edit_one(ob, "Edit Mode", since=_now() if flush else 0.0)
+    if flush:                                   # what failed is tried now
+        _DIRTY.update(dict.fromkeys(_DIRTY, _now()))
+    marks = [t for u, t in _DIRTY.items() if guard.due(("data", u), t)]
+    if not marks and not finished:
         return
-    settled = bool(_DIRTY) and (flush or _now() - max(_DIRTY.values()) >= _settle_time())
+    settled = bool(marks) and (flush or _now() - max(marks) >= _settle_time())
     if finished or settled:
         prev = _OPS["marker"]
         _OPS["marker"] = marker
@@ -903,10 +938,16 @@ def tick(flush: bool = False) -> None:
             return
         if finished:
             kind = _last_op_kind(prev)
-            finish_operation(_last_label(), select_only=kind == "select", topology=kind != "transform")
+            try:
+                finish_operation(_last_label(), select_only=kind == "select", topology=kind != "transform")
+            except Exception:
+                _OPS["marker"] = prev       # this operation is looked at again
+                raise
         else:
             refresh_mesh_users()
             commit(label="Change", uids=None, mesh=True, settled=True)
+    else:
+        return guard.FAILED                     # not settled: not tried
 
 
 def finish_operation(label: str, select_only: bool = False, topology: bool = True) -> list:
@@ -953,12 +994,19 @@ def _edit_step(label: str, deep: bool = True) -> None:
         editing = [active] if active is not None else []
     editing.sort(key=lambda o: o != active)          # the active object first
     for obj in editing:
-        if rt.edit_steps_on(obj) and adapter_ok("edit_steps"):
-            try:
-                rt.commit_edit(obj, label, deep=deep)
-            except Exception as e:
-                _adapter_failed("edit_steps", e, "capture")
-                break
+        if rt.edit_steps_on(obj):
+            _edit_one(obj, label, deep, since=_now())
+
+
+_EDIT_AGAIN: set = set()      # objects in Edit Mode whose last step couldn't be taken: tried again
+
+
+def _edit_one(obj, label: str, deep: bool = True, since: float = 0.0) -> None:
+    rt = _rt()
+    uid = rt.obj_uid(obj)
+    failed = guard.attempt(("edit", uid), rt.commit_edit, obj, label, deep=deep or uid in _EDIT_AGAIN, since=since,
+                           name="adapter:edit_steps", what=rt.RECORDING_TEXT.format(obj.name)) is guard.FAILED
+    (_EDIT_AGAIN.add if failed else _EDIT_AGAIN.discard)(uid)
 
 
 _STRICT_SAME = _ENGINE.same_values    # R070: exact types, floats by bits, dicts in the same key order
@@ -998,17 +1046,34 @@ def _fast_diff_ok() -> bool:
     return True
 
 
-def _diff(old: dict, new: dict) -> dict:
+_LEFT: dict = {}     # datablock -> {key: what a driver of it that broke by itself left there}
+
+
+def _driver_broke(uid: str, st, changes: dict, hidden: dict) -> None:
+    """Whose a value is, the record says: ANIMATED the driver's, a number the person's. A driver that breaks by itself or
+    runs again is no step, another value than it left is. (A number no driver gave back is of a file from before #715.)"""
+    for k, (a, b) in hidden.items():
+        left = _LEFT.setdefault(uid, {})
+        was, now = (repr(v).count(adapters.ANIMATED) for v in (a, b))
+        if k in left and now <= was and adapters.ADAPTERS[k[0]].changed(k[1], left[k], b):
+            changes[k], left[k] = (a, b), a
+        elif k in left or now < was:
+            left[k] = b
+            if now > was:
+                st.values[k] = b
+
+
+def _diff(old: dict, new: dict, hidden: dict | None = None, uid: str | None = None) -> dict:
     """(adapter, path) -> (old, new) for every value that differs (MISSING on a side it lacks). An
-    adapter that is switched off (after an error) is left out: its values aren't read any more,
-    which isn't a removal."""
-    out, hidden = {}, {}
+    adapter that raises is left out (uid: tried again for that datablock).
+    hidden: gets the differences that are only a driver's or an animation's."""
+    out, hidden = {}, {} if hidden is None else hidden
     failed = set()
     exact = _fast_diff_ok()
     dumps = marshal.dumps
     for k in set(old) | set(new):
         aid = k[0]
-        if aid in failed or not adapter_ok(aid):
+        if aid in failed:
             continue
         a, b = old.get(k, MISSING), new.get(k, MISSING)
         if a is MISSING and b is MISSING:
@@ -1032,13 +1097,14 @@ def _diff(old: dict, new: dict) -> dict:
         try:
             changed = a is MISSING or b is MISSING or adapters.ADAPTERS[aid].changed(k[1], a, b)
         except Exception as e:
-            _adapter_failed(aid, e, "diff")
+            _adapter_failed(aid, e, "diff", uid)
             failed.add(aid)
             continue
         (out if changed else hidden)[k] = (a, b)
     if any(_plays(k[1]) for k in out.keys() - _moves_only(out)):       # (another object records the action now: no change)
         # #681, #682: a value that a driver or a keyframe takes over or gives back goes with the step that does it
-        out.update((k, ch) for k, ch in hidden.items() if not adapters.same(*ch))
+        out.update((k, ch) for k, ch in hidden.items() if not adapters.same(*ch, k[1]))
+        hidden.clear()
     if failed:
         out = {k: v for k, v in out.items() if k[0] not in failed}
     return out
@@ -1046,7 +1112,7 @@ def _diff(old: dict, new: dict) -> dict:
 
 def _plays(path: str) -> bool:
     """A recorded value that says what is animated: the drivers and the action played, or an action's keys."""
-    return path.startswith(adapters.ACT_PREFIX) or adapters.assignment_path(path)
+    return path.startswith((adapters.ACT_PREFIX, adapters.WORLDP_PREFIX)) or adapters.assignment_path(path)
 
 
 def _data_diff(old: dict, new: dict) -> dict:
@@ -1123,20 +1189,24 @@ def flush_pending() -> bool | None:
     return bool(_WAITS)
 
 
-@guard.guarded("datarec")
 def commit(label: str = "Change", uids=None, mesh: bool = True, settled: bool = False) -> list:
     """Record what changed on the dirty (or given) datablocks as one step per history. With mesh,
     a tracked mesh object in Object Mode whose mesh got an update is compared too, and what changed
     goes into the same step."""
-    with idmap.frame():
-        return _commit(label, uids, mesh, settled)
+    marks = {*_DIRTY, *(uids or ())}
+    try:
+        with idmap.frame():
+            return _commit(label, uids, mesh, settled)
+    except Exception:       # nothing drops out: compared again at the next try
+        for u in marks | _MADE:
+            _DIRTY.setdefault(u, _now())
+        raise
 
 
 def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
     rt = _rt()
     targets = list(uids) if uids is not None else list(_DIRTY)
-    for u in targets:
-        _DIRTY.pop(u, None)
+    since = {u: _DIRTY.pop(u, None) or _now() for u in targets}
     began = _CLOCK["batch"]          # when the changes recorded now began (D147)
     _CLOCK["batch"] = None
     _scenes_made(targets)
@@ -1146,11 +1216,16 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
     scenes, late = set(_scene_uids_in(targets)), set()
     targets.sort(key=lambda u: (u not in scenes, u not in _RECENT, u))
     steps = []
-    for u in targets:
+    for u in list(targets):
         h = rt.reg().history_for(u)
         if h is not None and h.waits and h.enabled and not h.held():
             n = len(h.entries)
-            rt.after_recovered(h, label, force=is_scene_state(u) and idmap.find(u) is None)     # deleted: its steps stay
+            if guard.attempt(("recovered", u), rt.after_recovered, h, label, name="datarec", since=since.get(u, 0.0),
+                             what=rt.RECORDING_TEXT.format(getattr(idmap.find(u), "name", "")),
+                             force=is_scene_state(u) and idmap.find(u) is None) is guard.FAILED:     # deleted: its steps stay
+                targets.remove(u)                                       # later; the others are recorded
+                _DIRTY.setdefault(u, since.get(u, 0.0))
+                continue
             steps += [h.step(i) for i in range(n, len(h.entries))]      # the change is recorded there
     group = rt.OP_GROUP[0]   # set while one operator's changes are recorded (shared with Edit Mode steps)
     op_first = group[0] if group else None   # this operation's first step (global timeline: one position)
@@ -1197,11 +1272,11 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
                                                 and idb.mode == "OBJECT" and _mesh_busy(idb)):
             _MESH_DIRTY.discard(uid)
             if isinstance(idb, bpy.types.Object) and idb.type == "MESH" and idb.mode == "OBJECT":
-                if adapter_ok("object_mesh"):
-                    try:
-                        mesh_step = _mesh_step(idb, uid, label)
-                    except Exception as e:
-                        _adapter_failed("object_mesh", e, "capture")
+                try:
+                    mesh_step = _mesh_step(idb, uid, label)
+                except Exception as e:
+                    _MESH_DIRTY.add(uid)
+                    _adapter_failed("object_mesh", e, "capture", uid)
         st = _state(uid)
         is_scene = gone or isinstance(idb, bpy.types.Scene)
         if is_scene and _BODY_DIRTY and not gone:
@@ -1214,17 +1289,22 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
                 refresh_bodies(idb)
             if mesh_step is None:
                 return
+        hidden = {}
         if gone:
             changes = {k: (v, MISSING) for k, v in st.values.items() if not k[1].startswith("body:")}
             new = {}
         else:
             new = capture(idb)
-            changes = {} if fast and _same_values(st.values, new) else _diff(st.values, new)
-        if (is_scene and changes and settled and not made and uid not in late
+            changes = {} if fast and _same_values(st.values, new) else _diff(st.values, new, hidden, uid)
+        if (is_scene and (changes or hidden) and settled and not made and uid not in late
                 and (_RECENT.keys() - {uid}) & set(targets) and not _brings(changes)):
             late.add(uid)            # #731: nothing another step points at: after the drag it joins,
             targets.append(uid)      # else the drag would get a second step
             return
+        _driver_broke(uid, st, changes, hidden)      # (once for each commit: it notes what the driver left)
+        if label == rt.OUTSIDE_LABEL and not any(_plays(k[1]) for k in changes):
+            # #715: just opened, Blender calls a broken driver valid until it has run it: the value stays as saved
+            changes = {k: (a, b if a is MISSING else adapters.drivers.with_current(b, a)) for k, (a, b) in changes.items()}
         if changes and not (made or gone):
             _owner_moves(st, changes)         # (made or deleted: everything comes or goes with it)
         if changes:
@@ -1306,13 +1386,14 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
             was = by_adapter["rna"]["data"][0]
             me = idmap.find(was) if isinstance(was, str) else None
             keeps = mesh_owned_elsewhere(idb) and st.counts     # #156: its mesh state stays of the mesh it leaves
-            if keeps and mesh_step is None and mesh and idb.mode == "OBJECT" and adapter_ok("object_mesh"):
+            if keeps and mesh_step is None and mesh and idb.mode == "OBJECT":
                 # #164: and that mesh may have changed in this operation too: its update comes after the owner check
                 # (finish_operation), so nothing marked it in _MESH_DIRTY
                 try:
                     mesh_step = _mesh_step(idb, uid, label)
                 except Exception as e:
-                    _adapter_failed("object_mesh", e, "capture")
+                    _MESH_DIRTY.add(uid)
+                    _adapter_failed("object_mesh", e, "capture", uid)
             # #156: the owner check reads this without unpacking the step. #164: LEFT, its mesh step is of that mesh
             extra["mesh"] = LEFT if keeps and mesh_step is not None else "changed"
             if not keeps and idb.data is not None and _MESH_OF.get(uid) == idb.data.as_pointer():
@@ -1365,15 +1446,21 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
             switch.seq = rt.reg().new_seq()
             place(h, switch)
     for uid in targets:
+        part = "data", uid
+        if not guard.due(part, since.get(uid, 0.0)):
+            _DIRTY.setdefault(uid, since[uid])      # it failed: later
+            continue
+        was = guard._TRIES.get(part)
         n, kept = len(steps), ({uid} & _MESH_DIRTY, {uid} & _MADE, {k: v for k, v in _SWITCHES.items() if k == uid})
         try:
             one(uid)
         except Exception as e:       # #731: the others' changes are recorded; this one is read again at the next tick
-            log.error_once(("commit", str(e)), f"could not record a change, it is tried again: {e}", e)
-            rt.tell(guard.LOST_TEXT.format(guard.LABELS["datarec"]))
-            _DIRTY[uid] = _now()
-            for was, k in zip((_MESH_DIRTY, _MADE, _SWITCHES), kept) if len(steps) == n else ():
-                was.update(k)
+            guard.again(part, e, "datarec", rt.RECORDING_TEXT.format(getattr(idmap.find(uid), "name", "")))
+            _DIRTY.setdefault(uid, guard._TRIES[part][1])
+            for had, k in zip((_MESH_DIRTY, _MADE, _SWITCHES), kept) if len(steps) == n else ():
+                had.update(k)
+        if was is not None and guard._TRIES.get(part) is was:
+            guard.healed(part)                      # recorded now
     _CLOCK["next"] = rt.reg().next_seq
     if steps:
         drop_undone_jumps()   # a new step: Blender can no longer redo the jumps it undid
@@ -1401,14 +1488,14 @@ def _scenes_made(targets: list) -> None:
         _SCENES_SEEN[0] = None
         return
     now = {u for sc in bpy.data.scenes if sc.library is None and (u := idmap.claim(sc))}
-    _SCENES_SEEN[0] = now
     reg = _rt().reg()
     for u in sorted(now - known) if known is not None else ():
         if u not in reg.everything and u not in reg.disabled:
-            reg.everything.add(u)
             _journal_new(u)
+            reg.everything.add(u)
             _MADE.add(u)
             targets.append(u)
+    _SCENES_SEEN[0] = now
 
 
 def is_scene_state(uid: str) -> bool:
@@ -1460,8 +1547,9 @@ def _settings(old, new, at: tuple, out: set) -> None:
     """#719: adds to `out` the settings that differ, looked for inside a value that holds several (a constraint stack,
     a material). Three numbers are three axes. A colour, a curve's point and a custom property are one setting: a drag
     on a colour wheel moves now one channel, now another. shortcut: other pairs and fours of numbers are one setting
-    too; tell them apart by RNA subtype if two of them typed at once must be two steps."""
-    if _same_value(old, new):
+    too; tell them apart by RNA subtype if two of them typed at once must be two steps. What a driver sets (#715) is
+    none of them."""
+    if _same_value(old, new) or old == adapters.ANIMATED or new == adapters.ANIMATED:
         return
     custom = "idprops" in at or "sysprops" in at
     if custom:       # an add-on's group is stored by the first move of one of its sliders
@@ -1470,7 +1558,7 @@ def _settings(old, new, at: tuple, out: set) -> None:
         for k in old.keys() | new.keys():
             _settings(old.get(k, MISSING), new.get(k, MISSING), (*at, k), out)
     elif isinstance(old, (list, tuple)) and isinstance(new, (list, tuple)) and len(old) == len(new) and not (
-            all(type(x) is float for x in new)
+            all(type(x) is float or x == adapters.ANIMATED for x in new)
             and (len(new) != 3 and "rotation" not in str(at[-1]) or "color" in str(at[-1]) or custom)):
         for i, (o, n) in enumerate(zip(old, new)):
             if type(o) is not int or o != n:     # (a million whole numbers, one of them changed)
@@ -1571,6 +1659,54 @@ NOT_SHOWN_TEXT = "Could not show this step on '{}': it stays as it was. No step 
 NOT_ALL_SHOWN_TEXT = "Could not show all of this step on '{}': what is missing stays as it was. No step is lost."
 
 
+_PLAYED: dict = {}      # datablock whose keyframes or drivers this jump wrote -> its recorded values, did it write a driver?
+
+
+def let_drivers_run() -> None:
+    """The end of a jump that wrote keyframes or drivers. A step made before #681 or #715 doesn't hold the value its
+    driver took over: what the driver left is no change the person made, so the value goes back to the last one
+    recorded. Blender runs a broken driver once before it calls it invalid, and that writes 0 (#715): first let it,
+    once for all of them. One that broke by itself runs again where the value is the driver's."""
+    again = []
+    for uid, left in _LEFT.items():
+        st = _rt()._STATES.get(uid)
+        if st is not None:
+            _PLAYED[uid] = (st, True)
+            again += [idmap.find(u) for k in left if adapters.ANIMATED in repr(st.values.get(k))
+                      for u in (uid, k[1].rpartition(":")[2])]      # (a material is recorded with the object)
+    played = list(_PLAYED.items())
+    _PLAYED.clear()
+    ran = False
+    with _rt().suspended():
+        for x in again:
+            again += filter(None, (getattr(x, n, None) for n in ("data", "shape_keys", "node_tree", "world")))
+            for f in getattr(getattr(x, "animation_data", None), "drivers", ()):
+                if not f.driver.is_valid:       # (Blender tries it again only when it is set)
+                    f.driver.expression = f.driver.expression
+        for uid, (st, driver) in played:
+            if driver and not ran:      # (only then: else 4.2 plays the keyframes over them)
+                ran = True
+                with contextlib.suppress(Exception):
+                    bpy.context.view_layer.update()
+                for c in (adapters._VAL_CACHE, adapters._MAT_CACHE, adapters._OBMAT_CACHE, adapters._EXT_CACHE, adapters._BONES_CACHE, adapters._GEOM_CACHE):
+                    c.clear()       # (write() has read them since #729: 4.2 tells nobody what a broken driver wrote)
+            idb = idmap.find(uid)
+            if idb is None:
+                continue
+            back, left = {}, _LEFT.get(uid, {})
+            aids = {"rna", "object", *(k[0] for k in left)}
+            new = capture(idb, aids)
+            left.update((k, new.get(k) if adapters.ANIMATED in repr(st.values.get(k)) else adapters.ANIMATED) for k in left)
+            for (aid, p), (a, b) in _diff(st.values, new).items():
+                if aid in aids and MISSING not in (a, b):
+                    back.setdefault(aid, {})[p] = a
+            for aid, vals in back.items():
+                try:
+                    adapters.ADAPTERS[aid].write(idb, vals, lambda path, aid=aid: _recorded(st, aid, path))
+                except Exception as e:
+                    _adapter_failed(aid, e, "apply")
+
+
 def write(idb, st: MeshState, data_keys: dict, shape: bool = False) -> None:
     """Write the recorded values of the given paths back to the datablock."""
     rt = _rt()
@@ -1579,12 +1715,12 @@ def write(idb, st: MeshState, data_keys: dict, shape: bool = False) -> None:
         items.sort(key=lambda kv: kv[0] != "rna")   # #163: the data first: the slots, shape keys, ... are of it
     failed = {}         # adapter -> the paths Blender refused (None: not known which), empty: it set the nearest (#653)
     whole = False       # did one fail as a whole?
-    driven = adapters.animated_slots(idb) if any(_plays(p) for ps in data_keys.values() for p in ps) else {}
     adapters.REFUSED.clear()
+    drivers = adapters.core.DRIVERS_WRITTEN[0]
     with rt.suspended():
         for aid, paths in items:
             a = adapters.ADAPTERS.get(aid)
-            if a is None or not adapter_ok(aid):
+            if a is None:
                 continue
             before = len(adapters.REFUSED), adapters.NEAREST[0]
             try:
@@ -1596,15 +1732,14 @@ def write(idb, st: MeshState, data_keys: dict, shape: bool = False) -> None:
             else:
                 if (len(adapters.REFUSED), adapters.NEAREST[0]) != before:
                     failed[aid] = set(adapters.REFUSED[before[0]:])
-        if driven and adapter_ok("rna"):
-            # A step made before #681 doesn't hold the value its driver took over: what the driver left is no change
-            # the person made, so the value goes back to the last one recorded
-            now = adapters.animated_slots(idb)
-            back = {p: st.values[("rna", p)] for p, i in driven.items() if i != now.get(p) and ("rna", p) in st.values}
-            try:
-                adapters.ADAPTERS["rna"].write(idb, back)
-            except Exception as e:
-                _adapter_failed("rna", e, "apply")
+        if any(_plays(p) for ps in data_keys.values() for p in ps):
+            uid = idmap.uid_of(idb)
+            _PLAYED[uid] = (st, adapters.core.DRIVERS_WRITTEN[0] != drivers or _PLAYED.get(uid, (0, False))[1])
+        if any(not f.driver.is_valid for f in getattr(getattr(idb, "animation_data", None), "drivers", ())):
+            keyed = adapters.animated_slots(idb)        # (a keyframe under the broken driver plays: it is not tried again)
+            for k in [(aid, p) for aid, ps in data_keys.items() for p in ps if p not in keyed]:     # (4.2: its modifier was gone)
+                if adapters.ANIMATED in repr(st.values.get(k)):
+                    _LEFT.setdefault(idmap.uid_of(idb), {}).setdefault(k, adapters.ANIMATED)
     with contextlib.suppress(Exception):
         idb.update_tag()
     sync_taken_names()
@@ -1640,10 +1775,21 @@ def write(idb, st: MeshState, data_keys: dict, shape: bool = False) -> None:
     if isinstance(objects, (list, tuple, set, frozenset)):
         # #623: an object that wasn't in the file when it was opened (prime): what it is made with is its baseline, or
         # its own steps would leave the rest of its values unknown, and the next look at it would record them all
-        for u in tracked_uids().intersection(objects):
-            ob = idmap.find(u) if not _state(u).values else None
-            if ob is not None:
-                baseline(ob, u)
+        new = {u: ob for u in tracked_uids().intersection(objects) if not _state(u).values and (ob := idmap.find(u))}
+        if any(ob.type == "ARMATURE" and ob.pose is None for ob in new.values()):
+            with rt.suspended():
+                bpy.context.view_layer.update()     # an armature object made a moment ago has its pose after this
+        for u, ob in new.items():
+            baseline(ob, u)
+
+
+def last_recorded(uid, aid, path):
+    """The value a deleted object had last: its state's, or its own newest step's (a file opened after the deletion has no state)."""
+    if (aid, path) in _state(uid).values:
+        return _state(uid).values[(aid, path)]
+    h = _rt().reg().history_for(uid)
+    steps = (h.step(i) for i in range(h.cursor - 1, -1, -1) if h.entries[i].target == uid) if h else ()
+    return next((r.changes[path][1] for s in steps if s for r in s.records if r.adapter == aid and path in r.changes), None)
 
 
 def find_deleted(uid):
@@ -1695,7 +1841,8 @@ def bring_back(uid: str):
             ob.parent = par
             ob.matrix_parent_inverse = adapters.to_rna(body["parent_inverse"])
     idmap.forget()
-    finish_operation(BROUGHT_BACK)            # the scene records it coming back; references resolve
+    # the scene records it coming back; references resolve
+    guard.attempt("datarec", finish_operation, BROUGHT_BACK, since=_now(), name="datarec")
     resolve_missing_refs()
     return ob
 
@@ -1802,6 +1949,7 @@ def resolve_missing_refs() -> None:
     """D37: an object a restore couldn't refer to is back (the global history brought it back): put
     the recorded references in now, so Blender matches the history again. D55: then collections
     Hindsight made again that the jump took out and left empty are removed."""
+    let_drivers_run()
     resolve_taken_names()
     _sync_hidden_keys()
     if adapters.flush_loose_removals():       # D152: datablocks the jump went back over the making of
@@ -1831,7 +1979,76 @@ def resolve_missing_refs() -> None:
             write(owner, st, todo)
         elif owner is None:
             adapters.MISSING_REFS.pop(ou, None)
+    let_drivers_run()
     adapters.drop_recreated_orphans()
+
+
+def _numbers(step) -> bool:
+    """Only numbers of an object change in it (a move): they name no datablock, so a jump over it leaves none behind (#793)."""
+    return step is None or all(r.adapter == "rna" and not {*repr([*r.changes.values()])} & {"'", '"', "{"} for r in step.records)
+
+
+def crossed(moves) -> list:
+    """The histories in which a jump of these (history, position) crosses more than plain numbers."""
+    scenes = _local_scene_ids()
+    return [h for h, p in moves if any(h.entries[i].meta.get("kind") == DATA and (not scenes.isdisjoint(h.members) or not _numbers(h.entries[i].step or h.step(i)))
+                                       for i in range(len(h.entries))[min(h.cursor, p):max(h.cursor, p)])]
+
+
+_UNUSED: set = set()           # #838: ids of the loose data (node groups too) our own jumps left unused
+
+
+def left_changed() -> set:
+    """#838: the scenes whose record gives something our jumps left unused another name or Fake User than it has now: Blender tells nobody."""
+    return {u for u in (_local_scene_ids() & tracked_uids() if _UNUSED else ()) for x in _UNUSED
+            if (m := _state(u).values.get(("scene", adapters.keys.META_PREFIX + x))) and (d := idmap.find(x)) and [d.name, bool(d.use_fake_user)] != m[1:3]}
+
+
+def reach(moved) -> set | None:
+    """The ids left_behind compares after a jump of these histories; None: all."""
+    scenes, ids = _local_scene_ids(), {m for h in moved for m in h.members}
+    return ids | scenes if scenes.isdisjoint(ids) else None
+
+
+def left_behind(moves, first=None, gone=()):
+    """#793: call it before a jump of these (history, position) and its answer after: loose data (node groups too, #875) that came or went, and collections
+    and hiding of the objects moved (of all if a scene's history moves), that differ from the record only then are the state now: the jump left them,
+    no step cuts what is ahead. gone: ids somebody else took away since. No id is given (uid_of): a jump takes away what has one and no step."""
+    moved = crossed(moves)
+    if not moved and first is None:
+        return lambda: None
+    only, mine = first or (reach(moved), None)
+    mine is None and adapters.loose.forget_kept()
+    found, uid, invs, A = set(), idmap.uid_of, [("scene", i) for i in (adapters.INV_LOOSE, adapters.INV_GROUPS)], adapters.objects
+    with idmap.frame():
+        refs = {c: uid(c) or "" for c in bpy.data.collections} | {s.collection: f"scene:{uid(s)}" for s in bpy.data.scenes}
+        for u in tracked_uids() if only is None else tracked_uids() & only:
+            idb, was = idmap.find(u), _state(u).values
+            if idb is None or not was or is_linked(idb):
+                continue
+            if thing := isinstance(idb, bpy.types.Object):
+                now = {("object", "hide"): A._hidden(idb), ("object", "collections"): sorted(refs[c] for c in A.users_collection(idb))}
+                keys = {k for k in now if was.get(k, now[k]) != now[k]}
+            else:
+                now = {("scene", p): v for f in (adapters.scene_loose, adapters.scene_groups) for p, v in f(idb, uid).items() if p != adapters.keys.COMP_TREE}
+                keys = now.keys() ^ {k for k in was if k[1].startswith(_LOOSE)}
+                keys |= {(i, x) for i in invs if i in now and i in was for x in {*now[i]} ^ {*was[i]}}
+            if mine is None and not thing:       # a held drag goes there and back before it settles
+                adapters.loose._KEPT.update({k[1][len(adapters.keys.META_PREFIX):]: True for k, v in was.items() if k[1].startswith(adapters.keys.META_PREFIX) and v[0] == "lm" and v[2]})
+            keys = {k for k in keys if k[1].rpartition(":")[2] not in gone}
+            found |= {(thing and u, k) for k in keys}
+            rest = {k for k in keys if (thing and u, k) not in mine} if mine is not None else set()
+            for i, x in [k for k in rest if k[0] in invs and k[1] not in now[k[0]] and idmap.find(k[1])]:      # in use again, not gone
+                m = was.get(("scene", adapters.keys.META_PREFIX + x))      # (none for an action: no jump takes its Fake User off)
+                adapters.loose._KEPT[x] = bool(m and m[2])
+            for k in rest - now.keys():
+                was.pop(k, None)        # (an id of the inventory is no key)
+            for i, x in [k for k in rest if k[0] in invs]:
+                was[i] = sorted({*was[i]} ^ {x})
+                (_UNUSED.add if x in now[i] else _UNUSED.discard)(x)
+            was.update({k: now[k] for k in rest & now.keys()})
+    adapters.forget_loose_data()        # what was read here is kept: a rename right after would be two steps, its name and its record
+    return lambda only=only, gone=(): left_behind((), (only, found), gone)
 
 
 def _recorded(st: MeshState, aid: str, path: str):
@@ -2095,7 +2312,7 @@ def _records_match(step, uid, diff: dict, inverse: bool) -> bool:
     for k, (o, n) in want.items():
         do, dn = diff[k]
         for x, y in ((o, do), (n, dn)):
-            if (x is MISSING) != (y is MISSING) or (x is not MISSING and not adapters.same(x, y)):
+            if (x is MISSING) != (y is MISSING) or (x is not MISSING and not adapters.same(x, y, k[1])):
                 return False
     return True
 
@@ -2252,6 +2469,9 @@ def forget() -> None:
     _WALKS.clear()
     _SWITCHES.clear()
     _RECENT.clear()
+    _LEFT.clear()
+    _UNUSED.clear()
+    adapters.loose._KEPT.clear()
     _CLOCK.update(last=None, gap=0.0, batch=None)
     adapters.forget_materials()
     adapters.loose.forget_snapshots()
