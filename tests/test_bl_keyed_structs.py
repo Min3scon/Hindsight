@@ -3,7 +3,7 @@ import os, sys; sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..")
 import bpy
 import tests.harness as H
 from tests import t1_gate_lib as L
-from hindsight.bl import datarec, runtime
+from hindsight.bl import datarec, idmap, runtime
 
 D = bpy.data
 S = lambda: bpy.context.scene
@@ -100,6 +100,27 @@ def test_frames_are_no_steps():
     assert not wrong, wrong
 
 
+def test_a_jump_to_what_is_gone_cuts_nothing():
+    """The bake cage was deleted: the slider can't put it back, and that it is empty then is no step (it cut the last one)."""
+    def tick():
+        for _ in range(3):
+            bpy.context.view_layer.update(); L.tick_like("x"); runtime._tick_once(); datarec.tick()
+    L.fresh_scene()
+    bpy.ops.mesh.primitive_cube_add()
+    bpy.context.object.name = "Cage"
+    L.track_all(); S().hindsight.use_global = False; tick()
+    S().render.bake.cage_object = D.objects["Cage"]; tick()
+    S().render.bake.margin = 5; tick()
+    D.objects.remove(D.objects["Cage"]); tick()
+    h = next(h for h in runtime.reg().histories.values() if idmap.uid_of(S()) in h.members)
+    steps = [e.step.seq for e in h.entries]
+    assert len(steps) == 3, steps
+    for at in (2, 1, 0, 1, 2, 3):
+        runtime._goto_history(h, at, True); tick()
+        assert [e.step.seq for e in h.entries] == steps, (at, steps, [e.step.seq for e in h.entries])
+
+
 if __name__ == "__main__":
     H.run(test_frames_are_no_steps)
+    H.run(test_a_jump_to_what_is_gone_cuts_nothing)
     H.finish()
