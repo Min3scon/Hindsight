@@ -44,7 +44,8 @@ def _later(key, value, at) -> bool:
     """Is this part of a record one that older versions didn't read? Every kind added inside a record goes in here, with where it stands."""
     return ((key, at) in (("out", _NODE), ("node_tree", "data.values"))      # (#727)
             or type(value) is dict and value.keys() == {"set", "points"}
-            or _nested(key, value, at) or key == "nested" and str(at).startswith("mod:"))      # (#747 to #752)
+            or _nested(key, value, at) or key == "nested" and str(at).startswith("mod:")      # (#747 to #752)
+            or key == "material_slot" and str(at).startswith("@part:"))      # the other way round: only older versions read it (#832)
 
 
 def known(old, now, at=""):
