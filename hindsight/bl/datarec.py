@@ -53,8 +53,7 @@ def _settle_time() -> float:
 _PASSIVE_PREFIXES = ("VIEW3D_OT_rotate", "VIEW3D_OT_move", "VIEW3D_OT_zoom", "VIEW3D_OT_navigate",
                      "VIEW3D_OT_view", "VIEW3D_OT_fly", "VIEW3D_OT_walk", "VIEW3D_OT_ndof",
                      "SCREEN_OT_", "WM_OT_", "UI_OT_", "IMAGE_OT_view", "NODE_OT_view",
-                     "GRAPH_OT_view", "ACTION_OT_view", "ANIM_OT_change_frame",
-                     "RENDER_OT_render")      # it runs as long as the render does, and the person goes on working
+                     "GRAPH_OT_view", "ACTION_OT_view", "ANIM_OT_change_frame")
 
 _LOOSE = (*adapters.keys.LOOSE_PREFIXES, adapters.INV_LOOSE, adapters.INV_GROUPS, adapters.keys.NG_PREFIX, adapters.keys.NGA_PREFIX, "@lx:", adapters.keys.SNAP_PREFIX, adapters.keys.DNA_PREFIX)
 _DIRTY: dict = {}            # uid -> time of the last update seen
