@@ -62,7 +62,7 @@ _BODIES: dict = {}           # object uid -> its latest body, packed (see _body)
 _BODY_DIRTY: set = set()     # object uids whose body must be read again
 _OPS = {"marker": None}      # (count, pointer of the newest) of window_manager.operators
 _JUMPS: list = []            # Hindsight jumps pushed onto Blender's undo stack (see on_undo)
-_MARK = [0, 0]               # the scenes' number before and after the newest of them (mark_jump)
+_MARK = [0, 0, None]         # the scenes' number before and after the newest of them (mark_jump), and before Blender's undo
 _WAITS: set = set()          # #309: those a lack of memory kept from being recorded (_commit)
 _MESH_DIRTY: set = set()     # tracked mesh objects whose mesh got a geometry update in Object Mode
 _MESH_USERS: dict = {}       # mesh pointer -> [the tracked object that records it (its owner)]
@@ -2015,7 +2015,7 @@ def mark_jump() -> None:
     """A new number in the scenes before a jump goes onto Blender's undo: Blender's undo and redo bring back the number
     of the state they reach, which tells the jumps they crossed whatever else the state holds (on_undo)."""
     was = _mark()
-    _MARK[:] = was, max(was, _MARK[1]) + 1
+    _MARK[:2] = was, max(was, _MARK[1]) + 1
     for s in bpy.data.scenes:
         if s.library is None:
             s.hindsight.undo_mark = _MARK[1]
@@ -2054,15 +2054,14 @@ def mark_changed() -> None:
         prefs.is_dirty = unsaved
 
 
-def note_jump(hists: dict, values_before: dict, values_after: dict, meshes: dict | None = None) -> None:
+def note_jump(hists: dict, meshes: dict) -> None:
     """Remember a jump that was pushed onto Blender's undo stack (see on_undo). hists: history uid
-    -> [cursor before, cursor after, length] for every history the jump moved; meshes: object uid ->
+    -> [cursor before, cursor after] for every history the jump moved; meshes: object uid ->
     the name of the recorded mesh it wrote. Jumps undone in Blender and
     not redone are dropped: a new jump starts a new line of redo."""
     drop_undone_jumps()
-    _JUMPS.append({"hists": {k: [(c, _entry_before(k, c)) for c in v[:2]] for k, v in hists.items()},
-                   "was": _MARK[0], "mark": _MARK[1], "vb": values_before,
-                   "va": values_after, "meshes": dict(meshes or {}), "undone": False})
+    _JUMPS.append({"hists": {k: [(c, _entry_before(k, c)) for c in v] for k, v in hists.items()},
+                   "was": _MARK[0], "mark": _MARK[1], "meshes": dict(meshes), "undone": False})
     del _JUMPS[:-_jumps_max()]
 
 
@@ -2074,16 +2073,6 @@ def _jumps_max() -> int:
     except Exception:
         n = 0
     return n if n > 0 else JUMPS_MAX
-
-
-def recorded_values() -> dict:
-    """uid -> recorded values of every tracked datablock that exists now (a global jump notes them
-    before and after)."""
-    out = {}
-    for uid in tracked_uids():
-        if idmap.find(uid) is not None:
-            out[uid] = dict(_state(uid).values)
-    return out
 
 
 def drop_undone_jumps() -> None:
@@ -2098,11 +2087,13 @@ def _entry_before(hid, cursor: int):
 
 
 def _crossed(back: bool) -> list:
-    """The jumps Blender's undo or redo crossed, in its order (the Undo History menu can cross several)"""
-    mark = _mark()
+    """The jumps Blender's undo or redo crossed, in its order (the Undo History menu can cross several). None when the
+    number can't tell: it is the one from before, or a scene without one (0) stood there more than once"""
+    mark, side = _mark(), "was" if back else "mark"
     js = [j for j in reversed(_JUMPS) if not j["undone"] and j["mark"] > mark] if back else \
         [j for j in _JUMPS if j["undone"] and j["mark"] <= mark]
-    return js if js and js[-1]["was" if back else "mark"] == mark else []
+    at = [j[side] for j in js]
+    return js if mark != _MARK[2] and at.count(mark) == 1 and at[-1] == mark else []
 
 
 def _written(ob, name):

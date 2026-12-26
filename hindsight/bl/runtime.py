@@ -1588,6 +1588,13 @@ UNDO_MOVES = [0]               # histories moved by Blender's undo or redo: Movi
 
 @persistent
 @guard.guarded("undo_sync")
+def before_undo(*_a) -> None:
+    """Before Blender's undo or redo: the number in the scenes (datarec._crossed)."""
+    datarec._MARK[2] = datarec._mark()
+
+
+@persistent
+@guard.guarded("undo_sync")
 def on_undo(*_a) -> None:
     """After Blender's undo."""
     UNDO_DIRECTION[0] = "undo"
@@ -1633,7 +1640,8 @@ def _after_native_undo() -> None:
             commit_edit(obj, "Edit")
 
 
-_HANDLERS = (("depsgraph_update_post", on_depsgraph), ("undo_post", on_undo), ("redo_post", on_redo))
+_HANDLERS = (("depsgraph_update_post", on_depsgraph), ("undo_pre", before_undo), ("redo_pre", before_undo),
+             ("undo_post", on_undo), ("redo_post", on_redo))
 
 
 def ensure_handlers() -> list:
@@ -1821,7 +1829,7 @@ def _goto_history(h, pos: int, final: bool, acc: dict | None = None) -> dict:
         if at:
             if h.cursor != at["cursor"]:    # writing failed: what is written already goes back the way it came
                 with contextlib.suppress(Exception):
-                    _jump(h, at["cursor"], final, {"hists": {}, "vb": {}, "va": {}, "meshes": {}, "wrote": False,
+                    _jump(h, at["cursor"], final, {"hists": {}, "meshes": {}, "wrote": False,
                                                    "object_mode": True}, {})
             _put_right(h, at)
         raise
@@ -1838,14 +1846,14 @@ def _jump(h, pos: int, final: bool, acc: dict | None, at: dict) -> dict:
     if stops:                                # one jump in parts, one entry on Blender's undo (as global_goto)
         own = acc is None
         if own:
-            acc = {"hists": {}, "vb": {}, "va": {}, "meshes": {}, "wrote": False, "object_mode": True}
+            acc = {"hists": {}, "meshes": {}, "wrote": False, "object_mode": True}
         for p in stops:
             _goto_history(h, p, final, acc)
         changes = _goto_history(h, pos, final, acc)
         if own:
             datarec.let_drivers_run()
             if acc["wrote"] and final and not IN_HANDLER[0] and acc["object_mode"] and datarec.push_undo():
-                datarec.note_jump(acc["hists"], acc["vb"], acc["va"], acc["meshes"])
+                datarec.note_jump(acc["hists"], acc["meshes"])
             datarec.resolve_missing_refs()
         return changes
     states = {}
@@ -1867,7 +1875,6 @@ def _jump(h, pos: int, final: bool, acc: dict | None, at: dict) -> dict:
                     bpy.ops.object.mode_set(mode="EDIT")
             states[m] = ensure_state(ob)
     tracked = [m for m in h.members if datarec.uid_tracked(m)]
-    vb = {m: dict(states[m].values) for m in tracked if m in states}
     before = h.cursor
     changes = {}
     wrote_data = False
@@ -1947,18 +1954,13 @@ def _jump(h, pos: int, final: bool, acc: dict | None, at: dict) -> dict:
         tell(why)
     ob = find_object(h.members[0]) if h.members else None
     object_mode = ob is None or ob.mode == "OBJECT"
-    va = {m: dict(states[m].values) for m in tracked if m in states}
     if acc is not None:
-        entry = acc["hists"].setdefault(h.uid, [before, h.cursor, len(h.entries)])
-        entry[1] = h.cursor
-        for k, v in vb.items():
-            acc["vb"].setdefault(k, v)
-        acc["va"].update(va)
+        acc["hists"].setdefault(h.uid, [before, h.cursor])[1] = h.cursor
         acc["wrote"] = acc["wrote"] or wrote_data or bool(meshes)
         acc["object_mode"] = acc["object_mode"] and object_mode
     elif (wrote_data or meshes) and final and not IN_HANDLER[0] and object_mode:
         if datarec.push_undo():
-            datarec.note_jump({h.uid: [before, h.cursor, len(h.entries)]}, vb, va, meshes)
+            datarec.note_jump({h.uid: [before, h.cursor]}, meshes)
     if acc is None:
         datarec.resolve_missing_refs()
     _journal("CURSOR", {"hist": h.uid, "cursor": h.cursor})
@@ -2002,11 +2004,11 @@ def push_drag(context) -> None:
     made it anew: Blender's next undo would work on the one that is gone, and crash."""
     d = dict(_BAR_DRAG)
     _BAR_DRAG.clear()
-    if not d or not d["wrote"] or IN_HANDLER[0] or all(a == b for a, b, _n in d["hists"].values()) and _all_ids() == d["ids"]:
+    if not d or not d["wrote"] or IN_HANDLER[0] or all(a == b for a, b in d["hists"].values()) and _all_ids() == d["ids"]:
         return
     held = _leave_edit_for_push(context, True)
     if context.mode == "OBJECT" and datarec.push_undo():
-        datarec.note_jump(d["hists"], d["pre"], _recorded_values(), d["meshes"])
+        datarec.note_jump(d["hists"], d["meshes"])
     _reenter_edit(context, held)
 
 
@@ -2051,7 +2053,7 @@ def goto(context, pos: int, final: bool = True, compared: bool | list = False, f
         return
     if drag and _BAR_DRAG.get("of") is not compared:
         _BAR_DRAG.clear()
-        _BAR_DRAG.update(of=compared, ids=_all_ids(), pre=_recorded_values(), hists={}, vb={}, va={}, meshes={}, wrote=False, object_mode=True)
+        _BAR_DRAG.update(of=compared, ids=_all_ids(), hists={}, meshes={}, wrote=False, object_mode=True)
     acc = _BAR_DRAG if drag else None
     if use_global(context):
         global_goto(context, pos, final, compared, failed, acc)
@@ -2257,11 +2259,8 @@ def global_goto(context, g: int, final: bool = True, compared: bool = False, fai
         bridge_paused([h for h in list(_REG.histories.values()) if not vis.isdisjoint(h.members)])
     groups = _groups(vis)
     old = _gpos(vis, groups)
-    acc = drag or {"hists": {}, "vb": {}, "va": {}, "meshes": {}, "wrote": False, "object_mode": True}
+    acc = drag or {"hists": {}, "meshes": {}, "wrote": False, "object_mode": True}
     held = _leave_edit_for_push(context, final) if g != old else None
-    # the whole scene before the jump (objects it brings back or removes must not count on the wrong
-    # side), for Blender's undo of a final jump only: R057, a drag doesn't read it at every event
-    pre = _recorded_values() if final and not drag and not IN_HANDLER[0] else None      # (a drag: push_drag)
     moves = list(globaltl.transition(_REG, g, vis, groups, _plan_index(groups)))
     settle = _left([(_REG.histories[x], cur) for x, cur in moves if x in _REG.histories], final, compared)
     for hid, cur in moves:
@@ -2279,9 +2278,9 @@ def global_goto(context, g: int, final: bool = True, compared: bool = False, fai
     p = _scene_props(context)
     preserve = bool(p.preserve_modes) if p is not None else _REG.preserve_modes
     new_g = _gpos(vis, groups) if preserve and final else old
-    if acc["wrote"] and final and not IN_HANDLER[0] and acc["object_mode"] and pre is not None:
+    if acc["wrote"] and final and not drag and not IN_HANDLER[0] and acc["object_mode"]:      # (a drag: push_drag)
         if datarec.push_undo():
-            datarec.note_jump(acc["hists"], pre, _recorded_values(), acc["meshes"])
+            datarec.note_jump(acc["hists"], acc["meshes"])
     _reenter_edit(context, held)
     if preserve and final and new_g != old:
         piv = globaltl.pivot_entry(_REG, old, new_g, vis, groups)
@@ -2292,13 +2291,6 @@ def global_goto(context, g: int, final: bool = True, compared: bool = False, fai
                 tgt = find_object(e.target) or _find_any(e.target)
                 if isinstance(tgt, bpy.types.Object) and context.view_layer.objects.get(tgt.name) == tgt:
                     _switch_to(context, tgt, e.meta.get("mode", "SCULPT"))
-
-
-def _recorded_values() -> dict:
-    """datarec.recorded_values in one id frame (its look-ups use the frame's index: 7.2 -> 1.4 ms with
-    500 recorded objects). Nothing is made or removed while it reads."""
-    with idmap.frame():
-        return datarec.recorded_values()
 
 
 def _switch_to(context, ob, mode: str) -> None:

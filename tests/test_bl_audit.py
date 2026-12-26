@@ -63,12 +63,12 @@ def test_jumps_kept_only_as_far_as_blender_can_undo():
     try:
         edit.undo_steps = 4
         for i in range(10):
-            datarec.note_jump({"h": [i, i + 1, 10]}, {"v": i}, {"v": i + 1})
+            datarec.note_jump({"h": [i, i + 1]}, {})
         assert len(datarec._JUMPS) == 4, len(datarec._JUMPS)
-        assert [j["vb"]["v"] for j in datarec._JUMPS] == [6, 7, 8, 9], "the newest are kept"
+        assert [j["hists"]["h"][0][0] for j in datarec._JUMPS] == [6, 7, 8, 9], "the newest are kept"
         edit.undo_steps = 0                      # no limit in Blender: the add-on's own cap applies
         for i in range(20):
-            datarec.note_jump({"h": [i, i + 1, 10]}, {"v": i}, {"v": i + 1})
+            datarec.note_jump({"h": [i, i + 1]}, {})
         assert len(datarec._JUMPS) == 24
     finally:
         edit.undo_steps = before

@@ -290,21 +290,6 @@ def test_nothing_is_missing_so_nothing_is_said():
         slide(a, [], "all of it is shown")
 
 
-def test_a_jump_notes_only_objects_that_are_recorded():
-    """For Blender's own undo of the jump: an object that is turned off would make it look like another state."""
-    a = made("rna", "location", lambda v: v)
-    u = idmap.uid_of(a)
-    for off in False, True:
-        if off:
-            runtime.reg().disabled.add(u)
-        noted = []
-        with mock.patch.object(datarec, "push_undo", lambda: True), \
-                mock.patch.object(datarec, "note_jump", lambda _h, vb, va, *_m: noted.append((set(vb), set(va)))):
-            runtime.goto(bpy.context, 1 if off else 2)
-        runtime.reg().disabled.discard(u)
-        assert noted == [(set(), set()) if off else ({u}, {u})], (off, noted)
-
-
 def test_a_kind_that_can_be_neither_written_nor_read_is_told():
     """Then a look at the object can't say what is missing: only the failed write can."""
     a = made("rna", "location", lambda v: v)

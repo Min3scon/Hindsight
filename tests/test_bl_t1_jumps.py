@@ -24,7 +24,7 @@ from tests import oracle as O
 from tests import t1_gate_lib as L
 from tests import t1_ops as T
 from hindsight.core import globaltl
-from hindsight.bl import datarec, idmap, meshio, runtime
+from hindsight.bl import datarec, meshio, runtime
 
 
 def _digest(snap):
@@ -207,30 +207,6 @@ def test_a_jump_from_edit_mode_is_undone_in_one_go():
         teardown(orig)
 
 
-def test_a_redo_is_matched_on_meshes_too():
-    """D35, the second half: a jump that moved the grid's mesh and nothing else. Blender's redo that
-    brings back the object values but not that mesh is not that jump."""
-    stack, orig = setup()
-    try:
-        b = bpy.data.objects["B"]
-        runtime.global_goto(C, gpos() - 2, True)        # back over move B and the bevel of E
-        b_after = tuple(b.location)
-        stack.move("undo")
-        check_follows(stack, "undo")
-        j = next((j for j in datarec._JUMPS if j["undone"]), None)
-        assert j is not None and list(j["meshes"]) == [idmap.uid_of(bpy.data.objects["E"])], j["meshes"]
-        he = runtime.reg().history_for(idmap.uid_of(bpy.data.objects["E"]))
-        e_cursor = he.cursor
-        # Blender's redo brings back where the jump put B, but the grid stays as it is now
-        b.location = b_after
-        C.view_layer.update()
-        runtime.UNDO_DIRECTION[0] = "redo"
-        datarec.on_undo("redo")
-        assert he.cursor == e_cursor, "a redo was matched on B's values without the grid's mesh"
-    finally:
-        teardown(orig)
-
-
 def test_blender_undo_never_records_a_step():
     """D40: with Global Undo off a jump isn't on Blender's undo, so Blender's own Ctrl+Z in Edit Mode
     can land on an edit state that isn't next to Hindsight's place. It was recorded as a new step,
@@ -267,6 +243,6 @@ def test_blender_undo_never_records_a_step():
 
 
 for fn in (test_undo_and_redo_across_a_global_walk, test_a_jump_from_edit_mode_is_undone_in_one_go,
-           test_a_redo_is_matched_on_meshes_too, test_blender_undo_never_records_a_step):
+           test_blender_undo_never_records_a_step):
     H.run(fn)
 H.finish()

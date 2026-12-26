@@ -275,26 +275,6 @@ def test_transform_in_edit_mode_reads_no_topology():
     assert h.entries[-1].kind == "TOPO", h.entries[-1].kind
 
 
-def test_global_drag_reads_no_recorded_values():
-    scene(40, tracked=True)
-    obs = [o for o in C.scene.objects if o.type == "MESH"]
-    for k, o in enumerate(obs[:6]):
-        o.location.x += 0.1 * (k + 1)
-        C.view_layer.update()
-        datarec.finish_operation("Move")
-    C.scene.hindsight.use_global = True
-    vis = runtime._visible_uids()
-    n = len(runtime._groups(vis))
-    assert n >= 6, n
-    with counting((datarec, "recorded_values")) as c:
-        for g in (n - 2, 1, n - 1):
-            runtime.global_goto(C, g, final=False)
-    assert c["recorded_values"] == 0, c
-    with counting((datarec, "recorded_values"), (idmap, "_objects_index")) as c:
-        runtime.global_goto(C, n, final=True)
-    assert c["recorded_values"] <= 2, c
-
-
 def test_steps_share_their_strings():
     H.fresh()
     ob = H.make_mesh(2000, name="S")
@@ -339,7 +319,7 @@ for fn in (test_sculpting_only_timer_reads_nothing, test_depsgraph_update_does_n
            test_one_objects_read_per_commit, test_prime_reads_each_mesh_once,
            test_open_hashes_each_mesh_once, test_selection_only_operator_reads_the_selection,
            test_selection_only_operator_in_edit_mode_reads_no_mesh, test_transform_in_edit_mode_reads_no_topology,
-           test_global_drag_reads_no_recorded_values, test_steps_share_their_strings,
+           test_steps_share_their_strings,
            test_owner_check_walks_a_history_once):
     H.run(fn)
 H.finish()

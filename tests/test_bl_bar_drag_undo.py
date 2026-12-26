@@ -134,7 +134,53 @@ def test_an_undo_nobody_knows_cuts_nothing():
         u.close()
 
 
+def test_scenes_without_the_number():
+    """every scene is deleted and a new one made (it has no number, like the ones before the first jump): Ctrl+Z of a move
+    there crossed no jump, and one over a jump made there can't tell which: no recorded step is cut by the next move"""
+    H.fresh()
+    prefs.FORCE["record_scope"] = "EVERYTHING"
+    ob = H.make_mesh(8, name="O")
+    L.track_all()
+    datarec.finish_operation("set up")
+    look()
+    u = RealUndo()
+
+    def replaced():
+        old, new = C.scene, bpy.data.scenes.new("New")
+        new.collection.objects.link(ob)
+        C.window.scene = new
+        bpy.data.scenes.remove(old)
+        C.view_layer.objects.active = ob
+        ob.select_set(True)
+
+    def move(x):
+        u.op("move", lambda: T.translate("O", (x, 0, 0)).run())
+
+    def undo_then_move(kept, back):
+        u.move("undo")
+        at = runtime.scrub_info(C)
+        assert at["pos"] == at["len"] - back, at
+        move(7)
+        assert all(ids()[k][:len(v)] == v for k, v in kept.items()), "a recorded step was cut"
+    try:
+        for x in (1, 2, 3):
+            move(x)
+        bar([1])
+        bar([2, 3])
+        u.op("other scenes", replaced)
+        assert datarec._mark() == 0, datarec._mark()
+        move(4)
+        kept = ids()
+        move(5)
+        undo_then_move(kept, 1)
+        kept = ids()
+        bar([2])
+        undo_then_move(kept, 0)
+    finally:
+        u.close()
+
+
 if __name__ == "__main__":
-    for t in (test_mixed_scene_two_drags_two_undos, test_an_undo_nobody_knows_cuts_nothing, test_there_and_back, test_to_the_start, test_one_step_back, test_there_and_back_over_moves_is_no_entry):
+    for t in (test_scenes_without_the_number, test_mixed_scene_two_drags_two_undos, test_an_undo_nobody_knows_cuts_nothing, test_there_and_back, test_to_the_start, test_one_step_back, test_there_and_back_over_moves_is_no_entry):
         H.run(t)
     H.finish()
