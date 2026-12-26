@@ -551,8 +551,8 @@ def flush_loose_removals() -> bool:
                     log.warn(f"{idb.name} was made after this point but can't be taken away: something uses it now")
                     stays = True
                 continue
-            if kind in _OFF_SCENE and not idb.use_fake_user and (kind != "collections" or uid in COLL_NAMES):
-                continue          # D174: object data with no user isn't recorded (Blender drops it at save);
+            if kind in (*_OFF_SCENE, "grease_pencils") and not idb.use_fake_user and (kind != "collections" or uid in COLL_NAMES):
+                continue          # D174, #809: object data with no user stays (Blender drops it at save);
                                   # D175: nor a collection a scene held (the tree writer unlinks, never removes)
             if kind in ("actions", "lm") and ((inv := _recorded_loose()) is None or uid in inv):
                 continue          # D162: data nothing uses where the jump went (or no inventory recorded)
