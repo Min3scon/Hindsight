@@ -629,6 +629,8 @@ def on_update(depsgraph) -> None:
         idv = u.id
         orig = getattr(idv, "original", idv)
         adapters.value_changed(orig)          # D117: its kept settings are read again
+        if isinstance(orig, bpy.types.Action):
+            _DIRTY.update(dict.fromkeys(uids, now))     # a key changed without an operator: Blender doesn't say who plays it
         if isinstance(orig, mats):
             ou = adapters.material_changed(orig)   # D112: its object records it
             if ou in uids:
