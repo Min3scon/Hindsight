@@ -1046,6 +1046,7 @@ def replay(reg, records: list) -> int:
                 uid = _journal_entry(payload, strings, step_from_bytes).target      # the step itself says whose it is
                 uid = reg.by_object.get(uid, uid if uid in uids else None)
             if key == _KEYS[0]:
+                damaged.setdefault("", 0)                 # said: a change made without Hindsight may have been behind it
                 owner = _names_one(header, {h.get("s") for _t, h, _p in records if h})
                 everything[0] = everything[0] or owner is None
                 for u in list(resets):
