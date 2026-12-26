@@ -1,0 +1,729 @@
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index 33712388..583605d2 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -9,6 +9,7 @@ Record everything now covers almost everything in a file, add-ons' data included
+ Still to come in this section as their tickets land: the history always inside the .blend (no history folder option; files saved with V1 move in at the next save), Record everything as the default, and every step kept exactly.
+ 
+ Moving a slider cuts far fewer steps: what the move itself leaves behind (a material or text nothing uses any more, an object's place in a scene that is gone, its hiding there) is no longer taken for your change, which cut all steps ahead. The same when you drag the timeline bar; what an add-on changes while you hold it is still recorded. Some cases stay open (#793).
++A deleted armature comes back in its pose, with its bones' constraints and custom properties: before, the slider brought it back in its rest pose, and the next look recorded that as a step nobody made (#830). With the slider, what pointed at the deleted object points at it again: a modifier's object, a bone constraint's target, the bone or the vertices a child hangs on.
+ 
+ The first change of a material, an action or particle settings that several objects use is recorded: before, in a file just opened or just switched on, only the second change became a step, and the first was lost. What changed on a shared material while recording was off is one step once the whole file is switched on again, in the history of an object that recorded it before.
+ A colour ramp, a curve (in nodes, modifiers and the view's colour management), a bevel's custom profile, the Normal node's direction and a light's nodes are recorded (#727). A file from an older version opens without a step for them. Still not recorded: a new keyframe in a light's nodes, and Video Editor strips (the notes in the panel say so when the scene has one, #732).
+diff --git a/hindsight/bl/adapters/core.py b/hindsight/bl/adapters/core.py
+index c42caa36..2cd15df1 100644
+--- a/hindsight/bl/adapters/core.py
++++ b/hindsight/bl/adapters/core.py
+@@ -51,7 +51,7 @@ DEPENDENTS: dict = {
+     "rotation_mode": ("rotation_euler", "rotation_quaternion", "rotation_axis_angle"),
+     # D38: setting the parent or the parent bone resets the parent inverse to identity in Blender
+     # (ED_object_parent), so the recorded inverse is written again after it
+-    "parent": ("matrix_parent_inverse",),
++    "parent": ("parent_type", "parent_bone", "matrix_parent_inverse"),      # #830: and takes away the bone
+     "parent_bone": ("matrix_parent_inverse",),
+ }
+ 
+@@ -235,8 +235,9 @@ def drop_changed_refs(ou, changes) -> None:
+     d = MISSING_REFS.get(ou)
+     if not d:
+         return
++    ended = {(aid, q) for aid, p in changes for q in (p, *DEPENDENTS.get(p, ()))}    # #830: a new parent ends the old bone's wait
+     for path, (_ref, aid, apath) in list(d.items()):
+-        if (aid, apath) in changes:
++        if (aid, apath) in ended:
+             d.pop(path, None)
+             WANTED.pop((ou, aid, apath), None)
+     if not d:
+@@ -375,6 +376,11 @@ class RNAAdapter(Adapter):
+                 ref = v
+                 v = idmap.find(v) if v else None
+                 _note_ref(idb, path, ref, v, self.id, path)
++                for p, none in (("parent_type", "OBJECT"), ("parent_bone", "")) if path == "parent" else ():
++                    if p in values:         # #830: Blender takes these only with a parent: they wait for it too
++                        _note_ref(idb, p, ref, v, self.id, p)
++                        if ref and v is None:
++                            values[p] = none
+             put_value(owner, attr, v)
+             if path == "name":
+                 note_name(idb, v)
+diff --git a/hindsight/bl/adapters/keys.py b/hindsight/bl/adapters/keys.py
+index 859eb8fa..c3350219 100644
+--- a/hindsight/bl/adapters/keys.py
++++ b/hindsight/bl/adapters/keys.py
+@@ -47,6 +47,7 @@ _BONES_CACHE: dict = {}        # armature session_uid -> recorded bones
+ 
+ # ----------------------------------------------------------------------------- pose (D119)
+ POSE_KEY = "pose"
++MOD_PREFIX = "mod:"
+ 
+ 
+ # ----------------------------------------------------------------------------- ID properties (D114)
+diff --git a/hindsight/bl/adapters/membership.py b/hindsight/bl/adapters/membership.py
+index d7ad000c..49e8859b 100644
+--- a/hindsight/bl/adapters/membership.py
++++ b/hindsight/bl/adapters/membership.py
+@@ -4,6 +4,7 @@ from __future__ import annotations
+ import bpy
+ from .. import idmap
+ from .core import refused, set_struct_values
++from .keys import POSE_KEY
+ 
+ 
+ _UC_DIRECT = 4      # objects read with Object.users_collection in a frame before the table is built
+@@ -72,4 +73,4 @@ def _write_constraints(ob, want: list, holder=None, base: str = "") -> None:
+                 refused(("constraint_name", str(e)), f"could not name a restored constraint: {e}", e)
+             pairs.append((c, w))
+     for c, w in pairs:
+-        set_struct_values(c, w.get("values") or {}, ob, f'{base}constraints["{c.name}"].')
++        set_struct_values(c, w.get("values") or {}, ob, f'{base}constraints["{c.name}"].', POSE_KEY if base else "constraints")
+diff --git a/hindsight/bl/adapters/modifiers.py b/hindsight/bl/adapters/modifiers.py
+index 62521601..dd1286d9 100644
+--- a/hindsight/bl/adapters/modifiers.py
++++ b/hindsight/bl/adapters/modifiers.py
+@@ -7,12 +7,12 @@ from .. import idmap
+ from .core import ANIMATED, refused, _UI_PROPS, set_struct_values, struct_values
+ from .drivers import animated_paths, driven_slots, without_driven
+ from .idprops import _gn_inputs, _nested_values, _set_gn_inputs, _set_id_props
++from .keys import MOD_PREFIX
+ from .particles import _particles, _set_physics_modifier
+ from .settings import _id_props
+ 
+ 
+ # ----------------------------------------------------------------------------- modifiers (D110)
+-MOD_PREFIX = "mod:"
+ _MOD_SKIP = frozenset(_UI_PROPS | {"execution_time", "persistent_uid", "is_override_data", "show_expanded",
+                                    "is_active", "use_pin_to_last"}) - {"show_in_editmode", "show_on_cage"}
+ _NOT_REMADE = {"MULTIRES"}       # its subdivision data can't be made again from settings
+@@ -111,8 +111,8 @@ def as_in_file(ob, path, rec):
+ def _set_modifier(ob, m, rec: dict) -> None:
+     vals = rec.get("values") or {}
+     if "node_group" in vals:                    # the node group first: the inputs are its sockets
+-        set_struct_values(m, {"node_group": vals["node_group"]}, ob, f'modifiers["{m.name}"].')
+-    set_struct_values(m, vals, ob, f'modifiers["{m.name}"].')
++        set_struct_values(m, {"node_group": vals["node_group"]}, ob, f'modifiers["{m.name}"].', MOD_PREFIX + m.name)
++    set_struct_values(m, vals, ob, f'modifiers["{m.name}"].', MOD_PREFIX + m.name)
+     _set_id_props(m, rec.get("custom"))
+     _set_gn_inputs(m, rec.get("gn"))
+     _set_physics_modifier(ob, m, {"nested": rec.get("nested"), "particles": None})
+diff --git a/hindsight/bl/adapters/objects.py b/hindsight/bl/adapters/objects.py
+index d5605903..1a503a82 100644
+--- a/hindsight/bl/adapters/objects.py
++++ b/hindsight/bl/adapters/objects.py
+@@ -5,9 +5,9 @@ import bpy
+ import contextlib
+ from ...core.types import MISSING
+ from .. import idmap, log
+-from . import settings
++from . import core, settings
+ from .animation import write_action, write_anim
+-from .bones import bones_of, write_bones, write_pose
++from .bones import bones_of, pose_values, write_bones, write_pose
+ from .core import (
+     Adapter, _note_ref, kind_on, note_name, refused, set_struct_values, struct_values, to_rna)
+ from .drivers import animated_paths
+@@ -26,7 +26,7 @@ from .materials import (
+ from .membership import _coll_from_ref, _coll_ref, _write_constraints, users_collection
+ from .loose import _recorded_loose, queue_left
+ from .meshlists import mesh_lists, write_mesh_lists
+-from .modifiers import modifier_values, write_modifiers
++from .modifiers import MOD_PREFIX, modifier_values, write_modifiers
+ from .particles import _particles, _physics, _set_physics, _set_physics_modifier
+ from .settings import DATA_STRUCTS, _BODY_SKIP, _DATA_SKIP, _id_props, write_settings
+ 
+@@ -204,9 +204,15 @@ def object_body(ob) -> dict:
+         "sys": _group_json(_sys_group(ob)),     # D114: Blender 5 keeps add-ons' data apart
+         **_data_body(data),                     # D122: other data, to make it again when it's gone
+         **_anim_body(ob),                       # D135: its animation, and its action if it's the only user
++        **_pose_body(ob),                       # #830
+     }
+ 
+ 
++def _pose_body(ob) -> dict:
++    r = _part("the pose", pose_values, ob) if ob.type == "ARMATURE" else None
++    return {"pose": r} if r and r is not _FAILED else {}
++
++
+ def _anim_body(ob) -> dict:
+     if ob.animation_data is None:
+         return {}
+@@ -339,7 +345,7 @@ def _recreate_object(scene, uid, body, snap):
+         try:
+             m = ob.modifiers.new(w["name"], w["type"])
+             m.name = w["name"]
+-            set_struct_values(m, w.get("values") or {}, ob, f'modifiers["{m.name}"].')
++            set_struct_values(m, w.get("values") or {}, ob, f'modifiers["{m.name}"].', MOD_PREFIX + m.name)
+             _set_id_props(m, w.get("custom"))
+             _set_gn_inputs(m, w.get("gn"))
+             _set_physics_modifier(ob, m, w)
+@@ -361,6 +367,11 @@ def _recreate_object(scene, uid, body, snap):
+     _write_group(ob, body.get("custom") or {})
+     if body.get("sys"):
+         _write_group(_sys_group(ob, create=True), body["sys"])
++    if body.get("pose"):
++        ob.data = data                          # #830: this gives a new armature object its pose bones at once
++        write_pose(ob, body["pose"])            # before the animation: drivers need the bones' constraints and properties
++        if any(n[2] == POSE_KEY for n in core.MISSING_REFS.get(uid, {}).values()):
++            core.WANTED[uid, "object", POSE_KEY] = body["pose"]     # its target comes later: a file just opened has no state of it
+     if isinstance(body.get("anim"), dict):
+         write_anim_of(ob, body["anim"])         # D135
+     return ob
+diff --git a/hindsight/bl/adapters/particles.py b/hindsight/bl/adapters/particles.py
+index 437adb0e..b84cc926 100644
+--- a/hindsight/bl/adapters/particles.py
++++ b/hindsight/bl/adapters/particles.py
+@@ -5,7 +5,7 @@ import bpy
+ from .. import idmap, log
+ from . import settings
+ from .core import _UI_PROPS, set_struct_values, struct_values
+-from .keys import PART_PREFIX
++from .keys import MOD_PREFIX, PART_PREFIX
+ from .settings import _ID_SKIP
+ 
+ 
+@@ -85,7 +85,7 @@ def _set_physics_modifier(ob, m, w) -> None:
+     for name, vals in (w.get("nested") or {}).items():
+         st = getattr(m, name, None)
+         if st is not None:
+-            set_struct_values(st, vals, ob, f'modifiers["{m.name}"].{name}.')
++            set_struct_values(st, vals, ob, f'modifiers["{m.name}"].{name}.', MOD_PREFIX + m.name)
+     pr = w.get("particles")
+     ps = getattr(m, "particle_system", None)
+     if isinstance(pr, dict) and ps is not None:
+diff --git a/hindsight/bl/datarec.py b/hindsight/bl/datarec.py
+index b4ef8c02..42c7f950 100644
+--- a/hindsight/bl/datarec.py
++++ b/hindsight/bl/datarec.py
+@@ -1797,9 +1797,10 @@ def sync_missing_refs(idb, st: MeshState, data_keys: dict) -> None:
+     if not d:
+         return
+     cap = None
++    wrote = {(aid, p) for aid, ps in data_keys.items() for q in ps for p in (q, *adapters.DEPENDENTS.get(q, ()))}
+     # D164: once per recorded value; two references it waits for (two slots) would set WANTED to the capture
+     for aid, apath in {(aid, apath) for _ref, aid, apath in d.values()}:
+-        if apath not in data_keys.get(aid, ()) or (aid, apath) not in st.values:
++        if (aid, apath) not in wrote or (aid, apath) not in st.values:
+             continue
+         if cap is None:
+             cap = capture(idb)
+diff --git a/hindsight/bl/persistence.py b/hindsight/bl/persistence.py
+index 908eb8f9..5c4a7b3e 100644
+--- a/hindsight/bl/persistence.py
++++ b/hindsight/bl/persistence.py
+@@ -241,7 +241,7 @@ def _others_steps(p: str) -> bool:
+         recs = journal.headers(p)
+     except OSError as e:
+         return not isinstance(e, FileNotFoundError) or os.path.isfile(p)
+-    return bool(_since_save(recs)) and recs[-1][1].get("s") != _J["sid"]
++    return bool(_since_save(recs) or _made_since_save(recs)) and recs[-1][1].get("s") != _J["sid"]
+ 
+ 
+ def _was_left(recs) -> bool:
+@@ -1183,12 +1183,15 @@ def _end_beside(path) -> None:
+     if not _J["beside"]:
+         return
+     runtime.load_notes[:] = [n for n in runtime.load_notes if n[1] != LEFT_IN_5_TEXT]
+-    own = journal_path(path)
+-    first, _J["beside"] = _J["beside"], None
+-    if not _same_path(first, path):
++    own, j = journal_path(path), _J["journal"]
++    if not _same_path(_J["beside"], path):
++        _J["beside"] = None
+         return              # a Save As: the first file and its journal are as they were
+-    kept, theirs = False, journal_path(path)
++    kept, theirs = False, journal_path(path, False)
+     try:
++        if (j is None or j.closed) and os.path.isfile(own):
++            _open_journal(path)                 # turned off and on since: its record goes with the file all the same
++        _J["beside"] = None
+         kept = not journal.held(theirs)
+         with contextlib.suppress(OSError):      # one that can't be read is kept too
+             kept = kept and bool(_made_since_save(_read_record(theirs)))
+@@ -1470,11 +1473,11 @@ def _made_since_save(recs, save_id=None) -> list:
+     out, opened = [], 0
+     for r in recs:
+         out.append(r)
+-        if r[0] == "SAVE" or (r[0] == "META" and r[1].get("resync")):
++        if r[0] in ("SAVE", "DAMAGED") or (r[0] == "META" and r[1].get("resync")):     # it may have been either
+             opened = len(out)
+         elif r[0] == "META" and "saved" in r[1]:
+             del out[opened:]
+-    return _since_save(out, save_id)
++    return _since_save(out, save_id) or [r for r in recs if r[0] == "DAMAGED"]      # damage is never "no steps"
+ 
+ 
+ @guard.guarded("loading")
+@@ -1584,8 +1587,6 @@ def on_load_post(*args) -> None:
+                 elif _made_since_save(recs, getattr(reg, "save_id", None)):
+                     _warn_once(OTHER_SAVE_45_TEXT if _J["beside"] else OTHER_SAVE_TEXT)
+                     j = _start_new(path, j)
+-                elif hurt:
+-                    _note("WARNING", CRASH_SOME_TEXT.format(folder=journal_dir()))
+             except Exception as e:
+                 guard.fail("loading", e, "crash recovery failed")
+                 if not kept:
+diff --git a/hindsight/core/journal.py b/hindsight/core/journal.py
+index e773d7a2..c18fc3ac 100644
+--- a/hindsight/core/journal.py
++++ b/hindsight/core/journal.py
+@@ -281,10 +281,12 @@ class Journal:
+             recs = [] if keep else None
+             with open(self.path, "rb", buffering=_READ_BUF) as fh:
+                 scan = _scan(fh, file_size, keep)
+-                for _start, end, code, _h, p in (_records(scan, recs) if keep else scan):
++                for _start, end, code, h, p in (_records(scan, recs) if keep else scan):
+                     self._size = end
+                     if code is None:
+                         self._hurt = crc32(p, self._hurt)
++                    elif h.startswith(b'{"resync":') and b'"damaged":' in h:       # a step nobody can read: its opening said so
++                        self._hurt = self._hurt or json.loads(h)["damaged"]
+             if file_size > self._size:
+                 os.truncate(self.path, self._size)
+             if keep:
+diff --git a/hindsight/core/persist.py b/hindsight/core/persist.py
+index 09a9f5d9..4c9283a6 100644
+--- a/hindsight/core/persist.py
++++ b/hindsight/core/persist.py
+@@ -1046,6 +1046,7 @@ def replay(reg, records: list) -> int:
+                 uid = _journal_entry(payload, strings, step_from_bytes).target      # the step itself says whose it is
+                 uid = reg.by_object.get(uid, uid if uid in uids else None)
+             if key == _KEYS[0]:
++                damaged.setdefault("", 0)                 # said: a change made without Hindsight may have been behind it
+                 owner = _names_one(header, {h.get("s") for _t, h, _p in records if h})
+                 everything[0] = everything[0] or owner is None
+                 for u in list(resets):
+diff --git a/tests/test_bl_blender4_copy.py b/tests/test_bl_blender4_copy.py
+index c53d1ca9..cb00d1f3 100644
+--- a/tests/test_bl_blender4_copy.py
++++ b/tests/test_bl_blender4_copy.py
+@@ -654,6 +654,64 @@ def _off_and_on(meanwhile=lambda: None):
+     prefs.FORCE["record_scope"] = "EVERYTHING"
+ 
+ 
++def _saved_after_off_and_on(path, damage=False, full=False) -> list:
++    """Blender 4.5 opens its older copy and makes two steps (one byte of the second is damaged), Hindsight is turned
++    off and on, and the file is saved before another step. -> the steps before the save"""
++    _open_as(path, "older")
++    _step(7.0)
++    _step(8.0)
++    made, real = steps(), persistence.persist.registry_to_format5
++    persistence.current_journal().flush()
++
++    def off():
++        if damage:
++            with open(_record(path, True), "r+b") as fh:
++                data = bytearray(fh.read())
++                data[data.rindex(b'{"hist":') + 200] ^= 0xFF
++                fh.seek(0)
++                fh.write(data)
++
++    def no_room(*_a, **_k):
++        raise MemoryError("planted")
++    _off_and_on(off)
++    persistence.persist.registry_to_format5 = no_room if full else real
++    try:
++        bpy.ops.wm.save_mainfile()
++    finally:
++        persistence.persist.registry_to_format5 = real
++    return made
++
++
++def _damaged(path) -> list:
++    return glob.glob(glob.escape(os.path.dirname(_record(path, True))) + "/*-damaged-*.hsj")
++
++
++def test_off_and_on_before_a_save_that_keeps_the_last_history_keeps_the_steps():
++    path, _made = _interrupted_in_blender_5()
++    _saved_after_off_and_on(path, full=True)
++    assert persistence.KEPT_LAST_SAVE_TEXT in _told(), _told()
++    _step(9.0)                                  # the session goes on after that save
++    made = steps()
++    shutil.copy(path, path + ".same")
++    _open_as(path, "same")
++    assert steps()[:len(made)] == made, f"{steps()} after a crash since that save, made {made}"
++
++
++def test_off_and_on_before_a_save_keeps_a_damaged_record():
++    path, _made = _interrupted_in_blender_5()
++    before = set(_damaged(path))
++    _saved_after_off_and_on(path, damage=True)
++    assert len(set(_damaged(path)) - before) == 1, "the damaged record is gone without a copy"
++
++
++def test_off_and_on_before_a_save_leaves_no_record_whose_steps_are_saved():
++    path, _made = _interrupted_in_blender_5()
++    before, kept = set(_damaged(path)), len(_kept(path))
++    _saved_after_off_and_on(path)
++    assert set(_damaged(path)) == before and len(_kept(path)) == kept + 1, "only the record of Blender 5 is kept"
++    assert not os.path.isfile(_record(path, True)), "a whole record whose steps are all saved stays"
++
++
+ def _two_saves_changed_without_hindsight() -> str:
+     """Two saves of a file ("older" and "newer", also as "first" and "second" of one Blender), each with a change made
+     without Hindsight after it: opening one records that change."""
+@@ -857,6 +915,9 @@ for t in (test_only_steps_somebody_made_are_told_as_not_brought_back,
+           test_blender_45_brings_back_its_own_steps_in_an_older_copy,
+           test_second_copies_an_older_build_saved_go_from_every_datablock, test_append_into_an_opened_file_brings_no_second_id,
+           test_a_save_that_keeps_the_last_history_keeps_the_steps_of_blender_45,
++          test_off_and_on_before_a_save_that_keeps_the_last_history_keeps_the_steps,
++          test_off_and_on_before_a_save_keeps_a_damaged_record,
++          test_off_and_on_before_a_save_leaves_no_record_whose_steps_are_saved,
+           test_blender_45_keeps_out_of_the_files_own_record, test_a_history_not_all_there_leaves_both_records):
+     H.run(t)
+ H.finish()
+diff --git a/tests/test_bl_damaged_record.py b/tests/test_bl_damaged_record.py
+index 6e26d440..756ad862 100644
+--- a/tests/test_bl_damaged_record.py
++++ b/tests/test_bl_damaged_record.py
+@@ -17,6 +17,7 @@ from hindsight.core import globaltl, journal, persist
+ from hindsight.core.journal import headers
+ from hindsight.core.step import with_encoding
+ from tests import t1_gate_lib as L
++from tests import test_bl_crash_objects as T
+ from tests import test_bl_first_crash as F
+ from tests import test_bl_recovery as R
+ 
+@@ -273,6 +274,19 @@ def test_nothing_is_said_when_nothing_is_missing():
+     assert opened(path, shapes, {R.NAME: 3, OTHER: 3}) == [], R.notes()
+ 
+ 
++def test_a_damaged_record_of_an_opening_is_said():
++    """What an opening after a crash adds, before a change made without Hindsight: nobody can say that all of it is there."""
++    for hit in (0, 4, 5, HEAD.size, HEAD.size + 7):
++        path, shapes = two_objects(f"opening{hit}")
++        assert opened(path, shapes, {R.NAME: 3, OTHER: 3}) == [], R.notes()
++
++        def how(data):
++            data[[r[1] for r in records(data) if data[r[1] + HEAD.size:].startswith(b'{"resync":')][-1] + hit] ^= 1
++        change(path, how)
++        said = opened(path, shapes, {R.NAME: 3, OTHER: 3})
++        assert said == [persistence.CRASH_SOME_TEXT.format(folder=persistence.journal_dir())], (hit, said)
++
++
+ def test_a_half_written_end_is_no_damage():
+     path, shapes = two_objects("half")
+ 
+@@ -319,16 +333,20 @@ def kept_when_saved(record):
+         assert fh.read().startswith(before), "the record with the step nobody could read isn't kept"
+ 
+ 
++def unreadable(i):
++    """The i-th step has a wrong byte, and its record's checksum is right."""
++    def how(data):
++        step = [r for r in records(data) if r[0] == "STEP"][i]
++        blob = bytearray(data[step[2]:step[3] - 4])
++        blob[len(blob) // 2] ^= 0xFF
++        respell(data, step, blob)
++    return how
++
++
+ def test_a_whole_record_with_a_step_that_cannot_be_read_costs_its_object_only():
+     for i, want in ((0, {R.NAME: 1, OTHER: 3}), (1, {R.NAME: 2, OTHER: 3}), (3, {R.NAME: 3, OTHER: 2})):
+         path, shapes = two_objects(f"unreadable{i}")
+-
+-        def how(data):
+-            step = [r for r in records(data) if r[0] == "STEP"][i]
+-            blob = bytearray(data[step[2]:step[3] - 4])
+-            blob[len(blob) // 2] ^= 0xFF
+-            respell(data, step, blob)
+-        record = change(path, how)
++        record = change(path, unreadable(i))
+         said = opened(path, shapes, want)
+         obj = R.NAME if i < 2 else OTHER
+         assert said == [persistence.CRASH_DAMAGED_TEXT.format(obj=obj, folder=persistence.journal_dir())], said
+@@ -337,6 +355,24 @@ def test_a_whole_record_with_a_step_that_cannot_be_read_costs_its_object_only():
+         kept_when_saved(record)
+ 
+ 
++def test_a_record_with_a_step_that_cannot_be_read_is_kept_after_off_and_on():
++    """Every checksum in it is right: only what its opening wrote into it says that a step is missing."""
++    for again in (False, True):                 # again: a step before the save
++        path, shapes = two_objects(f"unreadable_off{again}")
++        record = change(path, unreadable(1))
++        opened(path, shapes, {R.NAME: 2, OTHER: 3})
++        sys.modules["hindsight"].unregister()
++        sys.modules["hindsight"].register()
++        prefs.FORCE["record_scope"] = "EVERYTHING"
++        if again:
++            ob = bpy.data.objects[OTHER]
++            H.enter(ob, "SCULPT")
++            R.stroke(ob, 9, {})
++            H.enter(ob, "OBJECT")
++            persistence.current_journal().flush()
++        kept_when_saved(record)
++
++
+ def test_a_whole_record_whose_names_are_no_names_costs_nothing():
+     for i, bad in enumerate((b'"tied":[7]', b'"was":[[7]]', b'"tied":null', b'"was":7', b'"tied":"data 7"', b'"op":[1]')):
+         path, shapes = two_objects(f"names{i}")
+@@ -883,6 +919,94 @@ def test_an_object_is_tied_to_what_its_constraints_modifiers_and_drivers_point_a
+     assert want <= own_tied(a)
+ 
+ 
++def test_the_parent_of_four_objects_cleared_at_once_comes_back_for_all_or_none():
++    """One operation, a step for each object. Only the length of a record damaged: its step is whole, nothing is lost."""
++    H.fresh()
++    R.setup()
++    top, family, *kids = [H.make_mesh(60, name=n, location=(3 * i, 0, 0)) for i, n in enumerate("GFBCDE")]
++    for ob, parent in ((family, top), *((k, family) for k in kids)):
++        ob.parent = parent
++
++    def tick():
++        for _ in range(3):
++            bpy.context.view_layer.update()
++            runtime._tick_once()
++            datarec.tick()
++    path = os.path.join(F.TMP, "four.blend")
++    with mock.patch.dict(prefs.FORCE, record_scope="EVERYTHING"):
++        tick()
++        bpy.ops.wm.save_as_mainfile(filepath=path)
++        T.opened(path)
++        tick()
++        for n in "BCDE":
++            bpy.data.objects[n].parent = None
++        tick()
++        datarec.commit("clear")
++        tick()
++        persistence.current_journal().flush()
++        with open(persistence.current_journal().path, "rb") as fh:
++            whole = fh.read()
++        for i, (_t, start, body, end) in enumerate([r for r in records(whole) if r[0] == "STEP"][-4:]):
++            for at, want in ((start + HEAD.size - 1, "BCDE"), ((body + end) // 2, "")):
++                data = bytearray(whole)
++                data[at] ^= 0x40
++                persistence._close_journal()
++                copy = os.path.join(F.TMP, f"four{i}{want}.blend")
++                shutil.copy2(path, copy)          # with its time: another time is another save
++                with open(persistence.journal_path(copy), "wb") as fh:
++                    fh.write(data)
++                T.opened(copy)
++                tick()
++                free = "".join(n for n in "BCDE" if bpy.data.objects[n].parent is None)
++                assert free == want, (i, at - start, free)
++
++
++def test_damage_behind_the_steps_of_a_record_never_makes_it_an_empty_one():
++    """Steps, a crash, an opening that recorded a change made without Hindsight, a crash, and a damaged byte in what that
++    opening wrote. In the record beside the file's own (its steps come back), and in the own one while the other has more
++    to offer (it is put away with its steps)."""
++    path, _shapes = two_objects("behind")
++    many = {n: len(runtime.history_of(bpy.data.objects[n]).entries) for n in (R.NAME, OTHER)}
++    with open(persistence.current_journal().path, "rb") as fh:
++        data = fh.read()
++    steps = [data[at:end] for kind, _start, at, end in records(data) if kind == "STEP"]
++    save = data[:next(r[3] for r in records(data) if r[0] == "SAVE")]
++    own, beside = persistence.journal_path(path, False), persistence.journal_path(path, True)
++
++    def write(record, *parts):
++        with open(record, "wb") as fh:
++            fh.write(b"".join(parts))
++
++    write(own + ".tmp")
++    with journal.Journal(own + ".tmp") as j:
++        j.append("META", {"resync": True, "s": "S2", "ties": 1})
++        j.append("STEP", {"hist": "0" * 16, "at": 0, "s": "S2"}, b"outside")
++        j.append("META", {"saved": {"0" * 16: 1}, "s": "S2"})
++        j.append("STEP", {"hist": "1" * 16, "at": 0, "s": "S3"}, b"more")
++    with open(own + ".tmp", "rb") as fh:
++        opening = fh.read()
++    os.remove(own + ".tmp")
++    more = [r for r in records(opening)][-1]
++    for hit in (0, 4, HEAD.size + 14):              # its first bytes, its type, its header
++        for hurt, other, rest in ((beside, own, b""), (own, beside, opening[more[1]:])):
++            persistence._close_journal()
++            for old in glob.glob(glob.escape(own[:-4]) + "-*.hsj"):
++                os.remove(old)
++            bad = bytearray(opening[:more[1]])
++            bad[hit] ^= 1
++            write(hurt, data, bad)
++            write(other, save, rest * 9)
++            R.interrupt(path)
++            persistence.drain_journal_writer()
++            there = b"".join(open(p, "rb").read() for p in glob.glob(os.path.join(os.path.dirname(own), "*.hsj")))
++            assert all(step in there for step in steps), (hit, hurt == own, "a record with steps is gone")
++            if hurt == beside:
++                now = {n: len(runtime.history_of(bpy.data.objects[n]).entries) for n in many}
++                assert now == many, (hit, now, many)
++            else:
++                assert R.notes(), (hit, "nothing said")
++
++
+ if __name__ == "__main__":
+     try:
+         for name, fn in list(globals().items()):
+diff --git a/tests/test_bl_kinds_saved.py b/tests/test_bl_kinds_saved.py
+index 59c3c7c0..2f10d865 100644
+--- a/tests/test_bl_kinds_saved.py
++++ b/tests/test_bl_kinds_saved.py
+@@ -175,7 +175,7 @@ def test_saved_in_the_middle():
+ 
+ def test_saved_after_deleting():
+     wrong = {}
+-    for kind in sorted(KINDS.keys() - {"posed armature"}):      # #830: its pose is lost, saved or not
++    for kind in sorted(KINDS):
+         _low, top, was = begin(kind)
+         D.objects.remove(C.object); tick(); L.tick_like("Delete"); tick()
+         assert length() == top + 1 and not look(), (kind, length(), top)
+diff --git a/tests/test_bl_object_back.py b/tests/test_bl_object_back.py
+index dc1e4d01..3c29d8ff 100644
+--- a/tests/test_bl_object_back.py
++++ b/tests/test_bl_object_back.py
+@@ -17,7 +17,7 @@ from tests import t1_ops as T
+ from hindsight.core import globaltl
+ from hindsight.core import step as stepmod
+ from hindsight.core.types import SETTINGS
+-from hindsight.bl import persistence, runtime
++from hindsight.bl import datarec, idmap, persistence, runtime, warnings
+ 
+ C = bpy.context
+ 
+@@ -484,12 +484,126 @@ def test_a_duplicate_ahead_of_the_saved_position_comes_whole():
+     check(lambda: T.duplicate("A"), -1, LATER)
+ 
+ 
+-for fn in (test_every_array_a_step_holds_is_read_only, test_a_state_made_from_a_step_leaves_the_step_alone,
++def rig():
++    """An armature with two bones, a goal, a mesh it deforms, and a child of its second bone."""
++    L.fresh_scene()
++    bpy.ops.object.empty_add(location=(3, 0, 1)); C.object.name = "Goal"
++    bpy.ops.object.empty_add(location=(0, 2, 0)); C.object.name = "Child"
++    bpy.ops.object.armature_add(); C.object.name = "Rig"
++    ob = C.object
++    bpy.ops.object.mode_set(mode="EDIT")
++    e = ob.data.edit_bones.new("Two")
++    e.head, e.tail, e.parent = (0, 0, 1), (0, 0, 2), ob.data.edit_bones[0]
++    bpy.ops.object.mode_set(mode="OBJECT")
++    a, child = bpy.data.objects["A"], bpy.data.objects["Child"]
++    for i, b in enumerate(ob.data.bones):
++        a.vertex_groups.new(name=b.name).add([i, i + 2], 1.0, "REPLACE")
++    a.modifiers.new("Rig", "ARMATURE").object = ob
++    child.parent, child.parent_type, child.parent_bone = ob, "BONE", "Two"
++
++
++def pose_bones():
++    one, two = bpy.data.objects["Rig"].pose.bones
++    one.location, one.scale = (1, 2, 3), (1, 2, 1)
++    two.rotation_mode, two.rotation_euler = "XYZ", (0.5, 0.25, 0)
++    two["mine"] = 0.75
++    c = one.constraints.new("COPY_ROTATION")
++    c.target, c.influence = bpy.data.objects["Goal"], 0.5
++
++
++def pose_action():
++    pose_bones()
++    two = bpy.data.objects["Rig"].pose.bones["Two"]
++    for frame, two.location in ((1, (0, 0, 0)), (11, (4, 0, 0))):
++        two.keyframe_insert("location", frame=frame)
++    C.scene.frame_set(6)
++
++
++def rig_state():
++    C.view_layer.update()
++    ob, a = bpy.data.objects.get("Rig"), bpy.data.objects["A"]
++    seen = a.evaluated_get(C.evaluated_depsgraph_get()).data
++    return {"bones": [(O.rna_dump(b, 0), b.get("mine"), [(c.type, c.name, c.target and c.target.name, c.influence)
++                      for c in b.constraints]) for b in ob.pose.bones] if ob is not None else None,
++            "world": {o.name: [round(x, 4) for r in o.matrix_world for x in r] for o in C.scene.objects},
++            "shape": [round(x, 4) for v in seen.vertices for x in v.co]}
++
++
++def test_a_deleted_armature_comes_back_in_its_pose():
++    """#830: with Global (over the delete twice) and its own history, saved and opened between (Bring Back: #877); posed before recording
++    or in a step, with an action, deleted alone or together with what a bone's constraint points at."""
++    import hindsight
++    print("RESULT product", hindsight.__file__, bpy.app.version_string, flush=True)
++    length = lambda: globaltl.global_length(runtime.reg(), runtime._visible_uids())
++    wrong, n = {}, 0
++    for pose in (pose_bones, pose_action):
++        for case in ("in a step", "before recording", "goal too"):
++            for way in ("global", "own", "saved"):
++                rig()
++                if case == "before recording":
++                    pose()
++                L.track_all(); datarec.set_file_tracked(True); runtime.set_global(C, way in ("global", "saved"))
++                L.tick_like("Start")
++                if case != "before recording":
++                    pose(); C.view_layer.update(); L.tick_like("Pose")
++                was, top = rig_state(), length()
++                for name in ("Rig", "Goal")[:1 + (case == "goal too")]:
++                    bpy.data.objects.remove(bpy.data.objects[name])
++                L.tick_like("Delete")
++                steps = length()
++                if way == "saved":
++                    path = os.path.join(tempfile.mkdtemp(prefix="hs_pose_"), "pose.blend")
++                    bpy.ops.wm.save_as_mainfile(filepath=path); bpy.ops.wm.open_mainfile(filepath=path)
++                    if pose is pose_action:
++                        steps = length()        # #876: opening makes a step for the deleted object's action
++                if way == "own":
++                    for o in (C.scene, bpy.data.objects["A"], bpy.data.objects["Child"]):   # each has its own step of it
++                        h = runtime.reg().history_for(idmap.uid_of(o))
++                        runtime._goto_history(h, h.cursor - 1, True)
++                else:
++                    for place in (top, top + 1, top):       # no operation ends after the delete: #879
++                        runtime.goto(C, place); runtime._tick_once(); datarec.tick()
++                n += 1
++                got = rig_state()
++                if got != was:
++                    wrong[pose.__name__, case, way] = str(O.diff(was, got)[:3])[:200]
++                runtime._tick_once(); datarec.tick(); L.tick_like("Look")
++                if length() != steps:
++                    wrong.setdefault((pose.__name__, case, way), f"{steps} steps are {length()}")
++    for k, v in wrong.items():
++        print("RESULT", *k, "|", v, flush=True)
++    print(f"RESULT pose back {n - len(wrong)} of {n} cases", flush=True)
++    assert not wrong, f"{len(wrong)} of {n} wrong"
++
++
++def test_a_new_parent_ends_the_wait_for_the_deleted_one():
++    """#830: a child of a deleted armature's bone, given another parent: nothing waits any more, and the armature
++    coming back leaves the new parent's type alone."""
++    rig()
++    L.track_all(); datarec.set_file_tracked(True); L.tick_like("Start")
++    child = bpy.data.objects["Child"]
++    child.location.x = 1; C.view_layer.update(); L.tick_like("Move")
++    uid = idmap.uid_of(bpy.data.objects["Rig"])
++    bpy.data.objects.remove(bpy.data.objects["Rig"]); L.tick_like("Delete")
++    h = runtime.history_of(child)
++    runtime._goto_history(h, h.cursor - 1, True)
++    notes = lambda: [t for _s, t in warnings.everything_notes(C, child) if "refers to" in t]
++    assert child.parent is None and len(notes()) == 1, notes()
++    child.parent = bpy.data.objects["Goal"]; C.view_layer.update(); L.tick_like("Parent")
++    assert not notes(), notes()
++    assert datarec.bring_back(uid) is not None
++    got = child.parent.name, child.parent_type, child.parent_bone
++    assert got == ("Goal", "OBJECT", ""), got
++
++
++for fn in (test_a_deleted_armature_comes_back_in_its_pose, test_a_new_parent_ends_the_wait_for_the_deleted_one,
++           test_every_array_a_step_holds_is_read_only, test_a_state_made_from_a_step_leaves_the_step_alone,
+            test_objects_deleted_together_keep_their_own_mesh, test_a_mesh_kept_without_its_lists_gets_its_groups,
+            test_a_deleted_mesh_is_read_when_the_state_is_not_of_it,
+            test_the_step_keeps_what_the_state_changes_later, test_linked_copies_keep_their_steps,
+            test_what_a_deleted_mesh_leaves_in_the_step_is_read_only, test_weights_changed_in_the_operation_that_deletes,
+            test_a_crash_right_after_the_delete,
+            test_a_deleted_object_comes_back_whole, test_a_duplicate_ahead_of_the_saved_position_comes_whole):
+-    H.run(fn)
++    if os.environ.get("HS_ONLY", "") in fn.__name__:
++        H.run(fn)
+ H.finish()
+diff --git a/tests/test_core_journal_faults.py b/tests/test_core_journal_faults.py
+index 1e31a08b..e92d7f4d 100644
+--- a/tests/test_core_journal_faults.py
++++ b/tests/test_core_journal_faults.py
+@@ -493,6 +493,8 @@ def _damaged_all(s, data, places, one, tied=None):
+         for u, h in reg.histories.items():
+             was.setdefault(u, set()).add(tuple(e.seq for e in h.entries))
+     errors, costs = [], {}
++    opening = data.find(b'{"resync":')     # its damage is said without a missing step: a change made without Hindsight may be
++    end = opening + int.from_bytes(data[opening - 12:opening - 8], "little") + 4 if opening >= 0 else 0
+     for place in places:
+         b = bytearray(data)
+         for at, new in place:
+@@ -520,7 +522,7 @@ def _damaged_all(s, data, places, one, tied=None):
+         told = getattr(reg, "replay_report", {"damaged": True}).get("damaged")
+         if short and not told:
+             errors.append(f"{where}: nothing told")
+-        if told and not short:
++        if told and not short and not (told == {"": 0} and any(at < end and at + len(new) > opening - 17 for at, new in place)):
+             errors.append(f"{where}: told of missing steps, and none is")
+         errors += [f"{where}: {x}" for x in half_joined(reg)]
+         if one and len(short) > tied:
