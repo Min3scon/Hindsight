@@ -1904,7 +1904,7 @@ def resolve_missing_refs() -> None:
         u = adapters.objects.AGAIN.pop()
         ob, st = idmap.find(u), _rt()._STATES.get(u)
         if ob is not None and st is not None and st.values and any(m.type in WITH_PATH for m in ob.modifiers):
-            st.values = _rt().turned(st.values, capture(ob))
+            st.values = _rt().turned(st.values, {("object", k): v for k, v in adapters.modifier_values(ob).items()})
     if adapters.flush_loose_removals():       # D152: datablocks the jump went back over the making of
         # #116: one that stays (something unrecorded uses it) is the position's own, or the next operation
         # counts it as made there: a step at the jump's position that throws every later step away

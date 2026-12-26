@@ -174,9 +174,50 @@ def test_another_number_of_cores_makes_no_step():
         scene.scene_settings = plain
 
 
+def test_a_deleted_scene_comes_back_on_another_computer():
+    plain = scene.scene_settings
+
+    def other(sc):          # as a computer with more cores reads it
+        out = plain(sc)
+        out["render"]["threads"] += 3 * (sc.render.threads_mode == "AUTO")
+        return out
+    try:
+        for gone in (True, False):          # deleted when the file is opened, or there
+            fresh()
+            scene.scene_settings = other
+            sc = bpy.data.scenes.new("Second")
+            tick()
+            for name, value in (("filepath", PATHS[0]), ("resolution_x", 640)):
+                setattr(sc.render, name, value)
+                tick()
+                bpy.context.scene.frame_end += 1        # (two changes of one value in a row can be one step)
+                tick()
+            there = len(steps())
+            bpy.data.scenes.remove(sc)
+            tick()
+            was = steps()
+            assert len(was) > there and "Second" not in bpy.data.scenes, was
+            if not gone:
+                slider(there)
+                assert "Second" in bpy.data.scenes
+            place = cursors()
+            reopen(lambda: setattr(scene, "scene_settings", plain))
+            assert steps() == was and cursors() == place, (gone, "opened", set(steps()) ^ set(was))
+            seen = set()
+            for to in (END, *range(there + 2), END, there, 0, END):
+                slider(to)
+                assert steps() == was, (gone, "slider", to, set(steps()) ^ set(was))
+                s = bpy.data.scenes.get("Second")
+                seen.add(s and (s.render.resolution_x, s.render.filepath.replace("\\", "/")))
+            assert None in seen and (640, PATHS[0].replace("\\", "/")) in seen and "Second" not in bpy.data.scenes, (gone, seen)
+    finally:
+        scene.scene_settings = plain
+
+
 if __name__ == "__main__":
     H.run(test_turned_slashes_make_no_step)
     H.run(test_other_text_is_a_change)
     H.run(test_slashes_changed_by_hand_are_a_step)
     H.run(test_another_number_of_cores_makes_no_step)
+    H.run(test_a_deleted_scene_comes_back_on_another_computer)
     H.finish()
