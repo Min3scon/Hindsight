@@ -308,11 +308,16 @@ def test_a_multires_visit_is_one_step_wherever_the_error_is():
 
 
 def test_a_stroke_is_one_step_wherever_the_error_is():
-    ob, = scene("Blob")
+    ob, other = scene("Blob", "Other")
     had, real, uid = seqs(ob), runtime._commit, runtime.obj_uid(ob)
+    with mock.patch.object(runtime, "_enter", boom):
+        H.enter(ob, "SCULPT")
+    guard.hurry()
+    stroke(ob, 3)                           # before the next try: never read as the start
+    later()
     with mock.patch.object(runtime, "_commit", lambda *a, **k: (real(*a, **k), boom())):
         stroke(ob, 1)
-    assert len(seqs(ob) - had) == 1 and uid not in runtime._DIRTY, "recorded, and marked again"
+    assert len(seqs(ob) - had) == 2 and uid not in runtime._DIRTY, "recorded, and marked again"
     H.fake_stroke(ob, 2)
     runtime._DIRTY[uid] = 1.0
     with mock.patch.object(runtime, "_leave", boom):
@@ -320,18 +325,26 @@ def test_a_stroke_is_one_step_wherever_the_error_is():
         runtime._tick_once()
         assert uid in runtime._DIRTY, "the stroke's mark is gone"
     later()
-    with mock.patch.object(runtime, "_enter", boom):
-        H.enter(ob, "SCULPT")
-    stroke(ob, 3)                           # before the next try: never read as the start
-    later()
-    H.enter(ob, "OBJECT")
     with mock.patch.object(runtime, "_observe", boom):      # neither the start nor the stroke, and the mode is left
         H.enter(ob, "SCULPT")
         stroke(ob, 4)
-        H.enter(ob, "OBJECT")
+        H.enter(other, "SCULPT")          # another object is made active
         runtime._tick_once()
     later()
-    assert len(seqs(ob) - had) == 4, (had, seqs(ob))
+    assert len(seqs(ob) - had) == 4 and not guard.failed(), (had, seqs(ob), guard.failed())
+
+
+def test_an_operation_that_told_nobody_is_looked_at_again():
+    a, = tracked("A")
+    had, datarec._OPS["marker"] = seqs(a), (0, 0)
+    a.hide_set(True)
+    bpy.context.view_layer.update()
+    datarec._DIRTY.clear()
+    with mock.patch.object(datarec, "_ops_marker", lambda: (1, 0)):
+        with mock.patch.object(datarec, "refresh_mesh_users", boom):
+            datarec.tick()
+        later()
+    assert len(seqs(a) - had) == 1, (had, seqs(a))
 
 
 def test_an_error_that_is_over_is_not_named_and_a_shared_mesh_stops_both():
