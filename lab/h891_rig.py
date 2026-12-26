@@ -10,7 +10,8 @@ print("RESULT file", hindsight.__file__, bpy.app.version_string)
 C, D, ops = bpy.context, bpy.data, bpy.ops
 r4 = lambda v: [round(x, 3) + 0.0 for x in v]
 def tick(): C.view_layer.update(); runtime._tick_once(); datarec.tick(); C.view_layer.update()
-def go(n): runtime.goto(C, n); tick(); tick()
+POS = [0]
+def go(n): runtime.goto(C, n); tick(); tick(); POS[0] = n
 def length(): return globaltl.global_length(runtime.reg(), runtime._visible_uids())
 def cons(o): return [(c.name, getattr(getattr(c, "target", None), "name", None), getattr(c, "subtarget", ""), round(c.influence, 3)) for c in o.constraints]
 def state():
@@ -85,7 +86,11 @@ def edit_rig():
 def x(*n): only(*n); ops.object.delete()
 SEEN = {}
 def do(label, f):
-    n0 = length(); f(); tick(); L.tick_like(label); tick(); n = length(); SEEN[n] = state(); return n - n0
+    # a step made with steps ahead: those are cut only at the next one, so length() is no key for the state
+    if not SEEN: POS[0] = length()
+    n0 = length(); f(); tick(); L.tick_like(label); tick(); POS[0] += 1
+    for k in [k for k in SEEN if k >= POS[0]]: del SEEN[k]
+    SEEN[POS[0]] = state(); return length() - n0
 def walk(order, tag, bad):
     top = length()
     for i in order:
@@ -98,20 +103,20 @@ def report(name, bad): print("RESULT", name, "steps", length(), "wrong", len(bad
 def main():
     H.fresh(); prefs.FORCE["record_scope"] = "EVERYTHING"
     if len(C.scene.objects): ops.object.select_all(action="SELECT"); ops.object.delete()
-    build(); C.scene.frame_set(1); tick(); L.track_all(); datarec.set_file_tracked(True); runtime.set_global(C, True); tick(); SEEN[length()] = state()
+    build(); C.scene.frame_set(1); tick(); L.track_all(); datarec.set_file_tracked(True); runtime.set_global(C, True); tick(); SEEN[length()] = state(); POS[0] = length()
     made = [do("Pose", lambda: pose(1)), do("Pose", lambda: pose(2)), do("Goal", lambda: setattr(D.objects["Goal"], "location", (2, 0, 2))), do("Duplicate", dup),
             do("Delete", lambda: x("Rig"))]
     print("RESULT made", made); bad = []; n = length()
     for t in range(3): walk([n - 1, n, 0, n, n // 2, n], f"del{t}", bad)
     report("delete rig alone, slider", bad); bad = []
-    go(n - 1); made = [do("Pose", lambda: pose(3)), do("Edit", edit_rig), do("Delete", lambda: x("Rig", "Skin"))]; print("RESULT made", made); n = length()
+    go(n - 1); made = [do("Pose", lambda: pose(3)), do("Edit", edit_rig), do("Delete", lambda: x("Rig", "Skin"))]; print("RESULT made", made, "expected", POS[0], "is", length()); n = POS[0]
     for t in range(3): walk([*range(n, -1, -1), *range(n + 1)], f"both{t}", bad)
     report("posed, edited, rig+skin deleted", bad); bad = []
     go(n - 1); runtime.set_global(C, False); only("Rig"); tick()
-    want = state(); m = runtime.scrub_info(C, True)["length"]
+    want = state(); m = runtime.scrub_info(C, True).get("length", length())
     for t in range(3):
         for i in (0, m // 2, m): go(i)
-    d = diff(want, state()); print("RESULT own history", m, "->", runtime.scrub_info(C, True)["length"], len(d), d[:3])
+    d = diff(want, state()); print("RESULT own history", m, "->", runtime.scrub_info(C, True).get("length", length()), len(d), d[:3])
 if __name__ == "__main__":
     try: main()
     except Exception:

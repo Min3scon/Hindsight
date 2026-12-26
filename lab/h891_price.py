@@ -4,7 +4,7 @@ if len(sys.argv) > 1 and sys.argv[1] == "one":
     from h891_rig import *
     H.fresh(); prefs.FORCE["record_scope"] = "EVERYTHING"; ops.mesh.primitive_cube_add(); tick(); L.track_all(); datarec.set_file_tracked(True); runtime.set_global(C, True); tick()
     def ms(f): t = time.perf_counter(); f(); return (time.perf_counter() - t) * 1000
-    def step(l, f): f(); C.view_layer.update(); L.tick_like(l); return ms(tick)
+    def step(l, f): f(); C.view_layer.update(); return ms(lambda: (L.tick_like(l), tick()))
     out = {"add": step("Add", lambda: rig(300))}; out["pose"] = st.median([step("Pose", lambda i=i: pose(i)) for i in range(7)])
     out["delete"] = step("Delete", lambda: x("Rig")); n = length(); b, f = [], []
     for i in range(7): b.append(ms(lambda: runtime.goto(C, n - 1))); tick(); f.append(ms(lambda: runtime.goto(C, n))); tick()
