@@ -303,7 +303,10 @@ def _recreate_object(scene, uid, body, snap):
         persistence._warn_once(f"{body.get('name')} can't be brought back: its data is gone")
         refused(path=uid)       # the next look makes no step of it; a path of its own: the line above has said it
         return None
-    ob = bpy.data.objects.new(body.get("name") or "Object", data)
+    picture = isinstance(data, bpy.types.Image)     # an empty's: objects.new() refuses it
+    ob = bpy.data.objects.new(body.get("name") or "Object", None if picture else data)
+    if picture or ob.type == "ARMATURE":        # (setting it builds an armature's pose)
+        ob.data = data
     ob[idmap.UID_PROP] = uid
     idmap.note(ob, uid)
     note_name(ob, body.get("name") or "Object")
@@ -350,4 +353,7 @@ def _recreate_object(scene, uid, body, snap):
         _write_group(_sys_group(ob, create=True), body["sys"])
     if isinstance(body.get("anim"), dict):
         write_anim_of(ob, body["anim"])         # D135
+    if ob.type == "ARMATURE":       # the body holds no pose: its own state does, and no step of its own may be crossed
+        from .. import datarec
+        write_pose(ob, datarec.last_recorded(uid, "object", POSE_KEY))
     return ob
