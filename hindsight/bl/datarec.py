@@ -1153,11 +1153,13 @@ def commit(label: str = "Change", uids=None, mesh: bool = True, settled: bool = 
     goes into the same step."""
     with idmap.frame():
         fc = idmap.frame_cache()
-        fc["structs"] = {}          # nothing is written while a commit reads
+        if fc is not None:
+            fc["structs"] = {}          # nothing is written while a commit reads
         try:
             return _commit(label, uids, mesh, settled)
         finally:
-            fc.pop("structs", None)
+            if fc is not None:
+                fc.pop("structs", None)
 
 
 def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
