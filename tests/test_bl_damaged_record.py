@@ -919,6 +919,31 @@ def test_an_object_is_tied_to_what_its_constraints_modifiers_and_drivers_point_a
     assert want <= own_tied(a)
 
 
+def test_a_nodes_modifier_with_a_value_of_its_own_ties_what_it_points_at():
+    """4.2 gives its values as a view, not a list."""
+    two_objects("nodes")
+    ob, group = bpy.data.objects[R.NAME], bpy.data.node_groups.new("G", "GeometryNodeTree")
+    keys = [group.interface.new_socket(n, in_out="INPUT", socket_type="NodeSocket" + n).identifier for n in ("Object", "Float")]
+    mod = ob.modifiers.new("m", "NODES")
+    mod.node_group = group
+    for key, value in zip(keys, (bpy.data.objects[OTHER], 2.5)):
+        if hasattr(mod, "properties"):
+            getattr(mod.properties.inputs, key).value = value
+        else:
+            mod[key] = value
+    assert f"object {bpy.data.objects[OTHER].session_uid}" in own_tied(runtime.history_of(ob).uid)
+
+
+def test_a_step_whose_ties_cannot_be_looked_up_is_never_free():
+    real, persistence._was_tied = persistence._was_tied, lambda *_a: 1 / 0
+    try:
+        path, shapes = two_objects("unknown")
+    finally:
+        persistence._was_tied = real
+    change(path, unreadable(0))
+    opened(path, shapes, {R.NAME: 1, OTHER: 1})
+
+
 def test_the_parent_of_four_objects_cleared_at_once_comes_back_for_all_or_none():
     """One operation, a step for each object. Only the length of a record damaged: its step is whole, nothing is lost."""
     H.fresh()
