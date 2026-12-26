@@ -12,15 +12,17 @@ F = os.path.join(tempfile.mkdtemp(), "slashes.blend")
 
 
 def opened_with(path):
-    """Saved at position 0 with the other system's slashes; opened with `path` there, before Hindsight looks."""
+    """Saved at position 0 with the other system's slashes; opened with `path` there, before Hindsight looks. The first
+    opening writes the other slashes back: every Blender turns them as it opens a file, also one of its own."""
+    paths = [OTHER + "x" + OTHER, path]
     @bpy.app.handlers.persistent
     def as_blender(*_a):
-        bpy.context.scene.render.filepath = path
+        bpy.context.scene.render.filepath = paths.pop(0)
     state = lambda: sorted((h.uid, h.cursor, len(h.entries)) for h in runtime.reg().histories.values())
     H.fresh()
     prefs.FORCE["record_scope"] = "EVERYTHING"
-    bpy.context.scene.render.filepath = OTHER + "x" + OTHER
     bpy.ops.wm.save_as_mainfile(filepath=F)
+    bpy.app.handlers.load_post.insert(0, as_blender)
     bpy.ops.wm.open_mainfile(filepath=F)
     for do in (lambda: None, bpy.ops.mesh.primitive_cube_add, lambda: setattr(bpy.context.object, "location", (2, 0, 0)),
                lambda: runtime.global_goto(bpy.context, 0)):
@@ -30,8 +32,8 @@ def opened_with(path):
         datarec.tick(flush=True)
     was = state()
     assert was and all(c == 0 for _u, c, _n in was), was
+    assert bpy.context.scene.render.filepath == OTHER + "x" + OTHER, bpy.context.scene.render.filepath
     bpy.ops.wm.save_as_mainfile(filepath=F)
-    bpy.app.handlers.load_post.insert(0, as_blender)
     bpy.ops.wm.open_mainfile(filepath=F)
     bpy.app.handlers.load_post.remove(as_blender)
     return was, state()
