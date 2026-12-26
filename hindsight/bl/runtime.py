@@ -11,7 +11,7 @@ import bpy
 import numpy as np
 from bpy.app.handlers import persistent
 
-from ..core import delta as D, globaltl, store, topopack
+from ..core import delta as D, globaltl, persist, store, topopack
 from ..core.delta import view_bits
 from ..core.history import History, MeshState, known
 from ..core.registry import Registry, new_uid
@@ -259,6 +259,7 @@ def step_payload(entry):
         from ..core.step import step_to_bytes  # local: tests patch core.step.step_to_bytes
         return step_to_bytes(st, JOURNAL_CODEC, 0)
     fn.size = entry.nbytes()
+    fn.op, fn.step = persist._group(entry), st
     fn.on_main = MESH_STEPS_ON_MAIN and st is not None and bool((st.extra or {}).get("_snapshots"))
     return fn
 
@@ -1429,7 +1430,17 @@ _GEN = [0]       # counts depsgraph updates, undo and file loads (scrub_info's c
 @persistent
 def on_depsgraph(scene, depsgraph=None) -> None:
     _GEN[0] += 1           # also while suspended or switched off: what is visible may have changed
+    if depsgraph is not None:
+        datarec.adapters.drivers.wrote(depsgraph)       # (also in a jump of ours)
     _on_depsgraph(scene, depsgraph)
+
+
+@persistent
+def on_frame(scene, depsgraph=None) -> None:
+    if depsgraph is not None:
+        for nt in datarec.adapters.drivers.wrote(depsgraph, True):      # (their numbers are others now: 4.2 tells nobody)
+            datarec.adapters.material_changed(nt)
+            datarec.adapters.value_changed(nt)
 
 
 @guard.guarded("recorder", where="on_depsgraph")
@@ -1632,7 +1643,7 @@ def _after_native_undo() -> None:
             commit_edit(obj, "Edit")
 
 
-_HANDLERS = (("depsgraph_update_post", on_depsgraph), ("undo_post", on_undo), ("redo_post", on_redo))
+_HANDLERS = (("depsgraph_update_post", on_depsgraph), ("frame_change_post", on_frame), ("undo_post", on_undo), ("redo_post", on_redo))
 
 
 def ensure_handlers() -> list:
@@ -1839,6 +1850,7 @@ def _jump(h, pos: int, final: bool, acc: dict | None, at: dict) -> dict:
             _goto_history(h, p, final, acc)
         changes = _goto_history(h, pos, final, acc)
         if own:
+            datarec.let_drivers_run()
             if acc["wrote"] and final and not IN_HANDLER[0] and acc["object_mode"] and datarec.push_undo():
                 datarec.note_jump(acc["hists"], acc["vb"], acc["va"], acc["meshes"])
             datarec.resolve_missing_refs()
@@ -1938,6 +1950,8 @@ def _jump(h, pos: int, final: bool, acc: dict | None, at: dict) -> dict:
             if relink_last:
                 datarec.write(ob, st, data_keys, True)
                 wrote_data = True
+    if acc is None:
+        datarec.let_drivers_run()       # (before the jump goes onto Blender's undo stack)
     why = _refused(h, pos) or (NO_MEMORY_TEXT.format(n=h.cursor) if h.cursor != pos else "")
     if why:
         tell(why)
@@ -3059,7 +3073,10 @@ def _saved_or_dropped(rec, u, left) -> dict:
         if e.target == u and e.meta.get("label") == OUTSIDE_LABEL and _take(left, [e]):
             for r in getattr(h.step(i), "records", ()):
                 old.update({k: known(old[k], a, p) for p, (a, _b) in r.changes.items() if (k := (r.adapter, p)) in old})
-    return old
+    if not any(isinstance(v, dict) and v.get("custom") for v in old.values()):     # (looking the object up takes time)
+        return old
+    ob = idmap.find(u) or find_object(u)
+    return {k: adapters.as_in_file(ob, k[1], v) for k, v in old.items()}
 
 
 def _to_the_end(ob, u, h, st, left) -> bool:
