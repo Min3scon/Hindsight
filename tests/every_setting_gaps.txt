@@ -35,20 +35,12 @@
 444 4.2+ Volume. use_fake_user
 444 4.2+ World. use_fake_user
 747 4.2+ ClothModifier.point_cache. frame_end frame_start name use_library_path
-747 4.2+ ClothModifier.settings.effector_weights. all apply_to_hair_growing boid charge curve_guide drag force gravity harmonic lennardjones magnetic smokeflow texture turbulence vortex wind
-747 4.2+ CollisionModifier.settings. absorption cloth_friction damping damping_factor damping_random friction_factor friction_random permeability stickiness thickness_inner thickness_outer use use_culling use_normal use_particle_kill
-747 4.2+ FluidModifier.domain_settings.effector_weights. all apply_to_hair_growing boid charge curve_guide drag force gravity harmonic lennardjones magnetic smokeflow texture turbulence vortex wind
-747 4.2+ Object.field. apply_to_location apply_to_rotation distance_max distance_min falloff_power falloff_type flow guide_clump_amount guide_clump_shape guide_free guide_kink_amplitude guide_kink_axis guide_kink_frequency guide_kink_shape guide_kink_type harmonic_damping noise radial_falloff radial_max radial_min seed shape size source_object strength texture_mode type use_absorption use_global_coords use_gravity_falloff use_guide_path_add use_guide_path_weight use_max_distance use_min_distance use_multiple_springs use_radial_max use_radial_min use_smoke_density wind_factor z_direction
-747 4.2+ Object.rigid_body. angular_damping collision_collections collision_margin collision_shape deactivate_angular_velocity deactivate_linear_velocity enabled friction kinematic linear_damping mass mesh_source restitution type use_deactivation use_deform use_margin use_start_deactivated
-747 4.2+ ParticleSettings.effector_weights. all apply_to_hair_growing boid charge curve_guide drag force gravity harmonic lennardjones magnetic smokeflow texture turbulence vortex wind
-747 4.2+ ParticleSettings.force_field_1. apply_to_location apply_to_rotation distance_max distance_min falloff_power flow harmonic_damping noise seed size strength type use_absorption use_global_coords use_gravity_falloff use_max_distance use_min_distance use_multiple_springs wind_factor z_direction
-747 4.2+ ParticleSettings.force_field_2. apply_to_location apply_to_rotation distance_max distance_min falloff_power flow harmonic_damping noise seed size strength type use_absorption use_global_coords use_gravity_falloff use_max_distance use_min_distance use_multiple_springs wind_factor z_direction
-747 4.2+ ParticleSystem. child_seed invert_vertex_group_clump invert_vertex_group_density invert_vertex_group_field invert_vertex_group_kink invert_vertex_group_length invert_vertex_group_rotation invert_vertex_group_roughness_1 invert_vertex_group_roughness_2 invert_vertex_group_roughness_end invert_vertex_group_size invert_vertex_group_tangent invert_vertex_group_twist invert_vertex_group_velocity name parent reactor_target_object use_hair_dynamics use_keyed_timing
-747 4.2+ ParticleSystem.cloth.collision_settings. collision_quality distance_min impulse_clamp
-747 4.2+ ParticleSystem.cloth.settings. air_damping bending_damping bending_stiffness density_strength density_target internal_friction mass pin_stiffness quality voxel_cell_size
+747 4.2+ Object.field. source_object
+747 4.2+ ParticleSettings.force_field_1. apply_to_location apply_to_rotation distance_max distance_min falloff_power flow harmonic_damping noise seed size strength use_absorption use_global_coords use_gravity_falloff use_max_distance use_min_distance use_multiple_springs wind_factor z_direction
+747 4.2+ ParticleSettings.force_field_2. apply_to_location apply_to_rotation distance_max distance_min falloff_power flow harmonic_damping noise seed size strength use_absorption use_global_coords use_gravity_falloff use_max_distance use_min_distance use_multiple_springs wind_factor z_direction
+747 4.2+ ParticleSystem. parent reactor_target_object
 747 4.2+ ParticleSystem.point_cache. filepath frame_end frame_start frame_step name use_external use_library_path
 747 4.2+ SoftBodyModifier.point_cache. frame_end frame_start frame_step name use_library_path
-747 4.2+ SoftBodyModifier.settings.effector_weights. all apply_to_hair_growing boid charge curve_guide drag force gravity harmonic lennardjones magnetic smokeflow texture turbulence vortex wind
 747 4.2-4.5 ClothModifier.point_cache. compression
 747 4.2-4.5 ParticleSystem.point_cache. compression
 747 4.2-4.5 SoftBodyModifier.point_cache. compression
@@ -57,55 +49,31 @@
 748 4.2+ Lightgroup. name
 748 4.2+ Scene. frame_preview_end frame_preview_start lock_frame_selection_to_range show_keys_from_selected_only show_subframe use_preview_range
 748 4.2+ Scene.cursor. location rotation_axis_angle rotation_euler rotation_mode rotation_quaternion
-748 4.2+ Scene.display.shading. background_color background_type cavity_ridge_factor cavity_type cavity_valley_factor color_type curvature_ridge_factor curvature_valley_factor light object_outline_color render_pass shadow_intensity show_backface_culling show_cavity show_object_outline show_shadows show_specular_highlight show_xray show_xray_wireframe single_color studiolight_background_alpha studiolight_background_blur studiolight_intensity studiolight_rotate_z type use_compositor use_dof use_scene_lights use_scene_lights_render use_scene_world use_scene_world_render use_studiolight_view_rotation use_world_space_lighting xray_alpha xray_alpha_wireframe
-748 4.2+ Scene.eevee.ray_tracing_options. denoise_bilateral denoise_spatial denoise_temporal resolution_scale screen_trace_quality screen_trace_thickness trace_max_roughness use_denoise
-748 4.2+ Scene.hydra. export_method
-748 4.2+ Scene.render.bake. cage_extrusion filepath height margin margin_type max_ray_distance normal_b normal_g normal_r normal_space save_mode target use_automatic_name use_cage use_clear use_pass_color use_pass_diffuse use_pass_direct use_pass_emit use_pass_glossy use_pass_indirect use_pass_transmission use_selected_to_active use_split_materials view_from width
-748 4.2+ Scene.rigidbody_world. collection constraints enabled solver_iterations substeps_per_frame time_scale use_split_impulse
-748 4.2+ Scene.rigidbody_world.effector_weights. all apply_to_hair_growing boid charge collection curve_guide drag force gravity harmonic lennardjones magnetic smokeflow texture turbulence vortex wind
+748 4.2+ Scene.rigidbody_world. collection constraints
+748 4.2+ Scene.rigidbody_world.effector_weights. collection
 748 4.2+ Scene.rigidbody_world.point_cache. frame_end frame_start name use_library_path
 748 4.2+ Scene.safe_areas. action action_center title title_center
-748 4.2+ Scene.sequencer_colorspace_settings. name
 748 4.2+ SceneRenderView. file_suffix name use
 748 4.2+ TimelineMarker. frame name
-748 4.2+ ViewLayer.freestyle_settings. as_render_pass crease_angle kr_derivative_epsilon mode sphere_radius use_culling use_material_boundaries use_ridges_and_valleys use_smoothness use_suggestive_contours use_view_map_cache
 748 4.2+ World. use_eevee_finite_volume
-748 4.2+ World.light_settings. ao_factor distance
-748 4.2+ World.mist_settings. depth falloff height intensity start use_mist
 748 4.2-4.5 Scene. use_nodes
 748 4.2-4.5 Scene.rigidbody_world.point_cache. compression
 748 4.2-4.5 World. use_nodes
 748 4.2-5.0 World. lightgroup
 748 5.0+ Scene. time_jump_delta time_jump_unit
-748 5.0+ Scene.render.bake. displacement_space type use_lores_mesh use_multires
-748 5.2+ Scene.eevee.ray_tracing_options. backface_radiance_scale use_backface_hit
 748 5.3+ Scene. wrap_timeline_navigation
 749 4.2+ CompositorNodeTree. use_viewer_border
 749 4.2+ GeometryNodeTree. is_mode_edit is_mode_object is_mode_sculpt is_modifier is_tool is_type_curve is_type_mesh use_wait_for_click
 749 4.2+ Node. color height hide location show_options show_preview show_texture use_custom_color width
-749 4.2+ Node.color_mapping. blend_color blend_factor blend_type brightness contrast saturation use_color_ramp
-749 4.2+ Node.color_mapping.color_ramp. color_mode hue_interpolation interpolation
-749 4.2+ Node.format. cineon_black cineon_gamma cineon_white color_depth color_management color_mode compression exr_codec jpeg2k_codec quality tiff_codec use_cineon_log use_jpeg2k_cinema_48 use_jpeg2k_cinema_preset use_jpeg2k_ycc use_preview views_format
-749 4.2+ Node.format.linear_colorspace_settings. name
-749 4.2+ Node.format.stereo_3d_format. anaglyph_type display_mode interlace_type use_interlace_swap use_sidebyside_crosseyed use_squeezed_frame
-749 4.2+ Node.format.view_settings. exposure gamma use_curve_mapping
-749 4.2+ Node.image_user. frame_duration frame_offset frame_start tile use_auto_refresh use_cyclic
+749 4.2+ Node.image_user. tile
 749 4.2+ Node.mapping. black_level clip_max_x clip_max_y clip_min_x clip_min_y use_clip white_level
-749 4.2+ Node.texture_mapping. mapping mapping_x mapping_y mapping_z max min rotation scale translation use_max use_min vector_type
 749 4.2+ NodeTree. color_tag description
 749 4.2-4.2 GeometryNodeTree. is_type_point_cloud
-749 4.2-4.5 Node.format. file_format
-749 4.2-4.5 Node.format.view_settings. use_hdr_view
 749 4.5+ GeometryNodeTree. is_mode_paint is_type_grease_pencil is_type_pointcloud
 749 4.5+ Node. warning_propagation
-749 4.5+ Node.format.view_settings. use_white_balance white_balance_tint
 749 4.5+ NodeTree. default_group_node_width
-749 4.5-4.5 Node.format.view_settings. white_balance_temperature
 749 5.0+ GeometryNodeTree. show_modifier_manage_panel
-749 5.0+ Node.format. media_type use_exr_interleave
-749 5.0+ Node.format.display_settings. emulation
 749 5.1+ GeometryNodeTree. node_tool_idname
-749 5.1+ Node.format.view_settings. white_balance_temperature
 749 5.2+ CompositorNodeTree. is_strip_modifier
 749 5.3+ CompositorNodeTree. allow_usage_in_scene_compositor_effect
 749 5.3+ NodeTree.interface.root_panel. default_closed description
@@ -114,13 +82,10 @@
 750 4.2+ CameraBackgroundImage.image_user. frame_duration frame_offset frame_start tile use_auto_refresh use_cyclic
 750 4.2+ Key. eval_time
 750 4.2+ Material. preview_render_type use_preview_world
-750 4.2+ Material.lineart. intersection_priority mat_occlusion use_intersection_priority_override use_material_mask use_material_mask_bits
 750 4.2+ Mesh. use_mirror_topology use_mirror_vertex_groups use_mirror_x use_mirror_y use_mirror_z use_paint_mask use_paint_mask_vertex
 750 4.2+ Modifier. use_pin_to_last
 750 4.2+ Object.animation_visualization.motion_path. bake_location frame_after frame_before frame_end frame_start frame_step range show_frame_numbers show_keyframe_action_all show_keyframe_highlight show_keyframe_numbers type use_camera_space_bake
-750 4.2+ Object.display. show_shadows
 750 4.2+ Object.light_linking. blocker_collection receiver_collection
-750 4.2+ Object.lineart. crease_threshold intersection_priority usage use_crease_override use_intersection_priority_override
 750 4.2+ ShapeKey. lock_shape
 750 4.2+ Spline. hide
 750 4.2+ TextBox. height width x y
@@ -149,4 +114,4 @@
 752 4.2+ FModifierStepped. frame_offset frame_step use_frame_end use_frame_start
 752 4.2-4.5 Action. id_root
 752 4.5+ FModifierNoise. lacunarity roughness use_legacy_noise
-752 4.5-4.5 FCurve. array_index color_mode data_path extrapolation lock mute
+752 4.5-4.5 FCurve. array_index color_mode data_path extrapolation
