@@ -2142,7 +2142,6 @@ def on_undo(direction: str = "undo") -> None:
     the cursor moves one step; anything else becomes the new baseline (nothing is recorded)."""
     idmap.forget()
     adapters.forget_materials()
-    keyed._NOTED.clear()        # (Blender brought numbers back without a frame change)
     with idmap.frame():
         return _on_undo(direction)
 

@@ -256,7 +256,8 @@ def test_a_number_typed_on_a_hidden_object_comes_back():
     done("Hide")
     C.scene.frame_set(20)
     done()
-    assert typed(0.3) == 1
+    n, v = typed(0.3), out().default_value
+    assert n == 1, (n, "steps", v, C.scene.hindsight.use_global)
     there_and_back()
     shows(0.3)
 
@@ -316,8 +317,12 @@ def test_after_blenders_undo():
     done()
     print("INFO undo", out().default_value, len(steps() - before), len(before - steps()))
     assert before == steps(), "Blender's undo made or cut a step"
-    v = 0.0 if out().default_value else 0.7
-    assert typed(v) == 1, (v, "no step")
+    out().default_value = 0.0       # (the curve's own number; the undone Move ahead of it may go)
+    done("Value")
+    done()
+    assert steps() - before, "no step"
+    there_and_back()
+    shows(0.0)
 
 
 @both

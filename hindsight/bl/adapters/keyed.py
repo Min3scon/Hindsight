@@ -6,7 +6,7 @@ import contextlib
 import bpy
 from .. import idmap
 from .drivers import _fcurves, _live
-from .keys import ACT_PREFIX, ANIMATED, LMAT_PREFIX, LWORLD_PREFIX, MAT_PREFIX, NG_PREFIX, WORLD_PREFIX
+from .keys import ACT_PREFIX, LMAT_PREFIX, LWORLD_PREFIX, MAT_PREFIX, NG_PREFIX, WORLD_PREFIX
 from .materials import _set_socket, _socket_value
 
 _FRAME = [None]         # the frame the timer saw last
@@ -78,11 +78,10 @@ def take_curves(idb, vals, new) -> bool:
         a = vals.get(k)
         if a is b or not isinstance(b, dict) or (nt := tree_of(k[1])) is None:
             continue
-        curves, ad, noted = _curves(nt), nt.animation_data, nt.session_uid in _NOTED
+        curves, noted = _curves(nt), nt.session_uid in _NOTED
         if any(v != _number(b, n) for n, v in _live_numbers(nt, curves).items()) or not _note(nt, curves):
             continue            # (kept from before the frame changed, or nothing changed)
-        played = (noted and isinstance(idb, bpy.types.Object) and idb.visible_get() and ad.action_influence == 1
-                  and ad.action_blend_type == "REPLACE" and not ad.use_tweak_mode)
+        played = noted and isinstance(idb, bpy.types.Object) and idb.visible_get()
         nums = {n: v for n, v in curves.items() if isinstance(a, dict) and _number(a, n) not in (None, v)
                 and (_number(b, n) == v or played and _number(b, n) == _number(a, n) and None not in (v if isinstance(v, list) else ()))}
         if nums:
@@ -137,7 +136,7 @@ def settle_curves(vals, k, nt, h) -> None:
         kept = {}
     for n in curves if isinstance(vals[k], dict) else ():
         want, sock = _number(vals[k], n), nt.nodes[n].outputs[0]
-        if want is not None and ANIMATED not in (want if isinstance(want, list) else [want]):
+        if want is not None:
             if _socket_value(sock) != (want := kept.get(n, want)):
                 _set_socket(sock, want)
             nums[n] = _socket_value(sock)
