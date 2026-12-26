@@ -893,10 +893,11 @@ def tick(flush: bool = False) -> None:
                 and marker[0] > 0)
     if marker is not None and _OPS["marker"] is None:
         _OPS["marker"] = marker
-    if not _DIRTY and not finished:
+    scene = "" if idle or finished else _scene_waits()
+    if not _DIRTY and not finished and not scene:
         return
     settled = bool(_DIRTY) and (flush or _now() - max(_DIRTY.values()) >= _settle_time())
-    if finished or settled:
+    if finished or settled or scene:
         prev = _OPS["marker"]
         _OPS["marker"] = marker
         if idle:
@@ -910,6 +911,8 @@ def tick(flush: bool = False) -> None:
         if finished:
             kind = _last_op_kind(prev)
             finish_operation(_last_label(), select_only=kind == "select", topology=kind != "transform")
+        elif scene:
+            finish_operation(scene)
         else:
             refresh_mesh_users()
             commit(label="Change", uids=None, mesh=True, settled=True)
@@ -1438,6 +1441,18 @@ def _scenes_made(targets: list) -> None:
             _journal_new(u)
             _MADE.add(u)
             targets.append(u)
+
+
+def _scene_waits() -> str:
+    """#972: a script made or deleted a scene since the last commit (no operator and no update tells of it): what to
+    call that step. A scene a jump or Blender's undo made or removed is recorded already, or has no values."""
+    ev, known = tracked_uids(), _SCENES_SEEN[0] or set()
+    if not known & ev:
+        return ""
+    here = {idmap.claim(sc) for sc in bpy.data.scenes if sc.library is None}
+    if here - known - _rt().reg().everything - _rt().reg().disabled - {None}:
+        return "New Scene"
+    return "Delete Scene" if any(is_scene_state(u) for u in known & ev - here) else ""
 
 
 def is_scene_state(uid: str) -> bool:
