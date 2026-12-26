@@ -1713,6 +1713,10 @@ def write(idb, st: MeshState, data_keys: dict, shape: bool = False) -> None:
             if k in now and (k[1] in dna or not k[1].startswith(adapters.keys.DNA_PREFIX)):
                 inv = k[1] in (adapters.INV_LOOSE, adapters.INV_GROUPS)
                 st.values[k] = [u for u in now[k] if u not in waits] if inv else now[k]
+    if adapters._movie_playing():
+        # #989: a frame leaves the scene's settings alone: what this place holds is not what the scene has, and the
+        # first look after Movie Mode would record the difference and cut every step ahead. That look is the baseline
+        st.values.pop(("scene", "settings"), None)
     _DIRTY.pop(idmap.uid_of(idb), None)
     objects = st.values.get(("scene", "objects")) if "objects" in data_keys.get("scene", ()) else None
     if isinstance(objects, (list, tuple, set, frozenset)):
