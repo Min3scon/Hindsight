@@ -1182,13 +1182,57 @@ fn record<'py>(
     })
 }
 
+/// A step ready for the codec, with nothing of Python's in it.
+struct Body {
+    text: [String; 4], // kind, label, mode, target
+    seq: u64,
+    time: f64,
+    extra: Vec<u8>,
+    n_deltas: usize,
+    sizes: [Option<usize>; 3], // before, after, records
+    snaps: Option<Vec<(String, usize)>>,
+    quick: bool,
+    raw: Vec<u8>,
+    id: u8,
+    strong: bool,
+}
+
+impl Body {
+    fn press(&self) -> Result<Vec<u8>, StepErr> {
+        let ([kind, label, mode, target], [before, after, records]) = (&self.text, self.sizes);
+        let snaps = self.snaps.as_ref().map(|v| v.iter().map(|(u, n)| (u.as_str(), *n)).collect());
+        let (seq, time, extra, n_deltas, quick) = (self.seq, self.time, &self.extra[..], self.n_deltas, self.quick);
+        assemble(&Layout { kind, seq, time, label, mode, target, extra, n_deltas, before, after, snaps, records, quick }, &self.raw, self.id, self.strong)
+    }
+}
+
+/// A step's blob being made on a thread of the engine's that never holds a Python state: a Python thread beside
+/// Blender's operators crashes Blender 4.2 to 5.0 (#481).
+#[pyclass(module = "hindsight_native")]
+struct StepJob(Option<std::thread::JoinHandle<Result<Vec<u8>, StepErr>>>);
+
+#[pymethods]
+impl StepJob {
+    fn done(&self) -> bool {
+        self.0.as_ref().map_or(true, |t| t.is_finished())
+    }
+
+    /// The blob, waited for if need be; once.
+    fn result<'py>(&mut self, py: Python<'py>) -> PyResult<Bound<'py, PyBytes>> {
+        let t = self.0.take().ok_or_else(|| PyRuntimeError::new_err("the step's blob was taken already"))?;
+        let r = py.allow_threads(|| t.join()).map_err(|_| PyRuntimeError::new_err("the step's thread failed"))?;
+        Ok(PyBytes::new_bound(py, &r.map_err(err)?))
+    }
+}
+
 /// step_encode(kind, seq, time, label, mode, target, extra JSON bytes, deltas, before, after, snaps,
 /// records, quick, codec, strong) -> the step blob. `deltas` is [(key, indices, values, itemsize,
 /// width, exists before, exists after, add)] (packed here, GIL released); `before`, `after` and each snapshot of
 /// `snaps` ([(uid, parts)]) are lists of buffers (packed records, snapshot blob pieces), `records`
 /// is JSON bytes or None. The parts are copied once into the body; the codec and the checksum run
-/// without the GIL.
+/// without the GIL. later: a StepJob, whose thread runs them.
 #[pyfunction]
+#[pyo3(signature = (kind, seq, time, label, mode, target, extra, deltas, before, after, snaps, records, quick, name, strong, later=false))]
 #[allow(clippy::too_many_arguments)]
 fn step_encode<'py>(
     py: Python<'py>,
@@ -1207,7 +1251,8 @@ fn step_encode<'py>(
     quick: bool,
     name: &str,
     strong: bool,
-) -> PyResult<Bound<'py, PyBytes>> {
+    later: bool,
+) -> PyResult<PyObject> {
     guard(|| {
         let ex = input(extra)?;
         let ins = take_deltas(deltas)?;
@@ -1239,24 +1284,25 @@ fn step_encode<'py>(
             raw.extend_from_slice(r.get());
             Some(r.get().len())
         };
-        let l = Layout {
-            kind,
+        let body = Body {
+            text: [kind, label, mode, target].map(String::from),
             seq,
             time,
-            label,
-            mode,
-            target,
-            extra: ex.get(),
+            extra: ex.get().to_vec(),
             n_deltas,
-            before: before_n,
-            after: after_n,
-            snaps: if has_snaps { Some(uids.iter().map(|(u, n)| (u.as_str(), *n)).collect()) } else { None },
-            records: rec_n,
+            sizes: [before_n, after_n, rec_n],
+            snaps: has_snaps.then_some(uids),
             quick,
+            raw,
+            id: resolve_name(name),
+            strong,
         };
-        let id = resolve_name(name);
-        let out = py.allow_threads(|| assemble(&l, &raw, id, strong)).map_err(err)?;
-        Ok(PyBytes::new_bound(py, &out))
+        if later {
+            let t = std::thread::Builder::new().name("hindsight-step".into()).spawn(move || body.press());
+            return Ok(StepJob(Some(t.map_err(|e| PyRuntimeError::new_err(e.to_string()))?)).into_py(py));
+        }
+        let out = py.allow_threads(|| body.press()).map_err(err)?;
+        Ok(PyBytes::new_bound(py, &out).into_any().unbind())
     })
 }
 
