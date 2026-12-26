@@ -18,12 +18,16 @@ C = bpy.context
 # what beta 2 shows after opening its file: object -> x (it records no drawing: the pencil has its two strokes at every place)
 SHOWN = [{"O": 0}, {"O": 0, "Stroke": 0}, {"O": 0, "Pen": 0}, *[{"O": 0, "Pen": 2}] * 3,
          {"O": 0, "Pen": 2, "Cube": 0}, {"O": 0, "Pen": 2, "Cube": 4}]
+VISITED = set()
 
 
 def check(place, was, what):
+    VISITED.add(place)
     now, shown = look(), dict(SHOWN[min(place, len(SHOWN) - 1)])
-    if bpy.app.version >= (4, 3):       # #848: the deleted pencil object of a 4.2 file isn't there at place 1
+    if bpy.app.version >= (4, 3):       # #848: the deleted pencil object of a 4.2 file isn't there at place 1, and
         now.pop("Stroke", None); shown.pop("Stroke", None)
+        if VISITED & {0, 1} and "Pen" not in now:       # Pen, converted under a new id, not after a place without it
+            shown.pop("Pen", None)
     assert steps() == was, (what, place, "steps", was, steps())
     assert {n: x[0] for n, x in now.items()} == shown, (what, place, {n: x[0] for n, x in now.items()})
     for name in {"Pen", "Stroke"} & set(now):
