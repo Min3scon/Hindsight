@@ -1776,6 +1776,14 @@ def _owner_merge(ob, target: str, st: MeshState, keys, was) -> MeshState | None 
     return ost
 
 
+def _reads_anew(h, i: int) -> bool:
+    """#837: step i gives its object another mesh, and the object's next mesh step is of that mesh with no switch (#157)
+    between: another object records the mesh"""
+    e = h.entries[i]
+    return ((e.meta.get("extra") or {}).get("mesh") == "changed" and datarec.next_switch(h, e.target, i + 1) is None
+            and any(x.target == e.target and x.meta.get("kind") != DATA for x in h.entries[i + 1:]))
+
+
 def _crossings(h, pos: int, states: dict, movers, at: dict):
     """h.goto(pos) in parts, each crossed once the one before it is written (lazily). #157: a step that switches
     which mesh an object's mesh state is of is crossed on its own and writes nothing: what is written before it is
@@ -1786,14 +1794,20 @@ def _crossings(h, pos: int, states: dict, movers, at: dict):
     def cross(to):
         at.update(cursor=h.cursor, states=states, held={m: states[m].to_snapshot() for m in movers})
         return at["cursor"], h.goto(to, states, join_hook=_join_hook)
-    sw = [i for i in range(min(h.cursor, pos), max(h.cursor, pos)) if datarec.is_switch(es[i].meta)]
+    sw = [i for i in range(min(h.cursor, pos), max(h.cursor, pos)) if datarec.is_switch(es[i].meta) or _reads_anew(h, i)]
     for i in (sw if fwd else sw[::-1]):
         yield cross(i if fwd else i + 1)
         step = h.step(i) if h.cursor == (i if fwd else i + 1) else None
         if step is None:
             return                      # a step before the switch, or the switch itself, can't be crossed
-        cross(i + 1 if fwd else i)
         target = es[i].target
+        if not datarec.is_switch(es[i].meta):       # #837: the steps on its other side are of the mesh it uses then
+            yield cross(i + 1 if fwd else i)
+            ob = find_object(target)
+            if ob is not None and target in states:
+                states[target].set_snapshot(meshio.read_snapshot(ob.data, ob=ob, extras=extras_on(ob) or topo_extras_on(ob)))
+            continue
+        cross(i + 1 if fwd else i)
         if target in states:            # D197: a DATA step with no records, so its state is set here
             states[target].set_snapshot(step.extra[SNAPSHOTS_KEY]["after" if fwd else "before"])
         ob = find_object(target)
