@@ -427,7 +427,7 @@ def test_new_objects_are_recorded_after_a_jump_over_a_new_scene():
                 runtime._goto_history(h, k, True)
                 runtime._tick_once()
                 datarec.tick()
-        assert datarec.adapter_ok("scene"), len(acts)
+        assert not datarec.guard.failed(), len(acts)
         s = L.max_seq()
         H.make_mesh(8, name="B")
         L.tick_like("add")

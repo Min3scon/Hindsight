@@ -335,10 +335,9 @@ def test_a_step_with_a_driver_holds_no_value_that_stayed():
 
 
 def test_a_driver_that_cannot_be_recorded_leaves_no_step():
-    """Drivers aren't read once their adapter is switched off after an error: no step with only the value one took over."""
+    """Drivers aren't read once their adapter fails: no step with only the value one took over."""
     s = Session("location", False)
-    ok = datarec.adapter_ok
-    with mock.patch.object(datarec, "adapter_ok", lambda aid: aid != "object" and ok(aid)):
+    with mock.patch.object(datarec.adapters.ADAPTERS["object"], "capture", mock.Mock(side_effect=RuntimeError("planted"))):
         s.do("Add Driver", lambda: add("location"), 0)
     assert not s.wrong, s.wrong
 

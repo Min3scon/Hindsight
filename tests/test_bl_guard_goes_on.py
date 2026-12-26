@@ -3,7 +3,7 @@ import os, sys; sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..")
 from unittest import mock
 import bpy
 import tests.harness as H
-from hindsight.bl import datarec, guard, multires, runtime
+from hindsight.bl import adapters, datarec, guard, multires, prefs, runtime
 
 
 def boom(*_a, **_k):
@@ -35,8 +35,7 @@ def stroke(ob, seed):
 
 def later():
     """The wait after an error is over."""
-    for part, (n, _t, what) in list(guard._TRIES.items()):
-        guard._TRIES[part] = n, 0.0, what
+    getattr(guard, "hurry", int)()       # (not in the version before)
     runtime._tick_once()
 
 
@@ -97,7 +96,32 @@ def test_edit_mode_visit_is_recorded_at_the_next_try():
     assert steps(ob) == n + 1 and not runtime._LEAVING, (steps(ob), n, runtime._LEAVING)
 
 
-for fn in (test_an_error_in_each_part_once, test_the_object_that_always_fails_is_named_and_the_other_recorded,
+def test_a_kind_that_fails_for_one_object_goes_on_for_the_others():
+    obs = scene("Bad", "Good")
+    prefs.FORCE["record_scope"] = "EVERYTHING"
+    for ob in obs:
+        H.enter(ob, "OBJECT")
+        datarec.set_tracked(ob, True)
+    bad, good = obs
+    n, real = [steps(o) for o in obs], adapters.ADAPTERS["rna"].capture
+
+    def op():
+        bpy.context.view_layer.update()
+        datarec.finish_operation("Move")
+
+    with mock.patch.object(adapters.ADAPTERS["rna"], "capture", lambda o: boom() if o == bad else real(o)):
+        for x in (1, 2):
+            bad.location.y = good.location.y = x
+            op()
+        assert [steps(o) for o in obs] == [n[0], n[1] + 2], [steps(o) for o in obs]
+        if hasattr(guard, "waiting"):
+            assert runtime.commit_waiting() and "'Bad'" in runtime._TOLD[0], "the jump goes over it"
+    runtime.commit_waiting()
+    assert steps(bad) == n[0] + 1, "its move is lost"
+
+
+for fn in (test_a_kind_that_fails_for_one_object_goes_on_for_the_others, test_an_error_in_each_part_once, test_the_object_that_always_fails_is_named_and_the_other_recorded,
            test_edit_mode_visit_is_recorded_at_the_next_try):
     H.run(fn)
+print("PRODUCT", guard.__file__)
 H.finish()
