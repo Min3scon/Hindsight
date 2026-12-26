@@ -24,6 +24,7 @@ import queue
 import shutil
 import tempfile
 import threading
+import time
 import uuid
 import weakref
 
@@ -736,7 +737,9 @@ def on_save_pre(*args, turning_off=False) -> None:
             guard.fail("saving", e2, "could not put the last save's history back in the .blend")
 
 
-_IDS = weakref.WeakKeyDictionary()     # a recorded step: the ids in it (it never changes)
+_READ = weakref.WeakSet()       # the recorded steps _hold_unused has read (a step never changes)
+_NAMED: dict = {}               # an id in them: one step it is in, not all (a list can name every object in every step)
+READ_S = 0.004                  # how long a save may read steps for this; the next one reads on
 
 
 def _hold_unused(text) -> None:
@@ -751,17 +754,29 @@ def _hold_unused(text) -> None:
         colls = {*loose._DATA_COLLS, "grease_pencils", "grease_pencils_v3"} - {"meshes", "volumes"}
         left = {u: d for c in colls for d in getattr(bpy.data, c, ())
                 if not d.users and d.library is None and (u := idmap.uid_of(d)) and idmap.find(u) == d}   # not a copy with its id
-        need = {}
-        for e in (e for h in runtime.reg().all() for e in reversed(h.entries) if e.kind == runtime.DATA):
-            if not left:
+        steps = [e for h in runtime.reg().all() for e in reversed(h.entries) if e.kind == runtime.DATA] if left else []
+        live = set(steps)
+        if any(u in _NAMED and _NAMED[u]() not in live for u in left):      # that step is gone: another may name it
+            _READ.clear()
+            _NAMED.clear()
+        extra = left.keys() - _NAMED.keys()     # what no step read so far names
+        stop = time.perf_counter() + READ_S
+        for e in steps:
+            if not extra:
                 break
-            if e not in _IDS:
-                try:
-                    _IDS[e] = ids_in(e)
-                except Exception:       # one that can't be read may name any of them
-                    need.update(left)
-                    break
-            need.update((u, left.pop(u)) for u in _IDS[e] & left.keys())
+            if e in _READ:
+                continue
+            try:
+                ids = ids_in(e) if time.perf_counter() < stop else None
+            except Exception:
+                ids = None
+            if ids is None:         # a step not read (yet) may name any of them
+                extra = ()
+                break
+            _READ.add(e)
+            _NAMED.update(dict.fromkeys(ids, weakref.ref(e)))       # the oldest one: a change made further back takes the newest
+            extra -= ids
+        need = {u: d for u, d in left.items() if u not in extra}
         if need:
             text[KEPT_PROP] = need
     except Exception as e:
