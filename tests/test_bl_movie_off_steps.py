@@ -2,7 +2,7 @@
 the scene's settings alone, so where a setting was recorded they differ from the place shown: no change a person made.
 Every check compares which steps exist, not how many. The first look after the last frame has to be the one after
 Movie Mode went off: an operator in between hides the fault."""
-import os
+import os, sys; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import tempfile
 
 import bpy
@@ -170,15 +170,20 @@ def the_other_scene():
     beat()
     L.track_all()
     beat()
+    m = steps()
     other.render.resolution_x = 640
     other.update_tag()
     datarec.commit("Resolution", uids=[idmap.uid_of(other)])
+    h = runtime.reg().history_for(idmap.uid_of(other))
+    k = len(h.entries) if h is not None else 0
+    check("two scenes: the other scene's setting is a step", len(steps() - m) == 1 and k, (len(steps() - m), k))
     beat()
     bpy.ops.hindsight.create_time_lapse()
     beat()
     a, s = steps(), C.scene
     s.frame_set(s.frame_end)
     s.frame_set(s.frame_start)
+    check("two scenes: the frames moved the other scene too", h.cursor < k, (h.cursor, k, pos()))
     off(s)
     beat()
     datarec.commit("look", uids=[idmap.uid_of(x) for x in bpy.data.scenes])
