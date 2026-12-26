@@ -67,20 +67,16 @@ def bend(g):
 H.fresh(); bpy.ops.mesh.primitive_cube_add(); L.track_all(); datarec.set_file_tracked(True); runtime.set_global(C, True); tick(); L.tick_like("Start"); tick()
 low = glen(); (bpy.ops.object.gpencil_add if OLD else bpy.ops.object.grease_pencil_add)(type="STROKE"); g = C.object; rec("Add"); g.location.x = 2; rec("Move"); top = glen()
 runtime.goto(C, low); tick(); settle()
-for d in list(D.grease_pencils) + list(getattr(D, "grease_pencils_v3", ())): (getattr(D, "grease_pencils_v3", None) or D.grease_pencils).remove(d) if not d.users else None
-hit = [0]; orig = geometry.write_geometry
-def bad(d, r, *a, **k):
-    if "GreasePencil" in d.bl_rna.identifier: hit[0] += 1; r = bend(r)
-    return orig(d, r, *a, **k)
-for m in list(sys.modules.values()):
-    if getattr(m, "write_geometry", None) is orig: m.write_geometry = bad
+f = os.path.join(os.environ["HS_OUT"], f"fz_{TREE}_{CASE}.blend"); bpy.ops.wm.save_as_mainfile(filepath=f); bpy.ops.wm.open_mainfile(filepath=f); os.remove(f); tick(); tick(); settle(); top = glen()
+hit = [0]; orig = geometry._write_gp
+def bad(d, r, *a, **k): hit[0] += 1; return orig(d, bend(r), *a, **k)
+geometry._write_gp = bad
 t = time.perf_counter(); e = ""
 try:
     for q in range(low + 1, top + 1): runtime.goto(C, q); tick(); settle()
 except Exception as x: e = f"RAISED {type(x).__name__}: {str(x)[:120]}"
 s = time.perf_counter() - t
-for m in list(sys.modules.values()):
-    if getattr(m, "write_geometry", None) is bad: m.write_geometry = orig
+geometry._write_gp = orig
 try: C.view_layer.update(); runtime.goto(C, low); tick(); runtime.goto(C, top); tick(); [o.evaluated_get(C.evaluated_depsgraph_get()) for o in C.scene.objects]
 except Exception as x: e += f" AFTER {type(x).__name__}: {str(x)[:120]}"
 print(T, f"SURVIVED hits={hit[0]} {s:.2f}s steps {top}->{glen()} {'SLOW' if s > 10 else ''} {e}", flush=True); os._exit(0)

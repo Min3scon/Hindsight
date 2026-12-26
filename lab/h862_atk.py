@@ -71,7 +71,7 @@ def look():
         if d not in datas: datas.append(d)
         out[n, "data"] = datas.index(d)
         out[n, "loc"] = rnd(ob.location)
-        out[n, "mats"] = tuple((m and m.name, m and rnd(m.grease_pencil.color)) for m in d.materials)
+        out[n, "mats"] = tuple((m and m.name, m and m.grease_pencil and rnd(m.grease_pencil.color)) for m in d.materials)
         for i, m in enumerate([*ob.modifiers, *getattr(ob, "grease_pencil_modifiers", ())]): out[n, "mod", i] = dump(m)
         for i, m in enumerate(ob.shader_effects): out[n, "fx", i] = dump(m)
         out[n, "layers"] = tuple(l.info if OLD else l.name for l in d.layers)
@@ -267,7 +267,7 @@ for a in ACTS:
 TOP = length(); bad = {}
 print(T, "STEPS", LABELS, NOTES or "", flush=True)
 def check(where, pos):
-    if length() != TOP: bad[where, pos] = f"CUT {TOP} -> {length()}"
+    if length() != TOP: bad[where, pos] = f"{'CUT' if length() < TOP else 'ADDED'} {TOP} -> {length()}"
     elif pos in SEEN and (x := diff(SEEN[pos], look())): bad[where, pos] = x
 def go(where, pos, via=None):
     try:

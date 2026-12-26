@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include: [{"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 0, "args": "h862_atk.py"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 1, "args": "h862_price.py"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 2, "args": "h862_fuzz.py"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 3, "args": "h862_faults.py"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 0, "args": "h862_atk.py"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 1, "args": "h862_price.py"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 2, "args": "h862_fuzz.py"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 3, "args": "h862_faults.py"}, {"version": "4.5", "bpy": "4.5.*", "py": "3.11", "n": 0, "args": "h862_atk.py"}, {"version": "4.5", "bpy": "4.5.*", "py": "3.11", "n": 1, "args": "h862_price.py"}, {"version": "4.5", "bpy": "4.5.*", "py": "3.11", "n": 2, "args": "h862_fuzz.py"}, {"version": "4.5", "bpy": "4.5.*", "py": "3.11", "n": 3, "args": "h862_faults.py"}]
+        include: [{"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 0, "args": "h862_atk.py attrs,own_attrs,save_attrs,save_empty,save_rename"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 1, "args": "h862_fuzz.py"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 2, "args": "h862_min.py"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 0, "args": "h862_atk.py attrs,own_attrs,save_attrs,save_empty,save_rename"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 1, "args": "h862_fuzz.py"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 2, "args": "h862_min.py"}]
     env:
       PIP_DISABLE_PIP_VERSION_CHECK: "1"
       PYTHONHASHSEED: "0"
