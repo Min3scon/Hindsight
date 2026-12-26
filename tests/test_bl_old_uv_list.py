@@ -51,6 +51,46 @@ def test_first_uv_map_in_two_steps():
     print("RESULT old uv list", n)
 
 
+def twins():
+    """A and its linked duplicate B, whose mesh A records; then a UV map and two moves of B. Gives the place before them"""
+    H.fresh(); seeded(0); prefs.FORCE["record_scope"] = "EVERYTHING"
+    O.mesh.primitive_plane_add(); a = bpy.context.object; a.name = "A"
+    L.track_all(); datarec.finish_operation("start"); bpy.context.scene.hindsight.use_global = True; look()
+
+    def twin():
+        O.object.duplicate(linked=True); bpy.context.object.name = "B"
+    act(twin)
+    place = len(runtime._groups(runtime._visible_uids()))
+    act(lambda: D.objects["A"].data.uv_layers.new(name="Second"))
+    for _ in range(2):
+        D.objects["B"].location.x += 1; act(look)
+    return place
+
+
+gone = lambda: D.objects.remove(D.objects["A"])
+
+
+def test_linked_duplicate_original_deleted_earlier():
+    """Before the UV map was added, the original is deleted: one step, not a second one for the duplicate's list."""
+    runtime.goto(bpy.context, twins()); look()
+    was = steps()
+    act(gone)
+    made = [s for s in steps() if s not in was]
+    assert len(made) == 1, made
+
+
+def test_linked_duplicate_slider_over_the_deletion():
+    """The original is deleted last: the slider goes back before the UV map and over the deletion again, and every step stays."""
+    place = twins()
+    act(gone)
+    was, n = steps(), len(runtime._groups(runtime._visible_uids()))
+    for k in (place, n, place, n - 1, n):
+        runtime.goto(bpy.context, k); look()
+        assert steps() == was, (k, [s for s in was if s not in steps()], [s for s in steps() if s not in was])
+
+
 if __name__ == "__main__":
     H.run(test_first_uv_map_in_two_steps)
+    H.run(test_linked_duplicate_original_deleted_earlier)
+    H.run(test_linked_duplicate_slider_over_the_deletion)
     H.finish()
