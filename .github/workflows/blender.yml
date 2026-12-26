@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include: [{"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 0, "args": "X l_save.py text MESH"}]
+        include: [{"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 0, "args": "T test_bl_convert_kinds BASE:test_bl_convert_kinds"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 1, "args": "cvtextc,cvtext,save_cvtextc,own_cvtextc W"}, {"version": "4.5", "bpy": "4.5.*", "py": "3.11", "n": 0, "args": "T test_bl_convert_kinds BASE:test_bl_convert_kinds"}, {"version": "4.5", "bpy": "4.5.*", "py": "3.11", "n": 1, "args": "cvtextc,cvtext,save_cvtextc,own_cvtextc W"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 0, "args": "T test_bl_convert_kinds BASE:test_bl_convert_kinds"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 1, "args": "cvtextc,cvtext,save_cvtextc,own_cvtextc W"}]
     env:
       PIP_DISABLE_PIP_VERSION_CHECK: "1"
       PYTHONHASHSEED: "0"
@@ -26,9 +26,9 @@ jobs:
       - uses: actions/checkout@v4
         with: {sparse-checkout: lab, persist-credentials: false}
       - uses: actions/checkout@v4
-        with: {ref: "6f67ea922c6f9ee5809016b7a4c56d402c527bb5", path: product, persist-credentials: false}
+        with: {ref: "f39ce7880431d2f23a72c6313ca755ca06267312", path: product, persist-credentials: false}
       - uses: actions/checkout@v4
-        with: {ref: "6f67ea922c6f9ee5809016b7a4c56d402c527bb5", path: base, persist-credentials: false}
+        with: {ref: "b825fb8bd928e3bf6a0bff593a7a8c7b177bbcff", path: base, persist-credentials: false}
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.py }}

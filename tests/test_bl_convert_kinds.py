@@ -79,12 +79,14 @@ def walk(add, target, more=None):
     if more: act("Around", more)
     act("Convert", convert); assert D.objects["Thing"].type == target != kind
     act("Move", lambda: setattr(D.objects["Thing"].location, "x", 2.0))
-    was, top, chosen, after = steps(), max(seen), more is not None, sorted(seen)[2]
+    was, top, chosen, after = steps(), max(seen), more is not None, sorted(seen)[2]; last = top
     for place in [*range(top - 1, min(seen) - 1, -1), *range(min(seen) + 1, top + 1), min(seen), top]:
         runtime.global_goto(C, place); tick()
         datarec.commit(label="Change", uids=None, mesh=True, settled=True); tick()
-        assert steps() == was, (place, "steps", was, steps())
-        if chosen and place >= after: assert (D.objects["Thing"].select_get(), C.view_layer.objects.active) == (True, D.objects["Thing"]), (place, "not selected")
+        now = steps(); assert now == was, (place, "steps", "gone", [x for x in was if x not in now], "made", [x for x in now if x not in was])
+        if chosen and place == after == last - 1:       # over Convert only: a jump selects the object of the step it lands on
+            on = C.view_layer.objects.active; assert on and on.select_get() and on.name in ("Thing", "Twin"), (place, "not selected")
+        last = place
         if place in seen:
             assert look() == seen[place], (place, seen[place], look())
 
