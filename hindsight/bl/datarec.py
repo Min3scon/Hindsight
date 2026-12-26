@@ -1966,6 +1966,9 @@ def left_behind(moves, first=None, gone=()):
             keys = {k for k in keys if k[1].rpartition(":")[2] not in gone}
             found |= {(thing and u, k) for k in keys}
             rest = {k for k in keys if (thing and u, k) not in mine} if mine is not None else set()
+            for i, x in [k for k in rest if k[0] in invs and k[1] not in now[k[0]] and idmap.find(k[1])]:      # in use again, not gone
+                m, s = (was.get(("scene", p + x)) for p in (adapters.keys.META_PREFIX, adapters.keys.SNAP_PREFIX))
+                adapters.loose._KEPT[x] = bool(m and m[2] or s and s[4])
             for k in rest - now.keys():
                 was.pop(k, None)        # (an id of the inventory is no key)
             for i, x in [k for k in rest if k[0] in invs]:
@@ -2396,6 +2399,7 @@ def forget() -> None:
     _RECENT.clear()
     _LEFT.clear()
     _UNUSED.clear()
+    adapters.loose._KEPT.clear()
     _CLOCK.update(last=None, gap=0.0, batch=None)
     adapters.forget_materials()
     adapters.loose.forget_snapshots()
