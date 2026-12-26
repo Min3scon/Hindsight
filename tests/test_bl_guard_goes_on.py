@@ -112,7 +112,12 @@ def tracked(*names):
 
 def op():
     bpy.context.view_layer.update()
-    datarec.finish_operation("Change")
+    guard.attempt("datarec", datarec.finish_operation, "Change", since=runtime.time.time(), name="datarec")    # as the timer does
+
+
+def seqs(ob):
+    h = runtime.reg().history_for(runtime.obj_uid(ob))
+    return {e.seq for e in h.entries} if h else set()
 
 
 def total():
@@ -247,6 +252,90 @@ def test_always_failing_stops_only_its_own_history_and_is_in_the_file():
     bpy.context.view_layer.objects.active = bad
     runtime.goto(bpy.context, 0)
     assert bad.location.y == 0.0, ("back over the step made after opening", bad.location.y)
+
+
+def test_an_error_before_the_first_object_waits_and_stops_a_jump():
+    a, = tracked("A")
+    for x in (1, 2, 3):
+        a.location.x = x
+        op()
+    before, tries = seqs(a), []
+    with mock.patch.object(datarec, "_scenes_made", lambda *_: tries.append(runtime.time.time()) or boom()):
+        a.scale.x = 7
+        bpy.context.view_layer.update()
+        while not tries or runtime.time.time() < tries[0] + 4:
+            runtime._tick_once()
+            datarec.tick()
+            runtime.time.sleep(0.02)
+        assert max(q - p for p, q in zip(tries, tries[1:])) > 1.2, ("no growing wait", len(tries))
+        runtime.goto(bpy.context, 1)
+        assert a.location.x == 3, "jumped over a change that isn't recorded"
+    later()
+    assert before < seqs(a) and len(seqs(a) - before) == 1 and a.scale.x == 7, (before, seqs(a), a.scale.x)
+    guard._TRIES["x"] = 10, runtime.time.time() - 5.1, "x"
+    assert guard.due("x"), "waits longer than five seconds"
+
+
+def test_recovered_steps_that_cannot_be_read_stop_only_their_object():
+    a, b = tracked("A", "B")
+    a.location.x = b.location.x = 1
+    op()
+    had, ha, real = seqs(b), runtime.reg().history_for(runtime.obj_uid(a)), runtime.after_recovered
+    ha.waits = True
+    with mock.patch.object(runtime, "after_recovered", lambda h, *r, **k: boom() if h is ha else real(h, *r, **k)):
+        a.location.y = b.location.y = 3
+        op()
+        assert len(seqs(b) - had) == 1 and runtime.obj_uid(a) in guard.failing(), (had, seqs(b), guard.failing())
+
+
+def test_a_multires_visit_is_one_step_wherever_the_error_is():
+    for behind in (True, False):
+        ob, = scene("Blob")
+        H.enter(ob, "OBJECT")
+        bpy.ops.object.multires_subdivide(modifier=ob.modifiers.new("M", "MULTIRES").name)
+        H.enter(ob, "SCULPT")
+        runtime._tick_once()
+        had, x, real = seqs(ob), ob.data.vertices[0].co.x, runtime.commit
+        with mock.patch.object(runtime, "commit", lambda *a, **k: (real(*a, **k) if behind else None, boom())):
+            ob.data.vertices[0].co.x += 0.5
+            H.enter(ob, "OBJECT")
+            runtime._tick_once()
+        H.enter(ob, "SCULPT")               # behind the step: another visit; before it: the same one goes on
+        runtime._tick_once()
+        ob.data.vertices[1].co.x += 0.0 if behind else 0.5
+        H.enter(ob, "OBJECT")
+        later()
+        assert len(seqs(ob) - had) == 1, (behind, seqs(ob))
+        runtime.goto(bpy.context, len(had))
+        assert abs(ob.data.vertices[0].co.x - x) < 1e-6, (behind, "not the mesh before the visit")
+
+
+def test_a_stroke_is_one_step_wherever_the_error_is():
+    ob, = scene("Blob")
+    had, real, uid = seqs(ob), runtime._commit, runtime.obj_uid(ob)
+    with mock.patch.object(runtime, "_commit", lambda *a, **k: (real(*a, **k), boom())):
+        stroke(ob, 1)
+    assert len(seqs(ob) - had) == 1 and uid not in runtime._DIRTY, "recorded, and marked again"
+    H.fake_stroke(ob, 2)
+    runtime._DIRTY[uid] = runtime.time.time()
+    with mock.patch.object(runtime, "_leave", boom):
+        H.enter(ob, "OBJECT")
+        runtime._tick_once()
+        assert uid in runtime._DIRTY, "the stroke's mark is gone"
+    later()
+    assert len(seqs(ob) - had) == 2
+
+
+def test_an_error_that_is_over_is_not_named_and_a_shared_mesh_stops_both():
+    a, b = tracked("Bad", "B")
+    b.data = a.data
+    op()
+    with failing_rna("Bad"):
+        a.location.x = 2
+        op()
+        assert runtime.reg().history_for(runtime.obj_uid(b)) in runtime._stopped()
+    later()
+    assert not guard.failed() and not guard.waiting(), guard.failed()
 
 
 for name, fn in list(globals().items()):
