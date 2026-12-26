@@ -40,14 +40,13 @@ def by_bmesh():
     b = bmesh.new(); bmesh.ops.create_cube(b, size=1); b.to_mesh(D.meshes["e"]); b.free()
 
 
-def empty(points=()):
-    m = D.meshes.new("e"); link("e", m)
+def empty(points=(), name="e"):
+    m = D.meshes.new(name); link(name, m)
     if points:
         m.from_pydata(points, [], [])
 
 
-def two():
-    empty(); link("f", D.meshes["e"])
+def two(): empty(); link("f", D.meshes["e"])
 
 
 def walk(seen, was, when):
@@ -66,7 +65,7 @@ def case(*does, seed=1):
         H.fresh(); SETTINGS.crash_recovery = "INTERRUPTED"; prefs.FORCE["record_scope"] = "EVERYTHING"
         runtime.set_global(C, True); datarec.set_file_tracked(True); tick()
         seen = {length(): look()}
-        for f in (lambda: link("h", D.meshes.new("h")), *does, lambda: setattr(D.objects["h"].location, "x", 1)):
+        for f in (lambda: empty([(0, 0, 0)], "h"), *does, lambda: setattr(D.objects["h"].location, "x", 1)):
             n = length(); f(); C.view_layer.update(); datarec.finish_operation("Did"); tick()
             assert length() == n + 1, f"one action, {length() - n} steps"
             seen[length()] = look()
