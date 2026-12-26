@@ -35,7 +35,7 @@ pyo3::create_exception!(hindsight_native, NewerFormatError, PyValueError, "A fil
 use pyo3::types::{PyByteArray, PyBytes, PyDict, PyList, PyString};
 
 /// Bumped when a function's meaning changes; hindsight/core/native.py refuses a different one.
-const API: u32 = 13;
+const API: u32 = 14;
 
 const TAG_RAW: u8 = 255;
 const MAX_ORDER: u8 = 3;
@@ -55,7 +55,8 @@ const E_CODING: &str = "delta: unknown index coding";
 const E_TAG: &str = "delta: bad predictor tag";
 
 // ----------------------------------------------------------------------------------- buffers
-/// A contiguous buffer borrowed from a Python object for the duration of one call (GIL held).
+/// A contiguous buffer borrowed from a Python object, for one call or until a StepJob is over; made and dropped with
+/// the GIL held.
 struct Buf {
     view: Box<ffi::Py_buffer>,
 }
@@ -105,10 +106,14 @@ impl Buf {
     }
 }
 
+// SAFETY: a shared Buf only reads the bytes the exporter keeps valid while the view is held, from any thread; the
+// release (Drop) needs ownership, which stays with the GIL holder (later.rs hands the engine's thread a & only).
+unsafe impl Sync for Buf {}
+
 impl Drop for Buf {
     fn drop(&mut self) {
-        // SAFETY: obtained by PyObject_GetBuffer and released once; the GIL is held (Bufs never
-        // outlive the call that made them).
+        // SAFETY: obtained by PyObject_GetBuffer and released once; the GIL is held (Bufs are
+        // dropped in a call from Python or with a StepJob).
         unsafe { ffi::PyBuffer_Release(&mut *self.view) }
     }
 }
@@ -182,6 +187,7 @@ macro_rules! by_size {
 }
 
 mod codec;
+mod later;
 mod step;
 mod crc;
 mod hash;
@@ -607,12 +613,13 @@ fn pack_vals<const N: usize>(v: &[u8], k: usize, w: usize, predict: bool, o: &mu
 
 /// Index coding of a record (k >= 1): None if the indices aren't sorted and unique, else
 /// (coding, bytes): one run when contiguous, else first index and gaps.
-fn pack_index(iv: &[u8], k: usize) -> Option<(u8, Vec<u8>)> {
+/// None: not sorted and unique. Err: no memory.
+fn pack_index(iv: &[u8], k: usize) -> Result<Option<(u8, Vec<u8>)>, std::collections::TryReserveError> {
     let mut gmax: u64 = 0;
     for j in 1..k {
         let (a, b) = (idx_at(iv, j - 1), idx_at(iv, j));
         if b <= a {
-            return None;
+            return Ok(None);
         }
         gmax = gmax.max((b - a - 1) as u64);
     }
@@ -628,7 +635,7 @@ fn pack_index(iv: &[u8], k: usize) -> Option<(u8, Vec<u8>)> {
         IDX_RUNS
     } else {
         let wc = width_code(gmax);
-        ibytes.reserve(5 + (k - 1) * wc);
+        ibytes.try_reserve(5 + (k - 1) * wc)?;
         ibytes.push(wc as u8);
         push_le(&mut ibytes, first, 4);
         let at = ibytes.len();
@@ -636,7 +643,7 @@ fn pack_index(iv: &[u8], k: usize) -> Option<(u8, Vec<u8>)> {
         by_size!(wc, put_gaps(iv, &mut ibytes[at..]));
         IDX_GAPS
     };
-    Some((code, ibytes))
+    Ok(Some((code, ibytes)))
 }
 
 /// pack(indices, values, itemsize, width, predict) -> None if the indices aren't sorted and
@@ -659,7 +666,7 @@ fn pack<'py>(
         if iv.len() % 4 != 0 || k == 0 || k.checked_mul(row) != Some(vb.len()) {
             return Err(bad("hindsight_native.pack: sizes don't match"));
         }
-        let (code, ibytes) = match pack_index(iv, k) {
+        let (code, ibytes) = match pack_index(iv, k).map_err(|_| pyo3::exceptions::PyMemoryError::new_err("out of memory"))? {
             Some(r) => r,
             None => return Ok(None),
         };

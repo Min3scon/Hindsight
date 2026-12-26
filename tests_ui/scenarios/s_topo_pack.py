@@ -52,7 +52,10 @@ def run(d):
         yield 0.5
         if _packed(d):
             break
-    d.check("a pause packs the baseline's topology", _packed(d))
+    if bpy.app.version < (5, 1):              # no Python thread there (#481): decided, a pause leaves it unpacked
+        d.check("up to Blender 5.0 a pause does not pack the baseline's topology", not _packed(d))
+    else:
+        d.check("a pause packs the baseline's topology", _packed(d))
     with d.override():
         bpy.ops.object.voxel_remesh()
     yield 1.0

@@ -48,3 +48,12 @@ jobs:
             echo "::endgroup::"
           done
           exit $failed
+
+  # The engine's own threads (native/src/later.rs, #481) by themselves; a job left waiting for ever ends as red.
+  engine-threads:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: cargo test --locked --test later
+        working-directory: native

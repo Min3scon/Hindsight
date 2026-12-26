@@ -15,6 +15,7 @@
 
 use super::*;
 use crate::codec;
+use crate::later::{Handle, Lane};
 
 const MAGIC_V3: &[u8; 4] = b"HSS3";
 const MAGIC_V1: &[u8; 4] = b"HSS1";
@@ -29,6 +30,7 @@ const KINDS: [&str; 4] = ["DELTA", "TOPO", "JOIN", "DATA"];
 /// A decoded step may not hold more than this many bytes of decoded arrays (twice the body limit).
 const MAX_OUT: u64 = 2 * codec::MAX_RAW;
 
+#[derive(Clone)]
 pub enum StepErr {
     Corrupt(String),
     /// Intact, in an encoding this build has no decoder for (a later build's, dev/FORMAT5_ENCODINGS.md).
@@ -700,7 +702,7 @@ pub fn pack_record(d: &RecRef, predict: bool, out: &mut Vec<u8>) -> Result<(), S
     if d.k == 0 {
         return hdr(out, IDX_GAPS, 0);
     }
-    let (code, ib) = pack_index(d.idx, d.k).ok_or_else(|| val(format!("pack_delta {}: indices must be sorted and unique", d.key)))?;
+    let (code, ib) = pack_index(d.idx, d.k).map_err(|_| StepErr::Mem)?.ok_or_else(|| val(format!("pack_delta {}: indices must be sorted and unique", d.key)))?;
     hdr(out, code, ib.len())?;
     out.extend_from_slice(&ib);
     let at = out.len();
@@ -1022,19 +1024,18 @@ fn step_info(py: Python<'_>, blob: &Bound<'_, PyAny>) -> PyResult<PyObject> {
     })
 }
 
-/// The bytes of a list of buffers, joined into `out`; also their total length.
-fn join_parts(parts: &Bound<'_, PyAny>, out: &mut Vec<u8>) -> PyResult<usize> {
+/// The buffers of a list, added to `out`; also their total length.
+fn take_parts(parts: &Bound<'_, PyAny>, out: &mut Vec<Buf>) -> PyResult<usize> {
     let mut n = 0;
     for p in parts.iter()? {
-        let buf = Buf::new(&p?, false)?;
-        out.try_reserve(buf.len()).map_err(|_| no_mem())?;
-        out.extend_from_slice(buf.bytes());
-        n += buf.len();
+        let b = Buf::new(&p?, false)?;
+        n += b.len();
+        out.push(b);
     }
     Ok(n)
 }
 
-/// One delta of a step to write, its arrays borrowed from the caller for the call.
+/// One delta of a step to write, its arrays borrowed from the caller.
 struct InDelta {
     key: String,
     e0: bool,
@@ -1062,8 +1063,8 @@ impl InDelta {
 }
 
 /// (key, indices, values, itemsize, width, exists before, exists after, add) per delta. The
-/// arrays are only read, and only while the call runs; they must not change meanwhile (raw steps
-/// never do).
+/// arrays are only read, while the call runs or until its StepJob is done; they must not change meanwhile
+/// (raw steps never do).
 fn take_deltas(deltas: &Bound<'_, PyAny>) -> PyResult<Vec<InDelta>> {
     let mut out = Vec::new();
     for it in deltas.iter()? {
@@ -1182,13 +1183,77 @@ fn record<'py>(
     })
 }
 
+/// A step to write, its parts borrowed from the caller's objects: made and let go with the GIL held, read without.
+struct Enc {
+    text: [String; 4], // kind, label, mode, target
+    seq: u64,
+    time: f64,
+    extra: Buf,
+    deltas: Vec<InDelta>,
+    parts: Vec<Buf>,           // before, after, snaps, records, one after the other
+    sizes: [Option<usize>; 3], // before, after, records
+    snaps: Option<Vec<(String, usize)>>,
+    quick: bool,
+    id: u8,
+    strong: bool,
+}
+
+impl Enc {
+    fn encode(&self) -> Result<Vec<u8>, StepErr> {
+        // room for the packed deltas' most, so that only this can run out of memory
+        let packed: usize = self.deltas.iter().map(|d| 32 + d.key.len() + d.w + d.idx.len() + d.vals.len()).sum();
+        let mut raw = try_vec(packed + self.parts.iter().map(Buf::len).sum::<usize>())?;
+        for d in &self.deltas {
+            pack_record(&d.rec(), d.add && !self.quick, &mut raw)?;
+        }
+        for p in &self.parts {
+            raw.extend_from_slice(p.bytes());
+        }
+        let ([kind, label, mode, target], [before, after, records]) = (&self.text, self.sizes);
+        let snaps = self.snaps.as_ref().map(|v| v.iter().map(|(u, n)| (u.as_str(), *n)).collect());
+        let (seq, time, extra, n_deltas, quick) = (self.seq, self.time, self.extra.bytes(), self.deltas.len(), self.quick);
+        assemble(&Layout { kind, seq, time, label, mode, target, extra, n_deltas, before, after, snaps, records, quick }, &raw, self.id, self.strong)
+    }
+}
+
+/// The crash record's steps, and those packed for memory: a record never waits behind a slow packing.
+static QUICK: Lane<Enc, Result<Vec<u8>, StepErr>> = Lane::new(Enc::encode);
+static SLOW: Lane<Enc, Result<Vec<u8>, StepErr>> = Lane::new(Enc::encode);
+
+/// A step's blob being made on a thread of the engine's (later.rs).
+#[pyclass(module = "hindsight_native", frozen)]
+struct StepJob(Handle<Enc, Result<Vec<u8>, StepErr>>);
+
+#[pymethods]
+impl StepJob {
+    /// Never waits.
+    fn done(&self) -> bool {
+        self.0.done()
+    }
+
+    /// The blob, once; made here if the thread hasn't begun it, waited for if it has. After an error it can be asked
+    /// for again.
+    fn result<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyBytes>> {
+        guard(|| {
+            py.allow_threads(|| self.0.wait());
+            let blob = self.0.take(|r| match r {
+                Some(Ok(v)) => Ok(PyBytes::new_bound(py, v)),
+                Some(Err(e)) => Err(err(e.clone())),
+                None => Err(PyRuntimeError::new_err("hindsight_native: internal error")),
+            });
+            blob.unwrap_or_else(|| Err(PyRuntimeError::new_err("the step's blob was taken already")))
+        })
+    }
+}
+
 /// step_encode(kind, seq, time, label, mode, target, extra JSON bytes, deltas, before, after, snaps,
 /// records, quick, codec, strong) -> the step blob. `deltas` is [(key, indices, values, itemsize,
-/// width, exists before, exists after, add)] (packed here, GIL released); `before`, `after` and each snapshot of
+/// width, exists before, exists after, add)]; `before`, `after` and each snapshot of
 /// `snaps` ([(uid, parts)]) are lists of buffers (packed records, snapshot blob pieces), `records`
-/// is JSON bytes or None. The parts are copied once into the body; the codec and the checksum run
-/// without the GIL.
+/// is JSON bytes or None. The packing, the one copy of the parts into the body, the
+/// codec and the checksum run without the GIL; with `later` on a thread of the engine's, and a StepJob comes back.
 #[pyfunction]
+#[pyo3(signature = (kind, seq, time, label, mode, target, extra, deltas, before, after, snaps, records, quick, name, strong, later=false))]
 #[allow(clippy::too_many_arguments)]
 fn step_encode<'py>(
     py: Python<'py>,
@@ -1207,56 +1272,44 @@ fn step_encode<'py>(
     quick: bool,
     name: &str,
     strong: bool,
-) -> PyResult<Bound<'py, PyBytes>> {
+    later: bool,
+) -> PyResult<PyObject> {
     guard(|| {
-        let ex = input(extra)?;
-        let ins = take_deltas(deltas)?;
-        let n_deltas = ins.len();
-        let recs: Vec<RecRef> = ins.iter().map(|d| d.rec()).collect();
-        let packed = py.allow_threads(|| -> Result<Vec<u8>, StepErr> {
-            let mut o = Vec::new();
-            for r in &recs {
-                pack_record(r, r.add && !quick, &mut o)?;
-            }
-            Ok(o)
-        });
-        let mut raw = packed.map_err(err)?;
-        let before_n = if before.is_none() { None } else { Some(join_parts(before, &mut raw)?) };
-        let after_n = if after.is_none() { None } else { Some(join_parts(after, &mut raw)?) };
+        let extra = Buf::new(extra, false)?;
+        let deltas = take_deltas(deltas)?;
+        let mut parts = Vec::new();
+        let before = if before.is_none() { None } else { Some(take_parts(before, &mut parts)?) };
+        let after = if after.is_none() { None } else { Some(take_parts(after, &mut parts)?) };
         let mut uids: Vec<(String, usize)> = Vec::new();
         let has_snaps = !snaps.is_none();
         if has_snaps {
             for it in snaps.iter()? {
                 let (uid, sparts): (String, Bound<'_, PyAny>) = it?.extract()?;
-                uids.push((uid, join_parts(&sparts, &mut raw)?));
+                uids.push((uid, take_parts(&sparts, &mut parts)?));
             }
         }
-        let rec_n = if records.is_none() {
-            None
-        } else {
-            let r = input(records)?;
-            raw.try_reserve(r.get().len()).map_err(|_| no_mem())?;
-            raw.extend_from_slice(r.get());
-            Some(r.get().len())
-        };
-        let l = Layout {
-            kind,
+        if !records.is_none() {
+            parts.push(Buf::new(records, false)?);
+        }
+        let rec_n = if records.is_none() { None } else { parts.last().map(Buf::len) };
+        let enc = Enc {
+            text: [kind, label, mode, target].map(String::from),
             seq,
             time,
-            label,
-            mode,
-            target,
-            extra: ex.get(),
-            n_deltas,
-            before: before_n,
-            after: after_n,
-            snaps: if has_snaps { Some(uids.iter().map(|(u, n)| (u.as_str(), *n)).collect()) } else { None },
-            records: rec_n,
+            extra,
+            deltas,
+            parts,
+            sizes: [before, after, rec_n],
+            snaps: has_snaps.then_some(uids),
             quick,
+            id: resolve_name(name),
+            strong,
         };
-        let id = resolve_name(name);
-        let out = py.allow_threads(|| assemble(&l, &raw, id, strong)).map_err(err)?;
-        Ok(PyBytes::new_bound(py, &out))
+        if later {
+            return Ok(StepJob(if quick { &QUICK } else { &SLOW }.start(enc)).into_py(py));
+        }
+        let out = py.allow_threads(|| enc.encode()).map_err(err)?;
+        Ok(PyBytes::new_bound(py, &out).into_any().unbind())
     })
 }
 
