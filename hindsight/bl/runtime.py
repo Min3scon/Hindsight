@@ -1633,7 +1633,19 @@ def _after_native_undo() -> None:
             commit_edit(obj, "Edit")
 
 
-_HANDLERS = (("depsgraph_update_post", on_depsgraph), ("undo_post", on_undo), ("redo_post", on_redo))
+@persistent
+@guard.guarded("recorder")
+def on_frame_change(*_a) -> None:
+    """#888: a frame change evaluates what is still waiting without telling depsgraph_update_post, so a value or a key
+    set right before it is told of here, first. Not in playback, a render or Hindsight's own jump."""
+    if _SUSPEND[0] or bpy.app.is_job_running("RENDER") or getattr(bpy.context.screen, "is_animation_playing", False):
+        return
+    layer = bpy.context.view_layer
+    if layer.depsgraph and any(not isinstance(u.id, bpy.types.Scene) for u in layer.depsgraph.updates):
+        layer.update()
+
+
+_HANDLERS = (("depsgraph_update_post", on_depsgraph), ("frame_change_pre", on_frame_change), ("undo_post", on_undo), ("redo_post", on_redo))
 
 
 def ensure_handlers() -> list:
