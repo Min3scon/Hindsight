@@ -114,7 +114,7 @@ def test_mixed_scene_two_drags_two_undos():
 
 
 def test_an_undo_nobody_knows_cuts_nothing():
-    """the scene comes back to a state no step and no jump left: the bar goes to the end, the next move cuts nothing"""
+    """the scene comes back to a state no step and no jump left: the bar goes to the end and says so, the next move cuts nothing"""
     H.fresh()
     prefs.FORCE["record_scope"] = "EVERYTHING"
     H.make_mesh(8, name="O")
@@ -129,7 +129,13 @@ def test_an_undo_nobody_knows_cuts_nothing():
         bar([2, 1])
         C.object.location = (9, 9, 9)           # what the scene holds after the undo is none of its places
         C.view_layer.update()
-        datarec.on_undo("undo")
+        told, tell = [], runtime.tell
+        runtime.tell = told.append
+        try:
+            datarec.on_undo("undo")
+        finally:
+            runtime.tell = tell
+        assert told == [getattr(runtime, "UNKNOWN_UNDO_TEXT", None)], f"the sidebar was told {told}"
         assert ids() == before and runtime.scrub_info(C)["pos"] == 3, runtime.scrub_info(C)["pos"]
         u.op("move", lambda: T.translate("O", (0, 1, 0)).run())
         assert all(ids()[k][:len(v)] == v for k, v in before.items()), "a recorded step was cut"
