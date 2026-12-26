@@ -4,6 +4,7 @@ import os, sys, tempfile; sys.path.insert(0, os.path.join(os.path.dirname(__file
 import bpy
 import tests.harness as H
 import tests.test_bl_driver_walk as W
+from hindsight.core import globaltl
 from hindsight.bl import adapters, datarec, prefs, runtime
 from hindsight.bl.adapters import core
 
@@ -113,6 +114,80 @@ def test_a_bool_input_of_geometry_nodes_and_the_position_after_opening():
                 assert on() is v and W.total() == t + 2, (use_global, at, k, on(), W.total() - t)
 
 
+def test_a_socket_gives_its_input_the_type():
+    """A Bool input that is an Int now: back to where it was True it is 1 and does what it did, not the group's default."""
+    for use_global in (False, True):
+        W.scene(use_global)
+        ob, C = D.objects["A"], bpy.context
+        ob.modifiers.clear()                # (its own group gives no geometry)
+        g = D.node_groups.new("Cut", "GeometryNodeTree")
+        for way, kind in (("OUTPUT", "Geometry"), ("INPUT", "Geometry"), ("INPUT", "Bool")):
+            s = g.interface.new_socket(kind, in_out=way, socket_type="NodeSocket" + kind)
+        i, o, cut = (g.nodes.new(t) for t in ("NodeGroupInput", "NodeGroupOutput", "GeometryNodeDeleteGeometry"))
+        for a, b in ((i.outputs[0], cut.inputs[0]), (i.outputs[1], cut.inputs[1]), (cut.outputs[0], o.inputs[0])):
+            g.links.new(a, b)
+        ob.modifiers.new("Cut", "NODES").node_group = g
+        new, key = bpy.app.version >= (5, 2), s.identifier
+
+        def put_in(v):
+            m = D.objects["A"].modifiers["Cut"]
+            setattr(getattr(m.properties.inputs, key), "value", v) if new else m.__setitem__(key, v)
+            D.objects["A"].update_tag()
+
+        def points():
+            C.view_layer.update()
+            return len(D.objects["A"].evaluated_get(C.evaluated_depsgraph_get()).data.vertices)
+
+        def at():
+            return len(globaltl.global_groups(runtime.reg())) if use_global else len(W.steps("A"))
+        W.do("Start values", lambda: put_in(False))
+        whole, n = points(), at()
+        W.do("On", lambda: put_in(True))
+        on = at()
+        assert (points(), on) == (0, n + 1) and whole, (use_global, points(), on, n)
+        W.do("Type", lambda: setattr(D.node_groups["Cut"].interface.items_tree["Bool"], "socket_type", "NodeSocketInt"))
+        W.do("Move", lambda: setattr(D.objects["A"].location, "z", 2))
+        t = W.total()
+        for k, want in ((on, 0), (n, whole)):
+            if use_global:
+                runtime.global_goto(C, k, True)
+                W.timer()
+            else:
+                W.go("A", k)
+            assert (points(), W.total()) == (want, t), (use_global, k, points(), want, W.total() - t)
+
+
+def test_an_input_changed_without_hindsight_is_one_step():
+    for use_global in (False, True):
+        W.scene(use_global)
+        s = D.objects["A"].modifiers["GN"].node_group.interface.new_socket("On", in_out="INPUT", socket_type="NodeSocketBool").identifier
+        new = bpy.app.version >= (5, 2)
+
+        def on(v=None):
+            m = D.objects["A"].modifiers["GN"]
+            o = getattr(m.properties.inputs, s) if new else m
+            if v is not None:
+                setattr(o, "value", v) if new else o.__setitem__(s, v)
+                D.objects["A"].update_tag()
+            return o.value if new else o[s]
+        W.do("Start values", lambda: on(False))
+        W.do("On", lambda: on(True))
+        t, n, f = W.total(), len(W.steps("A")), os.path.join(tempfile.mkdtemp(), "x.blend")
+        bpy.ops.wm.save_as_mainfile(filepath=f)
+        H.fresh(register=False)
+        bpy.ops.wm.open_mainfile(filepath=f)
+        on(False)
+        bpy.ops.wm.save_mainfile()
+        H.fresh()
+        prefs.FORCE["record_scope"] = "EVERYTHING"
+        bpy.ops.wm.open_mainfile(filepath=f)
+        W.timer()
+        assert (W.total() - t, W.steps("A")[-1], on()) == (1, runtime.OUTSIDE_LABEL, False), (use_global, W.total() - t, W.steps("A"), on())
+        for k, v in ((n, True), (n - 1, False), (n + 1, False)):
+            W.go("A", k)
+            assert (on(), W.total()) == (v, t + 1), (use_global, k, on(), W.total() - t)
+
+
 def test_only_a_bool_and_the_int_equal_to_it_are_taken_from_the_file():
     if bpy.app.version >= (5, 2):
         return                              # a modifier has no properties of its own there
@@ -134,5 +209,7 @@ def test_only_a_bool_and_the_int_equal_to_it_are_taken_from_the_file():
 if __name__ == "__main__":
     H.run(test_bool_and_int_differ_and_opening_makes_no_step)
     H.run(test_a_bool_input_of_geometry_nodes_and_the_position_after_opening)
+    H.run(test_a_socket_gives_its_input_the_type)
+    H.run(test_an_input_changed_without_hindsight_is_one_step)
     H.run(test_only_a_bool_and_the_int_equal_to_it_are_taken_from_the_file)
     H.finish()
