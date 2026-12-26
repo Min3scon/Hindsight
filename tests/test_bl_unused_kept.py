@@ -26,14 +26,16 @@ def start(kind, use, unuse):
 
 
 def walk(kind, use, unuse):
-    h = start(kind, use, unuse)[1]; n = sum(len(h.entries) for h in runtime.reg().all())
+    count = lambda: sum(len(h.entries) for h in runtime.reg().all())
+    h = start(kind, use, unuse)[1]; n = count()
     for pos in (0, len(h.entries), 0, len(h.entries)):
-        runtime._goto_history(h, pos, True); done()
+        runtime._goto_history(h, pos, True); done("Look")          # (the next operation reads what is unused again)
         assert "Kept" in getattr(bpy.data, kind), f"{kind}: gone at {pos}"
+        assert n == count(), f"{kind}: a step nobody made at {pos}"
     assert getattr(bpy.data, kind)["Kept"].use_fake_user, f"{kind}: its fake user is off"
-    assert n == sum(len(h.entries) for h in runtime.reg().all()), f"{kind}: the slider made a step"
     path = os.path.join(tempfile.mkdtemp(), "kept.blend"); bpy.ops.wm.save_as_mainfile(filepath=path); bpy.ops.wm.open_mainfile(filepath=path)
     assert "Kept" in getattr(bpy.data, kind), f"{kind}: not in the saved file"
+    done("Look"); assert n == count(), f"{kind}: opening the file made a step"
 
 
 MAT = "materials", lambda ob: ob.data.materials.append(bpy.data.materials.new("Kept")), lambda ob: ob.data.materials.clear()

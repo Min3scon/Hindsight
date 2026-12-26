@@ -501,6 +501,7 @@ def queue_left(idb, kind: str) -> None:
     it unused: it goes after the jump too, as with Blender's undo (its record makes it again going forward)."""
     if (u := idmap.uid_of(idb)) in _KEPT:
         idb.use_fake_user = idb.use_fake_user or _KEPT[u]      # (the jump that used it took it off)
+        _MAT_CACHE.pop(idb.session_uid, None)      # (its record has the Fake User: read again, or the next read makes a step of it)
     elif u and not idb.use_fake_user:
         _LOOSE_GONE.setdefault(u, kind)
 

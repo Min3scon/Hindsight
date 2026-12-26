@@ -25,7 +25,7 @@ def compare(*a):
     return out
 
 
-if __name__ == "__main__":
+def test_read_again_is_no_step():
     loose._same_as_recorded = compare
     H.fresh(); seeded(0); prefs.FORCE["record_scope"] = "EVERYTHING"
     D.objects.new("O", D.meshes.new("Used")); bpy.context.scene.collection.objects.link(D.objects["O"])
@@ -40,4 +40,9 @@ if __name__ == "__main__":
     assert differs, "nothing here reads differently any more: the test needs other data"
     for f in glob.glob(os.path.dirname(loose.__file__) + "/../../**/*.py", recursive=True):
         assert "temp_data" not in open(f, encoding="utf-8").read(), f
-    print("RESULT read again", len(differs)); H.finish()
+    print("RESULT read again", len(differs))
+
+
+if __name__ == "__main__":
+    H.run(test_read_again_is_no_step)
+    H.finish()

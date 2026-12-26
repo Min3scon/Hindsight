@@ -63,10 +63,18 @@ def case(kind, back, read_s, seed=0, real=None):
     assert D.objects["O"].material_slots[0].material == D.materials["Used"] and place() == (end - 2, end), (kind, back, read_s)
 
 
-if __name__ == "__main__":
+def test_unused_data_missing_on_opening():
     for c in [(k, back, s) for k in KINDS for back in (0, 1, 3) for s in (10, 0)]:
         case(*c)
+
+
+def test_changed_in_another_blender():
     for real in REAL:
         for back in (0, 3)[real.count("active_material"):]:     # (the slot is empty at the end)
             case("chain", back, 0, real=real)
+
+
+if __name__ == "__main__":
+    for t in (test_unused_data_missing_on_opening, test_changed_in_another_blender):
+        H.run(t)
     H.finish()
