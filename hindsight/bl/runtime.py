@@ -1814,6 +1814,8 @@ def _goto_history(h, pos: int, final: bool, acc: dict | None = None) -> dict:
         settle = datarec.left_behind([(h, pos)] if final and acc is None else ())
         changes = _jump(h, pos, final, acc, at)
         settle()
+        if final and acc is None:
+            datarec.settle_other_blender()
         return changes
     except Exception:
         h.waits = waits                 # it got nowhere: a change still goes after the steps ahead (#628)
@@ -2026,6 +2028,8 @@ def goto(context, pos: int, final: bool = True, compared: bool | list = False, f
         settle = _left(() if final else [(h, pos)], final, compared)      # (a jump on its own: _goto_history reads)
         _goto_history(h, pos, final)
         settle()
+        if final:
+            datarec.settle_other_blender()
         _reenter_edit(context, held)
     tag_redraw_all()
 
@@ -2226,6 +2230,8 @@ def global_goto(context, g: int, final: bool = True, compared: bool = False, fai
                 _not_shown(h, e)
     datarec.resolve_missing_refs()          # D37: objects brought back get their references back
     settle()
+    if final:
+        datarec.settle_other_blender()
     p = _scene_props(context)
     preserve = bool(p.preserve_modes) if p is not None else _REG.preserve_modes
     new_g = _gpos(vis, groups) if preserve and final else old

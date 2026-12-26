@@ -1708,6 +1708,7 @@ def write(idb, st: MeshState, data_keys: dict, shape: bool = False) -> None:
                 inv = k[1] in (adapters.INV_LOOSE, adapters.INV_GROUPS)
                 st.values[k] = [u for u in now[k] if u not in waits] if inv else now[k]
     _DIRTY.pop(idmap.uid_of(idb), None)
+    _WROTE.setdefault(idmap.uid_of(idb), set()).update((aid, p) for aid, ps in data_keys.items() for p in ps)
     objects = st.values.get(("scene", "objects")) if "objects" in data_keys.get("scene", ()) else None
     if isinstance(objects, (list, tuple, set, frozenset)):
         # #623: an object that wasn't in the file when it was opened (prime): what it is made with is its baseline, or
@@ -1906,6 +1907,43 @@ def resolve_missing_refs() -> None:
             adapters.MISSING_REFS.pop(ou, None)
     let_drivers_run()
     adapters.drop_recreated_orphans()
+
+
+_WROTE: dict = {}       # uid -> the keys the jump under way wrote
+_SAME: set = set()      # the shapes of settings this Blender reads back as they were written: they aren't read again
+
+
+def _shape(v):
+    """What can differ between two Blenders: the names of the settings, on/off and choices ('BLENDER_EEVEE'); no numbers, no names."""
+    if isinstance(v, dict):
+        return frozenset((k, _shape(x)) for k, x in v.items())
+    if isinstance(v, list):
+        return frozenset(map(_shape, v))
+    return v if isinstance(v, bool) or isinstance(v, str) and v.isupper() else None
+
+
+def _as_read(a, b):
+    if isinstance(a, dict) and isinstance(b, dict):     # (a reference stays as recorded: D37 puts it in later)
+        return {k: a[k] if k == "ref" and k in a else _as_read(a.get(k), v) for k, v in b.items()}
+    if isinstance(a, list) and isinstance(b, list) and len(a) == len(b):
+        return [_as_read(x, y) for x, y in zip(a, b)]
+    return b
+
+
+def settle_other_blender() -> None:
+    """#538: at the end of a jump, before the person can act: settings noted by another Blender (it has others than this one)
+    are, as this Blender reads them now, what the next look compares with. The recorded steps stay as they are."""
+    for u, keys in _WROTE.items():
+        idb, st = idmap.find(u), _rt()._STATES.get(u)
+        vals = st.values if idb is not None and st is not None else {}
+        new = {k: s for k in keys if isinstance(v := vals.get(k), dict) and (s := _shape(v)) not in _SAME}
+        now = capture(idb, {k[0] for k in new}) if new else {}
+        for k in new.keys() & now.keys():
+            if _shape(now[k]) == new[k]:        # (numbers that differ: an add-on or a driver at work in the jump is a change)
+                _SAME.add(new[k])
+            else:
+                vals[k] = _as_read(vals[k], now[k])
+    _WROTE.clear()
 
 
 def _numbers(step) -> bool:
