@@ -34,6 +34,8 @@ def _curves(nt) -> dict:
         with contextlib.suppress(Exception):        # (its node is gone)
             n = nt.path_resolve(p.removesuffix(".outputs[0].default_value"))
             if n.bl_idname in ("ShaderNodeValue", "ShaderNodeRGB"):
+                r = n.outputs[0].bl_rna.properties["default_value"]     # (Blender clamps what a curve plays)
+                v = {i: min(max(x, r.hard_min), r.hard_max) for i, x in v.items()}
                 out[n.name] = v[0] if n.bl_idname == "ShaderNodeValue" else [v.get(i) for i in range(4)]
     return out
 

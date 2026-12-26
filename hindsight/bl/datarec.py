@@ -1660,7 +1660,8 @@ def let_drivers_run() -> None:
                 except Exception as e:
                     _adapter_failed(aid, e, "apply")
         for tree in trees:
-            keyed.settle_curves(*tree)
+            with contextlib.suppress(Exception):
+                keyed.settle_curves(*tree)
     keyed._BEFORE.clear()
 
 
