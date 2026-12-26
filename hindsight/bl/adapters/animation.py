@@ -1,6 +1,8 @@
 """Data adapters: actions, drivers and NLA (see ADAPTERS.md)."""
 from __future__ import annotations
 
+from collections import Counter
+
 import bpy
 from .. import idmap
 from .core import DRIVERS_WRITTEN, refused, _UI_PROPS, set_struct_values, struct_values
@@ -231,6 +233,32 @@ def action_owner_map() -> dict:
     if fc is not None:
         fc["act_owner"] = out
     return out
+
+
+def _slots_played(x, action) -> set:
+    """The slots of the action that x plays: with its action, its NLA strips (meta strips at any depth), its action constraints
+    and its bones'. One that only holds the action (a custom property, an open editor) plays none, as in Blender's own list."""
+    ad, pose = getattr(x, "animation_data", None), getattr(x, "pose", None)
+    ps = [] if ad is None else [ad, *(st for t in ad.nla_tracks for st in t.strips)]
+    for c in (x, *(pose.bones if pose is not None else ())):
+        ps += [k for k in getattr(c, "constraints", ()) if k.type == "ACTION"]
+    for p in ps:
+        ps += getattr(p, "strips", ())      # (the loop goes on into these)
+    return {p.action_slot.handle for p in ps if p.action == action and p.action_slot is not None}
+
+
+def slot_players(action, slot) -> int:
+    """How many datablocks play this slot of the action. Never slot.users(): Blender still lists a deleted material's node
+    tree there, and touching that crashes (#899). Counted from the datablocks that exist, once a recorder frame. A user that
+    plays no slot we can see counts for none: in doubt the keys are recorded, twice rather than not at all."""
+    fc = {} if (fc := idmap.frame_cache()) is None else fc
+    if "slot_players" not in fc:
+        n = fc["slot_players"] = Counter()
+        for a, users in bpy.data.user_map(key_types={"ACTION"}).items():
+            for b in users if a.users > 1 + bool(a.use_fake_user) else ():      # (one user: nobody asks)
+                for x in filter(None, (b, getattr(b, "node_tree", None))):
+                    n.update((a.session_uid, h) for h in _slots_played(x, a))
+    return fc["slot_players"][action.session_uid, slot.handle]
 
 
 def owned_action(ob) -> dict:
