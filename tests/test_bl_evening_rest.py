@@ -375,6 +375,41 @@ def test_changed_by_somebody_else_during_a_drag():
     assert not bad, bad
 
 
+def test_made_at_the_release_then_walked():
+    """#793, #859: made at place 0 after the last frame of a drag, by an add-on; a second scene whose name comes first owns the
+    unused data at the other places. Walked, nothing made is lost, no step is made or cut."""
+    for name, make in (("Zz text", lambda: D.texts.new("Zz")), ("Zz group", lambda: group("Zz"))):
+        seeded(1)
+        H.fresh()
+        prefs.FORCE["record_scope"] = "EVERYTHING"
+        H.make_mesh(8, name="O").data.materials.append(D.materials.new("M"))
+        group("Qg")                         # (nothing uses it: without one the text was never lost)
+        bpy.context.view_layer.update()
+        L.track_all()
+        datarec.finish_operation("set up")
+        look()
+        for f in (move, lambda: D.scenes.new("A first"), text, rough, move):
+            act(f)
+        bpy.context.scene.hindsight.use_global = True
+        real = scrubber._Drag.end
+
+        def end(self, *a, **k):
+            make()
+            return real(self, *a, **k)
+        scrubber._Drag.end = end
+        try:
+            bar(way(0))
+        finally:
+            scrubber._Drag.end = real
+        look()
+        was, n = steps(), sum(map(len, steps().values()))
+        there = lambda: "Zz" in D.texts or "Zz" in D.node_groups       # noqa: E731
+        for k in (n, n - 1, 0, n, 1, n):
+            goto("global", k)
+            assert steps() == was, (name, k, was, steps())
+            assert k != n or there(), (name, k)
+
+
 def group(name):
     D.node_groups.new(name, "GeometryNodeTree").use_fake_user = True
 
@@ -383,11 +418,16 @@ def rough():
     D.materials["M"].roughness += 0.01
 
 
+def group_on_s():
+    group("Ng")
+    D.objects["S"].modifiers.new("G", "NODES").node_group = D.node_groups["Ng"]
+
+
 if __name__ == "__main__":
     datarec._now = lambda: CLOCK[0]
     for t in (test_unused_material, test_unused_text, test_dragged, test_there_and_back, test_escape, test_press_without_a_move,
               test_rename_after_a_slider_move, test_object_alone, test_move_reads_nothing, test_drag_over_moves_reads_nothing,
-              test_node_group_of_an_object_taken_away, test_node_group_in_a_material, test_changed_by_somebody_else_during_a_drag,
+              test_node_group_of_an_object_taken_away, test_node_group_in_a_material, test_changed_by_somebody_else_during_a_drag, test_made_at_the_release_then_walked,
               test_group_changed_between_two_drags):
         H.run(t)
     H.finish()

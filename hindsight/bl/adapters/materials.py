@@ -80,11 +80,12 @@ def groups_of(ob) -> list:
         nt = getattr(mt, "node_tree", None) if mt is not None else None
         if nt is None:
             continue
-        lst = _MAT_GROUPS.get(nt.session_uid)
-        if lst is None:                  # kept until a node tree changes (walking every node is slow)
-            lst = []
+        kept = _MAT_GROUPS.get(nt.session_uid)      # their names, never the groups: one may be deleted since (#899)
+        lst = kept and [bpy.data.node_groups.get((n, None)) for n, _s in kept]
+        if kept is None or [g and (g.name, g.session_uid) for g in lst] != kept:
+            lst = []                     # kept until a node tree changes (walking every node is slow)
             _groups_in_tree(nt, lst, set())
-            _MAT_GROUPS[nt.session_uid] = lst
+            _MAT_GROUPS[nt.session_uid] = [(g.name, g.session_uid) for g in lst]
         for g in lst:
             if g.as_pointer() not in seen:
                 seen.add(g.as_pointer())
@@ -102,11 +103,13 @@ def group_owner_map() -> dict:
     if fc is not None and "ng_owner" in fc:
         return fc["ng_owner"]
     from .. import datarec
-    users = []
-    for u in datarec.tracked_uids():
-        ob = idmap.find(u)
-        if isinstance(ob, bpy.types.Object):
-            users.append((ob.name, u, ob))
+    users, seen, new, tracked = [], set(), {*bpy.data.node_groups}, datarec.tracked_uids()
+    while new:                       # up from the groups to the objects that use one, not every object's modifiers and materials
+        seen |= new
+        new = {x for s in bpy.data.user_map(subset=new).values() for x in s
+               if not isinstance(x, (bpy.types.Scene, bpy.types.Collection))} - seen
+        users += [(ob.name, u, ob) for ob in new if isinstance(ob, bpy.types.Object) and (u := idmap.uid_of(ob)) in tracked and idmap.find(u) == ob]
+        new = {x for x in new if not isinstance(x, bpy.types.Object)}
     out = {}
     for _n, u, ob in sorted(users, key=lambda t: t[0]):
         for g in groups_of(ob):

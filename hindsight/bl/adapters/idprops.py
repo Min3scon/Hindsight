@@ -6,7 +6,7 @@ import contextlib
 from ...core.types import MISSING
 from .. import idmap
 from . import core
-from .animation import action_record, anim_values, write_action, write_anim
+from .animation import action_record, anim_values, slot_players, write_action, write_anim
 from .core import _note_ref, refused, struct_values, to_rna
 from .drivers import with_current
 from .keys import (
@@ -28,7 +28,7 @@ def anim_of(x) -> dict:
     if ad is not None and ad.action is not None and ad.action.library is None:
         a = ad.action
         slot = getattr(ad, "action_slot", None)     # #810: a shape key and its object play a slot each of one action
-        if (len(slot.users()) <= 1 if slot is not None else a.users <= 1 + bool(a.use_fake_user)):
+        if a.users <= 1 + bool(a.use_fake_user) or slot is not None and slot_players(a, slot) <= 1:
             ident = slot.identifier if slot is not None else None
             au = idmap.claim(a)
             if au:

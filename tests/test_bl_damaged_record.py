@@ -185,8 +185,8 @@ def _beside(names=("own", "beside", "window", "kept")):
 
 
 def _all_there(at, why):
-    d = os.path.dirname(at["own"])
-    there = [open(p, "rb").read() for p in glob.glob(os.path.join(d, "*.hsj"))]
+    there = [open(p, "rb").read() for n in ("own", "beside")       # not the records of other files in the folder
+             for p in glob.glob(glob.escape(at[n][:-4]) + "*.hsj")]
     for i in range(len(at)):
         assert any(bytes([i]) * 50 in b for b in there), (why, list(at)[i], "is gone")
 
@@ -722,7 +722,7 @@ def test_a_step_is_written_when_its_ties_cannot_be_told():
     finally:
         persistence._tied, persistence.log._emit = real, emit
     new = steps()[n:]
-    assert len(new) == 2 and not any("tied" in x for x in new), new
+    assert [x.get("tied") for x in new] == [["data unknown"]] * 2, new
     assert len([t for t in said if "ties error: planted" in t]) == 1, said
 
 
@@ -919,6 +919,36 @@ def test_an_object_is_tied_to_what_its_constraints_modifiers_and_drivers_point_a
     assert want <= own_tied(a)
 
 
+def test_a_nodes_modifier_with_a_value_of_its_own_ties_what_it_points_at():
+    """4.2 gives its values as a view, not a list."""
+    two_objects("nodes")
+    ob, group = bpy.data.objects[R.NAME], bpy.data.node_groups.new("G", "GeometryNodeTree")
+    keys = [group.interface.new_socket(n, in_out="INPUT", socket_type="NodeSocket" + n).identifier for n in ("Object", "Float")]
+    mod = ob.modifiers.new("m", "NODES")
+    mod.node_group = group
+    for key, value in zip(keys, (bpy.data.objects[OTHER], 2.5)):
+        if hasattr(mod, "properties"):
+            getattr(mod.properties.inputs, key).value = value
+        else:
+            mod[key] = value
+    assert f"object {bpy.data.objects[OTHER].session_uid}" in own_tied(runtime.history_of(ob).uid)
+
+
+def test_a_step_whose_ties_cannot_be_looked_up_is_never_free():
+    """Whether it is so for the steps of both objects, or only for those of the one whose record is whole."""
+    real = persistence._was_tied
+    for broken in ((OTHER,), (R.NAME, OTHER)):
+        persistence._was_tied = lambda *a: 1 / 0 if bpy.context.object.name in broken else real(*a)
+        try:
+            path, shapes = two_objects(f"unknown{len(broken)}")
+        finally:
+            persistence._was_tied = real
+        said = [h.get("tied") == ["data unknown"] for t, h, *_p in headers(persistence.current_journal().path) if t == "STEP"]
+        change(path, unreadable(0))
+        opened(path, shapes, {R.NAME: 1, OTHER: 1})
+        assert said == [n in broken for n in (R.NAME, R.NAME, OTHER, OTHER)], said
+
+
 def test_the_parent_of_four_objects_cleared_at_once_comes_back_for_all_or_none():
     """One operation, a step for each object. Only the length of a record damaged: its step is whole, nothing is lost."""
     H.fresh()
@@ -1005,6 +1035,43 @@ def test_damage_behind_the_steps_of_a_record_never_makes_it_an_empty_one():
                 assert now == many, (hit, now, many)
             else:
                 assert R.notes(), (hit, "nothing said")
+
+
+def test_a_step_before_the_damage_counts_when_an_opening_went_on_behind_it():
+    """What an opening recorded by itself is left out, back to the damage and no further: that may have been the opening."""
+    step, hurt = ("STEP", {"hist": "a" * 16}, b"made"), ("DAMAGED", {"head": b"", "raw": b""}, b"")
+    outside = [("STEP", {"hist": "b" * 16}, b"outside"), ("META", {"saved": {"b" * 16: 1}}, b"")]
+    assert persistence._made_since_save([("SAVE", {}, b""), step, hurt, *outside]) == [step, hurt]
+
+
+def test_a_record_whose_damage_is_before_its_last_save_is_never_an_empty_one():
+    save, hurt = ("SAVE", {}, b""), ("DAMAGED", {"head": b"", "raw": b""}, b"")
+    assert persistence._made_since_save([save, hurt, save]) == [hurt]
+
+
+def test_a_save_in_blender_45_keeps_the_damaged_record_of_another_window():
+    """Another program held the damaged record as its window saved, so the save went behind the damage (Journal.truncate).
+    That window is closed, and this one saves: the damaged record is the only one with that step."""
+    R.setup()
+    path, _reg, at = _beside(("own", "beside"))
+    with journal.Journal(at["beside"]) as j:
+        j.append("SAVE", {"save_id": "d" * 16, "s": "S9"})
+    with open(at["beside"], "rb") as fh:
+        data = bytearray(fh.read())
+    data[data.index(bytes([1]) * 50) + 49] ^= 1
+    with open(at["beside"], "wb") as fh:
+        fh.write(data)
+    fd, _sure = journal.hold(at["beside"])                  # as a living Blender does
+    try:
+        persistence._J["beside"] = path
+        assert persistence._open_journal(path).path != at["beside"]
+        os.close(fd)
+        persistence._end_beside(path)
+    finally:
+        persistence._J["beside"] = None
+        persistence._close_journal()
+    there = [open(p, "rb").read() for p in glob.glob(glob.escape(at["beside"][:-4]) + "*.hsj")]
+    assert any(bytes([1]) * 49 in b for b in there), "the damaged record is gone"
 
 
 if __name__ == "__main__":
