@@ -266,7 +266,7 @@ namespace Hindsight.Editor
             return state;
         }
 
-        private void ReadTree(Transform transform, Func<GameObject, string> idOf)
+        private void ReadTree(Transform transform, Func<GameObject, string> idOf, bool below = true)
         {
             GameObject gameObject = transform.gameObject;
             Component[] components = gameObject.GetComponents<Component>();
@@ -300,7 +300,17 @@ namespace Hindsight.Editor
                 },
                 Values = values
             };
-            foreach (Transform child in transform) ReadTree(child, idOf);
+            if (below) foreach (Transform child in transform) ReadTree(child, idOf);
+        }
+
+        /// <summary>This state with <paramref name="ids"/> as they are in the scene now (#858).</summary>
+        internal SceneState WithLive(IEnumerable<string> ids, Func<string, GameObject> find, Func<GameObject, string> idOf)
+        {
+            SceneState state = Clone(), live = new SceneState();
+            foreach (string id in ids)
+                if (find(id) is GameObject at && at != null) { live.ReadTree(at.transform, idOf, false); state.Objects[id] = live.Objects[idOf(at)]; }
+                else state.Objects.Remove(id);
+            return state;
         }
 
         private static Dictionary<string, string> Recorded(Dictionary<string, string> values, Func<GameObject, string> idOf)
@@ -636,6 +646,7 @@ namespace Hindsight.Editor
             if (view != null && view.objects != null)
                 foreach (EntryView entry in view.objects)
                     if (!string.IsNullOrEmpty(entry.objectId)) ids.Add(entry.objectId);
+            if (view != null && view.also != null) ids.AddRange(Array.FindAll(view.also, id => !string.IsNullOrEmpty(id)));
             return ids;
         }
 
@@ -686,7 +697,7 @@ namespace Hindsight.Editor
         }
 
         // A step payload's fields that a state needs; names are the history format's.
-        [Serializable] private sealed class StepView { public EntryView[] objects; }
+        [Serializable] private sealed class StepView { public EntryView[] objects; public string[] also; }
         [Serializable] private sealed class EntryView
         {
             public string objectId;
@@ -1234,7 +1245,7 @@ namespace Hindsight.Editor
                     catch (ArgumentException e) // too big: said, and nothing is written (#545)
                     {
                         HindsightSceneCapture.ReportCaptureError(e, "\"" + catchUp + "\"", step.Written);
-                        HindsightSceneCapture.refused.Add(sceneId);
+                        HindsightSceneCapture.Refuse(sceneId, step.Objects.ConvertAll(change => change.ObjectId));
                         return;
                     }
                 }
@@ -1268,7 +1279,7 @@ namespace Hindsight.Editor
         {
             Settle();
             SceneHistory h = History(sceneId);
-            if (HindsightSceneCapture.refused.Contains(sceneId)) file = null; // the file holds a change no step has: opened again, it is compared
+            if (HindsightSceneCapture.refused.ContainsKey(sceneId)) file = null; // the file holds a change no step has: opened again, it is compared
             bool moved = h.SavedBranch != h.Active.Id || h.SavedStep != h.Position || h.SavedFile != file;
             h.SavedFile = file;
             h.SavedBranch = h.Active.Id;

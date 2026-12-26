@@ -228,6 +228,40 @@ namespace Hindsight.Editor.Tests
             yield return NextIsRecorded();
         }
 
+        [UnityTest]
+        public IEnumerator TheStepBeforeTheNextOneKeepsItsOwnValues()
+        {
+            yield return Refused(() => Label(big, Huge));
+            yield return NextIsRecorded();
+            HindsightRestore.Instance.JumpTo(id, Steps - 1); yield return Quiet();
+            Assert.AreEqual(1, big.waypoints[0].label.Length, "the text at the step before");
+            HindsightRestore.Instance.JumpTo(id, Steps); yield return Quiet();
+            Assert.AreEqual(Huge.Length, big.waypoints[0].label.Length, "the text at the next step");
+        }
+
+        [UnityTest]
+        public IEnumerator AnObjectDeletedAfterARefusedChangeComesBack()
+        {
+            yield return Refused(() => Label(big, Huge));
+            yield return Refused(() => { Undo.IncrementCurrentGroup(); Undo.DestroyObjectImmediate(big.gameObject); });
+            yield return NextIsRecorded();
+            HindsightRestore.Instance.JumpTo(id, Steps - 1); yield return Quiet();
+            GameObject back = GameObject.Find("HS_Big");
+            Assert.IsTrue(back != null, "the object at the step before");
+            Assert.AreEqual(1, back.GetComponent<HindsightFieldFixture>().waypoints[0].label.Length, "its text");
+        }
+
+        [UnityTest]
+        public IEnumerator TwoObjectsRefusedAtOnceGoBackTogether()
+        {
+            var second = other.GetComponent<HindsightFieldFixture>();
+            Move(other, 1); yield return Quiet();
+            yield return Refused(() => { Undo.IncrementCurrentGroup(); Undo.RecordObjects(new UnityEngine.Object[] { big, second }, "Edit"); big.waypoints[0].label = second.waypoints[0].label = Huge; Undo.FlushUndoRecordObjects(); });
+            HindsightRestore.Instance.JumpTo(id, Writer.Position(id) - 1); yield return Quiet();
+            Assert.AreEqual(1, big.waypoints[0].label.Length); Assert.AreEqual(1, second.waypoints[0].label.Length); Assert.AreEqual(0, other.localPosition.x);
+            yield return NextIsRecorded();
+        }
+
         /// <summary>One change that no step holds: said once, no step, no branch, every place the same, still recording.</summary>
         private IEnumerator Refused(Action change, int events = 0)
         {
@@ -248,10 +282,10 @@ namespace Hindsight.Editor.Tests
         /// <summary>One change that makes one step, whose state is the whole scene.</summary>
         private IEnumerator Recorded(Action change)
         {
-            int count = Steps;
+            int count = Writer.Position(id); // behind the last step a change starts a new branch
             change();
             yield return Quiet();
-            Assert.AreEqual(count + 1, Steps, "the next change is one step");
+            Assert.AreEqual(count + 1, Writer.Position(id), "the next change is one step");
             CheckpointTests.AssertSame(CheckpointTests.Live(scene), Here(), "the state at the next step");
         }
 
