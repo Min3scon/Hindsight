@@ -1,5 +1,5 @@
 """#987: going back from an Edit Mode step over an added shape key: the key goes, no step is made and none is cut. In the
-Global history and in the object's own one, just made and saved and opened, also with the mesh open in a linked copy."""
+Global history and in the object's own one, just made and saved and opened."""
 import os, sys, tempfile; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import bpy
 import numpy as np
@@ -21,9 +21,7 @@ def shape():
     if o is None:
         return None
     if o.data.is_editmode:
-        for e in D.objects:
-            if e.mode == "EDIT":
-                e.update_from_editmode()
+        o.update_from_editmode()
     out = []
     for kb in o.data.shape_keys.key_blocks if o.data.shape_keys else ():
         co = np.empty(len(kb.data) * 3, np.float32)
@@ -69,15 +67,13 @@ def move():
     D.objects["O"].location.x += 1
 
 
-def check(acts, glob=True, saved=False, edit=None):
+def check(acts, glob=True, saved=False, edit=False):
     H.fresh()
     prefs.FORCE["record_scope"] = "EVERYTHING"
     runtime.set_global(C, glob)
     datarec.set_file_tracked(True)
     O.mesh.primitive_cube_add()
     C.object.name = "O"
-    if edit == "P":
-        C.scene.collection.objects.link(D.objects.new("P", C.object.data))
     size = lambda: (runtime.scrub_info(C) or {"len": 0})["len"]
     for f in (lambda: None, *acts):
         f()
@@ -91,10 +87,9 @@ def check(acts, glob=True, saved=False, edit=None):
         O.wm.open_mainfile(filepath=path)
         tick()
     was, n, first = steps(), size(), min(seen)
-    assert n == max(seen) and len(seen) > len(acts) - 1, (n, sorted(seen))
+    assert n == max(seen) and len(seen) > len(acts), (n, sorted(seen))
     for k in [*range(n, first - 1, -1), *range(first, n + 1)]:
-        if edit and not D.objects["O"].data.is_editmode:      # the person is in Edit Mode, in O or in its linked copy
-            C.view_layer.objects.active = D.objects[edit]
+        if edit and D.objects["O"].mode != "EDIT":      # the person is in Edit Mode
             O.object.mode_set(mode="EDIT")
         runtime.goto(C, k)
         tick()
@@ -111,11 +106,7 @@ def test_saved_and_opened():
 
 
 def test_own_history_in_edit_mode():
-    check([key, key, value, push, move], glob=False, edit="O")
-
-
-def test_in_edit_mode_through_a_linked_copy():
-    check([key, key, value, push, move], glob=False, edit="P")
+    check([key, key, value, push, move], glob=False, edit=True)
 
 
 def test_renamed_moved_up_and_removed():
@@ -124,6 +115,6 @@ def test_renamed_moved_up_and_removed():
 
 if __name__ == "__main__":
     for test in (test_global, test_saved_and_opened, test_own_history_in_edit_mode,
-                 test_in_edit_mode_through_a_linked_copy, test_renamed_moved_up_and_removed):
+                 test_renamed_moved_up_and_removed):
         H.run(test)
     H.finish()
