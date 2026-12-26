@@ -226,7 +226,7 @@ def test_converted_there_and_back():
     for add, stop, acts in ((circle, 1, ("MESH", edit, "CURVE")), (circle, 1, ("MESH", "CURVE")), (bpy.ops.mesh.primitive_plane_add, 2, (edit, "CURVE", "MESH"))):
         seen = []       # the shape before each act, so at each place of its own history
         def then(act): return lambda: (seen.append(shape()), act() if callable(act) else convert(act))
-        was, low, top = record(("Add", lambda: named(add)), *((f"Act {i}", then(act)) for i, act in enumerate(acts[0]))); seen.append(shape()); n = len(seen) - 1
+        was, low, top = record(("Add", lambda: named(add)), *((f"Act {i}", then(act)) for i, act in enumerate(acts))); seen.append(shape()); n = len(seen) - 1
         for own in (True, False):
             runtime.set_global(C, not own); C.view_layer.objects.active = D.objects["Thing"]
             for place in (0, 1, 2, n, 0, n, *range(n, -1, -1), *range(n + 1)):
