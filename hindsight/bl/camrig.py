@@ -1342,7 +1342,7 @@ class HINDSIGHT_OT_movie_view_from_viewport(bpy.types.Operator):
         if sd is None or sd.type != 'VIEW_3D' or getattr(sd, "region_3d", None) is None:
             cls.poll_message_set("Needs a 3D viewport")
             return False
-        return _props(getattr(context, "scene", None)) is not None
+        return HINDSIGHT_OT_movie_frame.poll.__func__(cls, context)     # greyed and refused while Movie Mode is off
 
     def execute(self, context):
         view_from_region(context.scene, context.space_data.region_3d.view_rotation)

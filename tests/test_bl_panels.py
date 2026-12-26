@@ -154,8 +154,8 @@ def test_prefs_class_definition():
     assert T.Settings.__dataclass_fields__["crash_recovery"].default == "INTERRUPTED"
     assert [i[0] for i in kw["items"]] == ["LAST_SAVED", "INTERRUPTED"]
     assert "max_steps" not in ann, "decision 3 (#283): the step cap preference is gone"
-    assert ann["memory_limit_mb"].keywords["name"] == "Memory limit (MB)"
-    assert ann["raw_steps"].keywords["name"] == "Uncompressed steps"
+    assert ann["memory_limit_mb"].keywords["name"] == "Limit (MB)"
+    assert ann["raw_steps"].keywords["name"] == "Unpacked steps"
     assert "welcomed" in ann
     assert tuple(ann["scrub_color"].keywords["default"]) == (1.0, 0.6, 0.24, 1.0)
     assert ann["scrub_color"].keywords["subtype"] == 'COLOR_GAMMA'
