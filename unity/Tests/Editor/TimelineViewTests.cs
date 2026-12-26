@@ -1,7 +1,11 @@
+using System.Collections;
 using System.Diagnostics;
 using System.Linq;
 using Hindsight.Editor.Timeline;
 using NUnit.Framework;
+using UnityEditor;
+using UnityEngine;
+using UnityEngine.TestTools;
 using UnityEngine.UIElements;
 using Debug = UnityEngine.Debug;
 
@@ -65,6 +69,95 @@ namespace Hindsight.Editor.Tests
             Assert.AreEqual(new Length(30, LengthUnit.Percent), view.Scrubber.Fill.style.width.value);
             view.Scrubber.HandlePointerUp(150);
             Assert.AreEqual((3, true), (source.Jumps.Last().position, source.Jumps.Last().final));
+        }
+
+        [UnityTest]
+        public IEnumerator TheWholeKnobCanBeGrabbedAtBothEnds()   // #651: real mouse events, so what takes the mouse counts
+        {
+            var window = ScriptableObject.CreateInstance<EditorWindow>();
+            try
+            {
+                window.ShowPopup();     // no tab, so the window's own coordinates
+                window.position = new Rect(50, 50, 420, 300);
+                window.rootVisualElement.Add(view);
+                Rect track = default;
+                for (int i = 0; i < 60 && !(track.width > 100); i++)
+                {
+                    yield return null;
+                    track = view.Scrubber.Track.worldBound;
+                }
+                Assert.AreEqual(track.width, view.Scrubber.TrackWidth, 0.01f, "positions are counted on the track itself");
+                void Send(EventType type, float x) =>
+                    window.SendEvent(new Event { type = type, mousePosition = new Vector2(x, track.center.y), button = 0, clickCount = 1 });
+                foreach (int step in new[] { 10, 0 })
+                {
+                    vm.Goto(step);
+                    yield return null;
+                    Rect knob = view.Scrubber.Handle.worldBound;
+                    float edge = step == 0 ? knob.xMin + 0.5f : knob.xMax - 0.5f, turn = track.x + track.width / 4;   // from step 2 to 3
+                    source.Jumps.Clear();
+                    Send(EventType.MouseDown, edge);
+                    Assert.IsTrue(vm.Dragging, "a press on the outermost pixel of the knob at step " + step + " starts a drag");
+                    Send(EventType.MouseUp, edge);
+                    Assert.IsTrue(source.Jumps.All(j => j.position == step) && vm.DisplayPosition == step, "a press without moving keeps step " + step);
+
+                    Send(EventType.MouseDown, edge);
+                    Send(EventType.MouseDrag, turn - 2);
+                    Assert.AreEqual(2, vm.DisplayPosition, "the step under the pointer, as before");
+                    Send(EventType.MouseDrag, turn + 2);
+                    Assert.AreEqual(3, vm.DisplayPosition, "the step under the pointer, as before");
+                    Send(EventType.MouseUp, turn - 2);
+                    Assert.AreEqual((2, true), (source.Jumps.Last().position, source.Jumps.Last().final));
+                    Send(EventType.MouseDown, turn + 2);
+                    Assert.AreEqual(3, vm.DisplayPosition, "a press on the track, as before");
+                    Send(EventType.MouseUp, turn + 2);
+                }
+            }
+            finally
+            {
+                view.RemoveFromHierarchy();
+                window.Close();
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator EveryPixelOfTheTrackIsTheStepDrawnThere()   // #651: pressed, moved to and released
+        {
+            var window = ScriptableObject.CreateInstance<EditorWindow>();
+            try
+            {
+                window.ShowPopup();
+                window.rootVisualElement.Add(view);
+                foreach (float width in new[] { 240f, 420f, 900f })
+                {
+                    window.position = new Rect(20, 50, width, 300);
+                    for (int i = 0; i < 300 && Mathf.Abs(view.worldBound.width - width) > 1; i++) yield return null;
+                    yield return null;
+                    Rect track = view.Scrubber.Track.worldBound, ruler = view.Q("ruler").worldBound;
+                    Assert.AreEqual(width, view.worldBound.width, 1f, "the window has its size");
+                    Assert.AreEqual(ruler.x, track.x, 0.01f, "step 0 is drawn under its label");
+                    Assert.AreEqual(ruler.xMax, track.xMax, 0.01f, "the last step is drawn under its label");
+                    void Send(EventType type, float x, string what)
+                    {
+                        window.SendEvent(new Event { type = type, mousePosition = new Vector2(x, track.center.y), button = 0, clickCount = 1 });
+                        float knob = track.x + track.width * view.Scrubber.Handle.style.left.value.value / 100;
+                        Assert.AreEqual(Mathf.Clamp(x, track.x, track.xMax), knob, track.width / 20 + 0.01f, what + " at " + x + ", window " + width);
+                    }
+                    for (float x = track.x - 8.5f; x < track.xMax + 9; x++)
+                    {
+                        Send(EventType.MouseDown, x, "pressed");
+                        Assert.IsTrue(vm.Dragging, "pressed at " + x + ", window " + width);
+                        Send(EventType.MouseDrag, track.x + track.xMax - x, "moved");
+                        Send(EventType.MouseUp, x, "released");
+                        source.Jumps.Clear();
+                    }
+                }
+            }
+            finally
+            {
+                view.RemoveFromHierarchy();
+                window.Close();
+            }
         }
 
         [Test]

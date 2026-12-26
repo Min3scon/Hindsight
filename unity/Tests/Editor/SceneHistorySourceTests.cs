@@ -126,6 +126,49 @@ namespace Hindsight.Editor.Tests
         }
 
         [UnityTest]
+        public IEnumerator TheSceneViewsBarCanBeGrabbedBesideItsTrack()   // #651
+        {
+            int start = source.Read(TimelineScope.Global).Length;
+            new GameObject("HS_Bar");
+            yield return WaitUntil(() => source.Read(TimelineScope.Global).Length > start, "the new object's step");
+            int steps = source.Read(TimelineScope.Global).Length;
+            var window = ScriptableObject.CreateInstance<EditorWindow>();
+            try
+            {
+                window.ShowPopup();
+                window.position = new Rect(50, 50, 1100, 60);
+                var bar = new HindsightTimelineOverlay().CreatePanelContent();
+                window.rootVisualElement.Add(bar);
+                for (int i = 0; i < 5; i++) yield return null;
+                Assert.Greater(bar.worldBound.width, 340, "wide enough for the bar's full layout");
+                void Press(float x, float y = 12)
+                {
+                    foreach (EventType type in new[] { EventType.MouseDown, EventType.MouseUp })
+                        window.SendEvent(new Event { type = type, mousePosition = new Vector2(x, bar.worldBound.y + y), button = 0, clickCount = 1 });
+                }
+                IEnumerator Reaches(int step, string what)   // the preview walks there over several updates
+                {
+                    double end = EditorApplication.timeSinceStartup + 20;
+                    while (HindsightTimelineReplay.SelectedStep != step && EditorApplication.timeSinceStartup < end) yield return null;
+                    Assert.AreEqual(step, HindsightTimelineReplay.SelectedStep, what);
+                }
+                // After the track: a gap of 6, the count, 15 more. Before it: 5, the button (76 wide in the preview), a gap of 8.
+                float pastTheEnd = bar.worldBound.xMax - 15 - (HindsightSettings.Preferences.showPosition ? 94 : 74) - 3;
+                Press(pastTheEnd);
+                Assert.IsTrue(HindsightTimelineReplay.IsPreviewing, "a press just past the track's end takes the bar");
+                Assert.AreEqual(steps, HindsightTimelineReplay.SelectedStep, "past the end is the end");
+                Press(bar.worldBound.x + 5 + 76 + 5);
+                yield return Reaches(0, "before the start is the start");
+                Press(pastTheEnd, 6.5f);
+                yield return Reaches(steps, "the playhead's top pixel, above the track, takes the bar");
+            }
+            finally
+            {
+                window.Close();
+            }
+        }
+
+        [UnityTest]
         public IEnumerator BranchesAreListedAndAnotherOneCanBeRestored()
         {
             int start = Jumps.Length(sceneId);
