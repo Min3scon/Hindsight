@@ -73,6 +73,7 @@ def walk(add, target, more=None):
         for o in C.scene.objects: o.select_set(o.name == "Thing")
         C.view_layer.objects.active = D.objects["Thing"]
         bpy.ops.object.convert(target=target)
+        C.object.name = "Thing"         # (a metaball becomes a new object with a name of its own)
 
     act("Add", named); act("Child", child); kind = D.objects["Thing"].type
     if more: act("Around", more)
