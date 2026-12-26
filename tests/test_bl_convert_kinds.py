@@ -178,7 +178,10 @@ def test_a_text_turned_into_a_curve_keeps_its_id_in_files():
     was, low, top = record(("Add", lambda: named(bpy.ops.object.text_add)), ("Convert", lambda: convert("CURVE")), ("Edit", lambda: setattr(D.objects["Thing"].data, "resolution_u", 5)))
     path = os.path.join(tempfile.mkdtemp(), "a.blend")
     bpy.ops.wm.save_as_mainfile(filepath=path); bpy.ops.wm.open_mainfile(filepath=path); tick(); tick()
-    for place in (low, top, low): runtime.global_goto(C, place); tick()
+    for place in (low, top, low):
+        runtime.global_goto(C, place); tick()
+        gone = set(idmap.given(True)) - {d.session_uid for c in idmap.COLLECTIONS for d in getattr(D, c, ())}
+        assert not gone, (place, "the crash record is told ids of what is gone", gone)
     for _ in range(2):
         bpy.ops.wm.save_mainfile(); bpy.ops.wm.open_mainfile(filepath=path); tick(); tick()
     for place in (top, low, top):
