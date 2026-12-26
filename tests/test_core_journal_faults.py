@@ -580,11 +580,11 @@ def test_tied_objects_stop_together_the_others_go_on():
     takes back what they have of its operation. Objects without a tie keep all, those of the same operation too."""
     def left(rows, bad, ties=1):
         recs = [("SAVE", {"s": "S", "ties": ties}, b"")]
-        for seq, uid, op, tied in rows:
+        for seq, uid, op, tied, *was in rows:
             data = step_to_bytes(_step(seq, uid, {}, {}, op))
             if seq == bad:
                 data = data[:len(data) // 2] + bytes([data[len(data) // 2] ^ 0xFF]) + data[len(data) // 2 + 1:]
-            recs.append(("STEP", {"hist": uid, "s": "S", "op": op or seq, **({"tied": tied} if tied else {})}, data))
+            recs.append(("STEP", {"hist": uid, "s": "S", "op": op or seq, **({"tied": tied} if tied else {}), **({"was": was[0]} if was else {})}, data))
         reg = Registry()
         persist.replay(reg, recs)
         return {u: [e.seq for e in h.entries] for u, h in reg.histories.items() if h.entries}
@@ -608,6 +608,12 @@ def test_tied_objects_stop_together_the_others_go_on():
     assert left(join, 4) == {"A": [1, 3], "Scene": [2, 5]}, left(join, 4)
     later = [(1, "A", None, []), (2, "A", None, []), (3, "A", None, ["P"]), (4, "P", None, []), (5, "C", None, [])]
     assert left(later, 2) == {"A": [1], "C": [5]}, left(later, 2)       # a tie that a stopped object got after the damage
+    t0, many = time.time(), ["object %d" % i for i in range(10000)]
+    wide = [(1, "A", None, many), (2, "B", None, many[-1:]), (3, "A", None, many[:1]), (4, "B", None, many[-1:]), (5, "C", None, [])]
+    assert left(wide, 3) == {"A": [1], "B": [2], "C": [5]}, left(wide, 3)         # 45 s when each of the names went through all of them
+    long = [(i, "A", 1, ["object %d" % i], ["old %d" % i]) for i in range(1, 8000)]
+    assert left(long, 2) == {"A": [1]}, left(long, 2)                   # one operation of many steps: each looks at its own names only
+    assert time.time() - t0 < 4, time.time() - t0
 
 
 def test_a_damaged_header_with_other_types_counts_as_unread():

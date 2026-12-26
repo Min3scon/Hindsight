@@ -34,6 +34,7 @@ in ``reg.load_report``.
 from __future__ import annotations
 
 import binascii
+import functools
 import json
 import operator
 import os
@@ -965,12 +966,13 @@ def replay(reg, records: list) -> int:
             everything[0] = True
         h = reg.histories.get(uid)                  # one that has its step of the last operation is past it
         op = (said or {}).get("op", None if h and h.entries and _group(h.entries[-1]) == last[0] else last[0])
-        tied = lambda u: [n for n in ties.get(u, ()) if n[:3] != "op " or n == f"op {op}"]      # not by one that is over
-        names, more = set(), {uid, *({*tied(uid), *([f"op {op}"] if said is None else _names(said))} - cut)}
+        tied = functools.cache(lambda u: {n for n in ties.get(u, ()) if n[:3] != "op " or n == f"op {op}"})      # not by one that is over
+        done, names, more = set(), set(), {uid, *({*tied(uid), *([f"op {op}"] if said is None else _names(said))} - cut)}
         while more:                                 # also through others; what is in cut has all of its own there
             names |= more
-            more = {n for m in more for u in (m, *by.get(m, ())) if u in ties and (u == m or m in tied(u))
-                    for n in (u, *tied(u), *was.get((u, op), ()))} - names - cut
+            us = {u for m in more for u in (m, *by.get(m, ())) if u in ties and (u == m or m in tied(u))} - done
+            done |= us
+            more = {n for u in us for n in (u, *tied(u), *was.pop((u, op), ()))} - names - cut
         cut.update(names)
         for u in {uid, *(names & uids), *(took.get(uid, ()) if halfway else ()), *(a[0] for a in absorbed)}:
             if u in damaged:
