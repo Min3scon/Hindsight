@@ -1093,12 +1093,17 @@ def _moves_only(changes: dict) -> list:
     old, new = ({m for row in v[:-1] for m in row[1:] if m} if v is not MISSING else set()
                 for v in changes.get(("object", "slots"), (MISSING, MISSING)))
     slotted = old ^ new
+    # #966: a text's own data turned into a curve (Object > Convert): the curve's shape comes with it, not with an owner
+    turned = len({"body" in v for v in changes.get(("object", adapters.DATA_PREFIX + adapters.DATA_VALUES), ())
+                  if isinstance(v, dict)}) == 2
     return [k for k, (a, b) in changes.items()
             if (a is MISSING or b is MISSING) and adapters.owned_path(k[0], k[1])
+            and not (turned and k == _SHAPE)
             and not (assigned and k[1].startswith(adapters.ACT_PREFIX))
             and not (k[1].startswith(_MAT_PATHS) and k[1].split(":", 1)[1].split("|", 1)[0] in slotted)]
 
 
+_SHAPE = ("object", adapters.DATA_PREFIX + adapters.GEOM)
 _MAT_PATHS = (adapters.MAT_PREFIX, adapters.MATP_PREFIX, adapters.MATA_PREFIX)
 
 
@@ -1657,6 +1662,19 @@ def let_drivers_run() -> None:
 def write(idb, st: MeshState, data_keys: dict, shape: bool = False) -> None:
     """Write the recorded values of the given paths back to the datablock."""
     rt = _rt()
+    if (isinstance(v := st.values.get(("rna", "data")), str) and isinstance(idb, bpy.types.Object)
+            and ("data" in data_keys.get("rna", ()) or "data.values" in data_keys.get("object", ()))):
+        with rt.suspended():
+            was = idmap.find(v)
+            d = was
+            if idb.data != was or isinstance(last_recorded(idmap.uid_of(idb), "object", _SHAPE[1]), dict):
+                d = adapters.data_as_recorded(was, st.values)       # (else older versions didn't record the curve's shape)
+            idb = adapters.with_data(idb, d)
+            if d != was:        # new data holds nothing yet: all of its own is written, not only what differs
+                if was.users == was.use_fake_user:
+                    bpy.data.curves.remove(was)
+                data_keys = dict(data_keys, object={*data_keys.get("object", ()), *(
+                    p for a, p in st.values if a == "object" and (p == "slots" or p.startswith("data.")))})
     items = list(data_keys.items())
     if "data" in data_keys.get("rna", ()):
         items.sort(key=lambda kv: kv[0] != "rna")   # #163: the data first: the slots, shape keys, ... are of it
@@ -1728,6 +1746,7 @@ def write(idb, st: MeshState, data_keys: dict, shape: bool = False) -> None:
                 bpy.context.view_layer.update()     # an armature object made a moment ago has its pose after this
         for u, ob in new.items():
             baseline(ob, u)
+    return idb          # (another one when its kind of data changed)
 
 
 def last_recorded(uid, aid, path):

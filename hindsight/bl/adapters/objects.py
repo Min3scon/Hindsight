@@ -278,6 +278,49 @@ def _link_recorded(scene, ob, body) -> None:
         scene.collection.objects.link(ob)
 
 
+def _kind(d) -> str:
+    return d.bl_rna.identifier if d.id_type == "CURVE" else d.id_type       # (a text's data is a curve's too)
+
+
+def data_as_recorded(d, values):
+    """#966: d, or (Object > Convert turns a text's own data into a curve) made again as the kind values tell of."""
+    v = values.get(("object", DATA_PREFIX + DATA_VALUES))
+    if not isinstance(v, dict) or d is None or d.bl_rna.identifier not in ("Curve", "TextCurve"):
+        return d
+    kind = "TextCurve" if "body" in v else "Curve"
+    if kind == d.bl_rna.identifier:
+        return d
+    uid, name = idmap.uid_of(d), d.name
+    del d[idmap.UID_PROP]
+    idmap.unnote(d)
+    d.name = name[:50] + " (old)"
+    geom = values.get(("object", DATA_PREFIX + GEOM))
+    return _remake_data({"data": uid, "data_type": kind, "data_name": name, "data_values": v,
+                         "data_geom": geom if isinstance(geom, dict) else None})
+
+
+def with_data(ob, d):
+    """#966: ob, or (no object takes data of another kind: Object > Convert) ob made again with d, for every user."""
+    if d is None or ob.data is None or _kind(d) == _kind(ob.data):
+        return ob
+    if ob.mode != "OBJECT":
+        with bpy.context.temp_override(object=ob, active_object=ob):
+            bpy.ops.object.mode_set(mode="OBJECT")
+    uid, name, body = idmap.uid_of(ob), ob.name, object_body(ob)
+    del ob[idmap.UID_PROP]
+    idmap.unnote(ob)
+    ob.name = name[:50] + " (old)"
+    new = _recreate_object(bpy.context.scene, uid, dict(body, data=idmap.claim(d), materials=[]), None)
+    if ob.parent is not None:
+        new.parent, new.parent_type, new.parent_bone = ob.parent, ob.parent_type, ob.parent_bone
+        new.matrix_parent_inverse = to_rna(body["parent_inverse"])
+    for c in tuple(new.users_collection):       # in none: user_remap puts it where ob is, selected and active as ob is
+        c.objects.unlink(new)
+    ob.user_remap(new)
+    _remove_object(ob)
+    return new
+
+
 def _recreate_object(scene, uid, body, snap):
     ob = idmap.find(uid)
     if isinstance(ob, bpy.types.Object):    # #110: still in the file (a deleted scene left it): linked again
