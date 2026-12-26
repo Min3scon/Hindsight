@@ -53,6 +53,7 @@ def case(name, put, saved=None):
         assert was <= which() and count() == n + 1, (name, f.__name__, was ^ which())
         seen[count()] = mods()
     was, places = which(), sorted(seen)
+    linked = {g.name for g in D.node_groups if g.library and not getattr(g, "is_linked_packed", False)}
     assert any(g for _n, g in seen[places[1]]), (name, seen)
     for opened in (False, True)[:1 + (saved is not None)]:
         if opened:
@@ -60,6 +61,9 @@ def case(name, put, saved=None):
             O.wm.save_as_mainfile(filepath=FILE)
             O.wm.open_mainfile(filepath=FILE)
             look()
+            if linked and saved == 0:       # not packed: not kept. Its file can be missing by then, and Blender 4.5 and 5.0 crash on that
+                assert which() == was and not linked & {g.name for g in D.node_groups if g.library}, (name, was ^ which(), list(D.node_groups))
+                return
         for k in (*places[::-1], *places, places[0]):
             goto("global", k)
             assert (which(), mods()) == (was, seen[k]), (name, opened, k, was ^ which(), mods(), seen[k])
@@ -76,7 +80,7 @@ def test_group_from_another_file():
     print("RESULT", bpy.app.version_string, list(puts))
     bad = []
     for name, put in puts.items():
-        for saved in SAVED if name != "link" else {*SAVED} - {0}:     # linked, not packed: Blender leaves it out of a file saved at 0, as before
+        for saved in SAVED:
             try:
                 case(name, put, saved)
             except Exception as e:
