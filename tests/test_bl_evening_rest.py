@@ -6,7 +6,7 @@ import bpy
 
 import tests.harness as H
 from tests import t1_gate_lib as L
-from hindsight.bl import datarec, idmap, prefs, runtime
+from hindsight.bl import adapters, datarec, idmap, prefs, runtime
 
 D = bpy.data
 CLOCK = [100.0]
@@ -117,8 +117,31 @@ def test_object_alone():
     assert steps() == want, (want, steps())
 
 
+def test_move_reads_nothing():
+    """a slider over plain moves doesn't read the unused data (the price of a jump); over a new scene it does"""
+    for acts, reads in ((move,), False), ((scene,), True):
+        H.fresh()
+        prefs.FORCE["record_scope"] = "EVERYTHING"
+        H.make_mesh(8, name="O")
+        bpy.context.view_layer.update()
+        L.track_all()
+        datarec.finish_operation("set up")
+        look()
+        for f in acts:
+            act(f)
+        assert steps(), "nothing was recorded"
+        bpy.context.scene.hindsight.use_global = True
+        read, calls = adapters.scene_loose, []
+        adapters.scene_loose = lambda *a: calls.append(1) or read(*a)
+        try:
+            runtime.global_goto(bpy.context, 0)
+        finally:
+            adapters.scene_loose = read
+        assert bool(calls) == reads, (acts, calls)
+
+
 if __name__ == "__main__":
     datarec._now = lambda: CLOCK[0]
-    for t in (test_unused_material, test_unused_text, test_object_alone):
+    for t in (test_unused_material, test_unused_text, test_object_alone, test_move_reads_nothing):
         H.run(t)
     H.finish()
