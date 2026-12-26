@@ -587,6 +587,10 @@ def set_struct_values(st, values: dict, owner=None, prefix: str = "", apath: str
         if isinstance(v, dict) and "ref" in v:
             ref = v["ref"]
             v = idmap.find(ref) if ref else None
+            if v is None and (ref and owner is None or cur and isinstance(st, bpy.types.RigidBodyWorld)):
+                refused()             # what it points to is gone: what is there is no change the person made
+                if isinstance(st, bpy.types.RigidBodyWorld):
+                    return            # (without its collection the world loses every body in it)
             _note_ref(owner, prefix + ident, ref, v, "object", apath)
             if cur == v:
                 return            # unchanged: no write (Blender reports some writes as errors)
