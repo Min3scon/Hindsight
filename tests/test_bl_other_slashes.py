@@ -1,12 +1,14 @@
 """#901: Blender writes the paths of a file from another system with this one's slashes as it opens the file. That is no
 change: no step, at the opening or when the slider moves later. Blender itself turns the paths here: they are set with the
-other system's slashes, saved and opened. Slashes changed in any other text, or in a path by hand, are a change."""
+other system's slashes, saved and opened. Slashes changed in any other text, or in a path by hand, are a change.
+#971: the same for the number of cores, which Blender counts itself while the threads are on Auto-Detect."""
 import os
 import tempfile
 
 import tests.harness as H
 import bpy
 from hindsight.bl import datarec, prefs, runtime
+from hindsight.bl.adapters import scene
 
 OTHER = "\\" if os.sep == "/" else "/"
 F = os.path.join(tempfile.mkdtemp(), "slashes.blend")
@@ -132,8 +134,49 @@ def test_slashes_changed_by_hand_are_a_step():
             assert steps() == was, (kind, at)
 
 
+def test_another_number_of_cores_makes_no_step():
+    plain, render = scene.scene_settings, lambda: bpy.context.scene.render
+
+    def other(sc):          # as a computer with more cores reads it
+        out = plain(sc)
+        out["render"]["threads"] += 3 * (sc.render.threads_mode == "AUTO")
+        return out
+    try:
+        for at in (1, 2, 3, 4, END):
+            fresh()
+            scene.scene_settings = other
+            reopen()
+            for name, value in (("resolution_x", 640), ("threads_mode", "FIXED"), ("threads", 5), ("threads_mode", "AUTO"), ("resolution_x", 700)):
+                setattr(render(), name, value)
+                tick()
+                bpy.context.scene.frame_end += 1        # (two changes of one value in a row can be one step)
+                tick()
+            was = steps()
+            slider(at)
+            place = cursors()
+            reopen(lambda: setattr(scene, "scene_settings", plain))
+            assert steps() == was, (at, "opened", set(steps()) ^ set(was))
+            assert cursors() == place, (at, "the slider moved")
+            fixed = set()
+            for to in (0, END, *range(12), END):
+                slider(to)
+                assert steps() == was, (at, "slider", to, set(steps()) ^ set(was))
+                fixed.add((render().threads_mode, render().threads))
+            assert ("FIXED", 5) in fixed and render().threads_mode == "AUTO" and render().resolution_x == 700, fixed
+            for name, value in (("threads_mode", "FIXED"), ("threads", 7)):         # by hand: recorded as before
+                was = steps()
+                setattr(render(), name, value)
+                tick()
+                bpy.context.scene.frame_end += 1
+                tick()
+                assert len(set(steps()) - set(was)) == 2 and set(was) <= set(steps()), (at, name, set(steps()) ^ set(was))
+    finally:
+        scene.scene_settings = plain
+
+
 if __name__ == "__main__":
     H.run(test_turned_slashes_make_no_step)
     H.run(test_other_text_is_a_change)
     H.run(test_slashes_changed_by_hand_are_a_step)
+    H.run(test_another_number_of_cores_makes_no_step)
     H.finish()

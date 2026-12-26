@@ -3152,6 +3152,8 @@ def turned(was, now, name=""):
     and macOS, //a/b is //a\\b on Windows. Only the slashes of a path differ: nobody changed that. Other text did change.
     Only for a look at an opening or right after our own write: at any other time the person changed the slashes."""
     if isinstance(was, dict) and isinstance(now, dict):
+        if name == "render" and was.get("threads_mode") == now.get("threads_mode") == "AUTO":
+            was = {**was, "threads": now["threads"]}      # #971: this computer's cores, counted by Blender: nobody's change
         return {k: turned(v, now[k], k[-1] if isinstance(k, tuple) else k) if k in now else v for k, v in was.items()}
     if type(was) is type(now) and isinstance(was, (list, tuple)) and len(was) == len(now):
         return type(was)(turned(a, b, name) for a, b in zip(was, now))
