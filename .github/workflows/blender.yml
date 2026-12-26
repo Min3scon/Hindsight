@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include: [{"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 0, "args": "n own"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 1, "args": "l own"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 2, "args": "n glob"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 3, "args": "l glob"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 0, "args": "n own"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 1, "args": "l own"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 2, "args": "n glob"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 3, "args": "l glob"}]
+        include: [{"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 0, "args": "n 10"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 1, "args": "n 10"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 2, "args": "l 10"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 3, "args": "l 10"}]
     env:
       PIP_DISABLE_PIP_VERSION_CHECK: "1"
       PYTHONHASHSEED: "0"
@@ -43,7 +43,7 @@ jobs:
           unzip -q base/hindsight/wheels/*manylinux*x86_64.whl -d base-eng
       - name: The part
         env:
-          SCRIPT: "hw_phys.py"
+          SCRIPT: "hw_win.py"
           ARGS: ${{ matrix.args }}
           PYTHONPATH: ${{ github.workspace }}/product:${{ github.workspace }}/eng
         run: |
