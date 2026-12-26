@@ -1430,7 +1430,17 @@ _GEN = [0]       # counts depsgraph updates, undo and file loads (scrub_info's c
 @persistent
 def on_depsgraph(scene, depsgraph=None) -> None:
     _GEN[0] += 1           # also while suspended or switched off: what is visible may have changed
+    if depsgraph is not None:
+        datarec.adapters.drivers.wrote(depsgraph)       # (also in a jump of ours)
     _on_depsgraph(scene, depsgraph)
+
+
+@persistent
+def on_frame(scene, depsgraph=None) -> None:
+    if depsgraph is not None:
+        datarec.adapters.drivers.wrote(depsgraph, True)
+        for c in (datarec.adapters._OBMAT_CACHE, datarec.adapters._MAT_CACHE):      # (their numbers are others now: 4.2 tells nobody)
+            c.clear()
 
 
 @guard.guarded("recorder", where="on_depsgraph")
@@ -1633,7 +1643,7 @@ def _after_native_undo() -> None:
             commit_edit(obj, "Edit")
 
 
-_HANDLERS = (("depsgraph_update_post", on_depsgraph), ("undo_post", on_undo), ("redo_post", on_redo))
+_HANDLERS = (("depsgraph_update_post", on_depsgraph), ("frame_change_post", on_frame), ("undo_post", on_undo), ("redo_post", on_redo))
 
 
 def ensure_handlers() -> list:

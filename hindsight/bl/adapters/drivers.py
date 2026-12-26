@@ -2,7 +2,9 @@
 from __future__ import annotations
 
 import contextlib
-from .keys import ANIMATED
+
+import bpy
+from .keys import ANIMATED, Evaluated
 
 
 def _fcurves(action, slot) -> list:
@@ -108,6 +110,51 @@ def driven_sockets(nt, anim) -> dict:
                 if p in driven or len(sock.default_value) > len(idx):
                     out.setdefault(sock.as_pointer(), set()).update(idx)
     return out
+
+
+def playing(idb) -> dict:
+    """RNA path -> the F-curves of the playing action that set it."""
+    ad, out = idb.animation_data, {}
+    for f in _fcurves(ad.action, getattr(ad, "action_slot", None)) if ad.action is not None else ():
+        if _live(f):
+            out.setdefault(f.data_path, []).append(f)
+    return out
+
+
+_WROTE: dict = {}       # node tree -> how often Blender's animation has run over it, the action and slot it plays
+_SEEN: dict = {}        # node tree, path, item -> (how often, the number) when it was read last, was it Blender's?
+
+
+def wrote(depsgraph, frame=False) -> None:
+    """#912: Blender's animation ran over the node trees of this update: at a new frame, with an action that
+    changed, or with another action."""
+    ids = [u.id.original for u in depsgraph.updates]
+    ran = frame or any(isinstance(x, bpy.types.Action) for x in ids)
+    for x in ids:
+        if isinstance(x, bpy.types.NodeTree) and (ad := x.animation_data):
+            n, was = _WROTE.get(x.session_uid, (0, None))
+            plays = ad.action and (ad.action.session_uid, getattr(ad, "action_slot_handle", 0))
+            if ran or plays != was:
+                _WROTE[x.session_uid] = n + 1, plays
+
+
+def evaluated(nt, path, curves, v):
+    """#912: v (a value now) with the numbers Blender's keyframes wrote marked: a number is theirs only if they ran since it was
+    read last, else the person's, also when it is the curve's own.
+    shortcut: the playing action only, a number an NLA strip gives counts as the person's: read the strips if that cuts steps."""
+    now, out = bpy.context.scene.frame_current_final, v if isinstance(v, list) else [v]
+    ran = _WROTE.get(nt.session_uid, (0,))[0]
+    for f in curves:
+        i = f.array_index
+        if i < len(out) and type(out[i]) is float:
+            k, is_now = (nt.session_uid, path, i), (ran, out[i])
+            was, own = _SEEN.get(k, ((None, None), False))
+            if was != is_now:
+                own = was[0] != ran and f.evaluate(now) == out[i]
+                _SEEN[k] = is_now, own
+            if own:
+                out[i] = Evaluated(out[i])
+    return out if isinstance(v, list) else out[0]
 
 
 def animated_paths(idb) -> dict:

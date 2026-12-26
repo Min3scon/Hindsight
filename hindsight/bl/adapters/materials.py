@@ -5,7 +5,7 @@ import bpy
 from .. import idmap
 from . import core
 from .core import refused, _UI_PROPS, _note_ref, set_struct_values, struct_values, to_rna
-from .drivers import animated_paths, driven_sockets, kept, with_current, without_driven
+from .drivers import animated_paths, driven_sockets, evaluated, kept, playing, with_current, without_driven
 from .idprops import anim_of, id_props
 from .keys import (
     ANIMATED, ANIM_KEY, MATA_PREFIX, MATP_PREFIX, MAT_PREFIX, NGA_PREFIX, NG_PREFIX, _ACT_CACHE,
@@ -333,6 +333,7 @@ def capture_tree(nt) -> dict:
     vals = {}
     anim = animated_paths(nt)       # animated values change with the frame: left out
     driven = driven_sockets(nt, anim)
+    curves = None
     for n in nt.nodes:
         nodes.append([n.name, n.bl_idname])
         pre = f'nodes["{bpy.utils.escape_identifier(n.name)}"].' if anim else ""
@@ -353,6 +354,10 @@ def capture_tree(nt) -> dict:
                    else driven.get(n.outputs[0].as_pointer()))
             ov = without_driven(_socket_value(n.outputs[0]), idx)
             if ov is not None:
+                if anim:
+                    curves = playing(nt) if curves is None else curves
+                    p = f"{pre}outputs[0].default_value"
+                    ov = evaluated(nt, p, curves.get(p, ()), ov)
                 rec["out"] = ov
         items = _node_items(n)                  # D130: zone and switch items (their sockets)
         if items:

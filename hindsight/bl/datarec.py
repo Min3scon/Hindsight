@@ -1018,12 +1018,15 @@ def _driver_broke(uid: str, st, changes: dict, hidden: dict) -> None:
             left[k] = b
             if now > was:
                 st.values[k] = b
+        elif not adapters._without_animated(a, b, k[1]) and adapters._without_animated(a, b, k[1], True):
+            st.values[k] = b        # #912: what Blender's keyframes wrote is the number now: a jump writes back no older one
 
 
-def _diff(old: dict, new: dict, hidden: dict | None = None) -> dict:
+def _diff(old: dict, new: dict, hidden: dict | None = None, back: bool = False) -> dict:
     """(adapter, path) -> (old, new) for every value that differs (MISSING on a side it lacks). An
     adapter that is switched off (after an error) is left out: its values aren't read any more,
-    which isn't a removal. hidden: gets the differences that are only a driver's or an animation's."""
+    which isn't a removal. hidden: gets the differences that are only a driver's or an animation's.
+    back: what is there to write back? A number Blender's keyframes gave counts too (#912)."""
     out, hidden = {}, {} if hidden is None else hidden
     failed = set()
     exact = _fast_diff_ok()
@@ -1052,7 +1055,8 @@ def _diff(old: dict, new: dict, hidden: dict | None = None) -> dict:
         if (whole := known(a, b, k[1])) is not a:
             a = old[k] = whole      # what a record from an older version doesn't hold: known from now on, no change
         try:
-            changed = a is MISSING or b is MISSING or adapters.ADAPTERS[aid].changed(k[1], a, b)
+            changed = a is MISSING or b is MISSING or adapters.ADAPTERS[aid].changed(k[1], a, b) \
+                or back and adapters._without_animated(a, b, k[1], True)
         except Exception as e:
             _adapter_failed(aid, e, "diff")
             failed.add(aid)
@@ -1481,7 +1485,7 @@ def _same_value(a, b) -> bool:
     try:
         return marshal.dumps(a, 2) == marshal.dumps(b, 2)
     except Exception:
-        return False
+        return adapters.same(a, b)      # (marshal takes no Evaluated number)
 
 
 def _settings(old, new, at: tuple, out: set) -> None:
@@ -1625,7 +1629,7 @@ def let_drivers_run() -> None:
                 if not f.driver.is_valid:       # (Blender tries it again only when it is set)
                     f.driver.expression = f.driver.expression
         for uid, (st, driver) in played:
-            if driver and not ran:      # (only then: else 4.2 plays the keyframes over them)
+            if not ran and (driver or bpy.app.version < (4, 4)):      # (4.2 plays the keyframes over them: before they are written)
                 ran = True
                 with contextlib.suppress(Exception):
                     bpy.context.view_layer.update()
@@ -1638,7 +1642,7 @@ def let_drivers_run() -> None:
             aids = {"rna", "object", *(k[0] for k in left)}
             new = capture(idb, aids)
             left.update((k, new.get(k) if adapters.ANIMATED in repr(st.values.get(k)) else adapters.ANIMATED) for k in left)
-            for (aid, p), (a, b) in _diff(st.values, new).items():
+            for (aid, p), (a, b) in _diff(st.values, new, back=True).items():
                 if aid in aids and MISSING not in (a, b):
                     back.setdefault(aid, {})[p] = a
             for aid, vals in back.items():
