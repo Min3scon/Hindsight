@@ -17,7 +17,7 @@ from .idprops import (
     _gn_inputs, _group_json, _hidden, _nested_values, _owns_data, _set_gn_inputs, _set_hidden,
     _set_id_props, _sys_group, _write_group, anim_of, id_props, write_anim_of, write_id_props)
 from .keys import (
-    ACT_PREFIX, ANIM_KEY, BONES, DATA_PREFIX, DATA_VALUES, GEOM, MATA_PREFIX, MATP_PREFIX, MAT_PREFIX,
+    ACT_PREFIX, ANIM_KEY, BONES, DATA_PREFIX, DATA_VALUES, GEOM, MATA_OWN, MATA_PREFIX, MATP_PREFIX, MAT_PREFIX,
     NGA_PREFIX, NG_PREFIX, PART_PREFIX, POSE_KEY, SETTINGS_KEY, SK_PREFIX, _EXT_CACHE, _NO_SLOTS,
     _OBMAT_CACHE)
 from .materials import (
@@ -167,8 +167,9 @@ class ObjectAdapter(Adapter):
             elif path.startswith(MATA_PREFIX):
                 mu, _sep, k = path[len(MATA_PREFIX):].partition("|")
                 m = idmap.find(mu)
-                if m is not None and getattr(m, "node_tree", None) is not None and k == ANIM_KEY:
-                    write_anim(m.node_tree, v)
+                x = m if _sep + k == MATA_OWN + ANIM_KEY else getattr(m, "node_tree", None) if k == ANIM_KEY else None
+                if x is not None:
+                    write_anim(x, v)
         b = values.get(DATA_PREFIX + BONES, MISSING)
         if b is not MISSING and idb.type == "ARMATURE":
             write_bones(idb, b)                 # D129: the bones before their pose

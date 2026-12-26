@@ -8,7 +8,7 @@ from .core import refused, _UI_PROPS, _note_ref, set_struct_values, struct_value
 from .drivers import animated_paths, driven_sockets, kept, with_current, without_driven
 from .idprops import anim_of, id_props
 from .keys import (
-    ANIMATED, ANIM_KEY, MATA_PREFIX, MATP_PREFIX, MAT_PREFIX, NGA_PREFIX, NG_PREFIX, _ACT_CACHE,
+    ANIMATED, ANIM_KEY, MATA_OWN, MATA_PREFIX, MATP_PREFIX, MAT_PREFIX, NGA_PREFIX, NG_PREFIX, _ACT_CACHE,
     _BONES_CACHE, _EXT_CACHE, _EXT_DEPS, _GEOM_CACHE, _MAT_CACHE, _OBMAT_CACHE, _VAL_CACHE)
 
 
@@ -279,15 +279,14 @@ def _owned_refs(ob, owned) -> list:
 
 
 def material_props(refs) -> dict:
-    """D114/D125: the owned materials' custom properties and add-on data, and their node trees'
-    animation, read every time (setting m["name"] = value doesn't tell the depsgraph)."""
+    """D114/D125: the owned materials' custom properties and add-on data, and their own and
+    their node trees' animation, read every time (setting m["name"] = value doesn't tell the depsgraph)."""
     out = {}
     for mu, m in refs:
         out[MATP_PREFIX + mu] = id_props(m, animated_paths(m) if m.animation_data is not None else None)
-        nt = getattr(m, "node_tree", None)
-        if nt is not None:
-            for k, v in anim_of(nt).items():
-                out[(MATA_PREFIX + mu + "|" + k) if k == ANIM_KEY else k] = v
+        for x, whose in ((getattr(m, "node_tree", None), "|"), (m, MATA_OWN)):
+            for k, v in anim_of(x).items() if x is not None else ():
+                out[(MATA_PREFIX + mu + whose + k) if k == ANIM_KEY else k] = v
     return out
 
 
@@ -296,7 +295,7 @@ def material_record(m, owner=None) -> dict:
     if owner is not None:
         _MAT_OWNER_OF[k] = owner
     nt = getattr(m, "node_tree", None)
-    rec = kept(_MAT_CACHE, k, nt)
+    rec = kept(_MAT_CACHE, k, nt, m)
     if rec is not None:
         return rec
     vals = struct_values(m, _MAT_SKIP)
