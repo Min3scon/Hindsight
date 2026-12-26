@@ -1192,7 +1192,11 @@ def kept(uid: str) -> dict:
 
 
 def _own(old: dict, now: dict) -> dict:
-    """old with what Movie Mode sets itself (camera, frame range, Lock Interface) as it is now."""
+    """old with what Movie Mode sets itself (camera, frame range, Lock Interface, the action its keys made) as it is now."""
+    act = now.get("anim") or {}         # Hindsight's own curves are never read: an action it made for them looks empty
+    if not any((old.get("anim") or {}).values()) and any(k.startswith(adapters.ACT_PREFIX) for k in act) \
+            and not any(v.get("fcurves") for v in act.values() if v) and not {"nla", "drivers"} & set(act.get(adapters.ANIM_KEY) or ()):
+        old = {**old, "anim": act}
     mine = {"scene": ("camera", "frame_start", "frame_end"), "render": ("use_lock_interface",)}
     return {**old, **{s: {**old[s], **{k: now[s][k] for k in ks if k in now[s]}} for s, ks in mine.items()}}
 

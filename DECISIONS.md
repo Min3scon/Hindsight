@@ -133,6 +133,9 @@ as the only persistent state. Decisions taken for that plan:
 
 ## Movie Mode decisions 14 and 18 (#283, recommendations applied 2026-12-20)
 
+- D116, as changed by #989 (2026-12-26): nothing is recorded while Movie Mode is on, but a scene setting the person
+  changed meanwhile is one step, "Change", at the end of the slider when it goes off. What Movie Mode sets itself (camera,
+  frame range, Lock Interface, the action for its keys) is never a step.
 - 14: the Movie Mode panel switch can only switch Movie Mode off (greyed while off, `ui_panel.py`);
   Create time lapse is the only way to switch it on. Test: `test_panel_switch_only_switches_movie_mode_off`.
 - 18: both #107 bugs are fixed before release by #108's commits (stroke at the end moves the Step value;
