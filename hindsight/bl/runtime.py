@@ -2970,13 +2970,13 @@ def saved_prints() -> dict:
 
 def _settle_unused(saved) -> None:
     """#868: which data without a user is in a file is Blender's doing (it drops it, and writes what only that used), nobody's
-    change: the note takes it as the file has it. What is in both is compared, and so is what has a user."""
+    change: the note takes it as the file has it, its values too. What has a user, if only its fake one, is compared."""
     K, free = adapters.keys, set(saved.get(UNUSED_KEY) or ())
     for u in filter(datarec._is_scene_uid, datarec.tracked_uids().intersection(k for k, r in saved.items() if r)):
         old = datarec._state(u).values = _saved_values(saved[u])
         now, invs = datarec.capture(idmap.find(u)), [("scene", K.INV_LOOSE), ("scene", K.INV_GROUPS)]
         was, there = ({i for k in invs for i in v.get(k) or ()} for v in (old, now))
-        moved = (was - there) & free | {i for i in there - was if (d := idmap.find(i)) and not d.users}
+        moved = (was - there) & free | {i for i in there if (d := idmap.find(i)) and not d.users}
         new = {k: v for vals, own in ((old, False), (now, True)) for k, v in vals.items()
                if (k[1].partition(":")[2] in moved) == own or own and k[1].startswith(K.DNA_PREFIX) and k not in old}
         new.update({k: sorted(set(old[k]) - moved | moved.intersection(now.get(k) or ())) for k in invs if k in old})
@@ -2995,22 +2995,15 @@ def _copy_meshes(ids) -> dict:
         size = _blend_size(path + "1")
         if size is None or size > min(OPENING_COPY, 4 * (_blend_size(path) or 0)):
             return {}
-        # Not bpy.data.temp_data(): in Blender 4.2 memory of ours was overwritten after it, and it crashed. So what the
-        # copy brings along is in the open file for a moment, and all of it goes again
         now = {u: idmap.find(u) or find_object(u) for u in ids}
-        kinds = [k for k in dir(bpy.data) if isinstance(getattr(bpy.data, k), bpy.types.bpy_prop_collection)]
-        ours = {d.as_pointer() for k in kinds for d in getattr(bpy.data, k)}
-        with suspended():
-            try:
-                with bpy.data.libraries.load(path + "1", link=False) as (src, dst):
-                    dst.objects = list(src.objects)
-                for was in dst.objects:
-                    u = was.get(UID_PROP) if was is not None and was.type == "MESH" else None
-                    if isinstance(u, str) and now.get(u) is not None and u not in out:
-                        # with the copy's own vertex groups: their numbers mean nothing in the object as it is now
-                        out[u] = meshio.read_snapshot(was.data, ob=was, extras=extras_on(now[u])).copy()
-            finally:
-                bpy.data.batch_remove([d for k in kinds for d in getattr(bpy.data, k) if d.as_pointer() not in ours])
+        with multires.guests():
+            with bpy.data.libraries.load(path + "1", link=False) as (src, dst):
+                dst.objects = list(src.objects)
+            for was in dst.objects:
+                u = was.get(UID_PROP) if was is not None and was.type == "MESH" else None
+                if isinstance(u, str) and now.get(u) is not None and u not in out:
+                    # with the copy's own vertex groups: their numbers mean nothing in the object as it is now
+                    out[u] = meshio.read_snapshot(was.data, ob=was, extras=extras_on(now[u])).copy()
     except Exception as e:
         log.error_once(("blend1_bridge", type(e).__name__), f"could not read the backup copy of the file ({type(e).__name__})")
         return {}
