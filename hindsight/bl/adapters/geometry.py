@@ -97,6 +97,11 @@ def _gp_record(gp) -> dict:
 
 def _write_gp(gp, rec) -> None:
     want = rec.get("layers") or []
+    for fr in (fr for w in want for _fn, fr in w.get("frames") or ()):      # #909: more points claimed than recorded
+        pos = (fr.get("attrs") or {}).get("position") or (0, 0, ())         # would take all the memory: none is made
+        if sum(fr.get("sizes") or ()) * 3 != len(pos[2]) or any(
+                w["n"] * 3 != len(w.get("co") or ()) for w in fr.get("strokes") or ()):
+            return refused(("gp", "points"), "a Grease Pencil drawing whose record is damaged is left out")
     names = [w["name"] for w in want]
     legacy = _is_legacy_gp(gp)
     lname = (lambda l: l.info) if legacy else (lambda l: l.name)
@@ -351,6 +356,8 @@ def write_geometry(d, g) -> None:
                 set_struct_values(e, w)
         elif t in ("Curve", "SurfaceCurve"):
             want = g.get("splines") or []
+            if any(w["n"] != len(w.get("radius") or ()) for w in want):     # #909
+                return refused(("curve", "points"), "a curve whose record is damaged is left out")
             same = [(sp.type, len(sp.bezier_points) if sp.type == "BEZIER" else len(sp.points)) for sp in d.splines] \
                 == [(w["values"].get("type"), w["n"]) for w in want]
             if not same:

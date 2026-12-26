@@ -1,7 +1,9 @@
 """#809: a Grease Pencil object deleted, and an annotation unlinked, whose unused data was then purged: the Global
 slider moved one place at a time shows them as they were at every place, the object also after saving and opening at each
 place, and no step is cut. (A jump over several places can still leave them out; the annotation saved past the purge too.)"""
+import copy
 import os
+import subprocess
 import sys
 import tempfile
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -163,7 +165,51 @@ def test_a_drawing_changed_between_two_reads_has_its_own_digest():
     assert got[0] == got[1] == got[3] != got[2], got
 
 
+def child(n):
+    """In its own process: a damaged record that claims n points is refused before a point is made, and it is said."""
+    from hindsight.bl import adapters as A, log
+    H.fresh()
+    (bpy.ops.object.gpencil_add if OLD else bpy.ops.object.grease_pencil_add)(type="STROKE")
+    pen = C.object.data
+    bpy.ops.curve.primitive_bezier_circle_add()
+    said, real = [], log.error_once
+    A.core.log.error_once = lambda key, text, exc=None: said.append(text) or real(key, text, exc)
+    for d in (pen, C.object.data):
+        was, g = A.geometry_of(d), A.geometry_of(d)
+        g = copy.deepcopy(g)
+        A.write_geometry(d, was)
+        assert not A.REFUSED and not said, (d, said)            # an undamaged one is written
+        if "splines" in g:
+            g["splines"][0]["n"] = n
+        else:
+            fr = next(fr for la in g["layers"] for _n, fr in la["frames"] if fr.get("strokes") or fr.get("sizes"))
+            if OLD:
+                fr["strokes"][0]["n"] = n
+            else:
+                fr["sizes"][0] = n
+        A.write_geometry(d, g)
+        assert A.REFUSED and "damaged" in said[-1], (d, said)
+        A.REFUSED.clear(); said.clear()
+        assert A.geometry_of(d) == was, d
+    print("CHILD OK", flush=True)
+
+
+def test_a_record_that_claims_too_many_points_is_refused():
+    """#909: 2,147,483,647 points closed Blender, 10,000,000 took from 14 s to more than 90 s."""
+    f, exe = os.path.abspath(__file__), bpy.app.binary_path
+    real = os.path.basename(exe).lower().startswith("blender")
+    cmd = [exe, "-b", "--python-use-system-env", "--factory-startup", "--python", f, "--"] if real else [sys.executable, f]
+    p = subprocess.run([*cmd, "child", os.environ.get("HS_POINTS", "2147483647")], capture_output=True, text=True,
+                       errors="replace", timeout=300)
+    assert "CHILD OK" in p.stdout, (p.returncode, (p.stdout + p.stderr)[-1500:])
+
+
+if __name__ == "__main__" and "child" in sys.argv:
+    child(int(sys.argv[-1]))
+    sys.stdout.flush()
+    os._exit(0)
 if __name__ == "__main__":
+    H.run(test_a_record_that_claims_too_many_points_is_refused)
     H.run(test_a_drawing_changed_between_two_reads_has_its_own_digest)
     # shortcut: 4.3 to 4.5 keep no copy of an object's unused pencil data (grease_pencils_v3), take them in when they do
     if not hasattr(D, "grease_pencils_v3"):
