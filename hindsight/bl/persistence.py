@@ -897,7 +897,7 @@ READ_S = 0.004                  # how long a save may read steps for this; the n
 def _hold_unused(text) -> None:
     """Blender leaves data without a user out of a save, also what an object the slider can bring back uses: the Text
     uses it while the file is written. Not meshes and volumes: the record holds them whole (and Blender would write a
-    volume's empty file path as another one, #816)."""
+    volume's empty file path as another one, #816), but for the meshes Object > Convert made (#966)."""
     if _PROTECT["embed"]:
         return
     try:
@@ -906,6 +906,8 @@ def _hold_unused(text) -> None:
         left = {u: d for c in colls for d in getattr(bpy.data, c, ())
                 if not d.users and (u := idmap.uid_of(d) if d.library is None else getattr(d, "is_linked_packed", False) and idmap.ref_of(d))
                 and idmap.find(u) == d}         # not a copy with its id. Linked data: only what is packed (Blender 5), its file can't go missing
+        made = {(e.meta.get("extra") or {}).get("mesh_made") for h in runtime.reg().all() for e in h.entries}
+        left.update({u: d for d in bpy.data.meshes if not d.users and d.library is None and (u := idmap.uid_of(d)) in made and u})
         steps = [e for h in runtime.reg().all() for e in reversed(h.entries)] if left else []
         live = set(steps)
         if any(u in _NAMED and _NAMED[u]() not in live for u in left):      # that step is gone: another may name it

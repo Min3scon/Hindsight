@@ -53,6 +53,22 @@ def around():
     C.view_layer.objects.active = thing
 
 
+def test_saved_before_it_and_opened():
+    """At the start nothing uses the mesh Convert made: Blender would leave it out of the file."""
+    import tempfile
+    H.fresh()
+    L.track_all(); datarec.set_file_tracked(True); runtime.set_global(C, True)
+    tick(); L.tick_like("Start"); tick()
+    for label, run in (("Add", bpy.ops.curve.primitive_bezier_circle_add), ("Convert", lambda: bpy.ops.object.convert(target="MESH"))):
+        run(); C.object.name = "Thing"; tick(); L.tick_like(label); tick()
+    was, n, top = steps(), len(D.objects["Thing"].data.vertices), globaltl.global_length(runtime.reg(), runtime._visible_uids())
+    runtime.global_goto(C, top - 1); tick(); assert D.objects["Thing"].type == "CURVE"
+    path = os.path.join(tempfile.mkdtemp(), "a.blend")
+    bpy.ops.wm.save_as_mainfile(filepath=path); bpy.ops.wm.open_mainfile(filepath=path); tick(); tick()
+    runtime.global_goto(C, top); tick()
+    assert D.objects["Thing"].type == "MESH" and len(D.objects["Thing"].data.vertices) == n and steps() == was
+
+
 def walk(add, target, more=None):
     H.fresh()
     L.track_all(); datarec.set_file_tracked(True); runtime.set_global(C, True)
@@ -100,7 +116,7 @@ def test_a_metaball_converted_to_a_mesh():
 
 
 def test_a_grease_pencil_converted_to_a_mesh():
-    if bpy.app.version >= (4, 3):       # 4.2 has no such conversion
+    if bpy.app.version >= (5, 0):       # 4.2 has no such conversion; 4.3 to 4.5: with #862
         walk(lambda: bpy.ops.object.grease_pencil_add(type="STROKE"), "MESH")
 
 
@@ -116,6 +132,6 @@ def test_what_points_at_it_still_does():
 
 
 if __name__ == "__main__":
-    for t in (test_a_text_converted_to_a_mesh_and_to_a_curve, test_what_points_at_it_still_does, test_a_curve_converted_to_a_mesh, test_a_metaball_converted_to_a_mesh, test_a_grease_pencil_converted_to_a_mesh):
+    for t in (test_saved_before_it_and_opened, test_a_text_converted_to_a_mesh_and_to_a_curve, test_what_points_at_it_still_does, test_a_curve_converted_to_a_mesh, test_a_metaball_converted_to_a_mesh, test_a_grease_pencil_converted_to_a_mesh):
         H.run(t)
     H.finish()
