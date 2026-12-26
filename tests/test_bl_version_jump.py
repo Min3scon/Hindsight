@@ -345,9 +345,8 @@ def test_a_jump_that_fails_half_way_is_no_change_and_hides_none():
         recorded(what, had, lambda: ob.location.x, 1.5, 9.0)
 
 def test_a_jump_that_stops_at_a_step_it_cannot_read_is_no_change():
-    """Short of memory at the change of mesh in the middle: the jump ends beside it, and the place written just before
-    waited for that step's write to be read back. (The recorded place is one Blender makes another of: 0.1 has no equal among its
-    numbers.)"""
+    """Short of memory at the change of mesh in the middle: the jump ends beside it, and the settings written just before,
+    recorded by another Blender (here: with one this Blender doesn't have), are settled there too."""
     H.fresh()
     ob = H.make_mesh(60, name="Head")
     datarec.set_file_tracked(True)
@@ -362,33 +361,41 @@ def test_a_jump_that_stops_at_a_step_it_cannot_read_is_no_change():
     ob.location.x = 0.75
     datarec.finish_operation("Move")
     ob.data, ob.location.x = ob.data.copy(), 0.25
+    ob.modifiers.new("Bevel", "BEVEL")
     datarec.finish_operation("New Mesh")
     edit()
     h = runtime.history_of(ob)
     sets = [i for i in range(len(h.entries)) for r in h.step(i).records or () if "location" in r.changes]
-    new, first = sets[1], steps()
-    assert (h.entries[new].meta.get("extra") or {}).get("mesh"), "the move came with no change of mesh"
-    load, asked = type(h.entries[0]).load, []
+    new, first = next(i for i, e in enumerate(h.entries) if datarec.is_switch(e.meta)), steps()
+    assert sets[1] < new, "the move isn't written before the change of mesh"
+    load, asked, odd = type(h.entries[0]).load, [], set()
 
     def short(e):
-        if e is h.entries[new] and h.cursor == new:      # asked what it writes, and now to be crossed
+        if e is h.entries[new] and h.cursor == new:      # what is before it is written, and now it is to be crossed
             asked.append(1)
             raise MemoryError("planted")
-        step = load(e)
+        step = copy.deepcopy(load(e))
         for r in step.records or ():
-            if "location" in r.changes:
-                was, now = r.changes["location"]
-                r.changes["location"] = ((0.1, *was[1:]), now) if e is h.entries[new] else (was, (0.1, *now[1:]))
+            for k, v in r.changes.items():
+                if any(isinstance(x, dict) for x in v):
+                    odd.add(k)
+                    r.changes[k] = tuple({**x, "gone": True} if isinstance(x, dict) else x for x in v)
         return step
     runtime.goto(C, 0, True)
     type(h.entries[0]).load = short
     try:
         runtime.goto(C, len(first), True)
+        assert odd, "no settings were recorded"
         assert asked and h.cursor == new, f"stopped at {h.cursor}, not at {new}, beside the change of mesh"
         select()
         assert steps() == first, f"{len(first)} steps became {len(steps())}"
     finally:
         type(h.entries[0]).load = load
+    ob.location.y = 4.0
+    datarec.finish_operation("Move")
+    h = runtime.history_of(ob)
+    held = {k for r in h.step(h.cursor - 1).records for k in r.changes}
+    assert held == {"location"}, f"the move after it holds {held}"
 
 
 for fn in (test_a_file_of_an_older_version_keeps_its_steps_when_the_slider_goes_back,
