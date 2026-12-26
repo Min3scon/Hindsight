@@ -526,6 +526,12 @@ def test_the_value_set_after_a_light_loses_its_driver_is_a_step():
         n = total()
         do("By hand", lambda: exec(f"x.{path} = 0.5", {"x": owner}))
         assert total() == n + 1, ("Global" if use_global else "own", in_nodes, total() - n)
+        k = total() if use_global else len(steps("Lamp"))
+        for place, want in ((k - 1, 0.375), (k, 0.5)):      # what the driver left stays the value before it
+            go("Lamp", place)
+            lamp = D.objects["Lamp"].data
+            now = (lamp.node_tree if in_nodes else lamp).path_resolve(path)
+            assert now == want, ("Global" if use_global else "own", in_nodes, place, now, want)
     print("RESULT light 4 of 4")
 
 
