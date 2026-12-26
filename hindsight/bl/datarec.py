@@ -1903,12 +1903,26 @@ def resolve_missing_refs() -> None:
         owner = idmap.find(ou)
         if todo and owner is not None:
             st = _state(ou)
+            put = {}      # #880: made again in a file just opened, no state holds the recorded value: the reference itself goes in
+            for path, (ref, aid, apath) in list(d.items()):
+                if (ou, aid, apath) not in adapters.WANTED and (idb := idmap.find(ref)) is not None:
+                    base, _dot, attr = path.rpartition(".")
+                    with contextlib.suppress(Exception):      # a list's place (data.materials[0]) isn't one: written below
+                        setattr(owner.path_resolve(base), attr, idb)
+                        d.pop(path)
+                        put.setdefault(aid, set()).add(apath)
+            if put and st.values:
+                st.values.update({k: v for k, v in capture(owner).items() if k[1] in put.get(k[0], ())})
+            todo = {aid: left for aid, ps in todo.items() if (left := {p for p in ps if p not in put.get(aid, ()) or (ou, aid, p) in adapters.WANTED})}
+            if not d:
+                adapters.MISSING_REFS.pop(ou, None)
             for aid, paths in todo.items():
                 for p in paths:
                     w = adapters.WANTED.pop((ou, aid, p), MISSING)
                     if w is not MISSING:
                         st.values[(aid, p)] = w
-            write(owner, st, todo)
+            if todo:
+                write(owner, st, todo)
         elif owner is None:
             adapters.MISSING_REFS.pop(ou, None)
     let_drivers_run()

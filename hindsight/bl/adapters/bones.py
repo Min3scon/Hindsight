@@ -28,7 +28,9 @@ def bones_of(arm) -> dict:
                      "values": struct_values(b, _BONE_SKIP),
                      "colls": sorted(c.name for c in getattr(b, "collections", ()))})
     colls = [[c.name, bool(getattr(c, "is_visible", True))] for c in getattr(arm, "collections_all", ())]
-    rec = _BONES_CACHE[k] = {"bones": rows, "collections": colls}
+    # only the bones with a colour; no "colors" at all = recorded before colours were (#891): left as they are
+    colors = {b.name: {"palette": b.color.palette, "custom": struct_values(b.color.custom)} for b in arm.bones if b.color.palette != "DEFAULT"}
+    rec = _BONES_CACHE[k] = {"bones": rows, "collections": colls, "colors": colors}
     return rec
 
 
@@ -64,6 +66,10 @@ def write_bones(ob, rec) -> None:
             if b is None:
                 continue
             set_struct_values(b, w.get("values") or {})
+            color = rec.get("colors", {}).get(b.name, {"palette": "DEFAULT"})
+            if "colors" in rec and (b.color.palette != "DEFAULT" or color["palette"] != "DEFAULT"):
+                b.color.palette = color["palette"]
+                set_struct_values(b.color.custom, color.get("custom") or {})
             have = {c.name for c in b.collections}
             for cn in set(w.get("colls") or ()) - have:
                 c = arm.collections_all.get(cn)
