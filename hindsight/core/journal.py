@@ -5,15 +5,18 @@ Record layout (little endian):
     MAGIC(4s) | type(u8) | header_len(u32) | payload_len(u64)
     | header JSON (utf-8) | payload | crc32(u32 over everything before it)
 
-Reading stops silently at the first truncated or corrupt record, so a crash
-in the middle of an append never loses the records written before it. On
-open, a trailing partial/corrupt record is cut off so new appends follow the
-last valid record.
+A crash in the middle of an append never loses the records written before it:
+on open, a trailing partial/corrupt record is cut off so new appends follow the
+last valid record. Damaged bytes are passed over, read as "DAMAGED" and stay in the
+file (#646): new records go behind them, and starting again renames such a file
+(<record>-damaged-<checksum>.hsj, the newest three of a .blend are kept). The header of a record with
+a payload has the payload's length a second time ("len"): read() leaves it out.
 """
 from __future__ import annotations
 
 import contextlib
 import errno
+import glob
 import hashlib
 import json
 import os
@@ -39,61 +42,150 @@ _READ_BUF = 2 ** 20
 _NO_SYNC = {errno.EINVAL, getattr(errno, "ENOTSUP", errno.EINVAL), getattr(errno, "EOPNOTSUPP", errno.EINVAL)}
 
 
+def _one(fh, pos: int, limit: int, want_payload: bool):
+    """(start, end, type_code, header_bytes, payload_or_None) of the record at pos, where fh stands; None if it is
+    not whole and sound within `limit` bytes."""
+    if pos + _HEAD.size > limit:
+        return None
+    raw = fh.read(_HEAD.size)
+    if len(raw) < _HEAD.size:
+        return None
+    magic, code, hlen, plen = _HEAD.unpack(raw)
+    if magic != MAGIC or code not in RTYPE_NAMES or hlen > _MAX_HEADER:
+        return None
+    end = pos + _HEAD.size + hlen + plen + _CRC.size
+    if end > limit:
+        return None
+    hbytes = fh.read(hlen)
+    if len(hbytes) < hlen:
+        return None
+    crc = crc32(hbytes, crc32(raw))
+    payload = None
+    if want_payload:
+        payload = fh.read(plen)
+        if len(payload) < plen:
+            return None
+        crc = crc32(payload, crc)
+    else:
+        left = plen
+        while left:
+            chunk = fh.read(min(left, _CHUNK))
+            if not chunk:
+                return None
+            crc = crc32(chunk, crc)
+            left -= len(chunk)
+    tail = fh.read(_CRC.size)
+    if len(tail) < _CRC.size or _CRC.unpack(tail)[0] != (crc & 0xFFFFFFFF):
+        return None
+    return pos, end, code, hbytes, payload
+
+
+def _next_sound(fh, pos: int, limit: int, work: int):
+    """Where the first sound record after pos starts (None without one), and what is left of `work`, the bytes that
+    may still be read."""
+    at = pos + 1
+    while at < limit and work > 0:
+        fh.seek(at)
+        chunk = fh.read(min(2 ** 12, limit - at))
+        work -= len(chunk)
+        i = chunk.find(MAGIC)
+        while i >= 0 and work > 0:
+            fh.seek(at + i)
+            sound = _one(fh, at + i, limit, False)
+            work -= max(0, fh.tell() - at - i)
+            if sound:
+                return at + i, work
+            i = chunk.find(MAGIC, i + 1)
+        if len(chunk) < len(MAGIC):
+            break
+        at += len(chunk) - len(MAGIC) + 1
+    return None, work
+
+
+def damaged(raw: bytes) -> list:
+    """The damaged records in raw, the bytes between two sound records, as ("DAMAGED", {"head": its header's bytes,
+    "raw": its first bytes}, its payload). head and payload are None where nobody can say that it is one record."""
+    out, p = [], 0
+    while p < len(raw):
+        head = body = None
+        if p + _HEAD.size <= len(raw):
+            _m, code, hlen, plen = _HEAD.unpack_from(raw, p)
+            end = p + _HEAD.size + hlen + plen + _CRC.size
+            if code in RTYPE_NAMES and hlen <= _MAX_HEADER and (end == len(raw) or raw[end:end + 4] == MAGIC):
+                cut = p + _HEAD.size + hlen
+                head, body = raw[p + _HEAD.size:cut], raw[cut:end - _CRC.size]
+        if head is None:
+            end = raw.find(MAGIC, p + 1) if len(out) < 10000 else -1       # so many: the rest is one
+            end = len(raw) if end < 0 else end
+            # its type or lengths are damaged: the ones its size gives are right if the checksum says so
+            with contextlib.suppress(ValueError, struct.error, RecursionError):
+                text = raw[p + _HEAD.size:min(end, p + 2 ** 20)].decode("latin-1")
+                cut = p + _HEAD.size + json.JSONDecoder().raw_decode(text)[1]
+                rest, crc = raw[p + _HEAD.size:end - _CRC.size], _CRC.unpack(raw[end - _CRC.size:end])[0]
+                for code in [code] if code in RTYPE_NAMES else RTYPE_NAMES:
+                    first = _HEAD.pack(MAGIC, code, cut - p - _HEAD.size, end - _CRC.size - cut)
+                    if crc32(rest, crc32(first)) & 0xFFFFFFFF == crc:
+                        head, body = raw[p + _HEAD.size:cut], raw[cut:end - _CRC.size]
+                        break
+        out.append(("DAMAGED", {"head": head, "raw": raw[p:min(end, p + 2 ** 16)]}, body))
+        p = end
+    return out
+
+
+def _half(raw: bytes) -> bool:
+    """Whether raw is the start of a record the crash cut short: the normal end of a crash record, no damage. Only
+    where its bytes stop and nothing in them speaks against its lengths: anything else may be a whole one."""
+    if len(raw) < _HEAD.size:
+        return raw[:4] == MAGIC[:len(raw)] and (len(raw) < 5 or raw[4] in RTYPE_NAMES)
+    magic, code, hlen, plen = _HEAD.unpack_from(raw)
+    if (magic != MAGIC or code not in RTYPE_NAMES or hlen > _MAX_HEADER
+            or _HEAD.size + hlen + plen + _CRC.size <= len(raw)):
+        return False
+    text = raw[_HEAD.size:_HEAD.size + hlen].decode("latin-1")
+    try:
+        header, end = json.JSONDecoder().raw_decode(text or " ")
+        # a record from before "len" with a payload: nobody can say, so it is kept
+        return end == hlen and header.get("len", 0) == plen
+    except (ValueError, AttributeError, RecursionError):
+        return len(text) < hlen and text.isascii() and (text.isprintable() or not text)     # json.dumps writes no other
+
+
 def _scan(fh, limit: int, want_payload: bool):
     """Yield (start, end, type_code, header_bytes, payload_or_None) for each
-    valid record in fh (positioned at 0), never reading past `limit` bytes."""
+    valid record in fh (positioned at 0), never reading past `limit` bytes.
+    Damaged bytes (#646): type_code None, the bytes as payload."""
     pos = 0
     at = None                     # where fh is (records are read in order: no seek between them)
+    work = 8 * limit + 2 ** 28    # bytes to read behind all damage together; what is left after them is one damaged piece
     while True:
-        if pos + _HEAD.size > limit:
-            return
         if pos != at:
             fh.seek(pos)
-        raw = fh.read(_HEAD.size)
-        if len(raw) < _HEAD.size:
-            return
-        magic, code, hlen, plen = _HEAD.unpack(raw)
-        if magic != MAGIC or code not in RTYPE_NAMES or hlen > _MAX_HEADER:
-            return
-        end = pos + _HEAD.size + hlen + plen + _CRC.size
-        if end > limit:
-            return
-        hbytes = fh.read(hlen)
-        if len(hbytes) < hlen:
-            return
-        crc = crc32(hbytes, crc32(raw))
-        payload = None
-        if want_payload:
-            payload = fh.read(plen)
-            if len(payload) < plen:
+        rec = _one(fh, pos, limit, want_payload)
+        if rec is None:
+            end, work = _next_sound(fh, pos, limit, work - max(0, fh.tell() - pos))
+            fh.seek(pos)
+            raw = fh.read((end or limit) - pos)
+            if not raw or end is None and work > 0 and _half(raw):
                 return
-            crc = crc32(payload, crc)
-        else:
-            left = plen
-            while left:
-                chunk = fh.read(min(left, _CHUNK))
-                if not chunk:
-                    return
-                crc = crc32(chunk, crc)
-                left -= len(chunk)
-        tail = fh.read(_CRC.size)
-        if len(tail) < _CRC.size or _CRC.unpack(tail)[0] != (crc & 0xFFFFFFFF):
-            return
-        yield pos, end, code, hbytes, payload
-        pos = at = end
+            rec = pos, pos + len(raw), None, b"", raw
+        yield rec
+        pos = at = rec[1]
 
 
 def _records(scan, out: list):
-    """Pass _scan's records through, putting (type, header, payload) into out up to the first header
-    that isn't JSON (none after it: what read() has always returned)."""
-    ok = True
+    """Pass _scan's records through, putting (type, header, payload) into out. A whole one whose
+    header is no JSON object is damaged too: kept and said, and the ones after it are read."""
     for rec in scan:
-        if ok:
-            _s, _e, code, hbytes, payload = rec
+        start, end, code, hbytes, payload = rec
+        if code is None:
+            out.extend(damaged(payload))
+        else:
             try:
                 header = json.loads(hbytes.decode("utf-8")) if hbytes else {}
-            except (ValueError, UnicodeDecodeError):
-                ok = False
+                header.pop("len", None)     # append()'s own
+            except (ValueError, UnicodeDecodeError, AttributeError, TypeError, RecursionError):
+                out.append(("DAMAGED", {"head": None, "raw": hbytes}, None))
+                rec = start, end, None, b"", hbytes
             else:
                 out.append((RTYPE_NAMES[code], header, payload))
         yield rec
@@ -157,9 +249,10 @@ def held(path: str) -> bool:
 
 
 def headers(path: str, payloads: bool = False) -> list:
-    """The records of a journal, without their payloads unless asked. Only reads: it may be another Blender's."""
+    """The records of a journal, without their payloads unless asked. Only reads: it may be another Blender's.
+    Raises OSError if it can't be read whole: that is neither empty nor damaged."""
     out = []
-    with contextlib.suppress(OSError), open(path, "rb", buffering=_READ_BUF) as fh:
+    with open(path, "rb", buffering=_READ_BUF) as fh:
         for _rec in _records(_scan(fh, os.path.getsize(path), payloads), out):
             pass
     return out
@@ -180,6 +273,7 @@ class Journal:
             os.makedirs(parent, exist_ok=True)
         self._size = 0
         self._kept = None                # (size, records) from that scan, until read() takes them
+        self._hurt = 0                   # checksum of its damaged bytes, 0 without any
         if discard and not keep and os.path.exists(self.path):
             os.truncate(self.path, 0)
         elif os.path.exists(self.path):
@@ -187,8 +281,10 @@ class Journal:
             recs = [] if keep else None
             with open(self.path, "rb", buffering=_READ_BUF) as fh:
                 scan = _scan(fh, file_size, keep)
-                for _start, end, _c, _h, _p in (_records(scan, recs) if keep else scan):
+                for _start, end, code, _h, p in (_records(scan, recs) if keep else scan):
                     self._size = end
+                    if code is None:
+                        self._hurt = crc32(p, self._hurt)
             if file_size > self._size:
                 os.truncate(self.path, self._size)
             if keep:
@@ -216,10 +312,12 @@ class Journal:
             raise ValueError("journal is closed")
         self._kept = None
         code = RTYPES[rtype]
-        hbytes = json.dumps(header if header is not None else {},
-                            separators=(",", ":")).encode("utf-8")
         if not isinstance(payload, (bytes, bytearray)):
             payload = bytes(payload)
+        header = header if header is not None else {}
+        if payload:
+            header = {**header, "len": len(payload)}     # a second time: a damaged length is no half-written end (_half)
+        hbytes = json.dumps(header, separators=(",", ":")).encode("utf-8")
         prefix = _HEAD.pack(MAGIC, code, len(hbytes), len(payload)) + hbytes
         crc = crc32(payload, crc32(prefix)) & 0xFFFFFFFF
         start = self._size
@@ -265,10 +363,9 @@ class Journal:
             self._fh.flush()
         limit = self._size if upto is None else max(0, min(int(upto), self._size))
         out = []
-        with contextlib.suppress(OSError):
-            with open(self.path, "rb", buffering=_READ_BUF) as fh:
-                for _rec in _records(_scan(fh, limit, True), out):
-                    pass
+        with open(self.path, "rb", buffering=_READ_BUF) as fh:
+            for _rec in _records(_scan(fh, limit, True), out):
+                pass
         return out
 
     # -- maintenance -----------------------------------------------------
@@ -277,10 +374,25 @@ class Journal:
         size = max(0, min(int(size), self._size))
         if self._fh is not None:
             self._fh.close()
-        os.truncate(self.path, size)
+        if self._hurt and not size:
+            # what can't be read is kept, under a name of its own: renaming needs no room on the disk
+            stem = os.path.splitext(self.path)[0] + "-damaged-"
+            name = f"{stem}{self._hurt & 0xFFFFFFFF:08x}.hsj"
+            try:
+                os.replace(self.path, name)
+                self._hurt = 0
+            except OSError:
+                size = self._size        # another program holds it: the next records go behind it
+            else:
+                with contextlib.suppress(OSError):      # the newest three of a .blend stay, this one among them
+                    one = os.path.join(os.path.dirname(stem), os.path.basename(stem).split("-")[0])   # <one>-<window>.hsj
+                    olds = [p for p in glob.glob(glob.escape(one) + "*-damaged-*.hsj") if not os.path.samefile(p, name)]
+                    for old in sorted(olds, key=os.path.getmtime)[:-2]:
+                        os.remove(old)
+        self._fh = open(self.path, "ab")
+        self._fh.truncate(size)
         self._size = size
         self._good = size
-        self._fh = open(self.path, "ab")
 
     def close(self) -> None:
         if self._fh is None:
