@@ -3,12 +3,13 @@ import os, sys; sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..")
 crashes Blender. There Hindsight starts none: the engine's own threads make the blobs, the timer takes them in."""
 import tempfile
 import threading
+import time
 import traceback
 
 import bpy
 
 import tests.harness as H
-from hindsight.bl import persistence, runtime
+from hindsight.bl import guard, persistence, runtime
 from hindsight.core import step as stepmod, store
 from hindsight.core.step import Made
 from hindsight.core.types import SETTINGS
@@ -110,8 +111,38 @@ def test_a_step_packed_while_its_job_waits_stays_as_it_is():
     assert es[0]._bc[0] is blob and all(e.is_packed() for e in es) and p.pending() == 0 and p.packed == 3 and not p.errors
 
 
+def test_an_error_in_the_tick_leaves_no_big_step_out_of_the_crash_record():
+    H.fresh()
+    SETTINGS.crash_recovery, real = "INTERRUPTED", runtime._commit_dirty
+    ob = H.make_mesh(300000, name="Big")
+    H.enter(ob, "SCULPT")
+    H.fake_stroke(ob, 10, n=290000)
+
+    def once(_wait):
+        assert H.commit(ob) is not None and bool(persistence._JW["jobs"]) == OLD
+        raise RuntimeError("one planted error after the commit")
+    runtime._commit_dirty = once
+    try:
+        runtime.tick()
+        runtime._commit_dirty = real
+        assert not guard.ok("recorder")
+        for _ in range(5):
+            time.sleep(0.2)
+            wait = runtime.tick()
+        q = persistence._JW["q"]          # from 5.1 on the helper thread writes it
+        if q is not None:
+            q.join()
+        steps = [r for r in persistence._J["journal"].read() if r[0] == "STEP"]
+        assert len(steps) == len(runtime.history_of(ob).entries) == 1, len(steps)
+        assert wait == 0.1, f"nothing waits, the next tick comes in {wait} s"
+    finally:
+        runtime._commit_dirty = real
+        guard.reset()
+
+
 if __name__ == "__main__":
     H.run(test_waiting_records_keep_their_order_and_an_error_loses_none)
     H.run(test_a_step_packed_while_its_job_waits_stays_as_it_is)
+    H.run(test_an_error_in_the_tick_leaves_no_big_step_out_of_the_crash_record)
     H.run(test_no_thread_up_to_5_0_and_steps_are_packed_all_the_same)
     H.finish()

@@ -91,6 +91,17 @@ jobs:
         run: |
           python tools/ci/run_suite.py --blender "${{ steps.blender.outputs.exe }}" \
             --log ci-out/suite.log "$FILTER"
+      # HINDSIGHT_VERIFY makes every blob in the call, so with it the engine's threads never run (#481)
+      - name: The engine's threads, without HINDSIGHT_VERIFY
+        if: ${{ !cancelled() && steps.blender.outcome == 'success' && matrix.version == '4.2' }}
+        env:
+          HINDSIGHT_VERIFY: ""
+        run: |
+          red=0
+          for t in test_core_saveload_storage test_core_native_steps test_bl_no_helper_thread test_bl_journal_writer; do
+            "${{ steps.blender.outputs.exe }}" -b --factory-startup --python-exit-code 1 --python "tests/$t.py" || { echo "RED $t"; red=1; }
+          done
+          exit $red
       - name: Collect per-file results
         if: always()
         run: |

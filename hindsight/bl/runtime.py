@@ -1469,8 +1469,6 @@ def _on_depsgraph(scene, depsgraph=None) -> None:
 
 @guard.guarded("recorder")
 def _tick_once() -> bool:
-    from . import persistence
-    persistence.write_ready()                    # #481
     check_mode_transition()
     painting = _watch_image_paint()
     multires.flush()
@@ -1566,7 +1564,12 @@ def _maybe_pack() -> None:
 
 def tick() -> float:
     """Commits each stroke as it ends (or once updates settle). Never raises."""
+    from . import persistence
     busy = False
+    try:
+        persistence.write_ready()       # #481; not in _tick_once: what waits is written with the recorder off too
+    except Exception as e:
+        log.error_once(("write_ready", str(e)), f"crash-recovery journal error: {e}", e)
     try:
         busy = _tick_once()
         ensure_handlers()
@@ -1587,7 +1590,6 @@ def tick() -> float:
         movie.follow_new_steps()        # #107; the camera check has its own timer now (#113, camrig.start)
     except Exception as e:
         log.error_once(("movie_follow", str(e)), f"Movie Mode error: {e}", e)
-    from . import persistence
     return 0.02 if (_DIRTY or busy or persistence._JW["jobs"]) else 0.1
 
 
