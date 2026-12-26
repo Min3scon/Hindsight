@@ -266,7 +266,7 @@ namespace Hindsight.Editor
             return state;
         }
 
-        private void ReadTree(Transform transform, Func<GameObject, string> idOf)
+        private void ReadTree(Transform transform, Func<GameObject, string> idOf, bool below = true)
         {
             GameObject gameObject = transform.gameObject;
             Component[] components = gameObject.GetComponents<Component>();
@@ -300,7 +300,18 @@ namespace Hindsight.Editor
                 },
                 Values = values
             };
-            foreach (Transform child in transform) ReadTree(child, idOf);
+            if (below) foreach (Transform child in transform) ReadTree(child, idOf);
+        }
+
+        /// <summary>This state with <paramref name="ids"/> as they are in the scene now (#858).</summary>
+        internal SceneState WithLive(IEnumerable<string> ids, Func<string, GameObject> find, Func<GameObject, string> idOf)
+        {
+            SceneState state = Clone(), live = new SceneState();
+            foreach (string id in ids)
+                if (find(id) is GameObject at && at != null) { live.ReadTree(at.transform, idOf, false); state.Objects[id] = live.Objects[idOf(at)]; }
+                else state.Objects.Remove(id);
+            state.Children.Clear(); // their order now isn't known here: SyncTo then looks at the scene's own
+            return state;
         }
 
         private static Dictionary<string, string> Recorded(Dictionary<string, string> values, Func<GameObject, string> idOf)
@@ -627,6 +638,10 @@ namespace Hindsight.Editor
         /// <summary>The objects a step's payload names.</summary>
         public static List<string> ObjectIds(byte[] payload) => idsOf.GetValue(payload, ParseObjectIds);
 
+        /// <summary>True for a step whose data ends in "also", as JournalStepWriter writes it: no other step ends in a list of texts.</summary>
+        internal static bool NamesMore(byte[] payload)
+            => payload.Length > 2 && payload[payload.Length - 3] == '"' && payload[payload.Length - 2] == ']';
+
         private static List<string> ParseObjectIds(byte[] payload)
         {
             StepView view;
@@ -636,6 +651,7 @@ namespace Hindsight.Editor
             if (view != null && view.objects != null)
                 foreach (EntryView entry in view.objects)
                     if (!string.IsNullOrEmpty(entry.objectId)) ids.Add(entry.objectId);
+            if (view != null && view.also != null) ids.AddRange(Array.FindAll(view.also, id => !string.IsNullOrEmpty(id)));
             return ids;
         }
 
@@ -686,7 +702,7 @@ namespace Hindsight.Editor
         }
 
         // A step payload's fields that a state needs; names are the history format's.
-        [Serializable] private sealed class StepView { public EntryView[] objects; }
+        [Serializable] private sealed class StepView { public EntryView[] objects; public string[] also; }
         [Serializable] private sealed class EntryView
         {
             public string objectId;
@@ -982,9 +998,11 @@ namespace Hindsight.Editor
 
         /// <summary>A jump (#179): the scene is now at <paramref name="step"/> of <paramref name="branch"/>. Kept in the
         /// journal, so the position survives a domain reload and reopening the project.</summary>
-        public void MoveCursor(string sceneId, string branch, int step)
+        public void MoveCursor(string sceneId, string branch, int step, bool undo = false)
         {
             SceneHistory h = History(sceneId);
+            // Unity's Undo and Redo leave what no step holds in the scene: the steps on the way name it. One too many costs a checkpoint, one too few a wrong place (#858).
+            if (undo) HindsightSceneCapture.Refuse(sceneId, ObjectsBetween(sceneId, h.Active.Id, h.Position, branch, step, true));
             if (!h.Branches.TryGetValue(branch ?? MainBranch, out Branch b)) throw new ArgumentException("Hindsight has no branch " + branch + " of " + sceneId + ".");
             Switch(h, b);
             step = Math.Max(0, Math.Min(step, h.Steps.Count));
@@ -1020,7 +1038,7 @@ namespace Hindsight.Editor
 
         /// <summary>The objects whose state can differ between two positions: those named by the steps after the
         /// branches part. A jump touches only these (#179), so a one-step jump applies one diff.</summary>
-        public HashSet<string> ObjectsBetween(string sceneId, string branchA, int a, string branchB, int b)
+        public HashSet<string> ObjectsBetween(string sceneId, string branchA, int a, string branchB, int b, bool also = false)
         {
             SceneHistory h = History(sceneId);
             List<byte[]> sa = h.Branches[branchA ?? MainBranch].Steps, sb = h.Branches[branchB ?? MainBranch].Steps;
@@ -1029,8 +1047,8 @@ namespace Hindsight.Editor
             int common = 0;
             for (int max = Math.Min(a, b); common < max && ReferenceEquals(sa[common], sb[common]); common++) { }
             var ids = new HashSet<string>(StringComparer.Ordinal);
-            for (int s = common; s < a; s++) ids.UnionWith(SceneState.ObjectIds(sa[s]));
-            for (int s = common; s < b; s++) ids.UnionWith(SceneState.ObjectIds(sb[s]));
+            for (int s = common; s < a; s++) if (!also || SceneState.NamesMore(sa[s])) ids.UnionWith(SceneState.ObjectIds(sa[s]));
+            for (int s = common; s < b; s++) if (!also || SceneState.NamesMore(sb[s])) ids.UnionWith(SceneState.ObjectIds(sb[s]));
             return ids;
         }
 
@@ -1224,10 +1242,19 @@ namespace Hindsight.Editor
                 SceneStep step = recorded?.StepTo(state, sceneId, catchUp, leftOut);
                 if (step != null && step.Objects.Count > 0)
                 {
-                    Write(step);
-                    h.Current = state.Clone();
-                    WriteCheckpoint(sceneId, h, h.Current, h.Steps.Count);
-                    return;
+                    try
+                    {
+                        Write(step);
+                        h.Current = state.Clone();
+                        WriteCheckpoint(sceneId, h, h.Current, h.Steps.Count);
+                        return;
+                    }
+                    catch (ArgumentException e) // too big: said, and nothing is written (#545)
+                    {
+                        HindsightSceneCapture.ReportCaptureError(e, "\"" + catchUp + "\"", step.Written);
+                        HindsightSceneCapture.Refuse(sceneId, step.Objects.ConvertAll(change => change.ObjectId));
+                        return;
+                    }
                 }
                 // Only left-out objects changed: adopted at the position, as below.
             }
@@ -1259,6 +1286,7 @@ namespace Hindsight.Editor
         {
             Settle();
             SceneHistory h = History(sceneId);
+            if (HindsightSceneCapture.refused.ContainsKey(sceneId)) file = null; // the file holds a change no step has: opened again, it is compared
             bool moved = h.SavedBranch != h.Active.Id || h.SavedStep != h.Position || h.SavedFile != file;
             h.SavedFile = file;
             h.SavedBranch = h.Active.Id;
@@ -1334,8 +1362,10 @@ namespace Hindsight.Editor
                 throw new InvalidOperationException("Hindsight has no checkpoint of the scene " + sceneId + ": it was recorded before checkpoints (#196) or not at all.");
             SceneState state = null;
             int from = 0;
-            // A short step forward from the last jump beats decoding the checkpoint between (#179).
-            if (h.Cached != null && h.CachedAt <= step && step - h.CachedAt < Math.Max(1, CheckpointEvery)) { state = h.Cached.Clone(); from = h.CachedAt; }
+            // A short step forward from the last jump beats decoding the checkpoint between (#179). Not over a step that also
+            // names objects: only the checkpoint at that step has their values (#858).
+            if (h.Cached != null && h.CachedAt <= step && step - h.CachedAt < Math.Max(1, CheckpointEvery)
+                && !h.Steps.GetRange(h.CachedAt, step - h.CachedAt).Exists(SceneState.NamesMore)) { state = h.Cached.Clone(); from = h.CachedAt; }
             // A checkpoint still packing is the state at its step (a baseline's can differ from the steps before it), newer
             // than a settled one at the same step.
             if (state == null && packing != null && !h.Checkpoints.Exists(c => c.Step > packing.Checkpoint.Step && c.Step <= step && !c.Damaged))
