@@ -166,6 +166,7 @@ def follow_new_steps() -> None:
     sh = _props(bpy.context.scene)
     if _active(sh) and _recorded_since(sh.movie_step) and not bpy.app.is_job_running('RENDER'):
         _apply(bpy.context, sh.movie_step)      # not while a render reads the scene: after it
+    runtime.datarec.name_scenes()
 
 
 @guard.guarded("movie")      # #113: not persistent, so loading a file takes it away (start() puts it back)

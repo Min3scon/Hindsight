@@ -1498,6 +1498,11 @@ def is_scene_state(uid: str) -> bool:
     return st is not None and ("scene", adapters.SCENE_NAME) in st.values
 
 
+def _renders_by_name(idb) -> bool:
+    """Blender before 5.0 finds a running render by its scene's name: renamed, it frees that render's drawing context, and dies."""
+    return bpy.app.version < (5, 0) and isinstance(idb, bpy.types.Scene) and bpy.app.is_job_running('RENDER')
+
+
 def scene_here(uid: str, sc, st):
     """#110: a jump went over a scene's making, deletion or renaming: make it again with its id (the writers
     that follow put its values back), remove it, or give it its name back. Returns the scene, or None."""
@@ -1530,7 +1535,7 @@ def scene_here(uid: str, sc, st):
             idmap.note(sc, uid)
             if uid in _KEPT and _KEPT[uid][2]:
                 adapters.write_scene_settings(sc, _KEPT[uid][2])
-        elif sc.name != name:
+        elif sc.name != name and not _renders_by_name(sc):     # it gets its name after the render: movie.follow_new_steps
             sc.name = name
         adapters.note_name(sc, name)              # D47: another scene may hold the name (#123)
     except Exception as e:
@@ -1908,10 +1913,10 @@ _GIVEN: dict = {}       # datablock -> (its recorded name, the one Blender gave 
 _NAME_KEYS = (("rna", "name"), ("scene", adapters.SCENE_NAME))     # a scene's name is its own key (#110)
 
 
-def _sync_hidden_keys() -> None:
+def _sync_hidden_keys(renamed: int = 0) -> None:
     """#123: an object's Hidden is keyed by scene name ("Made/ViewLayer"), so while a scene made again can't
     have its recorded name, every object's recorded Hidden is what Blender has (as D47 does for the name)."""
-    if not any(isinstance(idmap.find(u), bpy.types.Scene) for u in adapters.NAME_TAKEN):
+    if not renamed and not any(isinstance(idmap.find(u), bpy.types.Scene) for u in adapters.NAME_TAKEN):
         return
     for u in tracked_uids():
         st, ob = _rt()._STATES.get(u), idmap.find(u)
@@ -1941,7 +1946,7 @@ def resolve_taken_names() -> int:
             if col is None:
                 continue
             holder = col.get(wanted)
-            if holder is not None and holder != idb:
+            if holder is not None and holder != idb or _renders_by_name(idb):
                 continue
             try:
                 idb.name = wanted
@@ -1958,6 +1963,12 @@ def resolve_taken_names() -> int:
         if not moved:
             break
     return done
+
+
+def name_scenes() -> None:
+    """The timer: a scene whose name waited for the end of a render (_renders_by_name) gets it."""
+    if not bpy.app.is_job_running('RENDER') and any(isinstance(idmap.find(u), bpy.types.Scene) for u in adapters.NAME_TAKEN):
+        _sync_hidden_keys(resolve_taken_names())
 
 
 def resolve_missing_refs() -> None:
