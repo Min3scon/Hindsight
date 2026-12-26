@@ -19,9 +19,21 @@ SKIP = {n: why for why, names in {
     "status": "is_runtime_data tag use_extra_user is_valid set_inverse_pending", "typing": "TextCurve.edit_format",
     "active": "Material.paint_active_slot PointCache.index", "separate": "animation_data sequence_editor",
     "computed": "rna_type depsgraph Object.dimensions Object.matrix_local Object.matrix_world",
-    "twice": "original interop_id Action.frame_range Node.location_absolute PoseBone.bone ParticleSystemModifier.particle_system Key.reference_key",
+    "twice": "original interop_id Action.frame_range Node.location_absolute PoseBone.bone ParticleSystemModifier.particle_system Key.reference_key "
+             "FieldSettings.linear_drag FieldSettings.guide_minimum FieldSettings.quadratic_drag FieldSettings.inflow FieldSettings.rest_length "
+             "FieldSettings.use_object_coords FieldSettings.use_2d_force "      # strength (2), harmonic_damping, flow, size, use_global_coords, use_multiple_springs
+             "Object.use_mesh_mirror_x Object.use_mesh_mirror_y Object.use_mesh_mirror_z CameraBackgroundImage.show_on_foreground "
+             "SceneRenderView.camera_suffix",      # Mesh.use_mirror_*, display_depth, file_suffix
+    "unseen": "FieldSettings.use_root_coords " + " ".join(f"{x}.point_cache.{i}" for i in ("use_external", "filepath")      # only particles show them
+                                                          for x in ("ClothModifier", "SoftBodyModifier", "Scene.rigidbody_world")),
     "crash": "FluidDomainSettings.use_noise FluidDomainSettings.cache_type",      # Blender's own, only in the bpy module
 }.items() for n in names.split()}
+ONLY = {n: names.split() for n, names in {        # Blender has more settings here than its interface shows: these are the shown ones
+    "ParticleSystem.cloth.": """settings collision_settings air_damping bending_damping bending_stiffness density_strength density_target
+        internal_friction mass pin_stiffness quality voxel_cell_size collection collision_quality distance_min impulse_clamp""",
+    "ParticleSettings.force_field_": """force_field_1 force_field_2 type strength size flow harmonic_damping apply_to_location apply_to_rotation noise seed use_global_coords use_multiple_springs use_gravity_falloff use_absorption
+        wind_factor z_direction falloff_power use_min_distance distance_min use_max_distance distance_max""",
+}.items()}
 found = {}                    # name -> None: Blender keeps no other value here, "ok", "lost": no step, "half": the step doesn't hold it
 
 
@@ -169,7 +181,7 @@ GROUPS = {                    # scenes of blocks; a scene and its compositor are
     "data": [mesh, field, camera, curve, text, *[plain("lights", t) for t in ("POINT", "SUN", "SPOT", "AREA")], plain("metaballs"),
              plain("lattices"), plain("speakers"), plain("lightprobes", "SPHERE"), plain("volumes")],
     "modifiers": [modifier(t) for t in kinds("Modifier") if t != "FLUID"],
-    "fluid": [modifier("FLUID")],
+    "fluid": [modifier("FLUID")],      # in a process of its own
     "constraints": [armature, *[constraint(t) for t in kinds("Constraint")]],
     "animation": [fcurve(), *[fcurve(t) for t in ("NOISE", "GENERATOR", "ENVELOPE", "CYCLES", "LIMITS", "STEPPED")]],
     "nodes": [node(k) for k in """ShaderNodeBsdfPrincipled ShaderNodeTexImage ShaderNodeTexNoise ShaderNodeValToRGB ShaderNodeMix ShaderNodeMath
@@ -199,6 +211,8 @@ def walk(get, path="", name="", depth=2):
         if i in SKIP or f"{r.identifier}.{i}" in SKIP:
             continue
         n = f"{name or r.identifier}.{i}"
+        if n in SKIP or any(n.startswith(start) and i not in shown for start, shown in ONLY.items()):
+            continue
         if p.type == "POINTER" and p.is_readonly:
             if depth and getattr(st, i) is not None and not isinstance(getattr(st, i), T.ID):
                 yield from walk(get, f"{path}.{i}", f"Node.{i}" if isinstance(st, T.Node) else n, depth - 1)
@@ -351,12 +365,14 @@ def the_list():
         for _issue, versions, start, *names in (line.split() for line in f if line.strip() and line[0] != "#"):
             lo, hi = ([int(n) for n in x.split(".")] for x in versions.replace("+", "-99.0").split("-"))
             want |= {start + n for n in names if lo <= list(V[:2]) <= hi}
+    want = {n for n in want if n.startswith("Fluid") == ("fluid" in groups)}
     got = {n for n, s in found.items() if s in ("lost", "half")}
     print("RESULT", len(found), "settings,", len(got), "gaps")
     assert got == want, f"make no step and are not in the list: {sorted(got - want)}; take off the list: {sorted(want - got)}"
 
 
-for g in os.environ.get("RT_GROUPS", " ".join(GROUPS)).split():
+groups = os.environ.get("RT_GROUPS", " ".join(g for g in GROUPS if g != "fluid")).split()     # test_bl_every_setting_fluid.py has fluid
+for g in groups:
     one = functools.partial(try_all, g)
     one.__name__ = g
     H.runner.run(one)
