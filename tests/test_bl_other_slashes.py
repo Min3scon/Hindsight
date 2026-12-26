@@ -132,14 +132,22 @@ def test_a_change_after_the_opening_stays():
     made since the opening is not cut."""
     def now():
         ob = bpy.data.objects["Cube"]
-        return [(m.filepath.replace("\\", "/"), m.frame_start) for m in ob.modifiers], tuple(ob.location), bpy.context.scene.render.resolution_x
+        return [(getattr(m, "filepath", "").replace("\\", "/"), getattr(m, "frame_start", 0)) for m in ob.modifiers], tuple(ob.location), bpy.context.scene.render.resolution_x
+
+    def caches():
+        bpy.ops.mesh.primitive_cube_add()
+        for n in "ab":
+            bpy.context.object.modifiers.new(n, "MESH_CACHE").filepath = PATHS[0] + "a"
+
+    def one(kind, name):
+        modifier(kind)
+        setattr(held(), name, PATHS[0] + "a")
     wrong = []
-    for change in (moved, width, two_modifiers_and_width):
+    for make, change in ((caches, moved), (caches, width), (caches, two_modifiers_and_width), (lambda: one("OCEAN", "filepath"), moved),
+                         (lambda: one("FLUID", "cache_directory"), moved), (lambda: one("NODES", "bake_directory"), moved)):
         for outside in (False, True):       # with Hindsight running, or before it looks
             fresh()
-            bpy.ops.mesh.primitive_cube_add()
-            for n in "ab":
-                bpy.context.object.modifiers.new(n, "MESH_CACHE").filepath = PATHS[0] + "a"
+            make()
             bpy.context.scene.render.filepath = PATHS[0] + "a"
             tick()
             bpy.context.scene.frame_end = 77
@@ -150,16 +158,16 @@ def test_a_change_after_the_opening_stays():
                 change()
                 bpy.data.objects["Cube"].update_tag()
                 tick()
-            was, want = steps(), now()
+            was, want, kind = steps(), now(), bpy.data.objects["Cube"].modifiers[0].type
             assert set(before) < set(was), (change.__name__, outside, "no step for the change")
             for at in (0, 1, END, 0, END):
                 slider(at)
                 if steps() != was:
-                    wrong.append((change.__name__, outside, at, set(steps()) ^ set(was)))
+                    wrong.append((kind, change.__name__, outside, at, set(steps()) ^ set(was)))
                     break
             slider(END)
             if now() != want:
-                wrong.append((change.__name__, outside, "lost", want, now()))
+                wrong.append((kind, change.__name__, outside, "lost", want, now()))
     assert not wrong, wrong
 
 
