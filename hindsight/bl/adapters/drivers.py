@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import contextlib
-import math
 
 import bpy
 from .keys import ANIMATED, Evaluated
@@ -122,14 +121,35 @@ def playing(idb) -> dict:
     return out
 
 
-def evaluated(curves, v):
-    """#912: v (a value now) with the numbers its F-curves give at this frame marked as Blender's own.
+_WROTE: dict = {}       # node tree -> how often Blender's animation has run over it
+_SEEN: dict = {}        # node tree, path, item -> (that and its action, the number) when it was read last, was it Blender's?
+
+
+def wrote(depsgraph, frame=False) -> None:
+    """#912: Blender's animation ran over the node trees of this update: at a new frame, or with an action that changed."""
+    ids = [u.id.original for u in depsgraph.updates]
+    if frame or any(isinstance(x, bpy.types.Action) for x in ids):
+        for x in ids:
+            if isinstance(x, bpy.types.NodeTree):
+                _WROTE[x.session_uid] = _WROTE.get(x.session_uid, 0) + 1
+
+
+def evaluated(nt, path, curves, v):
+    """#912: v (a value now) with the numbers Blender's keyframes wrote marked: a number is theirs only if they ran since it was
+    read last, else the person's, also when it is the curve's own.
     shortcut: the playing action only, a number an NLA strip gives counts as the person's: read the strips if that cuts steps."""
-    now, out = bpy.context.scene.frame_current_final, v if isinstance(v, list) else [v]
+    now, out, ad = bpy.context.scene.frame_current_final, v if isinstance(v, list) else [v], nt.animation_data
+    ran = _WROTE.get(nt.session_uid), ad.action and ad.action.session_uid, getattr(ad, "action_slot_handle", 0)
     for f in curves:
         i = f.array_index
-        if i < len(out) and type(out[i]) is float and math.isclose(f.evaluate(now), out[i], rel_tol=1e-6, abs_tol=1e-6):
-            out[i] = Evaluated(out[i])
+        if i < len(out) and type(out[i]) is float:
+            k, is_now = (nt.session_uid, path, i), (ran, out[i])
+            was, own = _SEEN.get(k, ((None, None), False))
+            if was != is_now:
+                own = was[0] != ran and f.evaluate(now) == out[i]
+                _SEEN[k] = is_now, own
+            if own:
+                out[i] = Evaluated(out[i])
     return out if isinstance(v, list) else out[0]
 
 

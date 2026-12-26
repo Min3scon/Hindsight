@@ -1017,6 +1017,8 @@ def _driver_broke(uid: str, st, changes: dict, hidden: dict) -> None:
             left[k] = b
             if now > was:
                 st.values[k] = b
+        elif not adapters._without_animated(a, b, k[1]) and adapters._without_animated(a, b, k[1], True):
+            st.values[k] = b        # #912: what Blender's keyframes wrote is the number now: a jump writes back no older one
 
 
 def _diff(old: dict, new: dict, hidden: dict | None = None, back: bool = False) -> dict:

@@ -1,5 +1,5 @@
 """#912: the number of a keyed Value node is Blender's: the slider cuts no step for it, also when two materials play one
-action slot. A number the person drags there without a key is still a step."""
+action slot. A number the person drags or types there without a key is still a step."""
 import os, sys; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import bpy
 import tests.harness as H
@@ -40,6 +40,20 @@ def test_curves():
     m = f.modifiers.new("GENERATOR"); m.use_additive = True; m.coefficients = (0.25, 0.0); f.update(); a.action.update_tag(); C.scene.frame_set(1); done("Start"); n = size()
     C.scene.frame_set(20); done(); assert abs(out(0).default_value - 1.25) < 1e-5 and size() == n, (out(0).default_value, size() - n)
     f.mute = True; a.action.update_tag(); done("Mute"); n = size(); out(0).default_value = 0.4; done("Drag"); assert size() == n + 1; slide(size())
+def typed(*numbers):
+    for v in numbers:
+        n = size(); out(0).default_value = v; done("Type"); done(); assert size() == n + 1, f"{v} typed: {size() - n} steps"
+    v = out(0).default_value; slide(size()); assert out(0).default_value == v, (v, out(0).default_value)
+def test_the_curves_own_number_typed():
+    """Who wrote it counts, not what it is: 0.0 is the curve's number at frame 1, 1.0 at frame 20; 5e-7 is not 0."""
+    begin(); C.scene.frame_set(1); done("Start"); done("Start"); typed(0.7, 0.0); move(0); typed(0.7); move(1); typed(0.0, 5e-7, 0.0)
+    n = size(); C.scene.frame_set(5); done(); C.scene.frame_set(20); done(); C.scene.frame_set(1); done(); move(0); assert size() == n + 1, "a frame made a step"
+    C.scene.frame_set(20); done(); move(0); typed(0.4, 1.0)
+def test_a_key_on_the_current_number():
+    begin(); C.scene.frame_set(1); done("Start"); done("Start"); C.scene.frame_set(10); done(); v = out(0).default_value; n = size()
+    D.materials["M0"].node_tree.keyframe_insert(P, frame=10); done("Key"); done(); assert size() == n + 1
+    slide(size()); assert abs(out(0).default_value - v) < 1e-6, (v, out(0).default_value)
 if __name__ == "__main__":
-    for t in (test_shared_slot_cuts_nothing, test_a_drag_without_a_key_is_a_step, test_curves): H.run(t)
+    for t in (test_shared_slot_cuts_nothing, test_a_drag_without_a_key_is_a_step, test_curves, test_the_curves_own_number_typed,
+              test_a_key_on_the_current_number): H.run(t)
     H.finish()

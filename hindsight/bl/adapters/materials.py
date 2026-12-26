@@ -354,7 +354,8 @@ def capture_tree(nt) -> dict:
             if ov is not None:
                 if anim:
                     curves = playing(nt) if curves is None else curves
-                    ov = evaluated(curves.get(f"{pre}outputs[0].default_value", ()), ov)
+                    p = f"{pre}outputs[0].default_value"
+                    ov = evaluated(nt, p, curves.get(p, ()), ov)
                 rec["out"] = ov
         items = _node_items(n)                  # D130: zone and switch items (their sockets)
         if items:
