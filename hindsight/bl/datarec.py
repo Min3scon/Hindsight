@@ -1242,6 +1242,8 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
             new = {}
         else:
             new = capture(idb)
+            if label == rt.OUTSIDE_LABEL:
+                st.values = rt.turned(st.values, new)
             changes = {} if fast and _same_values(st.values, new) else _diff(st.values, new, hidden)
         if (is_scene and (changes or hidden) and settled and not made and uid not in late
                 and (_RECENT.keys() - {uid}) & set(targets) and not _brings(changes)):

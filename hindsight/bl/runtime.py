@@ -3092,6 +3092,16 @@ def _to_the_end(ob, u, h, st, left) -> bool:
     return True
 
 
+def turned(was, now):
+    """#901: was, with the paths as Blender writes them when it opens a file from another system: /tmp\\ is /tmp/ on Linux
+    and macOS. Only the slashes differ, and only this system's way: nobody changed that."""
+    if isinstance(was, dict) and isinstance(now, dict):
+        return {k: turned(v, now[k]) if k in now else v for k, v in was.items()}
+    if type(was) is type(now) and isinstance(was, (list, tuple)) and len(was) == len(now):
+        return type(was)(map(turned, was, now))
+    return now if isinstance(was, str) and isinstance(now, str) and was.replace("/\\".replace(os.sep, ""), os.sep) == now else was
+
+
 def _values_changed(old, now) -> bool:
     changes = datarec._diff(old, now)
     return len(changes) > len(list(datarec._moves_only(changes)))
@@ -3117,6 +3127,7 @@ def _back_together(saved, changed, left, same) -> dict:
                     was = _saved_or_dropped(rec, u, left)
                     datarec._state(u).values = dict(was)     # a kept datablock is compared with its record there (D156)
                     now = datarec.capture(ob)
+                    datarec._state(u).values = was = turned(was, now)
                     differs = _values_changed(was, now)
                     if isinstance(ob, bpy.types.Object) and not rec.get("missing") and not datarec._diff(was, now) \
                             and was == datarec._state(u).values:      # (else its commit takes in what the record didn't know)
@@ -3339,6 +3350,7 @@ def _check_outside(ob, u, rec, left, changed, copy, back, same) -> bool:
         if (old and h is not None and h.cursor < len(h.entries) and h.enabled and not h.held()
                 and not (isinstance(ob, bpy.types.Object) and is_excluded(ob))):
             now = datarec.capture(ob)
+            st.values = turned(st.values, now)
             changes = datarec._diff(st.values, now)
             datarec._owner_moves(st, changes)
             if (changes or h in back) and not _to_the_end(ob, u, h, st, left):
