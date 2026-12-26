@@ -3149,7 +3149,8 @@ _PATHS: set = set()     # the names of the properties that hold a path, asked of
 
 def turned(was, now, name=""):
     """#901: was, with the paths as Blender writes them when it opens a file from another system: /tmp\\ is /tmp/ on Linux
-    and macOS, //a/b is //a\\b on Windows. Only the slashes of a path differ: nobody changed that. Other text did change."""
+    and macOS, //a/b is //a\\b on Windows. Only the slashes of a path differ: nobody changed that. Other text did change.
+    Only for a look at an opening or right after our own write: at any other time the person changed the slashes."""
     if isinstance(was, dict) and isinstance(now, dict):
         return {k: turned(v, now[k], k[-1] if isinstance(k, tuple) else k) if k in now else v for k, v in was.items()}
     if type(was) is type(now) and isinstance(was, (list, tuple)) and len(was) == len(now):

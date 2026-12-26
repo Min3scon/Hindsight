@@ -1,5 +1,6 @@
-"""#901: Blender on Linux and macOS writes the paths of a file from Windows with its own slashes as it opens the file. That
-is no change: no step, and the slider stays where it was saved. A path really changed elsewhere still is one."""
+"""#901: Blender writes the paths of a file from another system with this one's slashes as it opens the file. That is no
+change: no step, at the opening or when the slider moves later. Blender itself turns the paths here: they are set with the
+other system's slashes, saved and opened. Slashes changed in any other text, or in a path by hand, are a change."""
 import os
 import tempfile
 
@@ -9,52 +10,124 @@ from hindsight.bl import datarec, prefs, runtime
 
 OTHER = "\\" if os.sep == "/" else "/"
 F = os.path.join(tempfile.mkdtemp(), "slashes.blend")
+PATHS = [p.replace("/", OTHER) for p in ("/tmp/", "//pc/x/a.png", "/my dir/a b.png")] + ["//tex" + OTHER + "a.png"]
+END = 10 ** 6
 
 
-def opened_with(path):
-    """Saved at position 0 with the other system's slashes; opened with `path` there, before Hindsight looks. The first
-    opening writes the other slashes back: every Blender turns them as it opens a file, also one of its own."""
-    paths = [OTHER + "x" + OTHER, path]
-    @bpy.app.handlers.persistent
-    def as_blender(*_a):
-        bpy.context.scene.render.filepath = paths.pop(0)
-    state = lambda: sorted((h.uid, h.cursor, len(h.entries)) for h in runtime.reg().histories.values())
-    H.fresh()
-    prefs.FORCE["record_scope"] = "EVERYTHING"
-    bpy.ops.wm.save_as_mainfile(filepath=F)
-    bpy.app.handlers.load_post.insert(0, as_blender)
-    bpy.ops.wm.open_mainfile(filepath=F)
-    for do in (lambda: None, bpy.ops.mesh.primitive_cube_add, lambda: setattr(bpy.context.object, "location", (2, 0, 0)),
-               lambda: runtime.global_goto(bpy.context, 0)):
-        do()
+def tick():
+    for _ in range(2):
         bpy.context.view_layer.update()
         runtime._tick_once()
         datarec.tick(flush=True)
-    was = state()
-    assert was and all(c == 0 for _u, c, _n in was), was
-    assert bpy.context.scene.render.filepath == OTHER + "x" + OTHER, bpy.context.scene.render.filepath
+
+
+def steps():
+    """Which steps there are, not how many."""
+    return sorted((h.uid, str(e.meta.get("seq")), str(e.meta.get("label"))) for h in runtime.reg().histories.values() for e in h.entries)
+
+
+def cursors():
+    return sorted((h.uid, h.cursor) for h in runtime.reg().histories.values())
+
+
+def slider(at):
+    runtime.global_goto(bpy.context, at)
+    tick()
+
+
+def reopen(change=None):
+    """Saved and opened; change: what is done to the file before Hindsight looks, as without Hindsight."""
+    @bpy.app.handlers.persistent
+    def first(*_a):
+        change()
     bpy.ops.wm.save_as_mainfile(filepath=F)
+    if change:
+        bpy.app.handlers.load_post.insert(0, first)
     bpy.ops.wm.open_mainfile(filepath=F)
-    bpy.app.handlers.load_post.remove(as_blender)
-    return was, state()
+    if change:
+        bpy.app.handlers.load_post.remove(first)
+    tick()
 
 
-def test_turned_slashes_are_no_change_another_path_is():
-    for end, more in (("", 0), ("other", 1)):
-        was, now = opened_with(os.sep + "x" + os.sep + end)
-        assert more or now == was, (was, now)
-        assert sum(n for _u, _c, n in now) == sum(n for _u, _c, n in was) + more, (was, now)
+def fresh():
+    H.fresh()
+    prefs.FORCE["record_scope"] = "EVERYTHING"
+    reopen()
 
 
-def test_only_paths_and_as_blender_leaves_them():
-    """Windows keeps the first two characters of a path, Linux and macOS those of \\\\server; any other text was changed."""
-    for a, b in (("/tmp/", "/tmp\\"), ("//tex/a.png", "//tex\\a.png"), ("\\\\pc\\a.png", "\\\\pc/a.png")):
-        for name, same in (("filepath", True), ("cache_directory", True), ("body", False), ("expression", False), ("default_value", False)):
-            for was, now in (({("scene", name): a}, {("scene", name): b}), ({("scene", "x"): [{name: a}]}, {("scene", "x"): [{name: b}]})):
-                assert runtime.turned(was, now) == (now if same else was), (name, a, b)
+def modifier(kind):
+    bpy.ops.mesh.primitive_cube_add()
+    m = bpy.context.object.modifiers.new("m", kind)
+    if kind == "FLUID":
+        m.fluid_type = "DOMAIN"
+
+
+def held():
+    m = bpy.data.objects["Cube"].modifiers["m"]
+    return m.domain_settings if m.type == "FLUID" else m
+
+
+KINDS = {"render": (lambda: None, lambda: bpy.context.scene.render, "filepath", "resolution_x", 640),
+         "mesh cache": (lambda: modifier("MESH_CACHE"), held, "filepath", "frame_start", 5),
+         "ocean": (lambda: modifier("OCEAN"), held, "filepath", "random_seed", 7),
+         "fluid": (lambda: modifier("FLUID"), held, "cache_directory", "resolution_max", 40)}
+
+
+def test_turned_slashes_make_no_step():
+    for kind, (make, get, name, near, value) in KINDS.items():
+        for path in PATHS:
+            fresh()
+            make()
+            setattr(get(), name, path)
+            tick()
+            setattr(get(), near, value)         # a step of its own, in the same recorded value as the path
+            tick()
+            was = steps()
+            for at in (1, END):
+                slider(at)
+                place = cursors()
+                reopen()
+                assert steps() == was, (kind, path, at, "opened", set(steps()) ^ set(was))
+                assert cursors() == place, (kind, path, at, "the slider moved")
+            now = getattr(get(), name)
+            assert now != path and now.replace("\\", "/") == path.replace("\\", "/"), ("Blender turns it", now, path)
+            for at in (0, END, 1, END, 2, END):
+                slider(at)
+                assert steps() == was, (kind, path, "slider", at, set(steps()) ^ set(was))
+            assert getattr(get(), name).replace("\\", "/") == path.replace("\\", "/"), (kind, getattr(get(), name))
+            assert getattr(get(), near) == value, (kind, near)
+
+
+def test_other_text_is_a_change():
+    fresh()
+    bpy.ops.mesh.primitive_cube_add()
+    bpy.context.object["note"] = "a" + OTHER + "b"
+    tick()
+    was = steps()
+    reopen(lambda: bpy.data.objects["Cube"].__setitem__("note", "a" + os.sep + "b"))
+    assert len(set(steps()) - set(was)) == 1 and set(was) <= set(steps()), (was, steps())
+
+
+def test_slashes_changed_by_hand_are_a_step():
+    for kind, (make, get, name, *_x) in KINDS.items():
+        fresh()
+        make()
+        a, b = "/x/y", "/x\\y"
+        setattr(get(), name, a)
+        tick()
+        was = steps()
+        setattr(get(), name, b)
+        tick()
+        assert len(set(steps()) - set(was)) == 1 and set(was) <= set(steps()), (kind, was, steps())
+        n, was = sum(1 for _ in steps()), steps()
+        for at, path in ((n - 1, a), (n, b), (0, None), (n, b)):
+            slider(at)
+            assert path is None or getattr(get(), name) == path, (kind, at, getattr(get(), name))
+            assert steps() == was, (kind, at)
 
 
 if __name__ == "__main__":
-    H.run(test_turned_slashes_are_no_change_another_path_is)
-    H.run(test_only_paths_and_as_blender_leaves_them)
+    H.run(test_turned_slashes_make_no_step)
+    H.run(test_other_text_is_a_change)
+    H.run(test_slashes_changed_by_hand_are_a_step)
     H.finish()
