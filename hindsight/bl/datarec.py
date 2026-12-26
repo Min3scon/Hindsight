@@ -1935,16 +1935,17 @@ def _as_read(a, b):
 def settle_other_blender() -> None:
     """#538: at the end of a jump, before the person can act: settings noted by another Blender (it has others than this one)
     are, as this Blender reads them now, what the next look compares with. The recorded steps stay as they are."""
-    for u, keys in _WROTE.items():
-        idb, st = idmap.find(u), _rt()._STATES.get(u)
-        vals = st.values if idb is not None and st is not None else {}
-        new = {k: s for k in keys if isinstance(v := vals.get(k), dict) and (s := _shape(v)) not in _SAME}
-        now = capture(idb, {k[0] for k in new}) if new else {}
-        for k in new.keys() & now.keys():
-            if _shape(now[k]) == new[k]:        # (numbers that differ: an add-on or a driver at work in the jump is a change)
-                _SAME.add(new[k])
-            else:
-                vals[k] = _as_read(vals[k], now[k])
+    with idmap.frame():      # (opened here, after the jump: its index and owners name what is there now)
+        for u, keys in _WROTE.items():
+            idb, st = idmap.find(u), _rt()._STATES.get(u)
+            vals = st.values if idb is not None and st is not None else {}
+            new = {k: s for k in keys if isinstance(v := vals.get(k), dict) and (s := _shape(v)) not in _SAME}
+            now = capture(idb, {k[0] for k in new}) if new else {}
+            for k in new.keys() & now.keys():
+                if _shape(now[k]) == new[k]:        # (numbers that differ: an add-on or a driver at work in the jump is a change)
+                    _SAME.add(new[k])
+                else:
+                    vals[k] = _as_read(vals[k], now[k])
     _WROTE.clear()
 
 
