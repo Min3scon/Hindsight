@@ -30,6 +30,8 @@ def start():
     bpy.context.scene.hindsight.use_global = True
     f = os.path.join(tempfile.mkdtemp(), "unseen.blend")
     bpy.ops.wm.save_as_mainfile(filepath=f)
+    bpy.ops.wm.open_mainfile(filepath=f)
+    tick()
     bpy.ops.mesh.primitive_cube_add()
     tick()
     bpy.ops.object.armature_add()
