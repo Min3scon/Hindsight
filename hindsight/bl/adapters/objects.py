@@ -299,6 +299,9 @@ def data_as_recorded(d, values):
                          "data_geom": geom if isinstance(geom, dict) else None})
 
 
+MADE = set()        # the meshes Convert made that a jump took off their object: files of older versions don't name them
+
+
 def with_data(ob, d):
     """#966: ob, or (no object takes data of another kind: Object > Convert) ob made again with d, for every user."""
     if d is None or ob.data is None or _kind(d) == _kind(ob.data):
@@ -309,6 +312,8 @@ def with_data(ob, d):
     layers = [vl for s in bpy.data.scenes for vl in s.view_layers if vl.objects.get(ob.name) == ob]
     active = [vl for vl in layers if vl.objects.active == ob]
     chosen = [vl for vl in layers if ob.select_get(view_layer=vl)]
+    if ob.type == "MESH":
+        MADE.add(idmap.uid_of(ob.data))
     uid, name, body = idmap.uid_of(ob), ob.name, object_body(ob)
     del ob[idmap.UID_PROP]
     idmap.unnote(ob)
