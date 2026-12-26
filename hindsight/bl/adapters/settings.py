@@ -4,9 +4,10 @@ from __future__ import annotations
 import bpy
 import contextlib
 from .. import idmap
-from .core import refused, ALLOWLIST, _UI_PROPS, animated_paths, set_struct_values, struct_values
+from .core import refused, ALLOWLIST, _UI_PROPS, set_struct_values, struct_values
+from .drivers import animated_paths, kept, without_driven
 from .keys import (
-    ANIMATED, REF_KEY, SETTINGS_KEY, _ACT_CACHE, _BONES_CACHE, _EXT_CACHE, _EXT_DEPS, _GEOM_CACHE, _MAT_CACHE,
+    REF_KEY, SETTINGS_KEY, _ACT_CACHE, _BONES_CACHE, _EXT_CACHE, _EXT_DEPS, _GEOM_CACHE, _MAT_CACHE,
     _OBMAT_CACHE, _VAL_CACHE)
 from .materials import group_owner_map
 
@@ -142,7 +143,7 @@ def _skip_with_runtime(idb, skip):
 
 def settings_of(idb, skip, nested=()) -> dict:
     k = idb.session_uid
-    v = _VAL_CACHE.get(k)
+    v = kept(_VAL_CACHE, k, idb, getattr(idb, "node_tree", None))
     if v is not None:
         return v
     anim = animated_paths(idb) if getattr(idb, "animation_data", None) is not None else ()
@@ -153,7 +154,7 @@ def settings_of(idb, skip, nested=()) -> dict:
         v.pop("texspace_size", None)
     for p in anim:                      # (an ID has no path_from_id: struct_values can't mark these)
         if p in v:
-            v[p] = ANIMATED
+            v[p] = without_driven(v[p], anim[p])
     for n in nested:
         st = getattr(idb, n, None)
         if st is not None:
