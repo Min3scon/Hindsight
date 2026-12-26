@@ -1691,11 +1691,18 @@ def _scene_history(h) -> bool:
                and isinstance(x := m.get("extra"), dict) and "scene" in x for i in (h.cursor - 1, h.cursor))
 
 
-def _after_mesh_write(ob) -> None:
+def _after_mesh_write(ob, st) -> None:
     try:
         adapters.after_mesh_write(ob)      # D108: UV map flags, once the UV maps exist again
     except Exception as e:
         log.error_once(("after_mesh_write", str(e)), f"could not finish restoring {ob.name}: {e}", e)
+    # A mesh's first UV map, made in Edit Mode, was a step of its own (files of older versions): the place between
+    # the two has the mesh with the map and the list without it. The mesh just written says which maps there are.
+    old = st.values.get(datarec.UVMAPS)
+    if old is not None and ob.type == "MESH" and ob.data is not None and not dyntopo_active(ob):
+        new = adapters.group_lists(ob)["uvmaps"]
+        if [u[0] for u in new] != [u[0] for u in old]:
+            st.values[datarec.UVMAPS] = new
 
 
 STOPPED_TEXT = "You can't go {way} past step {n}: a newer Hindsight saved a step there that this version can't read"
@@ -1917,7 +1924,7 @@ def _jump(h, pos: int, final: bool, acc: dict | None, at: dict) -> dict:
                 if relink_last:
                     datarec.write(ob, st, data_keys)
                     wrote_data = True
-                _after_mesh_write(ob)
+                _after_mesh_write(ob, st)
                 continue
             # the mesh can be in Edit Mode through the object itself or (D51) through a linked duplicate
             editor = ob if ob.mode == "EDIT" else _mesh_editor(ob)
@@ -1934,7 +1941,7 @@ def _jump(h, pos: int, final: bool, acc: dict | None, at: dict) -> dict:
                 _write_state(ob, merged or st, mesh_keys, final)
             elif final:
                 log.warn(OWNER_EDITED_TEXT.format(obj=ob.name, owner=datarec.mesh_owner_name(ob)))
-            _after_mesh_write(ob)
+            _after_mesh_write(ob, st)
             if fp:
                 meshes[target][1] = mesh_fingerprint(ob)
             if editor is not None:
