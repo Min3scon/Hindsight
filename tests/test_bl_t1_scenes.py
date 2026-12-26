@@ -210,6 +210,43 @@ def test_a_change_after_blenders_undo_of_create_time_lapse_cuts_no_step():
         assert was < steps() and len(steps()) == len(was) + 1, (own, was - steps())
 
 
+def test_a_change_after_blenders_undo_of_a_frame_change_cuts_no_shown_step():
+    """Frame 1 stands before the scene was made. Blender's undo of going there brings a later step back, and the cursors
+    stayed at the start: the next change of an object cut the steps it shows."""
+    L.fresh_scene()
+    L.track_all()
+    L.tick_like("baseline")
+    bpy.context.window.scene = bpy.data.scenes.new("Own")
+    L.tick_like("New Scene")
+    bpy.context.scene.hindsight.use_global = True
+    bpy.context.scene.hindsight.frames_per_step = 1
+    bpy.ops.mesh.primitive_cube_add()
+    cube = bpy.context.object.name
+    L.tick_like("Add Cube")
+    for x in (1.0, 2.0):
+        bpy.data.objects[cube].location.x = x
+        L.tick_like("Move")
+    bpy.ops.ed.undo_push(message="before")
+    assert bpy.ops.hindsight.create_time_lapse() == {"FINISHED"}
+    bpy.ops.ed.undo_push(message="Create time lapse")
+    n = runtime.scrub_info(bpy.context)["len"]
+    bpy.context.scene.frame_set(n)      # the last step but one
+    bpy.ops.ed.undo_push(message="Change Frame")
+    L.tick_like("look")
+    shown = {(h.uid, e.seq) for h in runtime.reg().histories.values() for e in h.entries[:h.cursor]}
+    assert bpy.data.objects[cube].location.x == 1.0
+    bpy.context.scene.frame_set(1)
+    bpy.ops.ed.undo_push(message="Change Frame")
+    L.tick_like("look")
+    bpy.ops.ed.undo()
+    L.tick_like("look")
+    assert bpy.data.objects[cube].location.x == 1.0
+    bpy.data.objects[cube].location.z = 3.0
+    L.tick_like("a change")
+    left = {(h.uid, e.seq) for h in runtime.reg().histories.values() for e in h.entries}
+    assert shown <= left, shown - left
+
+
 def test_the_first_scene_deleted():
     """Deleting the file's first scene ("First": it sorts before "Made", so it holds the data no object uses,
     adapters.scene_loose) and going back: a text nothing uses keeps its contents at every step."""
@@ -553,6 +590,7 @@ if __name__ == "__main__":
     H.run(test_a_movie_keeps_the_scene_it_goes_back_over)
     H.run(test_blenders_undo_and_redo_of_a_movies_way_over_a_kept_scene)
     H.run(test_a_change_after_blenders_undo_of_create_time_lapse_cuts_no_step)
+    H.run(test_a_change_after_blenders_undo_of_a_frame_change_cuts_no_shown_step)
     H.run(test_the_first_scene_deleted)
     H.run(test_a_deleted_scene_comes_back_after_save_and_reload)
     H.run(test_a_scene_made_again_while_another_holds_its_name)

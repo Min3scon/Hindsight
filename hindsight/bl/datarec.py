@@ -2240,7 +2240,9 @@ def _on_undo(direction: str):
                     rt.refresh_state_any_mode(owner)    # D204: the jump wrote into its state too
         j["undone"] = not j["undone"]
     # Movie Mode keeps a scene it goes back over the making of: what Blender's undo brings there is beside no step
-    kept = any(("scene", adapters.SCENE_NAME) in _state(u).values and (h := rt.reg().history_for(u)) is not None
+    # (unless it brings back a frame that shows a later step: then the cursors go there)
+    sh = bpy.context.scene.hindsight
+    kept = not (sh.movie_mode and sh.movie_step) and any(("scene", adapters.SCENE_NAME) in _state(u).values and (h := rt.reg().history_for(u)) is not None
                and h.cursor < len(h.entries) and (h.entries[h.cursor].meta.get("extra") or {}).get("scene") == "made" for u in seen)
     for uid, vals in seen.items():
         st = _state(uid)
