@@ -1797,9 +1797,10 @@ def sync_missing_refs(idb, st: MeshState, data_keys: dict) -> None:
     if not d:
         return
     cap = None
+    wrote = {(aid, p) for aid, ps in data_keys.items() for q in ps for p in (q, *adapters.DEPENDENTS.get(q, ()))}
     # D164: once per recorded value; two references it waits for (two slots) would set WANTED to the capture
     for aid, apath in {(aid, apath) for _ref, aid, apath in d.values()}:
-        if apath not in data_keys.get(aid, ()) or (aid, apath) not in st.values:
+        if (aid, apath) not in wrote or (aid, apath) not in st.values:
             continue
         if cap is None:
             cap = capture(idb)

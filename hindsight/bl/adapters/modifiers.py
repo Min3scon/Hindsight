@@ -7,12 +7,12 @@ from .. import idmap
 from .core import ANIMATED, refused, _UI_PROPS, set_struct_values, struct_values
 from .drivers import animated_paths, driven_slots, without_driven
 from .idprops import _gn_inputs, _nested_values, _set_gn_inputs, _set_id_props
+from .keys import MOD_PREFIX
 from .particles import _particles, _set_physics_modifier
 from .settings import _id_props
 
 
 # ----------------------------------------------------------------------------- modifiers (D110)
-MOD_PREFIX = "mod:"
 _MOD_SKIP = frozenset(_UI_PROPS | {"execution_time", "persistent_uid", "is_override_data", "show_expanded",
                                    "is_active", "use_pin_to_last"}) - {"show_in_editmode", "show_on_cage"}
 _NOT_REMADE = {"MULTIRES"}       # its subdivision data can't be made again from settings
@@ -111,8 +111,8 @@ def as_in_file(ob, path, rec):
 def _set_modifier(ob, m, rec: dict) -> None:
     vals = rec.get("values") or {}
     if "node_group" in vals:                    # the node group first: the inputs are its sockets
-        set_struct_values(m, {"node_group": vals["node_group"]}, ob, f'modifiers["{m.name}"].')
-    set_struct_values(m, vals, ob, f'modifiers["{m.name}"].')
+        set_struct_values(m, {"node_group": vals["node_group"]}, ob, f'modifiers["{m.name}"].', MOD_PREFIX + m.name)
+    set_struct_values(m, vals, ob, f'modifiers["{m.name}"].', MOD_PREFIX + m.name)
     _set_id_props(m, rec.get("custom"))
     _set_gn_inputs(m, rec.get("gn"))
     _set_physics_modifier(ob, m, {"nested": rec.get("nested"), "particles": None})

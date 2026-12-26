@@ -5,9 +5,9 @@ import bpy
 import contextlib
 from ...core.types import MISSING
 from .. import idmap, log
-from . import settings
+from . import core, settings
 from .animation import write_action, write_anim
-from .bones import bones_of, write_bones, write_pose
+from .bones import bones_of, pose_values, write_bones, write_pose
 from .core import (
     Adapter, _note_ref, kind_on, note_name, refused, set_struct_values, struct_values, to_rna)
 from .drivers import animated_paths
@@ -26,7 +26,7 @@ from .materials import (
 from .membership import _coll_from_ref, _coll_ref, _write_constraints, users_collection
 from .loose import _recorded_loose, queue_left
 from .meshlists import mesh_lists, write_mesh_lists
-from .modifiers import modifier_values, write_modifiers
+from .modifiers import MOD_PREFIX, modifier_values, write_modifiers
 from .particles import _particles, _physics, _set_physics, _set_physics_modifier
 from .settings import DATA_STRUCTS, _BODY_SKIP, _DATA_SKIP, _id_props, write_settings
 
@@ -204,7 +204,13 @@ def object_body(ob) -> dict:
         "sys": _group_json(_sys_group(ob)),     # D114: Blender 5 keeps add-ons' data apart
         **_data_body(data),                     # D122: other data, to make it again when it's gone
         **_anim_body(ob),                       # D135: its animation, and its action if it's the only user
+        **_pose_body(ob),                       # #830
     }
+
+
+def _pose_body(ob) -> dict:
+    r = _part("the pose", pose_values, ob) if ob.type == "ARMATURE" else None
+    return {"pose": r} if r and r is not _FAILED else {}
 
 
 def _anim_body(ob) -> dict:
@@ -339,7 +345,7 @@ def _recreate_object(scene, uid, body, snap):
         try:
             m = ob.modifiers.new(w["name"], w["type"])
             m.name = w["name"]
-            set_struct_values(m, w.get("values") or {}, ob, f'modifiers["{m.name}"].')
+            set_struct_values(m, w.get("values") or {}, ob, f'modifiers["{m.name}"].', MOD_PREFIX + m.name)
             _set_id_props(m, w.get("custom"))
             _set_gn_inputs(m, w.get("gn"))
             _set_physics_modifier(ob, m, w)
@@ -361,6 +367,11 @@ def _recreate_object(scene, uid, body, snap):
     _write_group(ob, body.get("custom") or {})
     if body.get("sys"):
         _write_group(_sys_group(ob, create=True), body["sys"])
+    if body.get("pose"):
+        ob.data = data                          # #830: this gives a new armature object its pose bones at once
+        write_pose(ob, body["pose"])            # before the animation: drivers need the bones' constraints and properties
+        if any(n[2] == POSE_KEY for n in core.MISSING_REFS.get(uid, {}).values()):
+            core.WANTED[uid, "object", POSE_KEY] = body["pose"]     # its target comes later: a file just opened has no state of it
     if isinstance(body.get("anim"), dict):
         write_anim_of(ob, body["anim"])         # D135
     return ob
