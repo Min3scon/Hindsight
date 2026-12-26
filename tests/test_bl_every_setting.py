@@ -365,8 +365,8 @@ def the_list():
         for _issue, versions, start, *names in (line.split() for line in f if line.strip() and line[0] != "#"):
             lo, hi = ([int(n) for n in x.split(".")] for x in versions.replace("+", "-99.0").split("-"))
             want |= {start + n for n in names if lo <= list(V[:2]) <= hi}
-    want = {n for n in want if n.startswith("Fluid") == ("fluid" in groups)}
     got = {n for n, s in found.items() if s in ("lost", "half")}
+    want, got = ({n for n in s if n.startswith("Fluid") == ("fluid" in groups)} for s in (want, got))     # the fluid process sees Modifier. names too
     print("RESULT", len(found), "settings,", len(got), "gaps")
     assert got == want, f"make no step and are not in the list: {sorted(got - want)}; take off the list: {sorted(want - got)}"
 
