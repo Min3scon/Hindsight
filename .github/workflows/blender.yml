@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include: [{"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 0, "args": ""}]
+        include: [{"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 0, "args": "BASE:test_bl_convert_kinds test_bl_convert_kinds"}, {"version": "4.5", "bpy": "4.5.*", "py": "3.11", "n": 0, "args": "BASE:test_bl_convert_kinds test_bl_convert_kinds"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 0, "args": "BASE:test_bl_convert_kinds test_bl_convert_kinds"}]
     env:
       PIP_DISABLE_PIP_VERSION_CHECK: "1"
       PYTHONHASHSEED: "0"
@@ -26,9 +26,9 @@ jobs:
       - uses: actions/checkout@v4
         with: {sparse-checkout: lab, persist-credentials: false}
       - uses: actions/checkout@v4
-        with: {ref: "15a89814ebf3770bdefb61ee1a6032feac48831b", path: product, persist-credentials: false}
+        with: {ref: "7f2ad1bb41bb9f806b8984334d9313aec15c7751", path: product, persist-credentials: false}
       - uses: actions/checkout@v4
-        with: {ref: "15a89814ebf3770bdefb61ee1a6032feac48831b", path: base, persist-credentials: false}
+        with: {ref: "2013a30cf537f5fa5ea0449c03f9eccd233b35ae", path: base, persist-credentials: false}
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.py }}
@@ -43,7 +43,7 @@ jobs:
           unzip -q base/hindsight/wheels/*manylinux*x86_64.whl -d base-eng
       - name: The part
         env:
-          SCRIPT: "gpc2_text.py"
+          SCRIPT: "gpc2_t.py"
           ARGS: ${{ matrix.args }}
           PYTHONPATH: ${{ github.workspace }}/product:${{ github.workspace }}/eng
         run: |
