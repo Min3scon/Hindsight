@@ -149,4 +149,4 @@
 752 4.2+ FModifierStepped. frame_offset frame_step use_frame_end use_frame_start
 752 4.2-4.5 Action. id_root
 752 4.5+ FModifierNoise. lacunarity roughness use_legacy_noise
-752 4.5-4.5 FCurve. array_index color_mode data_path extrapolation lock mute
+752 4.5-4.5 FCurve. array_index color_mode data_path extrapolation
