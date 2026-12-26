@@ -282,6 +282,7 @@ def _recreate_object(scene, uid, body, snap):
         return ob
     if not isinstance(body, dict):
         log.warn("an object can't be brought back: its details weren't recorded")
+        refused(path=uid)       # as below: the next look makes no step of it
         return None
     data = idmap.find(body["data"]) if body.get("data") else None
     if data is None and body.get("type") == "MESH" and snap is not None:
@@ -295,7 +296,9 @@ def _recreate_object(scene, uid, body, snap):
             refused(("remake", str(e)), f"could not make {body.get('name')}'s data again: {e}", e)
             data = None
     if data is None and body.get("type") not in ("EMPTY",):
-        log.warn(f"{body.get('name')} can't be brought back: its data is gone")
+        from .. import persistence
+        persistence._warn_once(f"{body.get('name')} can't be brought back: its data is gone")
+        refused(path=uid)       # the next look makes no step of it; a path of its own: the line above has said it
         return None
     ob = bpy.data.objects.new(body.get("name") or "Object", data)
     ob[idmap.UID_PROP] = uid

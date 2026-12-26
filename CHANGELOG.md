@@ -8,6 +8,7 @@ Record everything now covers almost everything in a file, add-ons' data included
 
 Still to come in this section as their tickets land: the history always inside the .blend (no history folder option; files saved with V1 move in at the next save), Record everything as the default, and every step kept exactly.
 
+The first change of a material, an action or particle settings that several objects use is recorded: before, in a file just opened or just switched on, only the second change became a step, and the first was lost. What changed on a shared material while recording was off is one step once the whole file is switched on again, in the history of an object that recorded it before.
 A colour ramp, a curve (in nodes, modifiers and the view's colour management), a bevel's custom profile, the Normal node's direction and a light's nodes are recorded (#727). A file from an older version opens without a step for them. Still not recorded: a new keyframe in a light's nodes, and Video Editor strips (the notes in the panel say so when the scene has one, #732).
 
 A change made soon after another one of the same setting is no longer joined to it when something else was recorded in between, on any object or the scene: Global history showed a mix of the two that was never on screen (#731). When several things change at the same moment, a step of the scene that adds something (an object, a collection) comes first, then the object being dragged, then the others; a scene setting changed during a drag comes after the drag. An object added in the middle of a drag ends that drag's step. An error while one object's change is recorded no longer loses the changes of the others or switches this recording off: that object is read again a moment later.
@@ -19,6 +20,8 @@ Going back over 10 or more steps and then sculpting, painting or changing the me
 Moving a slider, an object's or the scene's, no longer cuts the steps after it when the jump leaves something behind that isn't in the step itself: an object in another collection, hidden or shown in another scene, a material, text or node group that nothing uses any more, a value a driver sets. Hindsight reads what a jump touched before and after it; what only the jump changed is no step, and what you changed right before the jump is still recorded (#793). The same goes for a file made in an older Blender version, whose settings have other names there (#538). A jump takes longer for it, most in big scenes.
 
 After going back and forward over a new scene, a copied scene or a new view layer in Blender 5.3, new and deleted objects are still recorded (#823).
+
+An armature, light probe, hair curves object or point cloud comes back when the file was saved and opened with the slider before the step that added it, and curves and surfaces come back with the spline order they had: Blender leaves data nothing uses out of a file, and Hindsight now keeps what its steps need (#813).
 
 A file recorded with Record everything in beta 2 keeps its later steps when a slider, an object's or the scene's, goes back to a step from beta 2: before, the next update or save cut them. With a second scene in such a file, the scene's slider at its start took the scene out of the file: it stays now. An object's custom properties, which beta 2 didn't record, stay as they are at those steps.
 
