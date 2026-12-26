@@ -76,6 +76,7 @@ class ObjectAdapter(Adapter):
              animated_paths(idb) if idb.animation_data is not None else None)   # D114
         if _EXT_CACHE[idb.session_uid][1] and not (     # it records its data (_ext_part asked just now)
                 idb.type in ("GREASEPENCIL", "GPENCIL") and d.users > 1 + bool(d.use_fake_user)
+                and not hasattr(bpy.data, "grease_pencils_v3")     # 4.3 to 4.5: scene_loose doesn't read those
                 and _recorded_loose() is not None):     # #780: a shared one's are the scene's (scene_loose)
             props = _part("the data's custom properties", id_props, d,
                           animated_paths(d) if getattr(d, "animation_data", None) is not None else None)
