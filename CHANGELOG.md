@@ -8,7 +8,7 @@ Record everything now covers almost everything in a file, add-ons' data included
 
 Still to come in this section as their tickets land: the history always inside the .blend (no history folder option; files saved with V1 move in at the next save), Record everything as the default, and every step kept exactly.
 
-A deleted armature comes back in its pose, with its bones' constraints and custom properties: before, the slider brought it back in its rest pose, and the next look recorded that as a step nobody made (#830).
+A deleted armature comes back in its pose, with its bones' constraints and custom properties: before, the slider brought it back in its rest pose, and the next look recorded that as a step nobody made (#830). With the slider, what pointed at the deleted object points at it again: a modifier's object, a bone constraint's target, the bone or the vertices a child hangs on.
 
 The first change of a material, an action or particle settings that several objects use is recorded: before, in a file just opened or just switched on, only the second change became a step, and the first was lost. What changed on a shared material while recording was off is one step once the whole file is switched on again, in the history of an object that recorded it before.
 A colour ramp, a curve (in nodes, modifiers and the view's colour management), a bevel's custom profile, the Normal node's direction and a light's nodes are recorded (#727). A file from an older version opens without a step for them. Still not recorded: a new keyframe in a light's nodes, and Video Editor strips (the notes in the panel say so when the scene has one, #732).
