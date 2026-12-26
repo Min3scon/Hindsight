@@ -1,7 +1,7 @@
 import os, sys; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 """#868: data nothing uses and no step names is not in the saved file: that it is missing on opening is no step and moves no
 slider, however long the save may read steps. What a step names comes back when the slider goes there."""
-import tempfile
+import subprocess, tempfile
 
 import bpy
 import tests.harness as H
@@ -13,11 +13,21 @@ D, C = bpy.data, bpy.context
 FILE = os.path.join(tempfile.mkdtemp(prefix="hindsight_unused_"), "a.blend")
 KINDS = {"action": lambda: D.actions.new("Un"), "image": lambda: D.images.new("Un", 4, 4), "brush": lambda: D.brushes.new("Un"),
          "pencil": lambda: getattr(D, "annotations", D.grease_pencils).new("Un"), "palette": lambda: D.palettes.new("Un"),
-         "material": lambda: D.materials.new("Un"), "group": lambda: D.node_groups.new("Un", "ShaderNodeTree")}
+         "material": lambda: D.materials.new("Un"), "group": lambda: D.node_groups.new("Un", "ShaderNodeTree"),
+         "chain": lambda: chain()}      # Blender drops the material and writes the action, which then has no user
 place = lambda: tuple(int(runtime.scrub_info(C)[k]) for k in ("pos", "len"))
 
 
-def case(kind, back, read_s, seed=0):
+REAL = ("D.objects['O'].location.z = 9", "D.objects.remove(D.objects['O'])", "D.materials.new('F').use_fake_user = True",
+        "bpy.context.collection.objects.link(D.objects.new('New', None))", "D.objects['O'].active_material.diffuse_color = (1, 0, 0, 1)")
+
+
+def chain():
+    D.materials.new("Holder").animation_data_create().action = a = D.actions.new("Un")
+    return a
+
+
+def case(kind, back, read_s, seed=0, real=None):
     H.fresh()
     seeded(seed)
     persistence.READ_S = read_s         # 10: a save always reads all steps; 0: none
@@ -36,8 +46,15 @@ def case(kind, back, read_s, seed=0):
     goto("global", end - back)
     was = steps(), place()
     bpy.ops.wm.save_as_mainfile(filepath=FILE)
+    if real:            # another Blender, without Hindsight
+        subprocess.run([sys.executable, "-c", f"import bpy, os; D = bpy.data; bpy.ops.wm.open_mainfile(filepath={FILE!r}); {real}; "
+                        "bpy.ops.wm.save_mainfile(); os._exit(0)"], check=True)
     bpy.ops.wm.open_mainfile(filepath=FILE)
     look()
+    if real:            # its step is there, and none is cut
+        old, now = was[0], steps()
+        assert all(set(v) <= set(now.get(h, ())) for h, v in old.items()) and str(now) != str(old), (kind, back, real, old, now)
+        return
     assert was[1] == (end - back, end) and (steps(), place()) == was, (kind, back, read_s, seed, was, steps(), place())
     for k in (end - 2, end, end - 2):   # the slot's material: unused in the file, but a step names it
         goto("global", k)
@@ -47,4 +64,7 @@ def case(kind, back, read_s, seed=0):
 if __name__ == "__main__":
     for c in [(k, back, s) for k in KINDS for back in (0, 1, 3) for s in (10, 0)]:
         case(*c)
+    for real in REAL:
+        for back in (0, 3)[real.count("active_material"):]:     # (the slot is empty at the end)
+            case("chain", back, 0, real=real)
     H.finish()

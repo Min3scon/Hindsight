@@ -2889,6 +2889,7 @@ def _override_key(idb):
     return [type(idb).__name__, idmap.lib_path(lib), ref.name]
 
 
+UNUSED_KEY = "~unused"   # #868: in Registry.saved, the ids of the data without a user
 OVERRIDES_KEY = "~overrides"   # D109: in Registry.saved, {id: [type, library file, name]} of overrides
 
 
@@ -2967,14 +2968,20 @@ def saved_prints() -> dict:
     return out
 
 
-def leave_out(saved, gone) -> None:
-    """#868: takes data the file won't hold (gone) out of saved_prints(): that it isn't there on opening is no change."""
-    K = adapters.keys
-    for rec in [r for u, r in saved.items() if r and datarec._is_scene_uid(u)] if gone else ():
-        vals = [[a, p, [x for x in v if x not in gone] if p in (K.INV_LOOSE, K.INV_GROUPS) else v]
-                for a, p, v in rec.get("values") or () if p.partition(":")[2] not in gone]
-        dna = {K.DNA_PREFIX + v[1] for _a, p, v in vals if p.startswith(K.SNAP_PREFIX)}
-        rec["values"] = [x for x in vals if not x[1].startswith(K.DNA_PREFIX) or x[1] in dna]
+def _settle_unused(saved) -> None:
+    """#868: which data without a user is in a file is Blender's doing (it drops it, and writes what only that used), nobody's
+    change: the note takes it as the file has it. What is in both is compared, and so is what has a user."""
+    K, free = adapters.keys, set(saved.get(UNUSED_KEY) or ())
+    for u in filter(datarec._is_scene_uid, datarec.tracked_uids().intersection(k for k, r in saved.items() if r)):
+        old = datarec._state(u).values = _saved_values(saved[u])
+        now, invs = datarec.capture(idmap.find(u)), [("scene", K.INV_LOOSE), ("scene", K.INV_GROUPS)]
+        was, there = ({i for k in invs for i in v.get(k) or ()} for v in (old, now))
+        moved = (was - there) & free | {i for i in there - was if (d := idmap.find(i)) and not d.users}
+        new = {k: v for vals, own in ((old, False), (now, True)) for k, v in vals.items()
+               if (k[1].partition(":")[2] in moved) == own or own and k[1].startswith(K.DNA_PREFIX) and k not in old}
+        new.update({k: sorted(set(old[k]) - moved | moved.intersection(now.get(k) or ())) for k in invs if k in old})
+        dna = {K.DNA_PREFIX + v[1] for (_a, p), v in new.items() if p.startswith(K.SNAP_PREFIX)}
+        saved[u]["values"] = [[a, p, v] for (a, p), v in new.items() if p in dna or not p.startswith(K.DNA_PREFIX)]
 
 
 def _copy_meshes(ids) -> dict:
@@ -3433,6 +3440,8 @@ def check_outside_changes(saved: dict) -> None:
             copies.append(_copy_meshes([u for u, c in changed.items() if c]))
         return copies[0]
     same: set = set()
+    with contextlib.suppress(Exception):        # (then all of it is compared)
+        _settle_unused(saved)
     try:
         back = _back_together(saved, changed, left, same)
     except Exception as e:
