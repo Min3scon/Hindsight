@@ -119,6 +119,8 @@ def test_slashes_changed_by_hand_are_a_step():
         tick()
         was = steps()
         setattr(get(), name, b)
+        if kind != "render":
+            bpy.data.objects["Cube"].update_tag()        # (an ocean's path set alone is not looked at, without #901 either)
         tick()
         assert len(set(steps()) - set(was)) == 1 and set(was) <= set(steps()), (kind, was, steps())
         was = steps()
