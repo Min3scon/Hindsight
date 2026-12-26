@@ -426,7 +426,7 @@ def group_on_s():
 def test_another_object_later_in_a_drag():
     """a drag reads an object before its first jump of it, not only what its first frame crossed"""
     for how in ("drag", "there and back"):
-        run(scene, share, group_on_s, how=how)
+        run(scene, share, group_on_s, how=how, tls=("global",))
 
 
 if __name__ == "__main__":
