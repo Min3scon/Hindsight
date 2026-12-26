@@ -51,7 +51,7 @@ DEPENDENTS: dict = {
     "rotation_mode": ("rotation_euler", "rotation_quaternion", "rotation_axis_angle"),
     # D38: setting the parent or the parent bone resets the parent inverse to identity in Blender
     # (ED_object_parent), so the recorded inverse is written again after it
-    "parent": ("matrix_parent_inverse",),
+    "parent": ("parent_type", "parent_bone", "matrix_parent_inverse"),      # #830: and takes away the bone
     "parent_bone": ("matrix_parent_inverse",),
 }
 
@@ -375,6 +375,11 @@ class RNAAdapter(Adapter):
                 ref = v
                 v = idmap.find(v) if v else None
                 _note_ref(idb, path, ref, v, self.id, path)
+                for p, none in (("parent_type", "OBJECT"), ("parent_bone", "")) if path == "parent" else ():
+                    if p in values:         # #830: Blender takes these only with a parent: they wait for it too
+                        _note_ref(idb, p, ref, v, self.id, p)
+                        if ref and v is None:
+                            values[p] = none
             put_value(owner, attr, v)
             if path == "name":
                 note_name(idb, v)

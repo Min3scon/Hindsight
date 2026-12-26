@@ -5,7 +5,7 @@ import bpy
 from .. import idmap, log
 from . import settings
 from .core import _UI_PROPS, set_struct_values, struct_values
-from .keys import PART_PREFIX
+from .keys import MOD_PREFIX, PART_PREFIX
 from .settings import _ID_SKIP
 
 
@@ -85,7 +85,7 @@ def _set_physics_modifier(ob, m, w) -> None:
     for name, vals in (w.get("nested") or {}).items():
         st = getattr(m, name, None)
         if st is not None:
-            set_struct_values(st, vals, ob, f'modifiers["{m.name}"].{name}.')
+            set_struct_values(st, vals, ob, f'modifiers["{m.name}"].{name}.', MOD_PREFIX + m.name)
     pr = w.get("particles")
     ps = getattr(m, "particle_system", None)
     if isinstance(pr, dict) and ps is not None:

@@ -4,6 +4,7 @@ from __future__ import annotations
 import bpy
 from .. import idmap
 from .core import refused, set_struct_values
+from .keys import POSE_KEY
 
 
 _UC_DIRECT = 4      # objects read with Object.users_collection in a frame before the table is built
@@ -72,4 +73,4 @@ def _write_constraints(ob, want: list, holder=None, base: str = "") -> None:
                 refused(("constraint_name", str(e)), f"could not name a restored constraint: {e}", e)
             pairs.append((c, w))
     for c, w in pairs:
-        set_struct_values(c, w.get("values") or {}, ob, f'{base}constraints["{c.name}"].')
+        set_struct_values(c, w.get("values") or {}, ob, f'{base}constraints["{c.name}"].', POSE_KEY if base else "constraints")

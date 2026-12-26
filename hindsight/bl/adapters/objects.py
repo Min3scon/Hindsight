@@ -26,7 +26,7 @@ from .materials import (
 from .membership import _coll_from_ref, _coll_ref, _write_constraints, users_collection
 from .loose import _recorded_loose, queue_left
 from .meshlists import mesh_lists, write_mesh_lists
-from .modifiers import modifier_values, write_modifiers
+from .modifiers import MOD_PREFIX, modifier_values, write_modifiers
 from .particles import _particles, _physics, _set_physics, _set_physics_modifier
 from .settings import DATA_STRUCTS, _BODY_SKIP, _DATA_SKIP, _id_props, write_settings
 
@@ -332,7 +332,7 @@ def _recreate_object(scene, uid, body, snap):
         try:
             m = ob.modifiers.new(w["name"], w["type"])
             m.name = w["name"]
-            set_struct_values(m, w.get("values") or {}, ob, f'modifiers["{m.name}"].')
+            set_struct_values(m, w.get("values") or {}, ob, f'modifiers["{m.name}"].', MOD_PREFIX + m.name)
             _set_id_props(m, w.get("custom"))
             _set_gn_inputs(m, w.get("gn"))
             _set_physics_modifier(ob, m, w)
