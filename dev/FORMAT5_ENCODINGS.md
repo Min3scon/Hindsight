@@ -71,7 +71,7 @@ it as an unknown step, which keeps every step too.
 | `HSS1` | (JSON header) | 1 | every step of a format 1 or 2 history (beta 1, beta 2 work in progress); no longer written | `decode_v1`: JSON header, XOR delta records `HD`, compressed body |
 | `HSS3` | 3 | 3 | format 3 and 4 histories: steps without data records | `decode_v3`: binary header, `HE` delta records (wrapping difference, predictors, byte planes), compressed body |
 | `HSS3` | 4 | 4 | format 4 histories: steps with data records (adapters other than the mesh recorder) | `decode_v3`, with the data records section |
-| `HSS3` | 33 | 5 | steps whose data records hold arrays of over 4,096 elements (hair curves, point clouds; #831) | number 4 under another number (`step._plain`): the arrays stand in the snapshot `$lists`, the record holds `{"$a": "0"}`. An older build carries it unread |
+| `HSS3` | 33 | 33 | steps whose data records hold arrays of over 4,096 elements (hair curves, point clouds; #831) | number 4 under another number (`step._plain`): the arrays stand in the snapshot `$lists`, the record holds `{"$a": "0"}`. An older build carries it unread |
 | `HSS3` | 254 | the wall | "Changed outside Hindsight" (#309) | none, on purpose |
 | `HSS3` | 5 to 253 | later | written by later builds | the build's decoder for it, or carried unread |
 
