@@ -242,7 +242,9 @@ def _others_steps(p: str) -> bool:
         recs = journal.headers(p)
     except OSError as e:
         return not isinstance(e, FileNotFoundError) or os.path.isfile(p)
-    return bool(_since_save(recs) or _made_since_save(recs)) and recs[-1][1].get("s") != _J["sid"]
+    # Journal.last's record names no session: the one before it does
+    owner = next((r[1].get("s") for r in reversed(recs) if "last" not in r[1]), None)
+    return bool(_since_save(recs) or _made_since_save(recs)) and owner != _J["sid"]
 
 
 def _was_left(recs) -> bool:
