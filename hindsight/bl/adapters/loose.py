@@ -44,6 +44,7 @@ _DNA: dict = {}            # DNA id -> the record of that DNA block (DNA_PREFIX)
 _SNAP_TURN = [0]
 _UNMATCHED: set = set()    # D156: uids snapshotted since the file was opened, not yet compared with their record
 _SNAP_READ = [False]
+_KEPT: dict = {}           # uid -> Fake User of unused data a jump put to use again: it was there on its own, no jump leaves it behind
 _LEFT: dict = {}           # uid -> snapshot record of an action a jump took away (D162, D155)
 
 
@@ -489,15 +490,22 @@ def _queue_left_action(ob, recorded) -> None:
     jump too, unless the position the jump went to had it as data nothing uses."""
     a = getattr(ob.animation_data, "action", None)
     inv = recorded(INV_LOOSE) if a is not None else None
-    if isinstance(inv, list) and (u := idmap.claim(a)) and u not in inv:
+    if isinstance(inv, list) and (u := idmap.claim(a)) and u not in inv and u not in _KEPT:
         _LOOSE_GONE[u] = "actions"
 
 
 def queue_left(idb, kind: str) -> None:
     """D162/D163: a jump back over the keying that made an action, or the slot that made a material, leaves
     it unused: it goes after the jump too, as with Blender's undo (its record makes it again going forward)."""
-    if (u := idmap.uid_of(idb)) and not idb.use_fake_user:
+    if (u := idmap.uid_of(idb)) in _KEPT:
+        idb.use_fake_user = idb.use_fake_user or _KEPT[u]      # (the jump that used it took it off)
+    elif u and not idb.use_fake_user:
         _LOOSE_GONE.setdefault(u, kind)
+
+
+def forget_kept() -> None:
+    for u in [u for u in _KEPT if (d := idmap.find(u)) is None or _unused(d)]:
+        del _KEPT[u]                # a person took it off or deleted it since the jump: that wins
 
 
 def _recorded_loose():

@@ -1958,6 +1958,7 @@ def left_behind(moves, first=None, gone=()):
     if not moved and first is None:
         return lambda: None
     only, mine = first or (reach(moved), None)
+    mine is None and adapters.loose.forget_kept()
     found, uid, invs, A = set(), idmap.uid_of, [("scene", i) for i in (adapters.INV_LOOSE, adapters.INV_GROUPS)], adapters.objects
     with idmap.frame():
         refs = {c: uid(c) or "" for c in bpy.data.collections} | {s.collection: f"scene:{uid(s)}" for s in bpy.data.scenes}
@@ -1975,6 +1976,9 @@ def left_behind(moves, first=None, gone=()):
             keys = {k for k in keys if k[1].rpartition(":")[2] not in gone}
             found |= {(thing and u, k) for k in keys}
             rest = {k for k in keys if (thing and u, k) not in mine} if mine is not None else set()
+            for i, x in [k for k in rest if k[0] in invs and k[1] not in now[k[0]] and idmap.find(k[1])]:      # in use again, not gone
+                m = was.get(("scene", adapters.keys.META_PREFIX + x))      # (none for an action: no jump takes its Fake User off)
+                adapters.loose._KEPT[x] = bool(m and m[2])
             for k in rest - now.keys():
                 was.pop(k, None)        # (an id of the inventory is no key)
             for i, x in [k for k in rest if k[0] in invs]:
@@ -2405,6 +2409,7 @@ def forget() -> None:
     _RECENT.clear()
     _LEFT.clear()
     _UNUSED.clear()
+    adapters.loose._KEPT.clear()
     _CLOCK.update(last=None, gap=0.0, batch=None)
     adapters.forget_materials()
     adapters.loose.forget_snapshots()
