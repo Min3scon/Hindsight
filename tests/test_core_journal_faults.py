@@ -493,6 +493,8 @@ def _damaged_all(s, data, places, one, tied=None):
         for u, h in reg.histories.items():
             was.setdefault(u, set()).add(tuple(e.seq for e in h.entries))
     errors, costs = [], {}
+    opening = data.find(b'{"resync":')     # its damage is said without a missing step: a change made without Hindsight may be
+    end = opening + int.from_bytes(data[opening - 12:opening - 8], "little") + 4 if opening >= 0 else 0
     for place in places:
         b = bytearray(data)
         for at, new in place:
@@ -520,7 +522,7 @@ def _damaged_all(s, data, places, one, tied=None):
         told = getattr(reg, "replay_report", {"damaged": True}).get("damaged")
         if short and not told:
             errors.append(f"{where}: nothing told")
-        if told and not short:
+        if told and not short and not (told == {"": 0} and any(at < end and at + len(new) > opening - 17 for at, new in place)):
             errors.append(f"{where}: told of missing steps, and none is")
         errors += [f"{where}: {x}" for x in half_joined(reg)]
         if one and len(short) > tied:
