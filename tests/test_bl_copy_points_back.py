@@ -107,13 +107,13 @@ def third(): o = D.objects.new("Third", D.objects["Copy"].data); bpy.context.sce
 
 def depth_set(read, shared=False):
     """The bevel depth a person set stays (and the bevel object) when the scene's own slider goes back over the copy and forward.
-    shared: another object uses the copy's curve, and the depth is set there."""
+    shared: another object uses the copy's curve, and the depth is set there: the bevel object stays lost, only the depth is looked at."""
     def deeper(): D.objects["Third" if shared else "Copy"].data.bevel_depth = 0.4
     if shared: E.act(third)
     E.act(deeper); h = runtime.reg().history_for(idmap.uid_of(bpy.context.scene))
     for k in (*range(len(h.entries) - 1, -1, -1), *range(1, len(h.entries) + 1)): runtime._goto_history(h, k, True); E.look()
     d = D.objects["Copy"].data
-    return [] if (round(d.bevel_depth, 2), read(D.objects["Copy"])) == (0.4, D.objects["Target"]) else [f"depth {d.bevel_depth:.2f}, bevel object {d.bevel_object}"]
+    return [] if round(d.bevel_depth, 2) == 0.4 and (shared or read(D.objects["Copy"]) == D.objects["Target"]) else [f"depth {d.bevel_depth:.2f}, bevel object {d.bevel_object}"]
 
 
 def depth_set_shared(read): return depth_set(read, True)
@@ -145,12 +145,38 @@ def set_later(read):
     return bad
 
 
+def through_third(change, *killed):
+    """Another object uses the copy's data; the copy is deleted, the data changed through the other one, then killed deleted at once.
+    The scene's own slider brings them back in jumps, whichever comes first: the data stays as the person left it."""
+    def walk(read):
+        def pointer(d): return (d.dof, "focus_object") if hasattr(d, "dof") else (d, "bevel_object")
+        def number(d): return (d.dof, "aperture_fstop") if hasattr(d, "dof") else (d, "bevel_depth")
+        def look(d): return round(getattr(*number(d)), 2), getattr(getattr(*pointer(d)), "name", None)
+        def set_it(): d = D.objects["Third"].data; setattr(*(pointer(d) if change == "off" else number(d)), None if change == "off" else 0.6)
+        def kill_copy(): D.objects.remove(D.objects["Copy"])
+        def kill(): D.batch_remove([D.objects[n] for n in killed])
+        for f in (third, kill_copy, set_it): E.act(f)
+        wanted, bad = look(D.objects["Third"].data), []
+        E.act(kill); h = runtime.reg().history_for(idmap.uid_of(bpy.context.scene)); top = len(h.entries)
+        for k in (top - 2, top, 1, top - 2, top - 1, top, 0, top - 2):
+            runtime._goto_history(h, k, True); E.look()
+            for n in ("Copy", "Third"):
+                if n in D.objects and n in bpy.context.scene.objects and (look(D.objects[n].data)[0] != wanted[0] or change == "off" and look(D.objects[n].data)[1]):
+                    bad.append(f"place {k} of {top}: {n} {look(D.objects[n].data)}, left at {wanted}")
+        return bad
+    walk.__name__ = f"through_third {change}"
+    return walk
+
+
 def who(read):
     """The names of what Source and Copy point at, or no such object."""
     def one(o):
         try: return getattr(read(o), "name", None)
         except (IndexError, KeyError): return "nothing set"
     return {n: one(D.objects[n]) for n in ("Source", "Copy") if n in D.objects}
+
+
+LATER = through_third("off", "Third"), through_third("number", "Third", "Target")
 
 
 def test_a_copy_points_at_what_it_did():
@@ -165,7 +191,7 @@ def test_a_copy_points_at_what_it_did():
 
 def test_what_points_comes_back_before_its_target():
     red = []
-    for kind, walks in {"bevel object": (together, own, depth_set, depth_set_shared, in_use, set_later), "camera's focus": (together, own)}.items():
+    for kind, walks in {"bevel object": (together, own, depth_set, depth_set_shared, in_use, set_later, *LATER), "camera's focus": (together, own, *LATER)}.items():
         for walk in walks:
             for first in (False, True):
                 bad = lost(kind, first, walk)

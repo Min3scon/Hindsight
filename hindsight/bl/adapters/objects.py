@@ -311,12 +311,8 @@ def _recreate_object(scene, uid, body, snap):
     idmap.note(ob, uid)
     note_name(ob, body.get("name") or "Object")
     _link_recorded(scene, ob, body)
-    if body.get("data_type") and data.users < 2 + data.use_fake_user:     # #870: data that stayed lost what it pointed at when that left
-        from .. import datarec      # only what is empty now: its numbers stayed, and another object that used it may have set them later
-        nested, v = DATA_STRUCTS.get(body["data_type"]) or (), datarec.last_recorded(uid, "object", DATA_PREFIX + DATA_VALUES)
-        def empty(st, vals): return {k: x for k, x in vals.items() if isinstance(x, dict) and "ref" in x and getattr(st, k, 0) is None}
-        if isinstance(v, dict):
-            write_settings(data, {**empty(data, v), **{n: empty(getattr(data, n, None), v[n]) for n in nested if isinstance(v.get(n), dict)}}, nested, ob, DATA_PREFIX + DATA_VALUES)
+    if body.get("data_type"):       # #870: data that stayed lost what it pointed at when that left: resolve_missing_refs looks when all are back
+        _note_ref(ob, "its data", uid, None, "object", DATA_PREFIX + DATA_VALUES)
     ob.matrix_basis = to_rna(body["matrix"])
     if body.get("parent_inverse"):        # kept without a parent too: deleting a parent leaves it (setting one resets it)
         ob.matrix_parent_inverse = to_rna(body["parent_inverse"])

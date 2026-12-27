@@ -1976,6 +1976,9 @@ def name_scenes() -> None:
         _sync_hidden_keys(resolve_taken_names())
 
 
+def _pointing(now, v): return {k: v[k] if x == {"ref": None} and k in v else _pointing(x, v.get(k)) if isinstance(x, dict) else x for k, x in now.items()} if isinstance(v, dict) else now
+
+
 def resolve_missing_refs() -> None:
     """D37: an object a restore couldn't refer to is back (the global history brought it back): put
     the recorded references in now, so Blender matches the history again. D55: then collections
@@ -1999,12 +2002,17 @@ def resolve_missing_refs() -> None:
         for _path, (ref, aid, apath) in list(d.items()):
             if idmap.find(ref) is not None:
                 todo.setdefault(aid, set()).add(apath)
+        d.pop("its data", None)
         owner = idmap.find(ou)
         if todo and owner is not None:
             st = _state(ou)
             for aid, paths in todo.items():
                 for p in paths:
                     w = adapters.WANTED.pop((ou, aid, p), MISSING)
+                    if p == adapters.DATA_PREFIX + adapters.DATA_VALUES and (now := capture(owner, {aid}).get((aid, p))):     # #870: only the empty pointers
+                        w = _pointing(now, st.values.get((aid, p)) if w is MISSING else w)
+                        if w != now and (owner.data.users > 1 + owner.data.use_fake_user or [s.values.get(("rna", "data")) for s in _rt()._STATES.values()].count(st.values.get(("rna", "data"))) > 1):
+                            w = now         # another object used this data too: it may have taken the pointer off since
                     if w is not MISSING:
                         st.values[(aid, p)] = w
             write(owner, st, todo)
