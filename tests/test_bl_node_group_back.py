@@ -7,6 +7,7 @@ import tests.harness as H
 from tests import t1_gate_lib as L
 from tests.test_bl_evening_rest import act, goto, look, move, seeded
 from hindsight.bl import datarec, prefs, runtime
+from hindsight.bl.adapters import modifiers
 
 D, C, O = bpy.data, bpy.context, bpy.ops
 which = lambda: {(h.uid, e.seq, e.meta.get("label")) for h in runtime.reg().histories.values() for e in h.entries}
@@ -103,8 +104,6 @@ def test_a_node_and_the_modifiers_own_input():
 
     def in_modifier():
         put("mat", D.materials["Ma"])
-        if bpy.app.version < (5, 2):
-            D.objects["O"].modifiers["N"]["mine"] = 3       # a number beside the inputs
 
     def both():
         in_node()
@@ -134,8 +133,10 @@ def test_a_node_and_the_modifiers_own_input():
             keep = ("Far", 2.5, "hello")
             assert seen[n] == seen[n - 2] == ("Ma", "Ma", *keep), (acts, seen)
             assert seen[first] == (None, None, *keep), (acts, seen)
-            goto("global", first)
-            assert bpy.app.version >= (5, 2) or D.objects["O"].modifiers["N"]["mine"] == 3
+    m = D.objects["O"].modifiers["N"]
+    if not hasattr(m, "properties"):        # what a record doesn't hold: only what points at something is emptied
+        modifiers._set_modifier(D.objects["O"], m, {})
+        assert [has(x) for x in ("mat", "far", "num", "text")] == [None, None, 2.5, "hello"]
 
 
 if __name__ == "__main__":
