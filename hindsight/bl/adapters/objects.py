@@ -147,7 +147,7 @@ class ObjectAdapter(Adapter):
         if dv and idb.data is not None and idb.data.library is None:
             write_id_props(idb.data, dv)
             if DATA_VALUES in dv and dv[DATA_VALUES] is not MISSING:
-                write_settings(idb.data, dv[DATA_VALUES], DATA_STRUCTS.get(idb.data.bl_rna.identifier) or ())
+                write_settings(idb.data, dv[DATA_VALUES], DATA_STRUCTS.get(idb.data.bl_rna.identifier) or (), idb, DATA_PREFIX + DATA_VALUES)
             if GEOM in dv and dv[GEOM] is not MISSING and idb.mode != "EDIT":
                 write_geometry(idb.data, dv[GEOM])          # after the settings (lattice resolution)
         if SETTINGS_KEY in values and values[SETTINGS_KEY] is not MISSING:
@@ -311,6 +311,8 @@ def _recreate_object(scene, uid, body, snap):
     idmap.note(ob, uid)
     note_name(ob, body.get("name") or "Object")
     _link_recorded(scene, ob, body)
+    if body.get("data_type") and data.users < 2 + data.use_fake_user:     # #870: data that stayed lost what it pointed at when that left
+        write_settings(data, body.get("data_values"), DATA_STRUCTS.get(body["data_type"]) or (), ob, DATA_PREFIX + DATA_VALUES)
     ob.matrix_basis = to_rna(body["matrix"])
     if body.get("parent_inverse"):        # kept without a parent too: deleting a parent leaves it (setting one resets it)
         ob.matrix_parent_inverse = to_rna(body["parent_inverse"])
