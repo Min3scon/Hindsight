@@ -12,12 +12,13 @@ from ...core.types import MISSING
 from .. import idmap, log
 from . import core, materials
 from .core import HELD, SHOWN, keep_paint, note_name, refused, set_aside, take_again
+from .groups import _GROUPS, _GROUPS_FIRST, _REMADE_GROUPS, _group_snapshots, _groups_back
 from .idprops import _ID_EMPTY4, _ID_EMPTY5, id_props, write_id_props
 from .keys import (
     COLL_NAMES, DNA_PREFIX, IDPROPS_KEY, INV_GROUPS, INV_LOOSE, LMAT_PREFIX, LOOSE_PREFIXES, LPROPS_PREFIX,
     LWORLD_PREFIX, META_PREFIX, NG_PREFIX, SNAP_PREFIX, SYSPROPS_KEY, TEXT_PREFIX, _MAT_CACHE)
-from .materials import group_owner_map, interface_items, material_owner_map, write_material
-from .snapdigest import state_of, take_state, _DINFO, _digest, _dna_digest, _dna_info, _heads  # noqa: F401 (tests)
+from .materials import group_owner_map, material_owner_map, write_material
+from .snapdigest import state_of, take_state, _DINFO, _digest, _dna_digest, _dna_info, _heads, _read_again  # noqa: F401 (tests)
 
 
 LOOSE_READ_MAX = 32        # unused materials and worlds read again per operation, in turn (see forget_loose_data)
@@ -45,8 +46,6 @@ _SNAP_TURN = [0]
 _UNMATCHED: set = set()    # D156: uids snapshotted since the file was opened, not yet compared with their record
 _SNAP_READ = [False]
 _KEPT: dict = {}           # uid -> Fake User of unused data a jump put to use again: it was there on its own, no jump leaves it behind
-_GROUPS: dict = {}         # #426: uid -> the last snapshot record of a node group, deleted ones too
-_GROUPS_FIRST: set = set() # ids of the node groups there were at the first read
 _LEFT: dict = {}           # uid -> snapshot record of an action a jump took away (D162, D155)
 
 
@@ -185,92 +184,10 @@ def _file_snapshots(out: dict, inv: list, recorded=None, claim=idmap.claim) -> N
     inv += failed + ["@" + k for k in _SNAP_COLLS]
 
 
-def _group_snapshots(out: dict, recorded=None) -> None:
-    """#426: a snapshot of every node group without its nodes: its record holds those, but links and modifiers go by
-    the numbers Blender gave its sockets and panels, and only Blender's own copy has them. Taken again only when a
-    socket or panel is made, removed, renamed or moved."""
-    for g in list(bpy.data.node_groups):
-        if g.library is not None or not (u := idmap.claim(g)):
-            continue
-        if not _SNAP_READ[0]:
-            _GROUPS_FIRST.add(u)
-        try:
-            rows = (_MAT_CACHE.get(g.session_uid) or {}).get("iface")
-            key = [list(r[:5]) for r in (interface_items(g) if rows is None else rows)]
-            rec = next((r for r in (recorded(SNAP_PREFIX + u) if recorded is not None else None, _GROUPS.get(u))
-                        if isinstance(r, list) and len(r) == 6 and r[5] == key), None)
-            rec = [*(rec[:3] if rec is not None else _take_group(g)), g.name, bool(g.use_fake_user), key]
-        except Exception as e:
-            log.error_once(("snap", "node_groups", str(e)), f"could not record {g.name}: {e}", e)
-            continue
-        out[SNAP_PREFIX + u] = _GROUPS[u] = rec
-        did = rec[1]
-        if did not in _DNA and recorded is not None and isinstance(dna := recorded(DNA_PREFIX + did), str):
-            _DNA[did] = dna
-        if did in _DNA:
-            out[DNA_PREFIX + did] = _DNA[did]
-
-
-def _take_group(g) -> list:
-    """The snapshot of a copy with nothing in it that uses other data: they would be written along."""
-    stub = g.copy()
-    try:
-        stub.animation_data_clear()       # first: the copy shares the group's action, and nodes.clear() takes their keyframes out of it
-        stub.nodes.clear()
-        for k in [k for k in stub.keys() if k != idmap.UID_PROP]:
-            del stub[k]
-        for it in stub.interface.items_tree:
-            if isinstance(getattr(it, "default_value", None), bpy.types.ID):
-                it.default_value = None
-        return _take("node_groups", stub, None, False)[1][:3]
-    finally:
-        bpy.data.node_groups.remove(stub)
-
-
-def _groups_back(values: dict) -> None:
-    """#360, #426: the node groups the values need that were deleted since, loaded from their snapshots before any
-    tree is written (links to a group in it); write_group puts the nodes in."""
-    want = {p[len(SNAP_PREFIX):]: v for p, v in values.items()
-            if p.startswith(SNAP_PREFIX) and isinstance(v, list) and v[0] == "node_groups"}
-    for p, v in values.items():
-        if p.startswith(NG_PREFIX) and isinstance(v, dict):
-            u = p[len(NG_PREFIX):]
-            want.setdefault(u, _recorded_loose(SNAP_PREFIX + u) or _GROUPS.get(u))
-    for u, rec in want.items():
-        if rec is None or idmap.find(u) is not None:
-            continue
-        try:
-            g = _load_snapshot(u, rec, values, lambda k: _recorded_loose(k, str))
-            if g is None:
-                continue
-            idmap.note(g, u)
-            g.name = rec[3]
-            note_name(g, rec[3])
-            g.use_fake_user = rec[4]
-            _GROUPS[u] = rec
-            _REMADE_GROUPS.add(u)
-            _CAME.append(u)
-        except Exception as e:
-            log.error_once(("snap_load", u, str(e)), f"could not make {rec[3]} again: {e}", e)
-
-
-def first_group_snapshots(changes: dict) -> list:
-    """The keys of a scene's changes that only add snapshots older files don't have, of groups that were there when
-    the file was opened: no step of their own."""
-    from ...core.types import MISSING
-    new = [k for k, (a, b) in changes.items() if a is MISSING and k[1].startswith(SNAP_PREFIX)]
-    first = [k for k in new if changes[k][1][0] == "node_groups" and k[1][len(SNAP_PREFIX):] in _GROUPS_FIRST]
-    if first and len(first) == len(new):
-        first += [k for k, (a, b) in changes.items() if a is MISSING and k[1].startswith(DNA_PREFIX)]
-    return first
-
-
 def forget_snapshots() -> None:
     _GROUPS.clear()
     _GROUPS_FIRST.clear()
     _REMADE_GROUPS.clear()
-    _CAME.clear()
-    _WRITTEN.clear()
     _SNAPS.clear()
     _LEFT.clear()
     _UNMATCHED.clear()
@@ -310,23 +227,6 @@ def _same_as_recorded(idb, c, rec, recorded) -> bool:
     except Exception as e:      # then it reads as changed: a step, never a lost change
         log.error_once(("snap_reread", str(e)), f"could not compare {rec[3]} with its snapshot: {e}", e)
         return False
-
-
-def _read_again(rec, raw: bytes) -> bytes:
-    """The digest of rec's datablock in the snapshot raw once this Blender has read it."""
-    from .. import multires
-    path = multires._tmp_path()
-    try:
-        with open(path, "wb") as fh:
-            fh.write(raw)
-        with multires.guests():
-            with bpy.data.libraries.load(path, link=False) as (_src, dst):
-                setattr(dst, rec[0], [rec[3]])
-            w = multires.snapshot_bytes(getattr(dst, rec[0])[0])
-    finally:
-        with contextlib.suppress(OSError):
-            os.remove(path)
-    return _dna_digest(w, multires.blend_blocks(w))[2]
 
 
 def _load_snapshot(uid, rec, values, recorded):
@@ -498,9 +398,6 @@ def write_loose(path: str, v) -> None:
         refused(("loose", path, str(e)), f"could not put back {getattr(idb, 'name', uid)}: {e}", e)
 
 
-_REMADE_GROUPS: set = set()      # ids of node groups made again from their snapshot
-_CAME: list = []           # the same, since an object's write last looked
-_WRITTEN: list = []        # (uid, paths, recorded) of the objects this jump wrote
 _LOOSE_COLL = {"tx": "texts", "lm": "materials", "lw": "worlds", "ng": "node_groups"}
 _LOOSE_REC = {"tx": TEXT_PREFIX, "lm": LMAT_PREFIX, "lw": LWORLD_PREFIX, "ng": NG_PREFIX}
 _LOOSE_GONE: dict = {}      # uid -> kind: made after the position a jump went to; removed when the jump is done
@@ -599,13 +496,6 @@ def forget_kept() -> None:
         del _KEPT[u]                # a person took it off or deleted it since the jump: that wins
 
 
-def queue_left_group(uid: str) -> None:
-    """#360: a jump forward over the deletion of a group Hindsight made again takes it away again. Only such a group:
-    one the user made stays, with all a record doesn't hold."""
-    if uid in _REMADE_GROUPS and idmap.find(uid) is not None:
-        _LOOSE_GONE.setdefault(uid, "ng")
-
-
 def _recorded_loose(key=INV_LOOSE, kind=list):
     """The loose inventory (or another value) the scene that records it is at (None when none is recorded)."""
     from .. import datarec, runtime
@@ -643,7 +533,6 @@ def flush_loose_removals() -> bool:
     """D152: end of a jump: remove the datablocks it went back (or forward) over the making of, unless
     something uses them now (never a datablock an object or scene uses: it is said in a note).
     True when one stays that nothing Hindsight records uses (#116: the caller makes it the position's own)."""
-    _WRITTEN.clear()
     stays = False
     if not _LOOSE_GONE:
         return stays

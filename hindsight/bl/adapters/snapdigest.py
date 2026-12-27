@@ -2,9 +2,12 @@
 replaced by block numbers and what Blender gives again on reading left out (pure byte work, no bpy)."""
 from __future__ import annotations
 
+import contextlib
 import hashlib
+import os
 import re
 
+import bpy
 import numpy as np
 
 from .core import set_aside, take_again
@@ -183,3 +186,20 @@ def take_state(uid: str, rec, old, same):
             if old is not None:
                 old.name = was
     return new
+
+
+def _read_again(rec, raw: bytes) -> bytes:
+    """The digest of rec's datablock in the snapshot raw once this Blender has read it."""
+    from .. import multires
+    path = multires._tmp_path()
+    try:
+        with open(path, "wb") as fh:
+            fh.write(raw)
+        with multires.guests():
+            with bpy.data.libraries.load(path, link=False) as (_src, dst):
+                setattr(dst, rec[0], [rec[3]])
+            w = multires.snapshot_bytes(getattr(dst, rec[0])[0])
+    finally:
+        with contextlib.suppress(OSError):
+            os.remove(path)
+    return _dna_digest(w, multires.blend_blocks(w))[2]
