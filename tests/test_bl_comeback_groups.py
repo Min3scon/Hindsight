@@ -7,7 +7,19 @@ import bpy
 import tests.harness as H
 from hindsight.bl import runtime
 from tests import t1_gate_lib as L
-from tests.test_bl_comeback_data import D, drive, group_input, move, ob, replay
+from tests.test_bl_comeback_data import D, drive, move, ob, replay
+
+
+def group_input(m, name, *value):
+    """A Geometry Nodes modifier's value for the group's input of that name; with a value, sets it first."""
+    i = next(x.identifier for x in m.node_group.interface.items_tree
+             if x.item_type == "SOCKET" and x.in_out == "INPUT" and x.name == name)
+    inputs = getattr(getattr(m, "properties", None), "inputs", None)        # Blender 5.2 and later
+    if value and inputs is not None:
+        getattr(inputs, i).value = value[0]
+    elif value:
+        m[i] = value[0]
+    return round(getattr(inputs, i).value if inputs is not None else m[i], 4)
 
 
 def group(name="GN", kind="GeometryNodeTree", inside=None, amount=0.25):
@@ -182,6 +194,24 @@ def test_older_file():
     L.goto_after(seq)
     assert ob("A").modifiers["GN"].node_group.name == "GN"
     assert len(ob("A").modifiers["GN"].node_group.links) == 2
+
+
+def test_reading_a_keyed_group_leaves_its_keyframes():
+    H.fresh()
+    bpy.ops.mesh.primitive_cube_add()
+    m = D.materials.new("Ma")
+    m.use_nodes = True
+    bpy.context.object.data.materials.append(m)
+    g = D.node_groups.new("Grp", "ShaderNodeTree")
+    v = g.nodes.new("ShaderNodeValue").outputs[0]
+    m.node_tree.nodes.new("ShaderNodeGroup").node_tree = g
+    for f, x in ((1, 0.0), (20, 1.0)):
+        v.default_value = x
+        v.keyframe_insert("default_value", frame=f)
+    L.track_all()                                   # the first read
+    a = g.animation_data.action
+    curves = [c for l in a.layers for s in l.strips for b in s.channelbags for c in b.fcurves] if hasattr(a, "layers") else a.fcurves
+    assert [[tuple(k.co) for k in c.keyframe_points] for c in curves] == [[(1.0, 0.0), (20.0, 1.0)]]
 
 
 if __name__ == "__main__":
