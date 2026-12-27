@@ -1970,6 +1970,7 @@ def _jump(h, pos: int, final: bool, acc: dict | None, at: dict) -> dict:
             _goto_history(h, p, final, acc)
         changes = _goto_history(h, pos, final, acc)
         if own:
+            datarec.jump_written()
             datarec.let_drivers_run()
             if acc["wrote"] and final and not IN_HANDLER[0] and acc["object_mode"] and datarec.push_undo():
                 datarec.note_jump(acc["hists"], acc["vb"], acc["va"], acc["meshes"])
@@ -2079,6 +2080,7 @@ def _jump(h, pos: int, final: bool, acc: dict | None, at: dict) -> dict:
                 datarec.write(ob, st, data_keys, True)
                 wrote_data = True
     if acc is None:
+        datarec.jump_written()
         datarec.let_drivers_run()       # (before the jump goes onto Blender's undo stack)
     why = _refused(h, pos) or (NO_MEMORY_TEXT.format(n=h.cursor) if h.cursor != pos else "")
     if why:

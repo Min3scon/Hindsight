@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import bpy
 import contextlib
+import numpy as np
 from ...core.types import MISSING
 from .. import idmap, log
 from . import settings
@@ -112,6 +113,7 @@ class ObjectAdapter(Adapter):
                     continue
                 try:
                     c.objects.link(idb)
+                    _OWN_PUT.append((idb, ref, True))
                 except Exception as e:
                     log.error_once(("coll_link", str(e)), f"could not put the object back in a collection: {e}", e)
             # D55: a collection that's deleted now: the object goes in when it's back (the global
@@ -121,6 +123,7 @@ class ObjectAdapter(Adapter):
                 if len(idb.users_collection) > 1:      # never take an object out of its last collection
                     try:
                         have[ref].objects.unlink(idb)
+                        _OWN_PUT.append((idb, ref, False))
                     except Exception:
                         refused()
         if "hide" in values and values["hide"] is not MISSING:
@@ -258,19 +261,93 @@ def _remake_data(body):
     return d
 
 
-def _remove_object(ob) -> None:
+_LEFT: set = set()       # ids of the objects a jump took out of a scene, until remove_left
+_MADE: set = set()       # ids of the objects a jump made again, until datarec.jump_written
+_UNHELD, _UNHELD_TOP = set(), [0, None]     # session_uids of the objects seen while no collection held them; the highest seen, when
+_OWN_PUT: list = []      # (object, collection, put in or taken out) by its own record, until remove_left
+
+
+def _own_colls(scene) -> set:
+    return {scene.collection, *scene.collection.children_recursive}
+
+
+def _other_colls(scene) -> set:
+    return {c for s in bpy.data.scenes if s != scene for c in _own_colls(s)} - _own_colls(scene)
+
+
+def holds_others(scene, ids) -> bool:
+    """Whether the scene's objects aren't exactly those with these ids. By session_uid: reading every object's id is slow."""
+    now = np.empty(len(scene.objects), dtype=np.intc)
+    if len(now) != len(ids):
+        return True
+    scene.objects.foreach_get("session_uid", now)
+    look = tuple(ids), now.tobytes()
+    if idmap._agreed.get(scene.session_uid) == look:
+        return False
+    if {*ids}.issubset(map(idmap._session.get, now.tolist())):      # an object without an id, linked or not, has None
+        idmap._agreed[scene.session_uid] = look
+        return False
+    return True
+
+
+def note_unheld(gen) -> None:
+    """Note what is in the file but in no collection before a step links it: going back over that step leaves it there."""
+    if gen == _UNHELD_TOP[1]:       # gen: runtime._GEN. No update since: Blender tells of an object made or removed too
+        return
+    _UNHELD_TOP[1] = gen
+    ids = np.empty(len(bpy.data.objects), dtype=np.intc)
+    bpy.data.objects.foreach_get("session_uid", ids)
+    if (top := int(ids.max(initial=0))) > _UNHELD_TOP[0]:
+        _UNHELD.update(o.session_uid for o in bpy.data.objects if o.session_uid > _UNHELD_TOP[0] and not o.users_collection)
+        _UNHELD_TOP[0] = top
+
+
+def _leave_scene(ob, own, unheld) -> None:
+    """Take ob out of one scene (own: its collections): another may hold it, or take it in later in the same jump."""
+    if len(bpy.data.scenes) == 1 and own.issuperset(ob.users_collection) and idmap.uid_of(ob) not in unheld:
+        return _remove_object(ob)
+    _LEFT.add(idmap.uid_of(ob))
+    _object_mode(ob)
+    for c in own.intersection(ob.users_collection):
+        c.objects.unlink(ob)
+
+
+def remove_left(lists=(), unheld=()) -> None:
+    """The jump is written: what it took out of a scene and no collection holds now leaves the file (not unheld).
+    lists: (scene, ids of its objects). They decide who holds what, an object's own record only in which collections."""
+    lists = [(s, _own_colls(s), ids) for s, ids in lists]
+    # (without those deleted since a jump that failed) back in first, so none leaves its last collection
+    for ob, ref, put in sorted((x for x in _OWN_PUT if idmap.uid_of(x[0])), key=lambda x: x[2]):
+        c = _coll_from_ref(ref)
+        of = [(s, idmap.uid_of(ob) in ids) for s, colls, ids in lists if c in colls]
+        if put and of and not any(x for _s, x in of) and c.objects.get(ob.name) == ob and len(ob.users_collection) > 1:
+            c.objects.unlink(ob)
+        elif not put and any(x and s.objects.get(ob.name) != ob for s, x in of):
+            c.objects.link(ob)
+    _OWN_PUT.clear()
+    while _LEFT:
+        if (ob := idmap.find(_LEFT.pop())) is not None and not ob.users_collection and not ob.use_fake_user and idmap.uid_of(ob) not in unheld:
+            _remove_object(ob)
+
+
+def _object_mode(ob) -> None:
     with contextlib.suppress(Exception):
         if bpy.context.view_layer.objects.active == ob and ob.mode != "OBJECT":
             bpy.ops.object.mode_set(mode="OBJECT")
+
+
+def _remove_object(ob) -> None:
+    _object_mode(ob)
     bpy.data.objects.remove(ob, do_unlink=True)      # its data stays (it may come back)
 
 
-def _link_recorded(scene, ob, body) -> None:
-    """Link ob into the collections it was recorded in, or the scene's own one if none of them is here."""
+def _link_recorded(scene, ob, body, others=None) -> None:
+    """Link ob into the collections it was recorded in (not another scene's), or the scene's own one if none is here."""
     linked = False
+    others = _other_colls(scene) if others is None else others
     for ref in (body.get("collections") or ()) if isinstance(body, dict) else ():
         c = _coll_from_ref(ref)
-        if c is not None:
+        if c is not None and c not in others:
             if c.objects.get(ob.name) != ob:
                 c.objects.link(ob)
             linked = True
@@ -281,10 +358,10 @@ def _link_recorded(scene, ob, body) -> None:
 AGAIN: set = set()       # the objects this jump made again (#901: datarec.resolve_missing_refs)
 
 
-def _recreate_object(scene, uid, body, snap):
+def _recreate_object(scene, uid, body, snap, others=None):
     ob = idmap.find(uid)
     if isinstance(ob, bpy.types.Object):    # #110: still in the file (a deleted scene left it): linked again
-        _link_recorded(scene, ob, body)
+        _link_recorded(scene, ob, body, others)
         return ob
     if not isinstance(body, dict):
         log.warn("an object can't be brought back: its details weren't recorded")
@@ -321,10 +398,11 @@ def _recreate_object(scene, uid, body, snap):
         st = runtime._STATES.get(uid)
         if st is not None and st.counts:
             datarec._MESH_OF[uid] = data.as_pointer()
+    _MADE.add(uid)
     idmap.note(ob, uid)
     AGAIN.add(uid)
     note_name(ob, body.get("name") or "Object")
-    _link_recorded(scene, ob, body)
+    _link_recorded(scene, ob, body, others)
     ob.matrix_basis = to_rna(body["matrix"])
     if body.get("parent_inverse"):        # kept without a parent too: deleting a parent leaves it (setting one resets it)
         ob.matrix_parent_inverse = to_rna(body["parent_inverse"])
