@@ -56,7 +56,7 @@ def _known(old, now, at):
     if tree:         # a node or link made again is the last of its list: its place there is no change
         # (but the order of the links into ONE socket is a change: a Join Geometry node's result depends on it)
         new.update({k: now[k] for k, by in (("nodes", None), ("links", lambda r: r[2:4])) if sorted(old[k], key=by) == sorted(now[k], key=by)})
-    return {**old, **new} if any(old.get(k, MISSING) is not v for k, v in new.items()) else old
+    return old if (new := {**old, **new}) == old else new      # (the same record: keyed._OWN knows it by that)
 
 
 class MeshState:
