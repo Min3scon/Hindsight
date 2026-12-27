@@ -1,7 +1,7 @@
 import os, sys; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 """#1067: people give their .blend files away. A saved file names no folder of the person (but where Blender itself does), and
 the slider still finds each file: in the session, after a save, reopened, saved elsewhere, moved, and without the PC's private file."""
-import base64, json, shutil, subprocess, tempfile
+import base64, glob, json, shutil, subprocess, tempfile
 
 import bpy
 import tests.harness as H
@@ -488,6 +488,8 @@ def test_a_damaged_table():
         datarec.finish_operation("act")
         look()
     want, was, for_file, doc_of = places(), ents(), paths.for_file, persist._registry_doc
+    fails, fail = [], persistence.guard.fail
+    persistence.guard.fail = lambda *a, **k: (fails.append(a), fail(*a, **k))
     assert any(x[0] for x in want) and any(x[1] for x in want), want
     w = f"{t}/up/a.png"
     bpy.ops.wm.save_as_mainfile(filepath=f"{t}/p/good.blend", compress=False)
@@ -522,7 +524,9 @@ def test_a_damaged_table():
         shutil.copy(f"{t}/files.txt", paths._pc())          # (this PC again, with the tokens the steps hold)
         paths._PC.clear()
         paths._READ[0] = -1
+        assert not fails, (what, fails)
         print("RESULT ok  damaged table:", what, flush=True)
+    persistence.guard.fail = fail
 
 
 def start():
@@ -604,6 +608,74 @@ def test_save_as_elsewhere():
                 act(lambda: gone(kind))
                 bad += [(*what, "removed not found")] * (not back(n, kind) and (remap or kind != "library"))      # (a library stays in the file, broken)
     print("RESULT", "BAD" if bad else "ok ", "save as elsewhere", bad, flush=True)
+    assert not bad
+
+
+def notes(path):
+    """The private notes of the saves of the .blend at path."""
+    return glob.glob(glob.escape(persistence.journal_path(path, False)[:-4]) + "-*.files")
+
+
+def test_changed_after_a_save_elsewhere():
+    """After a first save, a Save As or a copy into another folder our table names only the id. Another Blender points it to a
+    file of the same name elsewhere: a step. Nothing changed, saved on another PC, a damaged private note: none."""
+    cases, changes, bad, pc = [], [], [], persistence.journal_dir
+    for kind in ("image", "sound", "library"):
+        for how in ("first", "first, no remap", "save as", "save as, no remap", "copy", "copy, no remap", "another PC"):
+            t = start()
+            ext = {"image": "png", "sound": "wav", "library": "blend"}[kind]
+            g, remap = f"{t}/r/g.blend", "no remap" not in how
+            if not how.startswith("first"):
+                bpy.ops.wm.save_as_mainfile(filepath=f"{t}/p/f.blend", compress=False)
+            act(lambda: add(kind, f"{t}/p/a.png"))
+            act(lambda: setattr(D.objects["O"], "location", (0, 0, 2)))
+            for d in ("r/tex", "z"):
+                os.makedirs(f"{t}/{d}")
+                shutil.copy(f"{t}/p/a.{ext}", f"{t}/{d}/a.{ext}")
+            if not how.startswith("first"):
+                bpy.ops.wm.save_as_mainfile(filepath=f"{t}/p/f.blend", compress=False)
+            if how == "another PC":             # there with Hindsight, and brought back
+                os.makedirs(f"{t}/pc2")
+                persistence.journal_dir = lambda: f"{t}/pc2"
+                paths._PC.clear()
+                paths._READ[0] = -1
+                bpy.ops.wm.open_mainfile(filepath=f"{t}/p/f.blend")
+                look()
+            was = ents()
+            try:
+                for _ in range(3):              # (the newest note of a file only)
+                    bpy.ops.wm.save_as_mainfile(filepath=g, compress=False, relative_remap=remap, copy=how.startswith("copy"))
+                    if how.startswith("save as"):
+                        bpy.ops.wm.save_as_mainfile(filepath=f"{t}/p/f.blend", compress=False, relative_remap=remap)
+                bad += [(kind, how, "notes", len(notes(g)))] * (len(notes(g)) != 1)
+            finally:
+                persistence.journal_dir = pc
+                paths._PC.clear()
+                paths._READ[0] = -1
+            cases.append((kind, how, "", g, was))
+            for i, new in enumerate(("//../z/a.", "//tex/a.") if how != "another PC" else ()):
+                shutil.copy(g, h := f"{t}/r/g{i}.blend")
+                cases.append((kind, how, new, h, was))
+                changes.append((h, COLL[kind], new + ext))
+    out = subprocess.run([*OTHER, "import bpy, os\nfor f, c, q in " + repr(changes) + ":\n bpy.ops.wm.open_mainfile(filepath=f); i = [i for i in getattr(bpy.data, c) if i.filepath][0]\n"
+                          " i.filepath = q; bpy.ops.wm.save_mainfile()\nprint('SAVED', flush=True); os._exit(0)"], capture_output=True, text=True)
+    assert "SAVED" in out.stdout, out.stderr
+    for kind, how, new, g, was in cases:
+        bpy.ops.wm.open_mainfile(filepath=g)
+        look()
+        now = ents()
+        if not (was <= now and (now != was) == bool(new)):
+            bad.append((kind, how, new, "gone", len(was - now), "new", len(now - was)))
+    kind, how, new, g, was = cases[0]
+    whole = json.load(open(notes(g)[0], encoding="utf-8"))
+    t = next(iter(whole))
+    for x in ("", "[1]", "7", "{", "[" * 100000, {t: 5}, {t: []}, {t: [None]}, {t: ["C:/\0x"]}, {t: ["//tex/b.png"]}, {t: {"a": 1}}, {"": [""]}):
+        with open(notes(g)[0], "w", encoding="utf-8") as fh:
+            fh.write(x if isinstance(x, str) else json.dumps(x))
+        bpy.ops.wm.open_mainfile(filepath=g)
+        look()
+        bad += [("damaged note", str(x)[:30])] * (ents() != was)
+    print("RESULT", "BAD" if bad else "ok ", "changed after a save elsewhere", len(cases), bad, flush=True)
     assert not bad
 
 

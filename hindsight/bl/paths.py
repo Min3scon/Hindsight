@@ -3,6 +3,8 @@ it stands for. Only that table is cleaned at a save: "//" as Blender itself writ
 the file's name. The whole path stays on this PC, in a private file beside the crash records."""
 import contextlib
 import functools
+import glob
+import json
 import os
 import time
 import uuid
@@ -158,14 +160,48 @@ def _blenders() -> list:
             for q in (getattr(x.library or x, "filepath", ""), *(() if x.library else of.get(x, ()))) if q]
 
 
+def note(reg, path: str) -> None:
+    """The .blend at path is written. Which text Blender gave a file our table names by its id only (for_file) this PC keeps
+    in a small private file, by the random id of this save: the newest one of each .blend. In the .blend is nothing of it."""
+    ids = reg.files_out if isinstance(reg.files_out, dict) else {}
+    base, here = os.path.dirname(os.path.abspath(path)), persistence._same_path(path, bpy.data.filepath)
+    with contextlib.suppress(OSError, ValueError):
+        had = {(x, basename(q.lstrip("/"))): q for q, x in _blenders()} if any(str(x).startswith("bpy.data.") for x in ids.values()) else {}
+        # (a copy: Blender doesn't say what it wrote: remapped to that folder, or as it is here)
+        texts = {t: [q] if here else [_rel(os.path.normpath(bpy.path.abspath(q)), base), q]
+                 for t, x in ids.items() if (q := had.get((x, basename(t))))}
+        if texts:
+            of = persistence.journal_path(path, False)[:-4]
+            with open(new := f"{of}-{reg.save_id}.files", "w", encoding="utf-8") as fh:
+                json.dump({t: [q.replace("\\", "/") for q in x] for t, x in texts.items()}, fh)
+            for f in glob.glob(glob.escape(of) + "-*.files"):
+                if f != new:
+                    os.remove(f)
+
+
+def _noted(reg) -> dict:
+    """note's texts for the save reg comes from. shortcut: none for another PC's save, so a file changed there without
+    Hindsight for one of the same name makes no step (only until the next save into the same folder): #1084."""
+    with contextlib.suppress(Exception):        # (a damaged one counts as none)
+        if (s := str(reg.save_id)).isalnum() and (f := glob.glob(os.path.join(glob.escape(persistence.journal_dir()), f"*-{s}.files"))):
+            with open(f[0], encoding="utf-8") as fh:
+                return {t: x for t, x in json.load(fh).items() if x and isinstance(x, list)
+                        and all(isinstance(q, str) and "\0" not in q and basename(q.lstrip("/")) == basename(t) for q in x)}
+    return {}
+
+
 def opened(reg, table) -> None:
     """table is the one of the .blend just opened, or the ids in the one just saved: every file whole from now on ("//" may
     change), this PC's if it isn't there."""
     _pc()
     _BY[0] = None
-    had = {(x, basename(q.lstrip("/"))): q for q, x in _blenders()}         # ("//a/b.png" alone reads as a share's name)
+    had, noted = {(x, basename(q.lstrip("/"))): q for q, x in _blenders()}, _noted(reg)     # ("//a/b.png" alone reads as a share's name)
     for t, q in list(table.items()):
-        if (q := had.get((q, basename(t)), q)).startswith("//"):
+        byid = q.startswith("bpy.data.")
+        q = had.get((q, basename(t)), q)
+        if byid and t in noted and q.replace("\\", "/") not in noted[t]:       # another file since that save: a change
+            q = noted[t][0]
+        if q.startswith("//"):
             _REL.add(t)
         w = os.path.normpath(bpy.path.abspath(q.replace("\\", "/"))) if q.startswith("//") else q
         _LOST.pop(t, None)

@@ -1053,15 +1053,17 @@ def on_save_post(*args) -> None:
         return
     kept = _FALLBACK["kept"]
     _FALLBACK["kept"] = False
+    from . import paths
+    if not kept:
+        paths.note(runtime.reg(), path)
     if current and not _same_path(path, current):
         _take_parts_back()
         return   # "Save Copy": the session file itself did not change
     _folder_message(path)
     _end_beside(path)
     reg = runtime.reg()
-    if ids := {t: q for t, q in reg.files_out.items() if q.startswith("bpy.data.")}:       # saved into another folder
-        from . import paths
-        paths.opened(reg, ids)
+    if isinstance(reg.files_out, dict) and (ids := {t: q for t, q in reg.files_out.items() if str(q).startswith("bpy.data.")}):
+        paths.opened(reg, ids)              # saved into another folder
     if kept:
         # The .blend still holds the save before this one, and the journal goes with that save: keep it
         # (on a Save As, at the new path)
