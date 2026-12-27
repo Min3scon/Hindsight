@@ -925,6 +925,9 @@ def _write_state(obj, st: MeshState, keys, final: bool = True) -> None:
                 multires.hold(obj)         # added while paused, and this is the mesh from before it
             if obj.mode == "SCULPT" and multires.active(obj):
                 multires.begin_visit(obj)
+        elif st.counts and me.vertices and not any(k in meshio.TOPO_KEYS for k in keys) and len(me.vertices) != st.counts.get("POINT"):
+            # #753: an undo gave the object another mesh: it never gets this one's shape, and the jump goes on
+            log.warn(OTHER_MESH_TEXT.format(obj=obj.name, mesh=me.name))
         else:
             meshio.write_changes(me, st.arrays if any(k in meshio.TOPO_KEYS for k in keys) else st.light, keys, st.removed, ob=obj)
             if obj.mode == "SCULPT" and final and _refresh_toggle():
@@ -1875,6 +1878,7 @@ def _put_right(h, at: dict) -> None:
             st.values = datarec.capture(idb)
 
 
+OTHER_MESH_TEXT = "{obj}: the mesh \"{mesh}\" isn't the one these steps were recorded on, so its shape stays as it is."
 OWNER_EDITED_TEXT = ("'{obj}' crossed steps that change the topology of the mesh '{owner}' records now: they weren't "
                      "written, so '{owner}' keeps its changes of it")
 

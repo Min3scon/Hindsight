@@ -112,8 +112,25 @@ def test_each_object_keeps_its_own_values():
             assert got == o.name, f"after a stroke on {ob.name}, {o.name} is recorded as {got}"
 
 
+def test_a_jump_leaves_another_mesh_alone():
+    """#753: an undo gave the object a mesh with another number of points: a slider move raised. It goes on, that mesh
+    keeps its shape and every step stays."""
+    H.fresh()
+    a, other = H.make_mesh(1500, name="A"), H.make_mesh(300, name="Other").data
+    stroke(a, 1, [])
+    stroke(a, 2, [])
+    h, was = runtime.history_of(a), [tuple(v.co) for v in other.vertices]
+    seqs = [e.seq for e in h.entries]
+    with runtime.suspended():
+        a.data = other
+    for pos in (0, 1, len(seqs)):
+        runtime.goto(bpy.context, pos, True)
+        assert a.data == other and [tuple(v.co) for v in other.vertices] == was, f"at {pos}: the other mesh was written"
+        assert [e.seq for e in h.entries] == seqs, f"at {pos}: a step was made or cut"
+
+
 if __name__ == "__main__":
     for t in (test_strokes_on_both_are_one_history, test_b_sculpted_first,
-              test_make_single_user_leaves_the_shared_history, test_each_object_keeps_its_own_values):
+              test_make_single_user_leaves_the_shared_history, test_each_object_keeps_its_own_values, test_a_jump_leaves_another_mesh_alone):
         H.run(t)
     H.finish()
