@@ -294,6 +294,54 @@ def test_a_save_keeps_it_once():
             H.assert_same(H.snapshot(C.object), shown, f"{scope}, {mode}: at the end")
 
 
+def test_a_change_of_a_mesh_the_slider_made_again():
+    """#1059: Ctrl+Z takes an added object, the slider makes it again with a new mesh at another address (the old one is
+    held here, so it never repeats by luck). What a person does first with it is one step, and going back undoes it."""
+    def in_edit_mode():
+        O.object.mode_set(mode="EDIT")
+        O.mesh.select_all(action="SELECT")
+        O.transform.translate(value=(0, 0, 1))
+        O.object.mode_set(mode="OBJECT")
+
+    def moved():
+        for v in C.object.data.vertices:
+            v.co.y += 1
+        C.object.data.update()
+    for i, act in enumerate((moved, lambda: O.object.transform_apply(scale=False, rotation=False), in_edit_mode)):
+        L.fresh_scene()
+        C.scene.hindsight.use_global = True
+        L.track_all()
+        look()
+        O.ed.undo_push(message="start")
+        O.mesh.primitive_uv_sphere_add(segments=8, ring_count=5, location=(3, 5, 0))
+        C.object.name = "N"
+        C.view_layer.update()
+        L.tick_like("add")
+        look()
+        O.ed.undo_push(message="add")
+        was = obj("N").data.as_pointer()
+        O.ed.undo()
+        C.view_layer.update()
+        look()
+        assert obj("N") is None, "Ctrl+Z takes it"
+        held = [bpy.data.meshes.new("held") for _ in range(40)]
+        runtime.global_goto(C, places(), True)
+        look()
+        assert obj("N").data.as_pointer() != was, ("the bad case is played", len(held))
+        pick("N")
+        C.view_layer.objects.active = obj("N")
+        C.view_layer.update()
+        n, shape = ids(), [tuple(v.co) for v in obj("N").data.vertices]
+        act()
+        C.view_layer.update()
+        L.tick_like("act")
+        look()
+        assert [tuple(v.co) for v in obj("N").data.vertices] != shape, i
+        assert len(made(n)) == 1, (i, "one step", made(n))
+        runtime.global_goto(C, places() - 1, True)
+        assert [tuple(v.co) for v in obj("N").data.vertices] == shape, (i, "back before it")
+
+
 def test_objects_made_by_a_timer():
     """#1028: they have no entry on Blender's undo: one Ctrl+Z takes them all away, and no step says so."""
     for whole in (True, False):

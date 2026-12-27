@@ -308,6 +308,12 @@ def _recreate_object(scene, uid, body, snap):
     if picture or ob.type == "ARMATURE":        # (setting it builds an armature's pose)
         ob.data = data
     ob[idmap.UID_PROP] = uid
+    if ob.type == "MESH":
+        # #1059: its mesh state is of this mesh, at the address it has now: a change before the next look is a step
+        from .. import datarec, runtime
+        st = runtime._STATES.get(uid)
+        if st is not None and st.counts:
+            datarec._MESH_OF[uid] = data.as_pointer()
     idmap.note(ob, uid)
     note_name(ob, body.get("name") or "Object")
     _link_recorded(scene, ob, body)
