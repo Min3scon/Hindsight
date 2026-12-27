@@ -22,6 +22,7 @@ from ..core.step import SNAPSHOTS_KEY
 from ..core.types import DATA, MISSING, DataChange, Entry, Step
 from .prefs import value as _pref
 from . import adapters, guard, idmap, log, rigmark
+from .adapters import keyed
 
 SETTLE = 0.3
 CONTINUE = 1.5               # a "Change" step is continued, not followed by another, if the next update comes this soon
@@ -905,6 +906,7 @@ def tick(flush: bool = False) -> None:
     the object an update); otherwise only those that changed, once changes settle. flush (before a
     jump, which runs suspended): changes are recorded without waiting for them to settle."""
     rt = _rt()
+    keyed.look()
     if not flush and (rt._SUSPEND[0] or _operation_running()):
         return
     idle = not any_tracked()
@@ -1361,6 +1363,10 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
         else:
             new = capture(idb)
             changes = {} if fast and _same_values(st.values, new) else _diff(st.values, new, hidden)
+            if (changes or keyed._NOTED) and keyed.take_curves(idb, st.values, new):
+                hidden.clear()
+                changes = _diff(st.values, new, hidden)
+            keyed.own_numbers(st.values, changes, new)
         was = _SHOWN.get(uid)
         if as_shown(uid, new, mesh_step, seen):
             return
@@ -1368,6 +1374,7 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
             back.append(label)
             (new, mesh_step), label = was, "Undo in Blender"
             changes = _diff(st.values, new, hidden)
+            keyed.own_numbers(st.values, changes, new)
             if mesh_step is not None:
                 mesh_step.label = label
         if (is_scene and (changes or hidden) and settled and not made and uid not in late
@@ -1773,6 +1780,9 @@ def let_drivers_run() -> None:
                       for u in (uid, k[1].rpartition(":")[2])]      # (a material is recorded with the object)
     played = list(_PLAYED.items())
     _PLAYED.clear()
+    keyed.arrive()
+    trees = [(st.values, k, nt, _rt().reg().history_for(uid)) for (uid, k), st in keyed._TOUCHED.items()
+             if k in st.values and (nt := keyed.tree_of(k[1])) is not None]
     ran = False
     with _rt().suspended():
         for x in again:
@@ -1780,6 +1790,9 @@ def let_drivers_run() -> None:
             for f in getattr(getattr(x, "animation_data", None), "drivers", ()):
                 if not f.driver.is_valid:       # (Blender tries it again only when it is set)
                     f.driver.expression = f.driver.expression
+        if trees:       # #912: the keyframes play now, not after the jump
+            with contextlib.suppress(Exception):
+                bpy.context.view_layer.update()
         for uid, (st, driver) in played:
             if driver and not ran:      # (only then: else 4.2 plays the keyframes over them)
                 ran = True
@@ -1802,6 +1815,14 @@ def let_drivers_run() -> None:
                     adapters.ADAPTERS[aid].write(idb, vals, lambda path, aid=aid: _recorded(st, aid, path))
                 except Exception as e:
                     _adapter_failed(aid, e, "apply")
+        for tree in trees:
+            try:
+                keyed.settle_curves(*tree)
+            except Exception as e:
+                log.error_once(("keyed", str(e)), f"could not put a keyed number back after a jump: {e}", e)
+    for d in (keyed._WHOLE, keyed._TOUCHED):
+        d.clear()
+    keyed._LEFT.pop(None, None)
 
 
 def write(idb, st: MeshState, data_keys: dict, shape: bool = False) -> None:
@@ -1814,6 +1835,10 @@ def write(idb, st: MeshState, data_keys: dict, shape: bool = False) -> None:
     whole = False       # did one fail as a whole?
     adapters.REFUSED.clear()
     drivers = adapters.core.DRIVERS_WRITTEN[0]
+    try:
+        adapters.keyed.touch(idb, idmap.uid_of(idb), st, data_keys)     # (keyed is another thing below)
+    except Exception as e:
+        log.error_once(("keyed", str(e)), f"could not note the keyed numbers before a jump: {e}", e)
     with rt.suspended():
         for aid, paths in items:
             a = adapters.ADAPTERS.get(aid)
@@ -2649,6 +2674,8 @@ def forget() -> None:
     _RECENT.clear()
     _LEFT.clear()
     _KEPT.clear()
+    for d in (keyed._NOTED, keyed._WHOLE, keyed._TOUCHED, keyed._LEFT, keyed._END, keyed._OWN, keyed._SEEN, keyed._TYPED):
+        d.clear()
     _UNUSED.clear()
     adapters.loose._KEPT.clear()
     _CLOCK.update(last=None, gap=0.0, batch=None)

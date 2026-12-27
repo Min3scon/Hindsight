@@ -15,6 +15,7 @@ from . import log
 LABELS = {
     "registration": "Start-up",
     "recorder": "Recording",
+    "keyed": "Keyed numbers",
     "undo_sync": "Blender undo sync",
     "slider": "On-screen slider",
     "overlay": "Viewport warnings",
@@ -34,7 +35,7 @@ LABELS = {
 }
 
 # Features that are reported but never switched off (each call is independent, e.g. one file save).
-SOFT = {"saving", "loading", "registration"}
+SOFT = {"saving", "loading", "registration", "keyed"}
 
 LOST_TEXT = "{} failed, so your last change may not be recorded. Run Self-check in the Undo History tab"
 

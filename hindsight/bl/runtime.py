@@ -1974,6 +1974,7 @@ def _jump(h, pos: int, final: bool, acc: dict | None, at: dict) -> dict:
     tracked = [m for m in h.members if datarec.uid_tracked(m) and m not in away]
     vb = {m: dict(states[m].values) for m in tracked if m in states}
     before = h.cursor
+    adapters.keyed.leave(h)
     changes = {}
     wrote_data = False
     # A jump that may go onto Blender's undo stack: note each recorded mesh before it's written, so
@@ -2382,6 +2383,7 @@ def global_goto(context, g: int, final: bool = True, compared: bool = False, fai
     pre = _recorded_values() if final and not drag and not IN_HANDLER[0] else None      # (a drag: push_drag)
     moves = list(globaltl.transition(_REG, g, vis, groups, _plan_index(groups)))
     settle = _left([(_REG.histories[x], cur) for x, cur in moves if x in _REG.histories], final, compared)
+    adapters.keyed.whole(groups, old, g)
     for hid, cur in moves:
         h = _REG.histories.get(hid)
         if h is not None and h.cursor != cur and h not in (failed or ()):
