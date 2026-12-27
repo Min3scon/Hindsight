@@ -928,10 +928,11 @@ def tick(flush: bool = False) -> None:
                 and marker[0] > 0)
     if marker is not None and _OPS["marker"] is None:
         _OPS["marker"] = marker
-    if not _DIRTY and not finished:
+    scene = "" if idle or finished else _scene_waits()
+    if not _DIRTY and not finished and not scene:
         return
     settled = bool(_DIRTY) and (flush or _now() - max(_DIRTY.values()) >= _settle_time())
-    if finished or settled:
+    if finished or settled or scene:
         prev = _OPS["marker"]
         _OPS["marker"] = marker
         if idle:
@@ -945,6 +946,8 @@ def tick(flush: bool = False) -> None:
         if finished:
             kind = _last_op_kind(prev)
             finish_operation(_last_label(), select_only=kind == "select", topology=kind != "transform")
+        elif scene:
+            finish_operation(scene)
         else:
             refresh_mesh_users()
             commit(label="Change", uids=None, mesh=True, settled=True)
@@ -1584,7 +1587,7 @@ def _scenes_made(targets: list) -> None:
     if not (known & ev if known is not None else _scene_uids_in(ev)):
         _SCENES_SEEN[0] = None
         return
-    now = {u for sc in bpy.data.scenes if sc.library is None and (u := idmap.claim(sc))}
+    now = _scenes_here()
     _SCENES_SEEN[0] = now
     reg = _rt().reg()
     for u in sorted(now - known) if known is not None else ():
@@ -1593,6 +1596,21 @@ def _scenes_made(targets: list) -> None:
             _journal_new(u)
             _MADE.add(u)
             targets.append(u)
+
+
+def _scenes_here() -> set:
+    return {u for sc in bpy.data.scenes if sc.library is None and (u := idmap.claim(sc))}
+
+
+def _scene_waits() -> str:
+    """#972: a script made or deleted a scene since the last commit (no operator and no update tells of it): what to
+    call that step. A scene a jump made or removed is recorded already, or has no values."""
+    known, reg = _SCENES_SEEN[0], _rt().reg()
+    if not known or (here := _scenes_here()) == known or not known & (ev := tracked_uids()):
+        return ""
+    if here - known - reg.everything - reg.disabled:
+        return "New Scene"
+    return "Delete Scene" if any(map(is_scene_state, known & ev - here)) else ""
 
 
 def is_scene_state(uid: str) -> bool:
@@ -2382,7 +2400,10 @@ def on_undo(direction: str = "undo") -> None:
     idmap.forget()
     adapters.forget_materials()
     with idmap.frame():
-        return _on_undo(direction)
+        try:
+            return _on_undo(direction)
+        finally:
+            _SCENES_SEEN[0] = _SCENES_SEEN[0] and _scenes_here()    # #972: a scene Blender's undo brings is no new one
 
 
 def _on_undo(direction: str):
