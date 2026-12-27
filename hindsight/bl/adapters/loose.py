@@ -310,7 +310,8 @@ def _snapshots_back(values: dict, recorded=None, replace: bool = False, colls: b
                     now[1] = rec
                     _SNAPS[uid] = now
                     continue
-            new = (take_state(uid, rec, old, lambda x: _take(rec[0], x, None, False)[2] == want)
+            like = lambda r: _digest(r, multires.blend_blocks(r), _DINFO.get(rec[1], ((), {})), False)     # (a loaded action may be .001)
+            new = (take_state(uid, rec, old, lambda x: like(multires.snapshot_bytes(x)) == like(raw))
                    or _load_snapshot(uid, rec, values, recorded))
             if new is None:
                 continue

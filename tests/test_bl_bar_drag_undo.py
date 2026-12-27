@@ -346,10 +346,64 @@ def test_there_and_back_over_a_change_sets_one_copy_aside():
                 assert ids() == before and (not path[-1] or them() == seen[path[-1]]), f"{path}: {them()}"
         assert len(aside()) <= 6, f"no more than the states there were: {aside()}"
         D.images["Im"].pixels = [0.5] * 64          # painted, no stroke recorded: back over the making it is as it was made
-        bar([n, 0, one])
-        assert list(D.images["Im"].pixels)[:4] == [0, 0, 0, 1], list(D.images["Im"].pixels)[:4]
+        D.images["Im"].update()
+        im = D.images["Im"].session_uid
+        bar([n, 0, n])                              # (to the same state: the painted one itself is taken again)
+        assert D.images["Im"].session_uid == im and list(D.images["Im"].pixels)[:4] == [0, 0, 0, 1], list(D.images["Im"].pixels)[:4]
     finally:
         u.close()
+
+
+def test_animated_ones_are_found_again_too():
+    """#1035: a light or texture with keyframes or a driver was never the state it was set aside in: two more copies a trip."""
+    import os
+    import tempfile
+    D = bpy.data
+    for how in ("keys", "driver"):
+        two_objects(True)
+
+        def make():
+            for x, p in ((D.lights.new("Li", "SPOT"), "energy"), (D.textures.new("Te", "CLOUDS"), "noise_scale")):
+                x.use_fake_user = True
+                x.preview_ensure()
+                for f in (1, 50) if how == "keys" else ():
+                    setattr(x, p, 1 + f / 100)
+                    x.keyframe_insert(p, frame=f)
+                if how == "driver":
+                    x.driver_add(p).driver.expression = "1.25"
+
+        def change():
+            D.lights["Li"].color, D.textures["Te"].intensity = (1, .5, .25), 1.5
+
+        def them():
+            out = [D.lights["Li"].color[1], D.textures["Te"].intensity]
+            for x in (D.lights["Li"], D.textures["Te"]):
+                a = x.animation_data
+                curves = (a.action.layers[0].strips[0].channelbags[0].fcurves if hasattr(a.action, "layers") else a.action.fcurves) if a.action else ()
+                out += [x.use_fake_user, x.users, [(c.data_path, [tuple(k.co) for k in c.keyframe_points]) for c in curves],
+                        [(d.data_path, d.driver.expression) for d in a.drivers], a.action and a.action.is_runtime_data]
+            return out
+        u, seen = RealUndo(), {}
+        try:
+            for name, fn in (("make", make), ("change", change)):
+                u.op(name, fn)
+                seen[runtime.scrub_info(C)["len"]] = them()
+            before, (one, n) = ids(), seen
+            for k in range(20):
+                for path in ([n, one], [one, n]):
+                    bar(path)
+                    assert ids() == before and them() == seen[path[-1]], f"{how} {path}: {them()}, not {seen[path[-1]]}"
+            assert len(aside()) <= 4 and len(D.actions) <= 4, f"{how}: 20 trips: {aside()} {list(D.actions)}"
+            bar([n, 0, n])
+            assert ids() == before and them() == seen[n], f"{how}: {them()}"
+            path = os.path.join(tempfile.mkdtemp(), "saved.blend")
+            bpy.ops.wm.save_as_mainfile(filepath=path, copy=True)
+            with D.libraries.load(path) as (there, _):
+                assert len(there.actions) == (2 if how == "keys" else 0), f"in the saved file: {list(there.actions)}"
+            u.op("move", lambda: T.translate("A", (0, 0, 1)).run())
+            assert sum(map(len, ids().values())) == sum(map(len, before.values())) + 1, "one move, one step"
+        finally:
+            u.close()
 
 
 def test_a_material_set_aside_is_in_no_other_objects_slot():
@@ -392,6 +446,6 @@ def test_a_material_set_aside_is_in_no_other_objects_slot():
 
 
 if __name__ == "__main__":
-    for t in (test_there_and_back_over_a_change_sets_one_copy_aside, test_a_material_set_aside_is_in_no_other_objects_slot, test_an_image_a_texture_and_a_light_are_taken_again_as_they_were, test_what_blender_makes_a_picture_of_is_set_aside_not_removed, test_an_undo_that_ends_in_a_mode_loses_no_step, test_undo_history_to_a_place_no_step_shows, test_a_mode_seen_inside_an_undo_makes_no_step, test_there_and_back, test_to_the_start, test_one_step_back, test_there_and_back_over_moves_is_no_entry):
+    for t in (test_there_and_back_over_a_change_sets_one_copy_aside, test_animated_ones_are_found_again_too, test_a_material_set_aside_is_in_no_other_objects_slot, test_an_image_a_texture_and_a_light_are_taken_again_as_they_were, test_what_blender_makes_a_picture_of_is_set_aside_not_removed, test_an_undo_that_ends_in_a_mode_loses_no_step, test_undo_history_to_a_place_no_step_shows, test_a_mode_seen_inside_an_undo_makes_no_step, test_there_and_back, test_to_the_start, test_one_step_back, test_there_and_back_over_moves_is_no_entry):
         H.run(t)
     H.finish()

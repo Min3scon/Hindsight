@@ -98,7 +98,7 @@ def _ptr_words(n: int, info: tuple, sdna: int):
     return b[(b % 8 == 0) & (b < n - n % 8)] // 8
 
 
-def _digest(raw: bytes, blocks: list, info: tuple = ((), {})) -> bytes:
+def _digest(raw: bytes, blocks: list, info: tuple = ((), {}), names: bool = True) -> bytes:
     """The hash of a snapshot's own blocks (not the file's: GLOB holds the .blend's path), with every
     block address (memory addresses, which change when Blender allocates the data again) and every
     pointer to one replaced by the block's number, and every pointer to nothing written by 0 (Blender reads
@@ -140,7 +140,7 @@ def _digest(raw: bytes, blocks: list, info: tuple = ((), {})) -> bytes:
             r = (a + size * np.arange((n - hs) // size))[:, None] + np.arange(m)
             r = r[r[:, -1] < 8 * k]
             u8 = words.view(np.uint8)
-            u8[r[np.cumsum(u8[r] == 0, axis=1) > 0]] = 0
+            u8[r[np.cumsum(u8[r] == 0, axis=1) > 0] if names or code != b"AC\0\0" else r] = 0     # (names: False: not an action's)
         body = words.tobytes() + raw[pos + hs + 8 * k:pos + n]
         z = raw.find(b"\0", pos + hs, pos + n) if code == b"DATA" and s == 0 else -1
         if z >= pos + n - 4:    # a string: 4.2 rounds its block up to 4 bytes, the rest as it was in memory

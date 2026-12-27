@@ -225,7 +225,12 @@ def set_aside(coll: str, idb, state: str = "") -> bool:
         return False
     if not idb.name.startswith(HELD):
         tree = getattr(idb, "node_tree", None)
-        for x in (idb, tree):               # what it uses may go too
+        act = getattr(ad := getattr(idb, "animation_data", None), "action", None)
+        # (an action only it uses and no record knows is part of its state: it goes aside with it, a save leaves it out)
+        own = state and ad and not ad.nla_tracks and (not act or act.users - act.use_fake_user == 1 and not idmap.uid_of(act))
+        if own and act:
+            act.is_runtime_data = True
+        for x in (None if own else idb, tree):      # what else it uses may go too
             getattr(x, "animation_data_clear", bool)()
         # (5.x gives every light nodes: kept, or it isn't the same one, unless they use something)
         if tree is not None and (coll != "lights" or any(getattr(n, p, None) for n in tree.nodes for p in ("image", "node_tree", "ies"))):
@@ -253,6 +258,8 @@ def take_again(uid: str, name: str, state: str = ""):
     its snapshot makes, as one made anew has it (the strokes' own records follow)."""
     if (idb := idmap.find(HELD + uid + state)) is not None:
         idb[idmap.UID_PROP], idb.name = uid, name
+        if act := getattr(getattr(idb, "animation_data", None), "action", None):
+            act.is_runtime_data = False
         if (u := idb.pop(HELD, None)) is not None:
             idb.image = idmap.find(u)
         if getattr(idb, "is_dirty", False):
