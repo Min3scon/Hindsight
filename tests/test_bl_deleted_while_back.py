@@ -214,7 +214,64 @@ def test_its_active_layers_stay_with_another_shape():
     _lists_at_every_visit(act)
 
 
+def _used_elsewhere_too(use):
+    """Something else than a recorded object uses the mesh. Two strokes, one back, delete: before it, then four passes
+    of (its shape, the other object's) at every place."""
+    L.fresh_scene()
+    bpy.context.scene.hindsight.use_global = True
+    L.track_all(); look()
+    bpy.ops.mesh.primitive_uv_sphere_add(segments=6, ring_count=4); look()
+    ob = bpy.context.object
+    use(ob.data); L.tick_like("use"); look()
+    name = ob.name
+    for z in (1, 2):
+        for v in list(ob.data.vertices)[:5]:
+            v.co.z += z
+        ob.data.update(); ob.update_tag(); bpy.context.view_layer.update(); L.tick_like("stroke"); look()
+
+    def zs(n):
+        o = bpy.data.objects.get(n)
+        return o and (o.users_scene or n == "U") and [round(v.co.z, 3) for v in o.data.vertices]
+
+    def go(g):
+        runtime.global_goto(bpy.context, g, True); look()
+        return zs(name), zs("U")
+
+    n = len(runtime._groups(frozenset(runtime._visible_uids())))
+    before = [go(g) for g in (n - 2, n - 1, n)]
+    go(n - 1)
+    bpy.ops.object.delete(); L.tick_like("delete"); look()
+    return before, [[go(g) for g in (n - 2, n - 1, n, n + 1)] for _ in range(4)]
+
+
+def test_a_mesh_that_is_kept_comes_back_right():
+    def pointer(me):
+        bpy.context.scene["keep"] = me
+    for use in (lambda me: setattr(me, "use_fake_user", True), pointer):
+        before, passes = _used_elsewhere_too(use)
+        assert [p[:3] for p in passes] == [before] * 4, [[r[0] and max(r[0]) for r in p] for p in passes]
+        assert sum(m.use_fake_user or m == bpy.context.scene.get("keep") for m in bpy.data.meshes) == 1
+
+
+def test_an_object_that_is_not_recorded_shows_the_same_at_every_visit():
+    def no_scene(me):
+        bpy.data.objects.new("U", me).use_fake_user = True
+
+    def other_scene(me):
+        bpy.data.scenes.new("S2").collection.objects.link(bpy.data.objects.new("U", me))
+
+    def switched_off(me):
+        o = bpy.data.objects.new("U", me)
+        bpy.context.scene.collection.objects.link(o)
+        datarec.set_tracked(o, False); runtime.reg().disabled.add(runtime.obj_uid(o, create=True))
+    for use in (no_scene, other_scene, switched_off):
+        _before, passes = _used_elsewhere_too(use)
+        assert passes == [passes[0]] * 4, (use.__name__, [[r[0] and max(r[0]) for r in p] for p in passes])
+
+
 if __name__ == "__main__":
+    H.run(test_a_mesh_that_is_kept_comes_back_right)
+    H.run(test_an_object_that_is_not_recorded_shows_the_same_at_every_visit)
     H.run(test_its_materials_are_those_of_each_step)
     H.run(test_its_active_layer_and_property_are_those_of_each_step)
     H.run(test_its_active_layers_stay_with_another_shape)

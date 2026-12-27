@@ -118,7 +118,7 @@ class SceneAdapter(Adapter):
             own, snap = rt.reg().history_for(uid), recorded(f"snapshot:{uid}")
             if at is None or own is None or ob.type == "MESH" and body["data"] in linked or len(own.members) > 1 or at and all(e.seq != at for e in own.entries):
                 continue
-            if snap is not None and ob.type == "MESH" and ob.data.users == sum(o.data == ob.data for o, _ in made):
+            if snap is not None and ob.type == "MESH":
                 rt._STATES[uid] = datarec.MeshState((s := snap.copy()).counts, s.arrays, getattr(rt._STATES.get(uid), "values", None))
                 me, now, kept = ob.data, meshio.read_snapshot(ob.data), body.get("mesh")
                 rest = datarec._mesh_rest(me, now, lambda _me: ob)

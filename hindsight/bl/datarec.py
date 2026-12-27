@@ -587,10 +587,13 @@ def mesh_owned_elsewhere(ob) -> bool:
 
 
 def linked_meshes() -> set:
-    """The meshes that two objects of the record, there or away, use. What is held of a deleted one isn't played on then
-    (#1060): the copy that stayed can have strokes of its own on it. Asked of the record: the same at every place."""
+    """The meshes that two objects use, there or away, recorded or not. What is held of a deleted one isn't played on then
+    (#1060): the copy that stayed can have strokes of its own on it. Asked of the record, then of the file for
+    the objects it has no mesh of: the slider takes none of those away, so it's the same at every place."""
     seen: set = set()       # asked once for a whole commit or jump: it goes over every object
-    return {mu for s in list(_rt()._STATES.values()) if (mu := s.values.get(("rna", "data"))) and (mu in seen or seen.add(mu))}
+    uses = {u: s.values.get(("rna", "data")) for u, s in list(_rt()._STATES.items())}
+    rest = [idmap.uid_of(o.data) for o in bpy.data.objects if o.type == "MESH" and not uses.get(idmap.uid_of(o))]
+    return {mu for mu in [*uses.values(), *rest] if mu and (mu in seen or seen.add(mu))}
 
 
 def mesh_owner_name(ob) -> str | None:
