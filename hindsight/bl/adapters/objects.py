@@ -312,7 +312,8 @@ def _recreate_object(scene, uid, body, snap):
     note_name(ob, body.get("name") or "Object")
     _link_recorded(scene, ob, body)
     if body.get("data_type") and data.users < 2 + data.use_fake_user:     # #870: data that stayed lost what it pointed at when that left
-        write_settings(data, body.get("data_values"), DATA_STRUCTS.get(body["data_type"]) or (), ob, DATA_PREFIX + DATA_VALUES)
+        from .. import datarec      # its own state, not the body: that is from when it was made
+        write_settings(data, datarec.last_recorded(uid, "object", DATA_PREFIX + DATA_VALUES), DATA_STRUCTS.get(body["data_type"]) or (), ob, DATA_PREFIX + DATA_VALUES)
     ob.matrix_basis = to_rna(body["matrix"])
     if body.get("parent_inverse"):        # kept without a parent too: deleting a parent leaves it (setting one resets it)
         ob.matrix_parent_inverse = to_rna(body["parent_inverse"])
