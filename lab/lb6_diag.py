@@ -28,11 +28,12 @@ def now():
     out = {}
     for h in runtime.reg().histories.values():
         for i, e in enumerate(h.entries):
+            st = h.step(i)
             d = {}
-            for r in getattr(h.step(i), "records", None) or ():
+            for r in getattr(st, "records", None) or ():
                 for p, (o, n) in r.changes.items():
                     d[r.adapter, p, "old"], d[r.adapter, p, "new"] = S.plain(o), S.plain(n)
-            out[h.uid[:4], e.seq, e.label] = d
+            out[h.uid[:4], e.seq, st.label] = d
     return out
 
 
