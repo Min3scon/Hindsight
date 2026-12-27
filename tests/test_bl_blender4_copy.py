@@ -268,16 +268,18 @@ def _interrupted_in_blender_5() -> tuple:
     return path, steps()
 
 
-def _open_as(path, which):
+def _open_as(path, which, closed=False):
     """Open what Blender 4.5 ("older") or Blender 5 ("newer") reads at this path, or a save both read the same ("same").
-    The session before ends as in a crash."""
+    The session before ends as in a crash. closed: without saving, by a person (#670)."""
     shutil.copy(f"{path}.{which}", path)
-    real = persistence._may_be_older_copy
+    real, left = persistence._may_be_older_copy, persistence._left
     persistence._may_be_older_copy = lambda _t, blender, _s: which == "older" or which == "newer" and blender == (4,)
+    if not closed:
+        persistence._left = lambda: None
     try:
         bpy.ops.wm.open_mainfile(filepath=path)
     finally:
-        persistence._may_be_older_copy = real
+        persistence._may_be_older_copy, persistence._left = real, left
     prefs.FORCE["record_scope"] = "EVERYTHING"
 
 
@@ -802,6 +804,7 @@ def test_a_record_that_holds_one_thing_done_is_used_and_stays():
             path, _made = _interrupted_in_blender_5()
         shutil.copy(path + ".older", path + ".same")
         _open_as(path, "older")
+        was = steps()
         act()
         made, held = steps(), None
         for which in ("", "older", "older", "same"):
@@ -814,6 +817,9 @@ def test_a_record_that_holds_one_thing_done_is_used_and_stays():
             there = [r[0] for r in persistence._read_record(_record(path, True))]
             held = held or there.count(kind)
             assert held and there.count(kind) == held, (kind, which, there)
+        _open_as(path, "older")
+        _open_as(path, "older", closed=True)           # #670: a cleared history nobody saved is there as saved
+        assert steps() == (made if kind == "STEP" else was), (kind, "closed", len(steps()), len(made), len(was))
 
 
 def test_two_records_of_one_save_lose_no_step_without_a_word():

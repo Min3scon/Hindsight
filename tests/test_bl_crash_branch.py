@@ -20,7 +20,8 @@ NAMES = "A", "B"
 def state():
     out = {}
     for name in NAMES:
-        h = runtime.history_of(bpy.data.objects[name])
+        ob = bpy.data.objects.get(name)            # None: joined into the other
+        h = runtime.history_of(ob) if ob else None
         out[name] = [e.seq for e in h.entries] if h is not None else []
     return out
 
@@ -28,7 +29,7 @@ def state():
 def child(path, ops):
     """ops, one word each: sA a stroke on A, 0 or 12 the slider, save, global, cut (killed before the step after it), full (no room
     on the disk for the next cut), nostep (none for the next step), norec (none for
-    anything) until room, later (Delete later steps), undo (Ctrl+Z), track (every object is recorded), made ("Undo in Blender" is the last step), leave (closed without saving)."""
+    anything) until room, later (Delete later steps), undo (Ctrl+Z), track (every object is recorded), made ("Undo in Blender" is the last step), leave (closed without saving; a script), close (the same by a person), new (File > New by a person)."""
     R.setup()
     known = {}
     if os.path.exists(path):
@@ -77,6 +78,22 @@ def child(path, ops):
             datarec.tick()
         elif op == "later":
             assert runtime.confirm_truncate(bpy.data.objects["A"]), "nothing deleted"
+        elif op == "past":
+            assert runtime.delete_past(bpy.context, bpy.data.objects["A"]), "nothing deleted"
+        elif op == "clearA":
+            runtime.reset_history(bpy.context, bpy.data.objects["A"])
+        elif op == "pickA":
+            bpy.ops.object.mode_set(mode="OBJECT")
+            bpy.context.view_layer.objects.active = bpy.data.objects["A"]
+        elif op == "joinA":               # B into A
+            for o in bpy.data.objects:
+                o.select_set(o.name in "AB")
+            bpy.context.view_layer.objects.active = bpy.data.objects["A"]
+            bpy.context.view_layer.update()
+            runtime._tick_once()
+            bpy.ops.object.join()
+            bpy.context.view_layer.update()
+            runtime._tick_once()
         elif op == "clear":
             runtime.reset_history(bpy.context, bpy.data.objects["B"])
         elif op == "undo":
@@ -102,6 +119,10 @@ def child(path, ops):
             known[last.seq] = shown
         elif op == "leave":
             persistence._left()
+        elif op in ("close", "new"):
+            was, persistence.bpy = state(), Window()
+            persistence._left() if op == "close" else bpy.ops.wm.read_homefile(use_empty=True)
+            persistence.bpy = bpy
         elif op.isdigit():
             runtime.goto(bpy.context, int(op))
         else:
@@ -118,8 +139,9 @@ def child(path, ops):
         if "undo" in ops and op != "undo":
             bpy.ops.ed.undo_push(message=op)
     with open(path + ".state", "wb") as fh:
-        pickle.dump((state(), known), fh)
-    persistence.current_journal().flush()
+        pickle.dump((was if ops.endswith("new") else state(), known), fh)
+    if not ops.endswith("new"):
+        persistence.current_journal().flush()
     say(path + ".ready")
     F.time.sleep(100)                  # killed long before; never left behind
 
@@ -431,6 +453,68 @@ def test_closed_without_saving_stays_that_after_a_script_read_the_file():
         F.time.sleep(1)                                     # Windows lets go of a killed process's record a moment later
         bpy.ops.wm.open_mainfile(filepath=path)             # in the background: a render
         assert not opened(path), f"{ops}: steps the person didn't save were played as after a crash"
+
+
+def test_closed_without_saving_opens_as_saved_with_the_slider_in_the_middle():
+    """#670: the saved steps ahead of the slider went for a stroke, or a deletion, that nobody saved."""
+    wrong, saved = [], "sA sA sA 1 save "
+    for tag, want, *ops in (
+            ("plain", [1, 2, 3], ""), ("del", [1, 2, 3], "later"), ("stroke", [1, 2, 3], "sA"), ("two", [1, 2, 3], "2 sA 1 sA sA"),
+            ("below", [1, 2, 3], "2 sA 0 sA"), ("del_stroke", [1, 2, 3], "later sA"), ("at_the_end", [1, 2, 3, 4], "3 sA"),
+            ("both", [1, 2, 3], "global sB sA"), ("again", [1, 2, 3], "sA", "sA"), ("again_del", [1, 2, 3], "sA", "later"),
+            ("past", [1, 2, 3], "past"), ("past_ahead", [1, 2, 3], "3 past"), ("past_stroke", [1, 2, 3], "2 past sA"), ("clear", [1, 2, 3], "clearA"),
+            ("clear_stroke", [1, 2, 3], "clearA sA"), ("past_clear", [1, 2, 3], "past clearA sA"), ("again_past", [1, 2, 3], "past", "clearA sA")):
+        for how in ("leave", "close", "new"):
+            path = crashes(f"mid_{tag}_{how}", *(f"{saved if not n else ''}{o} {how}" for n, o in enumerate(ops)))
+            shown = opened(path)
+            h = runtime.history_of(bpy.data.objects["A"])
+            if state()["A"] != want or h.cursor != 1 or shown:
+                wrong.append((tag, how, state(), h.cursor, shown))
+            with open(path + ".state", "rb") as fh:
+                known = pickle.load(fh)[1]
+            for i, e in enumerate(h.entries, 1):
+                runtime.goto(bpy.context, i)
+                if e.seq in known:
+                    H.assert_same(H.snapshot(bpy.data.objects["A"]), known[e.seq], f"{tag} {how}: place {i}")
+    print("RESULT closed: wrong", len(wrong), "of 51", wrong)
+    assert not wrong, wrong
+
+
+def test_closed_without_saving_two_objects_the_slider_at_0_and_a_join():
+    """#670: what the file was saved with, of every object; after a kill the deletion counts."""
+    wrong = []
+    for tag, want, at, ops in (
+            ("two", {"A": [1, 2, 3], "B": [4, 5]}, 1, "sA sA sA sB sB pickA 1 save sA past clear close"),
+            ("zero", {"A": [1, 2, 3]}, 0, "sA sA sA 0 save sA close"), ("zero_del", {"A": [1, 2, 3]}, 0, "sA sA sA 0 save later sA sA close"),
+            ("join_end", {"A": [1, 2], "B": [3, 4]}, 2, "sA sA sB sB pickA save joinA close"),
+            ("join", {"A": [1, 2], "B": [3, 4]}, 1, "sA sA sB sB pickA 1 save joinA close"),
+            ("join_clear", {"A": [1, 2], "B": [3, 4]}, 1, "sA sA sB sB pickA 1 save joinA clearA close"), ("join_script", {"A": [1, 2], "B": [3, 4]}, 1, "sA sA sB sB pickA 1 save joinA clearA leave"),
+            ("killed", {"A": [2, 3, 5]}, 0, "sA sA sA sA 1 save 3 past sA")):
+        path = crashes("asfile_" + tag, ops)
+        opened(path)
+        h, now = runtime.history_of(bpy.data.objects["A"]), state()
+        if any(now[n] != w for n, w in want.items()) or h.cursor != at:
+            wrong.append((tag, now, h.cursor))
+    print("RESULT as in the file: wrong", len(wrong), "of 8", wrong)
+    assert not wrong, wrong
+
+
+def test_a_crash_after_closing_without_saving_with_the_slider_in_the_middle():
+    wrong = []
+    for tag, want, *ops in (
+            ("crash", [1, 4], "sA"), ("crash_del", [1], "later"), ("then_b", [1, 2, 3], "sA close", "sB"),
+            ("then_a", [1, 2, 3, 5], "sA close", "3 sA"), ("then_mid", [1, 5], "sA close", "sA"),
+            ("script_after", [1, 4, 5], "sA", "sA leave"),
+            ("past_then_0", [4], "3 past close", "0 sA"),
+            ("past_then_a", [1, 2, 3, 5], "past sA close", "3 sA"), ("crash_past", [2, 3], "past")):       # the last: a script ends only what it went on with itself
+        path = crashes(f"mid_{tag}", "sA sA sA 1 save " + ops[0], *ops[1:])
+        with open(path + ".state", "rb") as fh:
+            was = pickle.load(fh)[0]["A"]
+        opened(path)
+        if state()["A"] != want:
+            wrong.append((tag, state(), was))
+    print("RESULT crash after: wrong", len(wrong), "of 9", wrong)
+    assert not wrong, wrong
 
 
 def test_a_branch_closed_without_saving_stays_away_after_a_later_crash():
