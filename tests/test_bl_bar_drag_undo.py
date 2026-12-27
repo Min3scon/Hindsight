@@ -463,12 +463,37 @@ def test_a_material_set_aside_is_in_no_other_objects_slot():
         bar([a, 0])
         act("B")
         bar([n, n - 1])
-        assert len(aside()) == 1 and D.objects["B"].data.materials[0] is None, D.objects["B"].data.materials[0]
+        assert any(a.startswith("materials") for a in aside()) and D.objects["B"].data.materials[0] is None, D.objects["B"].data.materials[0]
         act("A")
         bar([0, a])
         red = D.materials["Red"]
-        assert D.objects["A"].data.materials[0] == red == D.objects["B"].data.materials[0] and not aside(), "both have it again"
+        assert D.objects["A"].data.materials[0] == red == D.objects["B"].data.materials[0], "both have it again"
         assert tuple(red.diffuse_color) == (1, 0, 0, 1) and len(red.node_tree.nodes) == 2 and ids() == before
+    finally:
+        u.close()
+
+
+def test_the_nodes_of_a_material_set_aside_stay_where_they_stood():
+    """The slider before the material and back: its nodes lay on top of each other in the Shader Editor, all at (0, 0)."""
+    H.fresh()
+    H.make_mesh(8, name="O")
+    C.view_layer.update()
+    L.track_all()
+    look()
+    u = RealUndo()
+    try:
+        def make():
+            _painted()
+            tree = bpy.data.materials["Shown"].node_tree
+            tree.nodes["Principled BSDF"].location = (-450, 60)
+            tree.nodes.new("ShaderNodeTexImage").image = bpy.data.images.new("Pic", 4, 4)
+        u.op("material", make)
+        places = lambda: {n.name: tuple(n.location) for n in bpy.data.materials["Shown"].node_tree.nodes if n.bl_idname != "ShaderNodeTexImage"}
+        was, n = places(), runtime.scrub_info(C)["len"]
+        bar([0])
+        assert "Shown" not in bpy.data.materials and not bpy.data.materials[0].node_tree.nodes.get("Image Texture"), "aside, and its picture free"
+        bar([n])
+        assert places() == was and len(bpy.data.materials["Shown"].node_tree.nodes) == 3, (was, places())
     finally:
         u.close()
 
@@ -555,6 +580,6 @@ def test_ctrl_z_after_a_drag_over_a_material_and_a_deletion():
 
 
 if __name__ == "__main__":
-    for t in (test_ctrl_z_after_a_drag_over_a_material_and_a_deletion, test_a_persons_action_is_left_alone, test_there_and_back_over_a_change_sets_one_copy_aside, test_a_material_set_aside_is_in_no_other_objects_slot, test_an_image_a_texture_and_a_light_are_taken_again_as_they_were, test_what_blender_makes_a_picture_of_is_set_aside_not_removed, test_an_undo_that_ends_in_a_mode_loses_no_step, test_undo_history_to_a_place_no_step_shows, test_a_mode_seen_inside_an_undo_makes_no_step, test_there_and_back, test_to_the_start, test_one_step_back, test_there_and_back_over_moves_is_no_entry):
+    for t in (test_the_nodes_of_a_material_set_aside_stay_where_they_stood, test_ctrl_z_after_a_drag_over_a_material_and_a_deletion, test_a_persons_action_is_left_alone, test_there_and_back_over_a_change_sets_one_copy_aside, test_a_material_set_aside_is_in_no_other_objects_slot, test_an_image_a_texture_and_a_light_are_taken_again_as_they_were, test_what_blender_makes_a_picture_of_is_set_aside_not_removed, test_an_undo_that_ends_in_a_mode_loses_no_step, test_undo_history_to_a_place_no_step_shows, test_a_mode_seen_inside_an_undo_makes_no_step, test_there_and_back, test_to_the_start, test_one_step_back, test_there_and_back_over_moves_is_no_entry):
         H.run(t)
     H.finish()

@@ -227,9 +227,10 @@ def set_aside(coll: str, idb, state: str = "") -> bool:
         tree = getattr(idb, "node_tree", None)
         for x in (idb, tree):               # what it uses may go too
             getattr(x, "animation_data_clear", bool)()
-        # (5.x gives every light nodes: kept, or it isn't the same one, unless they use something)
-        if tree is not None and (coll != "lights" or any(getattr(n, p, None) for n in tree.nodes for p in ("image", "node_tree", "ies"))):
-            tree.nodes.clear()
+        # (the other nodes stay: no record holds where they stand in the editor)
+        for n in list(tree.nodes) if tree is not None else ():
+            if any(isinstance(getattr(n, p.identifier, None), bpy.types.ID) for p in n.bl_rna.properties if p.type == "POINTER"):
+                tree.nodes.remove(n)
         if getattr(idb, "image", None):
             idb[HELD] = idmap.uid_of(idb.image) or ""       # (take_again puts it back)
             idb.image = None
