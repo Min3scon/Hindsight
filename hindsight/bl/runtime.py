@@ -1274,15 +1274,21 @@ BEHIND_TEXT = ". The slider is not at the end: the later steps of {names} could 
 
 def put_back_now() -> None:
     """Before a save: a mesh that waits to be put back is put back now, or the file holds what Blender's undo left."""
-    for uid in [u for u, left in _PUT_BACK.items() if left is not None]:
-        ob = find_object(uid)
-        if ob is None:
-            continue
-        commit(ob, full=True)                # what the person changed since is a step, then nothing is put back
-        if (left := _PUT_BACK[uid]) is not None:
-            st = _STATES[uid]
-            _write_state(ob, st, {d.key for d in left.deltas} | set(st.removed) if left.kind == DELTA else {"__TOPO__"})
-            _PUT_BACK[uid] = None            # the timer has nothing left to do
+    for uid in list(_PUT_BACK):
+        _put_back(uid)
+
+
+def _put_back(uid) -> None:
+    """What the person changed since Blender's undo is a step, then nothing is put back. A mesh that can't be read or
+    recorded is never written over: it still waits, for the next change or save."""
+    ob = find_object(uid)
+    if uid not in _PUT_BACK or ob is None or dyntopo_active(ob) and not _flush_dyntopo(ob):
+        return
+    commit(ob, full=True)
+    if (left := _PUT_BACK.pop(uid)) is not None:
+        st = _STATES[uid]
+        _write_state(ob, st, {d.key for d in left.deltas} | set(st.removed) if left.kind == DELTA else {"__TOPO__"})
+        tag_redraw_all()
 
 
 def _put_back_after_native_undo(obj, st: MeshState, step: Step, text: str = NATIVE_UNDO_TEXT) -> None:
@@ -1290,14 +1296,15 @@ def _put_back_after_native_undo(obj, st: MeshState, step: Step, text: str = NATI
     if obj.mode == "EDIT":
         keys = {"__TOPO__"}       # in Edit Mode the edit mesh is written by leaving and entering it
     name, uid = obj.name, obj_uid(obj)
+    waits = not bpy.app.background and obj.mode != "EDIT"
 
+    @guard.guarded("recorder")
     def _later():
         if stroke_running():
             return 0.1            # never under a running stroke
-        if _PUT_BACK.pop(uid, step) is None:
-            return None
-        ob = bpy.data.objects.get(name)
-        if ob is not None:
+        if waits:
+            _put_back(uid)
+        elif (ob := bpy.data.objects.get(name)) is not None:
             _write_state(ob, st, keys)
             tag_redraw_all()
         return None
@@ -1305,7 +1312,7 @@ def _put_back_after_native_undo(obj, st: MeshState, step: Step, text: str = NATI
     if bpy.app.background:
         _later()                  # tests call the handler themselves, outside Blender's undo
     else:
-        if obj.mode != "EDIT":
+        if waits:
             _PUT_BACK[uid] = _observe(obj, st, True, "", obj.mode) or step
         bpy.app.timers.register(_later, first_interval=0.0)
     if not text:

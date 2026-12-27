@@ -15,7 +15,7 @@ import bpy
 import bmesh
 import numpy as np
 import tests.harness as H
-from hindsight.bl import datarec, meshio, ops_core, runtime
+from hindsight.bl import datarec, guard, meshio, ops_core, runtime
 from hindsight.bl import prefs
 from hindsight.bl import warnings as W
 from hindsight.core.types import Snapshot
@@ -1063,11 +1063,12 @@ class Window:
         return getattr(bpy, name)
 
 
-def put_back_after(act):
+def put_back_after(act, dyn=False):
     """#619: Blender's undo of a jump leaves the sphere with its last shape at the slider's first place, and a timer
-    puts the right one back. The add-on's tick comes before it, then `act`. Gives how many steps act made."""
+    puts the right one back. The add-on's tick comes before it, then `act`. Gives how many steps act made. late: a
+    stroke the timer meets before the tick does; dyn: Dyntopo on, its stroke not in the mesh before the flush."""
     H.fresh()
-    prefs.FORCE["record_dyntopo"], prefs.FORCE["record_scope"] = False, "EVERYTHING"
+    prefs.FORCE["record_dyntopo"], prefs.FORCE["record_scope"] = dyn, "EVERYTHING"
     datarec.set_file_tracked(True)
     bpy.ops.ed.undo_push(message="Start")
     bpy.ops.mesh.primitive_uv_sphere_add("EXEC_DEFAULT", True, segments=16, ring_count=8)
@@ -1075,17 +1076,33 @@ def put_back_after(act):
     steps = lambda: {id(e): e.load().label for h in runtime.reg().histories.values() for e in h.entries}
 
     def blenders_undo():
+        def write(me):
+            me.vertices.foreach_set("co", last.ravel())
+            me.update()
         with runtime.suspended():
-            C.active_object.data.vertices.foreach_set("co", last.ravel())
-            C.active_object.data.update()
+            in_object_mode(C.active_object, write) if dyn else write(C.active_object.data)
         runtime._after_native_undo()
         runtime._TRACK.update(name=None, uid=None, mode=None)      # the sphere was gone: the tick meets it anew
 
-    for c in "Sxx":
+    def stroke():
+        if not dyn:
+            H.fake_stroke(C.active_object, 1)
+            return
+        def flush(ob):
+            runtime._flush_dyntopo = real
+            in_object_mode(ob, move)
+            return real(ob)
+        runtime._flush_dyntopo = flush
+
+    def broken(*a, **k):
+        raise MemoryError("test")
+
+    for c in "SDsss" if dyn else "Sxx":
         click(c)
-    last = shape()
-    while click("z")[0]:
-        pass
+    last, real, observe = shape(), runtime._flush_dyntopo, runtime._observe
+    at = click("z")[0]
+    while at > 2 or at and not dyn:
+        at = click("z")[0]
     first, old, window, app = shape(), steps(), Window(), runtime.bpy
     assert len(old) >= 2 and not np.array_equal(first, last)
     runtime.bpy = window
@@ -1105,8 +1122,30 @@ def put_back_after(act):
                 saved = [meshio.read_channel(m, meshio.POSITION_KEY).copy() for m in here.meshes]
                 for m in here.meshes:
                     bpy.data.meshes.remove(m)
-            right = last if runtime.history_of(C.active_object).cursor else first
+            right = last if runtime.history_of(C.active_object).cursor != at else first
             assert any(np.array_equal(co, right) for co in saved), "the file holds the mesh of the slider's place"
+        elif act == "late":
+            stroke()
+            window.later[-1]()
+            assert not np.array_equal(shape(), first), "the stroke is still there"
+        elif act == "late save":
+            stroke()
+            with tempfile.TemporaryDirectory() as d:
+                bpy.ops.wm.save_as_mainfile(filepath=os.path.join(d, "a.blend"), copy=True)
+                with bpy.data.libraries.load(os.path.join(d, "a.blend")) as (there, here):
+                    here.meshes = there.meshes
+                assert any(np.array_equal(meshio.read_channel(m, meshio.POSITION_KEY), shape()) for m in here.meshes)
+                for m in list(here.meshes):
+                    bpy.data.meshes.remove(m)
+            assert not np.array_equal(shape(), first), "the stroke is still there"
+        elif act == "late fails":
+            stroke()
+            runtime._observe = broken
+            window.later[-1]()
+            runtime._observe = observe
+            guard.reset()
+            assert not np.array_equal(shape(), first) and not np.array_equal(shape(), last), "never written over"
+            click("s" if dyn else "x")
         elif act == "operator":
             bpy.ops.object.mode_set(mode="OBJECT")
             bpy.ops.object.modifier_add(type="DISPLACE")
@@ -1117,13 +1156,24 @@ def put_back_after(act):
         after, made = shape(), len(steps().keys() - old.keys())
         for f in window.later:
             f()
-        assert np.array_equal(shape(), after if made else last if runtime.history_of(C.active_object).cursor else first), (act, made, "the mesh has the shape of its place")
+        assert np.array_equal(shape(), after if made else last if runtime.history_of(C.active_object).cursor != at else first), (act, made, "the mesh has the shape of its place")
         click("S")
         assert len(steps().keys() - old.keys()) == made, ("made after the timer", steps())
         assert made or steps() == old
         return made
     finally:
-        runtime.bpy = app
+        runtime.bpy, runtime._flush_dyntopo, runtime._observe = app, real, observe
+
+
+def test_a_stroke_the_timer_meets_first_is_a_step():
+    bad = []
+    for dyn in (False, True):
+        for act in ("late", "late save", "late fails"):
+            try:
+                assert put_back_after(act, dyn) == 1, "no step"
+            except AssertionError as e:
+                bad.append((act, dyn, str(e)[:90]))
+    assert not bad, bad
 
 
 def test_a_mesh_waiting_to_be_put_back_cuts_no_step():
@@ -1268,6 +1318,7 @@ if __name__ == "__main__":
               test_a_visit_that_changes_nothing_leaves_nothing, test_a_stroke_in_a_visit_is_known_without_reading_the_mesh,
               test_once_hindsight_wrote_the_mesh_the_keys_are_its_own,
               test_a_mesh_waiting_to_be_put_back_cuts_no_step, test_a_change_before_the_mesh_is_put_back_is_a_step,
+              test_a_stroke_the_timer_meets_first_is_a_step,
               test_changed_with_dyntopo_while_recording_is_off):
         H.run(t)
     prefs.FORCE["record_dyntopo"] = None
