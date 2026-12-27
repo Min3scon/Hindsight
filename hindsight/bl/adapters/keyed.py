@@ -24,12 +24,11 @@ _SEEN: dict = {}        # (values of a state, key) of such a tree -> its record 
 _TREES = (MAT_PREFIX, NG_PREFIX, LMAT_PREFIX, WORLD_PREFIX, LWORLD_PREFIX)
 
 
-def tree_of(vals, k):
-    """The node tree a recorded value holds, if a recorded action plays on it (one that two trees play is recorded nowhere:
-    nobody can say what it played before, the tree's numbers are plain ones)."""
-    x = idmap.find(k[1].rpartition(":")[2]) if k[1].startswith(_TREES) else None
+def tree_of(path: str):
+    """The node tree a recorded value holds, if an action plays on it."""
+    x = idmap.find(path.rpartition(":")[2]) if path.startswith(_TREES) else None
     nt = x if isinstance(x, bpy.types.NodeTree) else getattr(x, "node_tree", None)
-    return nt if getattr(getattr(nt, "animation_data", None), "action", None) and isinstance(_anim(vals, k, nt), dict) else None
+    return nt if getattr(getattr(nt, "animation_data", None), "action", None) is not None else None
 
 
 def _anim(vals, k, nt=None):
@@ -194,8 +193,8 @@ def take_curves(idb, vals, new) -> bool:
         if _SEEN.get((id(vals), k)) is b:
             continue            # (a record looked at is made again only when its tree changed)
         _SEEN[id(vals), k] = b
-        if (nt := tree_of(new, k)) is None:
-            continue
+        if (nt := tree_of(k[1])) is None or not isinstance(_anim(new, k, nt), dict):
+            continue            # (an action two trees play is recorded nowhere, nobody can say what it played before: the number is the person's)
         curves, noted = _curves(nt), nt.session_uid in _NOTED
         live = _live_numbers(nt, curves)
         _TYPED.update((nt.session_uid, n) for n, v in live.items() if v != curves[n])
@@ -248,7 +247,7 @@ def touch(idb, uid, st, keys) -> None:
     for k in list(st.values) if every else [(a, t + i) for a in keys for i in ids for t in _TREES]:
         if k not in st.values or not k[1].startswith(_TREES):
             continue
-        nt = tree_of(st.values, k)
+        nt = tree_of(k[1])
         written = k[1].rpartition(":")[2] in ids or nt is not None and idmap.uid_of(nt.animation_data.action) in ids
         if hidden or written:
             _TOUCHED[uid, k] = st
@@ -262,7 +261,7 @@ def arrive() -> None:
     """Global: at the end a tree this jump did not cross shows its numbers of the end again too (not one typed on since)."""
     if _WHOLE and (now := _end(None)):
         for end, nums, k, st in _END.values():
-            if end == now and (nt := tree_of(st.values, k[1])) is not None and isinstance(rec := st.values.get(k[1]), dict):
+            if end == now and (nt := tree_of(k[1][1])) is not None and isinstance(rec := st.values.get(k[1]), dict):
                 if all(_number(rec, n) == v for n, v in _live_numbers(nt, nums.keys() & nt.nodes.keys()).items()):
                     _TOUCHED.setdefault(k, st)
 

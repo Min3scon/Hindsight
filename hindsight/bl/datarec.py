@@ -1631,7 +1631,7 @@ def let_drivers_run() -> None:
     _PLAYED.clear()
     keyed.arrive()
     trees = [(st.values, k, nt, _rt().reg().history_for(uid)) for (uid, k), st in keyed._TOUCHED.items()
-             if k in st.values and (nt := keyed.tree_of(st.values, k)) is not None]
+             if k in st.values and (nt := keyed.tree_of(k[1])) is not None]
     ran = False
     with _rt().suspended():
         for x in again:
