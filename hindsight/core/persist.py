@@ -1032,8 +1032,8 @@ def replay(reg, records: list) -> int:
     def show(h, v):
         h.entries, h.cursor, h.morph_target, h.unknown = v
 
-    as_is = lambda: {u: ((h.entries[:], *view(h)[1:]), h.gone, h.below, h.members[:], [m for m in h.members if reg.by_object.get(m) == u])
-                     for u, h in reg.histories.items()}
+    as_is = lambda *us: {u: ((h.entries[:], *view(h)[1:]), h.gone, h.below, h.members[:], [m for m in h.members if reg.by_object.get(m) == u])
+                         for u in us or reg.histories for h in [reg.histories[u]]}
     asfile, found = as_is(), as_is()        # as the file was saved; as the session that writes now found it (#670)
 
     def cut(h, keep):
@@ -1078,13 +1078,14 @@ def replay(reg, records: list) -> int:
         for u in list(filed):
             off_branch(reg.histories[u], {e.seq for e in its[u][1][0][its[u][0]:]} if u in its else ())
         saved = {e.seq for v, *_ in asfile.values() for e in v[0]}
-        for u, (v, gone, below, members, own) in asfile.items():
-            h, tail = reg.histories[u], v[0][v[1]:]
-            joined = h.members != members or any(reg.by_object.get(m) != u for m in own)
-            if not joined and h.entries[h.cursor:][:len(tail)] == tail:        # what follows the last saved step stays ahead
-                v = v[0] + h.entries[h.cursor + len(tail):], v[1], v[2], max(v[3], h.unknown)
-            elif left.get("script"):                                # what a crash left before it stays
-                v, gone, below, members, own = found[u]
+        for u, saved_as in asfile.items():
+            h = reg.histories[u]
+            for v, gone, below, members, own in (saved_as, found[u]) if left.get("script") else (saved_as,):    # what a crash left before a script stays
+                tail = v[0][v[1]:]
+                joined = h.members != members or any(reg.by_object.get(m) != u for m in own)
+                if not joined and h.entries[h.cursor:][:len(tail)] == tail:        # what follows the last step stays ahead
+                    v = v[0] + h.entries[h.cursor + len(tail):], v[1], v[2], max(v[3], h.unknown)
+                    break
             filed[u] = 0, (v[0][:], *v[1:])
             off_branch(h, saved.union(e.seq for e in v[0]))
             h.gone, h.below, h.members = gone, below, members[:]
@@ -1609,7 +1610,7 @@ def replay(reg, records: list) -> int:
         else:
             return
         if "file_at" in header or "mesh" in header:         # the file was changed: the steps it was saved with don't lead to its mesh
-            asfile[uid] = found[uid] = as_is()[uid]
+            asfile[uid] = found[uid] = as_is(uid)[uid]
         applied += 1
 
     for r in records[start:]:

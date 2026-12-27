@@ -20,7 +20,8 @@ NAMES = "A", "B"
 def state():
     out = {}
     for name in NAMES:
-        h = runtime.history_of(bpy.data.objects[name])
+        ob = bpy.data.objects.get(name)            # None: joined into the other
+        h = runtime.history_of(ob) if ob else None
         out[name] = [e.seq for e in h.entries] if h is not None else []
     return out
 
