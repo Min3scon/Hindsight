@@ -14,12 +14,13 @@ import marshal
 import time
 
 import bpy
+import numpy as np
 
 from ..core import globaltl
 from ..core.history import DATA_MARK, MeshState, known
 from ..core.native import ENGINE as _ENGINE
 from ..core.step import SNAPSHOTS_KEY
-from ..core.types import DATA, MISSING, DataChange, Entry, Step
+from ..core.types import DATA, DELTA, MISSING, DataChange, Entry, Step
 from .prefs import value as _pref
 from . import adapters, guard, idmap, log, rigmark
 from .adapters import keyed
@@ -578,19 +579,26 @@ def _refresh_mesh_users(read=None, kept=()) -> None:
     _MESH_USERS.update({ptr: [uid] for ptr, uid in owners.items()})
 
 
-def takes_over(ob, uid: str) -> None:
+def takes_over(ob, uid: str, step):
     """uid has just recorded a step of its own on a mesh another object was the owner of (a linked copy, before either had
     a history): it is the owner from now on. Else the other one compares its older state and records the same stroke again,
-    and going back takes it off twice: a shape nobody made."""
-    ptr = ob.data.as_pointer()
+    and going back takes it off twice: a shape nobody made. Returns the state the step goes on, if it is another one now."""
+    ptr, states = ob.data.as_pointer(), _rt()._STATES
     was = _MESH_OWNER.get(ptr)
     if was in (None, uid):
-        return
+        return None
+    if was in _MESH_DIRTY:
+        # what else changed on the mesh is only missing in the old owner's state (uid's was read again on entering the mode)
+        mine, old = states[uid], states.get(was)
+        if old is None or old.counts != mine.counts or not all(np.array_equal(old.light.get(k), mine.light.get(k)) for k in (
+                [d.key for d in step.deltas] if step.kind == DELTA else {*old.light, *mine.light})):
+            return None     # shortcut: the step doesn't fit on that state: recorded twice, but nothing is lost (#1101)
+        _rt()._take_mesh(uid, was)
+        _MESH_DIRTY.discard(was)
+        _MESH_DIRTY.add(uid)
     _MESH_OWNER[ptr], _MESH_USERS[ptr], _MESH_OF[uid] = uid, [uid], ptr
     _MESH_OF.pop(was, None)                 # its state is read again when it owns the mesh again (D190)
-    if was in _MESH_DIRTY:
-        _MESH_DIRTY.discard(was)
-        _MESH_DIRTY.add(uid)                # what else changed on the mesh is compared with the state that knows the step
+    return states[uid]
 
 
 def mesh_owned_elsewhere(ob) -> bool:

@@ -184,9 +184,38 @@ def test_a_first_stroke_on_the_copy_is_recorded_once():
         H.assert_same(H.snapshot(a), end, "the end isn't the mesh that was there")
 
 
+def test_a_change_before_the_copys_first_stroke_is_recorded():
+    """An attribute changed on the shared mesh, no operation ended yet, then the first stroke on the copy: a stroke's step holds
+    no attribute, so the mark that the mesh changed goes to the copy with the mesh. Without it the change got no step."""
+    prefs.FORCE["record_scope"] = "EVERYTHING"
+    H.fresh()
+    a = H.make_mesh(1500, name="O")
+    a.data.attributes.new("mark", "FLOAT", "POINT")
+    b = linked_dup(a)
+    L.track_all()
+    datarec.finish_operation("Duplicate Linked")
+    a.data.attributes["mark"].data[3].value = 5.0
+    a.data.update()
+    C.view_layer.update()
+    au, bu = runtime.obj_uid(a), runtime.obj_uid(b)
+    assert au in datarec._MESH_DIRTY, "the change isn't marked: this proves nothing"
+    C.view_layer.objects.active = b
+    H.enter(b, "SCULPT")
+    H.fake_stroke(b, 1, n=5)
+    assert runtime.commit(b) is not None, "the stroke has no step"
+    assert bu in datarec._MESH_DIRTY and au not in datarec._MESH_DIRTY, "the mark didn't go to the copy"
+    H.enter(b, "OBJECT")
+    datarec.finish_operation("Move")
+    runtime.goto(C, 0)
+    assert a.data.attributes["mark"].data[3].value == 0.0, "the change has no step: the start still holds it"
+    runtime.goto(C, len(runtime.reg().history_for(bu).entries))
+    assert a.data.attributes["mark"].data[3].value == 5.0, "the end lost the change"
+
+
 if __name__ == "__main__":
     for t in (test_strokes_on_both_are_one_history, test_b_sculpted_first,
               test_make_single_user_leaves_the_shared_history, test_each_object_keeps_its_own_values, test_a_jump_leaves_another_mesh_alone,
-              test_the_copy_takes_its_owners_mesh_and_keeps_its_own_values, test_a_first_stroke_on_the_copy_is_recorded_once):
+              test_the_copy_takes_its_owners_mesh_and_keeps_its_own_values, test_a_first_stroke_on_the_copy_is_recorded_once,
+              test_a_change_before_the_copys_first_stroke_is_recorded):
         H.run(t)
     H.finish()
