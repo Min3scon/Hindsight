@@ -13,7 +13,7 @@ history.py call the engine. The Python versions are in tests/reference/.
 """
 from __future__ import annotations
 
-API = 13                    # the module's API number (native/src/lib.rs) this code is written for
+API = 14                    # the module's API number (native/src/lib.rs) this code is written for
 # API 1: diff, apply, pack, unpack.  API 2: + apply_steps.  API 3: + codecs, step container,
 # recompress, the exceptions CorruptStep, CorruptBlob, CorruptDelta, NewerFormatError.  API 4: step_encode
 # packs the records itself (takes arrays), + record (diff, pack and codec of a stroke in one call).
@@ -27,6 +27,7 @@ API = 13                    # the module's API number (native/src/lib.rs) this c
 # API 12: + step_encoding, ENCODINGS, UnknownEncoding: a step's encoding from its step prefix; decoding a step
 # in an encoding this build doesn't know raises UnknownEncoding, not CorruptStep; recompress leaves it (#66).
 # API 13: + part_salvage: a damaged step part's steps, from its step table or by their prefix (#69).
+# API 14: + step_encode(later=True): a StepJob, the blob is made on a thread of the engine's (#481).
 
 
 class EngineMissing(ImportError):
@@ -41,7 +42,7 @@ def _load():
             f"Hindsight needs its Rust engine and could not load it ({type(e).__name__}: {e}). "
             "Reinstall the add-on, and check that a wheel for this platform is in its wheels folder.") from e
     api = getattr(m, "API", None)
-    if api != API:
+    if api not in (13, API):    # 13 (loaded until Blender restarts after an update): LATER is off
         raise EngineMissing(
             f"Hindsight needs hindsight_native API {API}, found API {api} ({getattr(m, '__file__', '?')}). "
             "Reinstall the add-on.")
@@ -49,4 +50,5 @@ def _load():
 
 
 ENGINE = _load()
+LATER = ENGINE.API >= 14
 crc32 = ENGINE.crc32        # zlib.crc32 (same values, any buffer, an optional start value), about 10x faster

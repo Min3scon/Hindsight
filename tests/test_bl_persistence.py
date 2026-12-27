@@ -177,7 +177,8 @@ def test_opening_wakes_no_thread():
         assert runtime.history_of(ob).entries and pk._q.empty(), "the packer was woken while the file was opening"
         assert bpy.app.timers.is_registered(persistence._offer_idle_work)      # the re-packing comes after it
         persistence._offer_idle_work()
-        assert not pk._q.empty(), "nothing left to re-pack: this test proves nothing"
+        # up to 5.0 no thread is there and nothing is packed a second time (#481)
+        assert pk._q.empty() == runtime.NO_THREADS, "nothing left to re-pack: this test proves nothing"
         reopen(path)                          # a script opens many files in one turn: one timer, not one for each
         bpy.app.timers.unregister(persistence._offer_idle_work)
         assert not bpy.app.timers.is_registered(persistence._offer_idle_work), "a timer for every opening"

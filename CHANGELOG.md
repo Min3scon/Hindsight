@@ -8,13 +8,19 @@ Record everything now covers almost everything in a file, add-ons' data included
 
 Still to come in this section as their tickets land: the history always inside the .blend (no history folder option; files saved with V1 move in at the next save), Record everything as the default, and every step kept exactly.
 
+Opening a file that was made on another system no longer adds a step "Changes Outside Hindsight", and moving the slider in it adds no step either: Blender writes the file's paths with its own slashes as it opens it, and that counted as a change. Slashes you change yourself are still a step (#901). The same for a computer with another number of processor cores: Blender counts them itself while Threads is on Auto-Detect (#971).
 Moving a slider cuts far fewer steps: what the move itself leaves behind (a material or text nothing uses any more, an object's place in a scene that is gone, its hiding there) is no longer taken for your change, which cut all steps ahead. The same when you drag the timeline bar; what an add-on changes while you hold it is still recorded. And after Blender ended without saving: in 4.2, with a point cloud and a Grease Pencil added since the last save, moving the slider of the reopened file to the start and the end cut steps, and no longer does. Some cases stay open (#793).
 
 Going back with the slider no longer cuts the Edit Mode step of an imported OBJ or of a mesh without a UV map, and an object with an empty mesh no longer stops it (#918, #955, #956).
 With Global history, going back with the slider past an added shape key no longer brings the key back and cuts the steps ahead when the mesh was changed in Edit Mode after it (#987).
 Going back with the slider in a file saved by an earlier version no longer cuts steps at the place where a mesh got its first UV map (#984).
+
+With more than one scene, going back and forward no longer removes an object that was moved, linked or pasted into another scene; an object's own slider shows the object's own values and doesn't move it between scenes (#960). An object that was in the file in no collection stays in the file when you go back over linking it (#961).
 Opening a file with unused data kept by a fake user (a mesh, a brush, a material) no longer makes Blender crash, at once or a while later (#868).
 In Blender 5, moving the slider back and forward over Shade Auto Smooth no longer loses its node group and the steps after it. Such a group is also still there after saving and opening with the slider at a place that doesn't use it.
+
+Blender 5.0 and older could close by itself while Hindsight was on (#481). Hindsight's background work there no longer runs in Python, so it can't happen that way any more.
+
 Deleting a material whose nodes have keyframes no longer crashes Blender 4.4 and newer a moment later (#899).
 The first change of a material, an action or particle settings that several objects use is recorded: before, in a file just opened or just switched on, only the second change became a step, and the first was lost. What changed on a shared material while recording was off is one step once the whole file is switched on again, in the history of an object that recorded it before.
 A colour ramp, a curve (in nodes, modifiers and the view's colour management), a bevel's custom profile, the Normal node's direction and a light's nodes are recorded (#727). A file from an older version opens without a step for them. Still not recorded: a new keyframe in a light's nodes, and Video Editor strips (the notes in the panel say so when the scene has one, #732).

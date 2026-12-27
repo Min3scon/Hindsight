@@ -54,11 +54,14 @@ class Packer:
     The worker only touches numpy + codec. The swap is atomic for readers:
     entry.blob is set first, then entry.step = None, so Entry.load() always finds one.
     Recompression replaces entry.blob with a smaller blob that decodes to the same bytes.
+    threaded=False (Blender up to 5.0, #481): no Python thread and no recompression; the engine makes the blobs from
+    submit on, pack_ready puts them in. No limit on what waits: that is only what the engine hasn't got to yet.
     """
 
-    def __init__(self, recompress_idle: bool = True):
+    def __init__(self, recompress_idle: bool = True, threaded: bool = True):
         self._q = queue.SimpleQueue()
         self._cond = threading.Condition()
+        self._jobs = collections.deque()     # threaded=False: (entry, step, job), oldest first
         self._pending = 0
         self._inflight = set()           # id(entry) queued and not yet processed
         self._stopped = False
@@ -67,13 +70,14 @@ class Packer:
         self.packed = 0
         self.recompressed = 0
         self._strong = collections.deque()   # weak refs to packed entries not yet recompressed
-        self._recompress = recompress_idle
+        self._recompress = recompress_idle and threaded
         self._wake = threading.Event()        # set on stop, ends a pause early
         self._last_submit = 0.0
         self._last_activity = float("-inf")   # note_activity: the user recorded or jumped
         self._hurry = 0                       # drains waiting: pack right away
-        self._thread = threading.Thread(target=self._run, name="HindsightPacker", daemon=True)
-        self._thread.start()
+        self._thread = threading.Thread(target=self._run, name="HindsightPacker", daemon=True) if threaded else None
+        if threaded:
+            self._thread.start()
 
     def queue_recompress(self, entries) -> None:
         """Offer packed entries (for example after loading a file) for idle-time recompression."""
@@ -97,7 +101,7 @@ class Packer:
     def submit(self, entry, codec: str) -> None:
         if entry.step is None:
             return
-        if self._stopped or not self._thread.is_alive():
+        if self._stopped or (self._thread and not self._thread.is_alive()):
             entry.pack(codec)
             return
         with self._cond:
@@ -106,13 +110,33 @@ class Packer:
             self._inflight.add(id(entry))
             self._pending += 1
         self._last_submit = time.monotonic()
-        self._q.put((entry, codec))
+        if self._thread:
+            self._q.put((entry, codec))
+            return
+        try:
+            self._jobs.append((entry, entry.step, step_to_bytes(entry.step, codec, later=True)))
+        except Exception as e:
+            self._done(entry, e)
+
+    def pack_ready(self, until: float = 0.0) -> None:
+        """threaded=False: put in the blobs that are ready; before the time `until` wait for all, newest first (the
+        engine works from the oldest on, and one it hasn't begun is made here)."""
+        while self._jobs and ((wait := time.monotonic() < until) or self._jobs[0][2].done()):
+            entry, step, job = self._jobs.pop() if wait else self._jobs.popleft()
+            err = None
+            try:
+                self._put(entry, step, job.result())
+            except Exception as e:
+                err = e
+            self._done(entry, err)
 
     def pending(self) -> int:
         with self._cond:
             return self._pending
 
     def drain(self, timeout: float | None = None) -> None:
+        if self._thread is None:
+            return self.pack_ready(time.monotonic() + (1e9 if timeout is None else timeout))
         with self._cond:
             self._hurry += 1
             try:
@@ -126,7 +150,8 @@ class Packer:
         self._stopped = True
         self._wake.set()
         self._q.put(_STOP)
-        self._thread.join(timeout=10.0)
+        if self._thread:
+            self._thread.join(timeout=10.0)
 
     # worker thread ---------------------------------------------------------
     def _run(self) -> None:
@@ -144,25 +169,32 @@ class Packer:
             entry, codec = item
             while not self._stopped and not self._hurry and time.monotonic() - self._last_submit < QUIET_S:
                 time.sleep(0.05)
+            err = None
             try:
                 step = entry.step
                 if step is not None:
-                    blob = step_to_bytes(step, codec)
-                    if entry.step is step:      # not replaced/packed meanwhile
-                        entry.blob = blob
-                        entry.step = None
-                        self.packed += 1
-                        if self._recompress:
-                            self._strong.append(weakref.ref(entry))
+                    self._put(entry, step, step_to_bytes(step, codec))
             except Exception as e:            # keep the worker alive; entry stays raw
-                self.errors += 1
-                self.last_error = repr(e)
-            finally:
-                with self._cond:
-                    self._inflight.discard(id(entry))
-                    self._pending -= 1
-                    if self._pending == 0:
-                        self._cond.notify_all()
+                err = e
+            self._done(entry, err)
+
+    def _put(self, entry, step, blob) -> None:
+        if entry.step is step:      # not replaced/packed meanwhile
+            entry.blob = blob
+            entry.step = None
+            self.packed += 1
+            if self._recompress:
+                self._strong.append(weakref.ref(entry))
+
+    def _done(self, entry, err) -> None:
+        if err is not None:
+            self.errors += 1
+            self.last_error = repr(err)
+        with self._cond:
+            self._inflight.discard(id(entry))
+            self._pending -= 1
+            if self._pending == 0:
+                self._cond.notify_all()
 
     def _user_idle_for(self) -> float:
         return time.monotonic() - self._last_activity

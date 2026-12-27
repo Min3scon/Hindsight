@@ -993,6 +993,43 @@ def test_a_colour_with_one_keyed_channel_typed_and_keyed_whole_in_one_go():
         places_of_a_key((0.9, 0.8, 0.3, 1.0), sock, path, below=False)
 
 
+@both
+def test_an_undo_no_step_shows_holds_the_number_of_the_step_before():
+    """Two acts at two frames in one step, Ctrl+Z takes back one: no step shows that. Then the act again: "Undo in Blender"
+    is a step first, and the place before it shows what was there, not what the curve played at the undo's frame."""
+    def metal(v):
+        next(n for n in D.materials["Paint"].node_tree.nodes if n.bl_idname == "ShaderNodeBsdfPrincipled").inputs["Metallic"].default_value = v
+    assert typed(0.7) == 1
+    was = [out().default_value]
+    C.scene.frame_set(15)
+    metal(0.2)
+    bpy.ops.ed.undo_push(message="one")
+    C.scene.frame_set(10)
+    metal(0.4)
+    bpy.ops.ed.undo_push(message="two")
+    done("Both")
+    done()
+    was.append(out().default_value)
+    before = steps()
+    bpy.ops.ed.undo()
+    done()
+    done()
+    assert before == steps(), "Blender's undo made or cut a step"
+    was.append(out().default_value)
+    metal(0.4)
+    done("Value")
+    done()
+    labels = [h.step(i).label for h in runtime.reg().histories.values() for i in range(len(h.entries))]
+    assert labels.count("Undo in Blender") == 1 and before < steps() and len(steps() - before) == 2, labels
+    was.append(out().default_value)
+    assert len({round(v, 3) for v in was[:3]}) == 3, was
+    for at in (-1, -2, -3, None, -2, None):
+        go(at)
+        done()
+        shows(was[-1 if at is None else at - 1])
+    there_and_back()
+
+
 if __name__ == "__main__":
     for test in (test_a_drag_and_then_its_key_stay, test_the_curves_number_typed_after_a_slider_move_is_a_step,
                  test_the_number_shown_typed_on_a_hidden_object_makes_no_step, test_a_key_on_the_number_shown_keeps_it,
@@ -1001,7 +1038,7 @@ if __name__ == "__main__":
                  test_a_number_blender_clamps_is_the_curves, test_a_jump_that_fails_leaves_no_old_number,
                  test_a_number_typed_comes_back_after_frame_changes_in_the_middle, test_the_number_of_an_object_hidden_later_comes_back,
                  test_the_slider_leaves_a_number_typed_while_hidden, test_an_error_while_a_number_is_recorded_costs_no_step,
-                 test_a_strip_at_half_strength_makes_no_step, test_a_colour_with_one_channel_driven, test_after_blenders_undo,
+                 test_a_strip_at_half_strength_makes_no_step, test_a_colour_with_one_channel_driven, test_after_blenders_undo, test_an_undo_no_step_shows_holds_the_number_of_the_step_before,
                  test_an_error_is_told_once_and_the_number_stays_recorded, test_a_jump_that_fails_halfway_leaves_no_old_number,
                  test_a_number_typed_while_the_curve_is_muted_is_a_step, test_deleting_a_keyframe_keeps_the_number_typed_before,
                  test_the_played_number_is_not_written_into_an_older_step, test_a_step_after_frame_changes_holds_only_what_was_done,

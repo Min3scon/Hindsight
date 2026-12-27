@@ -487,6 +487,9 @@ def write_tree(nt, tree: dict) -> None:
             except Exception as e:
                 refused(("node_items", str(e)), f"could not restore the items of {node.name}: {e}", e)
         by_id = {s.identifier: s for s in node.inputs}
+        for ident in by_id.keys() - {i for i, _v in rec.get("in") or ()}:     # a record leaves an empty pointer out (#1022)
+            if isinstance(getattr(by_id[ident], "default_value", None), bpy.types.ID):
+                by_id[ident].default_value = None
         for ident, v in rec.get("in") or ():
             sock = by_id.get(ident)
             if sock is not None:
