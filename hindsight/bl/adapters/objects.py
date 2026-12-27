@@ -499,9 +499,10 @@ def _recreate_object(scene, uid, body, snap, others=None):
     _write_group(ob, body.get("custom") or {})
     if body.get("sys"):
         _write_group(_sys_group(ob, create=True), body["sys"])
-    if isinstance(body.get("anim"), dict):
-        write_anim_of(ob, body["anim"])         # D135
-    if ob.type == "ARMATURE":       # the body holds no pose: its own state does, and no step of its own may be crossed
+    if ob.type == "ARMATURE":       # the body holds no pose: its own state does, and no step of its own may be crossed.
+        # Before the drivers: one on a bone's constraint can't be made before the constraint (#360)
         from .. import datarec
         write_pose(ob, datarec.last_recorded(uid, "object", POSE_KEY))
+    if isinstance(body.get("anim"), dict):
+        write_anim_of(ob, body["anim"])         # D135
     return ob
