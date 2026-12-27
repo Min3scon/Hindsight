@@ -336,6 +336,13 @@ def test_strokes_that_could_not_come_back_are_not_shown_as_back():
         runtime._goto_history = jump
     assert state()["A"] == [1, 2, 3] and not shown and R.notes(), (state(), shown, R.notes())
     assert any("It was made after going back past the last save" in n for n in R.notes()), R.notes()
+    path = crashes("not_deleted", "sA sA sA save 1 later")          # no step was lost, so none is said to be
+    runtime._goto_history = no_memory
+    try:
+        opened(path)
+    finally:
+        runtime._goto_history = jump
+    assert state()["A"] == [1, 2, 3] and not any("could not be brought back" in n for n in R.notes()), (state(), R.notes())
 
 
 def test_the_last_step_of_the_session_before_is_gone_since():

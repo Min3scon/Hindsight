@@ -1117,7 +1117,9 @@ def test_a_saved_step_stays_when_the_operation_that_cut_it_is_not_all_there():
             ("deleted, then the operation", 2, (alone, a, b), [[1], [31], [32]]),
             ("the operation, then deleted", 2, (cut("H1", 1), a, b, alone), [[1], [31], [32]]),
             ("deleted, a stroke, then the operation", 2, (alone, step(38, 1, "H1", 1, 1), cut("H1", 1), a, b), [[1], [31], [32]]),
-            ("deleted, then lower", 4, (cut("H1", 3, alone=True), cut("H1", 1), a, b), [[1, 2, 3, 4], [31], [32]]),
+            ("deleted, then lower", 4, (cut("H1", 3, alone=True), cut("H1", 1), a, b), [[1, 2, 3], [31], [32]]),
+            ("deleted, a stroke, then lower", 4, (cut("H1", 3, alone=True), step(38, 1, "H1", 3, 3), cut("H1", 1), a, b), [[1, 2, 3], [31], [32]]),
+            ("deleted twice, then lower", 4, (cut("H1", 3, alone=True), cut("H1", 2, alone=True), cut("H1", 1), a, b), [[1, 2], [31], [32]]),
             ("replaced twice", 2, (cut("H1", 1), step(38, 1, "H1", 1, 1), cut("H1", 1), a, b), [[1, 2], [31], [32]])):
         got, told = played(n, *recs)
         assert got == want, (name, got, want)
