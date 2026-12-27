@@ -1048,14 +1048,10 @@ def commit(obj, label: str | None = None, mode: str | None = None, full: bool = 
         if stroked:
             _tell_no_step(obj)
         return None
-    if _undo != "now" and (waits := _PUT_BACK.get(uid)) is not None:
-        left, ops = waits
+    if _undo != "now" and (left := _PUT_BACK.get(uid)) is not None:
         if stroked and dyntopo_active(obj):
             _flush_dyntopo(obj)
-        new = _observe(obj, st, True, "", mode)
-        if new is None and (stroked or ops != datarec._ops_marker()):      # an act brought back what is held: see back below
-            datarec._SHOWN[uid], _undo = (None, left), False
-        elif new is None or _inverse_matches(new, left, st, False):
+        if (new := _observe(obj, st, True, "", mode)) is None or _inverse_matches(new, left, st, False):
             return None
         _PUT_BACK[uid], full = None, True    # the person changed it before the timer came: a step, nothing is put back
     if _blocking(obj) and not _pause_end:
@@ -1289,8 +1285,8 @@ def _put_back(uid) -> None:
     if uid not in _PUT_BACK or ob is None or dyntopo_active(ob) and not _flush_dyntopo(ob):
         return
     commit(ob, full=True)
-    if (waits := _PUT_BACK.pop(uid)) is not None:
-        left, st = waits[0], _STATES[uid]
+    if (left := _PUT_BACK.pop(uid)) is not None:
+        st = _STATES[uid]
         _write_state(ob, st, {d.key for d in left.deltas} | set(st.removed) if left.kind == DELTA else {"__TOPO__"})
         tag_redraw_all()
 
@@ -1317,7 +1313,7 @@ def _put_back_after_native_undo(obj, st: MeshState, step: Step, text: str = NATI
         _later()                  # tests call the handler themselves, outside Blender's undo
     else:
         if waits:
-            _PUT_BACK[uid] = _observe(obj, st, True, "", obj.mode) or step, datarec._ops_marker()
+            _PUT_BACK[uid] = _observe(obj, st, True, "", obj.mode) or step
         bpy.app.timers.register(_later, first_interval=0.0)
     if not text:
         return
