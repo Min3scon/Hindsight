@@ -233,6 +233,66 @@ def test_after_an_operator_and_its_redo_panel():
     assert abs(D.objects["O"].location[2] - z - 2) < 1e-5
 
 
+def empty():
+    return [n.name for n in mat().nodes if n.bl_idname == "ShaderNodeGroup" and n.node_tree is None]
+
+
+def beside_a_missing_group(change, before, attack="copy of a copy"):
+    """a change beside a node whose group isn't in the file at place k: its own step, and its value comes back with it"""
+    rough = lambda: mat().nodes["Principled BSDF"].inputs["Roughness"]
+    played(attack)
+    n = count()
+    for k in (x for x in range(n, 0, -1) if (go(x), look(), empty())[2]):
+        break
+    else:
+        raise AssertionError("no place with a missing group: the test shows nothing")
+    if before:
+        go(k + 1)
+        look()
+    was = which()
+    change(rough(), .875)
+    if before:
+        go(k)
+    for _ in range(3):
+        act(lambda: None)
+    made = which() - was
+    assert made, ("no step", k, n, empty(), rough().default_value)
+    if before:
+        go(count())
+        look()
+    assert abs(rough().default_value - .875) < 1e-6, ("the value", k, n, rough().default_value)
+    n = count()
+    go(0)
+    go(n)
+    look()
+    assert made <= which() and abs(rough().default_value - .875) < 1e-6, ("there and back", k, n, rough().default_value)
+
+
+def silent(sock, v):
+    sock.default_value = v
+
+
+def by_hand(sock, v):
+    sock.default_value = v
+    C.view_layer.update()
+
+
+def test_silent_before_a_jump_to_a_missing_group():
+    beside_a_missing_group(silent, True)
+
+
+def test_silent_after_a_jump_to_a_missing_group():
+    beside_a_missing_group(silent, False)
+
+
+def test_typed_before_a_jump_to_a_missing_group():
+    beside_a_missing_group(by_hand, True)
+
+
+def test_typed_after_a_jump_to_a_missing_group():
+    beside_a_missing_group(by_hand, False)
+
+
 for _n in ATTACKS:
     globals()["test_attack_" + _n.replace(" ", "_")] = lambda n=_n: attacked(n)
 

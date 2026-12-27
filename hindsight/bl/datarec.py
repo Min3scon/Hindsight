@@ -2012,6 +2012,15 @@ def _note_lost_groups(idb, st: MeshState, data_keys: dict) -> None:
                 adapters.core._note_ref(idb, f"{p}|{n}", ref["ref"], idmap.find(ref["ref"]), aid, p)
 
 
+def _but_lost(rec, now, lost):
+    """#1073: only the nodes that wait, and their links, are as Blender has them: what a person changed beside them stays a change."""
+    if not lost or not (nodes := (now.get("tree") or {}).get("node")):
+        return now
+    t = rec["tree"]
+    return {**rec, "tree": {**t, "node": {n: nodes.get(n, v) if n in lost else v for n, v in t["node"].items()},
+                            "links": [x for x in t.get("links") or () if x[0] not in lost and x[2] not in lost]}}
+
+
 def sync_missing_refs(idb, st: MeshState, data_keys: dict) -> None:
     """D60: a reference that couldn't be put back (the object it points to is deleted now): the
     recorded value waits with the note (resolve_missing_refs puts it in when that object is back) and
@@ -2030,7 +2039,8 @@ def sync_missing_refs(idb, st: MeshState, data_keys: dict) -> None:
             cap = capture(idb)
         if (aid, apath) in cap:
             adapters.WANTED[(ou, aid, apath)] = st.values[(aid, apath)]
-            st.values[(aid, apath)] = cap[(aid, apath)]
+            lost = {x[len(apath) + 1:] for x in d if x.startswith(apath + "|")}
+            st.values[(aid, apath)] = _but_lost(st.values[(aid, apath)], cap[(aid, apath)], lost)
 
 
 def sync_taken_names() -> None:
