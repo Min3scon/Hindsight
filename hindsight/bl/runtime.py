@@ -214,6 +214,7 @@ def set_registry(r: Registry) -> None:
     multires._PLAIN.clear()
     from . import movie, paths
     paths._REL.clear()
+    paths._LOST.clear()
     movie._SHOWN.clear()            # it names the registry by id(): this one can stand where the last one stood
     _DIRTY.clear()
     _STROKE_SEEN.clear()

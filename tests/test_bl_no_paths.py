@@ -378,7 +378,7 @@ def test_only_what_blender_writes():
         there_ = [x.replace(b"\\\\", b"\\") for _c, _a, x in raw_names(f)]
         got.append({n for n in names if any(b"\\up\\" + n.encode() in x for x in there_)})
         codes = {n: {c for c, _a, x in raw_names(f) if b"\\up\\" + n.encode() in x.replace(b"\\\\", b"\\")} for n in names}
-    table = {os.path.basename(q.replace("\\", "/")) for q in runtime.reg().files_out.values()}
+    table = {t.rpartition("/")[2] for t in runtime.reg().files_out}
     assert not NO_MAP or "with_m.mdd" not in table
     table |= {"with_m.mdd"} if NO_MAP else set()
     got[1] = {n for n in got[1] if not n.endswith(".txt")} | {n for n in got[0] if n.endswith(".txt")}
@@ -560,7 +560,8 @@ def length():
 
 def test_save_as_elsewhere():
     """Save As into another folder, with Blender's Remap Relative on and off: no path in our table but the very one Blender
-    writes, no step made or lost, and the slider finds the file: in the session, reopened, and moved to another PC as far as Blender does."""
+    writes, no step made or lost, and the slider finds the file: in the session, reopened, and moved to another PC as far as Blender does.
+    With Remap Relative off Blender itself breaks the path of a file still in the .blend: found again once the slider brings it back."""
     bad = []
     for kind in COLL:
         for to in ("other/g.blend", "g.blend"):             # beside the person's folder, and above it
@@ -583,10 +584,13 @@ def test_save_as_elsewhere():
                 what = (kind, to, "remap" if remap else "no remap")
                 bpy.ops.wm.save_as_mainfile(filepath=g, compress=False, relative_remap=remap)
                 bad += [(*what, "ours", q) for q in runtime.reg().files_out.values() if me in q]
-                bad += [(*what, "session not found")] * (not back(n, kind))
-                bpy.ops.wm.open_mainfile(filepath=g)
-                look()
-                bad += [(*what, "reopened not found")] * (not back(n, kind)) + [(*what, "steps changed")] * (ents() != was)
+                bad += [(*what, "session not found")] * (back(n, kind) < remap) + [(*what, "session steps changed")] * (ents() != was)
+                bpy.ops.wm.save_mainfile(compress=False)
+                for again in ("reopened", "reopened twice"):
+                    bpy.ops.wm.open_mainfile(filepath=g)
+                    look()
+                    bad += [(*what, again, "not found")] * (back(n, kind) < remap) + [(*what, again, "steps changed")] * (ents() != was)
+                    bpy.ops.wm.save_mainfile(compress=False)
                 shutil.move(paths._pc(), f"{t}/files.txt")          # another PC: only the .blend and its files
                 paths._PC.clear()
                 paths._READ[0] = -1
@@ -594,6 +598,11 @@ def test_save_as_elsewhere():
                 look()
                 bad += [(*what, "another PC not found")] * (remap and not back(n, kind)) + [(*what, "steps changed there")] * (ents() != was)
                 shutil.move(f"{t}/files.txt", paths._pc())
+                paths._READ[0] = -1
+                bpy.ops.wm.open_mainfile(filepath=g)
+                look()
+                act(lambda: gone(kind))
+                bad += [(*what, "removed not found")] * (not back(n, kind) and (remap or kind != "library"))      # (a library stays in the file, broken)
     print("RESULT", "BAD" if bad else "ok ", "save as elsewhere", bad, flush=True)
     assert not bad
 

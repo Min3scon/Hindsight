@@ -20,6 +20,7 @@ _PC: dict = {}          # token -> whole path, from that private file
 _READ = [-1]            # that file's size when it was read
 _BY: list = [None, None, {}]        # whole path -> token, and what that was built from
 _REL: set = set()       # tokens of files named from the .blend's folder ("//")
+_LOST: dict = {}        # token -> the path its id has since Blender saved it elsewhere without "Remap Relative": no file there
 
 
 def _pc() -> str:
@@ -53,7 +54,7 @@ def hide(p: str) -> str:
     files, w = runtime.reg().files, p if other else os.path.normpath(bpy.path.abspath(p))
     if _BY[0] is not files or _BY[1] != (len(files), len(_PC), bpy.data.filepath):
         _pc()
-        _BY[2] = {os.path.normcase(show(t)): t for t in (*_PC, *files)}
+        _BY[2] = {**{os.path.normcase(show(t)): t for t in (*_PC, *files)}, **{w: t for t, w in _LOST.items()}}
     t = _BY[2].get(os.path.normcase(w))
     if t is None:
         t = _BY[2][os.path.normcase(w)] = f"{MARK}{uuid.uuid4().hex[:16]}/{basename(w)}"
@@ -157,15 +158,20 @@ def _blenders() -> list:
             for q in (getattr(x.library or x, "filepath", ""), *(() if x.library else of.get(x, ()))) if q]
 
 
-def opened(reg) -> None:
-    """The table of the .blend just opened: every file whole from now on ("//" may change), this PC's if it isn't there."""
+def opened(reg, table) -> None:
+    """table is the one of the .blend just opened, or the ids in the one just saved: every file whole from now on ("//" may
+    change), this PC's if it isn't there."""
     _pc()
-    had = {(x, basename(q)): q for q, x in _blenders()}
-    for t, q in list(reg.files.items()):
+    _BY[0] = None
+    had = {(x, basename(q.lstrip("/"))): q for q, x in _blenders()}         # ("//a/b.png" alone reads as a share's name)
+    for t, q in list(table.items()):
         if (q := had.get((q, basename(t)), q)).startswith("//"):
             _REL.add(t)
         w = os.path.normpath(bpy.path.abspath(q.replace("\\", "/"))) if q.startswith("//") else q
-        reg.files[t] = w if os.path.exists(w) else _PC.get(t, "" if q.startswith("bpy.data.") else w)
+        _LOST.pop(t, None)
+        if not (there := os.path.exists(w)) and not q.startswith("bpy.data."):
+            _LOST[t] = os.path.normcase(w)
+        reg.files[t] = w if there else _PC.get(t, "" if q.startswith("bpy.data.") else w)
 
 
 def for_file(reg, path: str) -> dict:
@@ -175,7 +181,7 @@ def for_file(reg, path: str) -> dict:
     base = os.path.dirname(os.path.abspath(path))
     out, below = {}, os.path.normcase(os.path.join(base, ""))
     for t, w in reg.files.items():
-        k = os.path.normcase(w)
+        k = _LOST[t] if _LOST.get(t) in kept else os.path.normcase(w)
         if k in kept:
             out[t] = kept[k][base != os.path.dirname(bpy.data.filepath)]
         elif k.startswith(below):

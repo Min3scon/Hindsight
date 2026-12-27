@@ -1058,6 +1058,10 @@ def on_save_post(*args) -> None:
         return   # "Save Copy": the session file itself did not change
     _folder_message(path)
     _end_beside(path)
+    reg = runtime.reg()
+    if ids := {t: q for t, q in reg.files_out.items() if q.startswith("bpy.data.")}:       # saved into another folder
+        from . import paths
+        paths.opened(reg, ids)
     if kept:
         # The .blend still holds the save before this one, and the journal goes with that save: keep it
         # (on a Save As, at the new path)
@@ -1639,7 +1643,7 @@ def on_load_post(*args) -> None:
                     reg.preserve_modes = bool(p.preserve_modes)
         runtime.set_registry(reg)
         from . import paths
-        paths.opened(reg)
+        paths.opened(reg, reg.files)
         if reg.whole_paths or back:         # (a crash journal can be an older Hindsight's)
             paths.clean_old(reg)
         try:
