@@ -772,7 +772,12 @@ def _mesh_snapshot(uid, body, through, by_mesh):
                 if s.counts:
                     by_mesh.setdefault(s.values.get(("rna", "data")), []).append(u)
         have = [(u in _MESH_OF, newest(u), u) for u in by_mesh.get(body["data"], ())]
-        return (_state(max(have)[2]).to_snapshot(), None) if have else None      # the rest: finish_remade
+        if not have:
+            return None
+        s = _state(max(have)[2])        # False: it had more than a snapshot holds, only finish_remade can give it back
+        return s.to_snapshot(), False if any(
+            v for (_a, p), v in s.values.items() if p == "shapekeys" or p != adapters.DATA_PREFIX + adapters.DATA_VALUES
+            and p.startswith((adapters.DATA_PREFIX, adapters.SK_PREFIX))) else None
     from . import meshio
     snap = meshio.read_snapshot(me)
     st = _rt()._STATES.get(uid) if uid not in _MESH_DIRTY and _MESH_OF.get(uid) == me.as_pointer() else None

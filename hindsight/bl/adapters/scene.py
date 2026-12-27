@@ -15,7 +15,7 @@ from .keys import (
     SCENE_NAME, WORLDP_PREFIX, WORLD_PREFIX)
 from .loose import _make_loose_again, _queue_left_action, _queue_loose_removals, _snapshots_back, scene_loose, write_loose
 from .materials import capture_tree, group_owner_map, group_record, write_group, write_material, write_tree
-from .objects import _leave_scene, _other_colls, _own_colls, _recreate_object, finish_remade
+from .objects import _leave_scene, _other_colls, _own_colls, _recreate_object, _shape_recorded, finish_remade
 
 
 class SceneAdapter(Adapter):
@@ -101,7 +101,9 @@ class SceneAdapter(Adapter):
             _queue_left_action(have[uid], recorded)
             _leave_scene(have[uid], own, unheld)
         made, others = [], _other_colls(idb) if want - set(have) else ()
-        bodies = {uid: recorded(f"body:{uid}") for uid in sorted(want - set(have))}
+        # the one that records the bones (hair, points) first: _remake_data makes them for no other, and two may share them
+        bodies = {uid: recorded(f"body:{uid}") for uid in sorted(want - set(have), key=lambda u: (
+            not (_shape_recorded("Armature", u) or _shape_recorded("Curves", u)), u))}
         idmap.set_gone({*bodies, *(b["data"] for b in bodies.values() if isinstance(b, dict) and b.get("data"))})
         try:
             for uid, body in bodies.items():

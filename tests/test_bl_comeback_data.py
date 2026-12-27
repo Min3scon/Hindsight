@@ -1,7 +1,7 @@
 """#360, #362: what an operation deletes comes back whole. Data deleted from under its object (Blender deletes the
 object with it), shape key drivers over a topology change, and the scene's camera. Every case does its
 operations, then visits every position of the global timeline back and forth and compares the whole scene."""
-import os, sys; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+import os, sys, tempfile; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import bpy
 import tests.harness as H
 from tests import t1_gate_lib as L
@@ -124,9 +124,21 @@ def look():
     return state()
 
 
-def steps():
+def timer():
+    """The product's own timer after a jump, not waiting for changes to settle: here a step nobody made appears."""
+    settle, L.datarec._settle_time = L.datarec._settle_time, lambda: 0.0
+    try:
+        for _ in range(3):
+            L.runtime._tick_once()
+            L.datarec.tick()
+    finally:
+        L.datarec._settle_time = settle
+
+
+def steps(end=True):
     """Every step there is, by its id, with what it holds."""
-    L.tick_like("after the jumps")
+    if end:
+        L.tick_like("after the jumps")
     return {(u, e.seq): (e.target, repr(e.meta)) for u, h in L.runtime.reg().histories.items() for e in h.entries}
 
 
@@ -150,6 +162,7 @@ def replay(setup, *ops):
     for i in order[::-1] + order[1:] + [0, len(seen) - 1]:
         seq, want = seen[i]
         L.goto_after(seq)
+        timer()
         bad += [f"at {i} ({ops[i - 1][0] if i else 'start'}): {x}" for x in _diff(want, look())]
     for line in bad[:12]:
         print("WRONG", line, flush=True)
@@ -157,6 +170,24 @@ def replay(setup, *ops):
     other = [f"{k}: {before.get(k)!r:.300} -> {after.get(k)!r:.300}" for k in {**before, **after} if before.get(k) != after.get(k)]
     assert not other, f"going there and back made, cut or changed steps: {other[:2]}"
     assert not bad, f"{len(bad)} differences, the first: {bad[0]}"
+    return seen
+
+
+def reopened(name, whole, setup, *ops):
+    """After a reopen what the memory held is gone: the object name comes back whole or stays away, no step changes."""
+    seen = replay(setup, *ops)
+    path = os.path.join(tempfile.mkdtemp(), "again.blend")
+    bpy.ops.wm.save_as_mainfile(filepath=path)
+    bpy.ops.wm.open_mainfile(filepath=path)
+    timer()
+    before = steps(end=False)
+    for i in [*range(len(seen))][::-1] * 2:
+        L.goto_after(seen[i][0])
+        timer()
+        want = {k: v for k, v in seen[i][1].items() if whole or k != name}
+        assert not _diff(want, look()), (i, _diff(want, look())[:2])
+        after = steps(end=False)
+        assert after == before, (i, [k for k in {**before, **after} if before.get(k) != after.get(k)])
 
 
 def move(name):
@@ -203,6 +234,26 @@ def dressed():
 
 def test_mesh_deleted_from_under_its_object():
     replay(nothing, move("A"), remove_data("A"), move("Z"))
+
+
+def test_mesh_deleted_and_the_file_reopened():
+    reopened("A", True, nothing, move("A"), remove_data("A"), move("Z"))
+    reopened("A", False, keys, move("A"), remove_data("A"), move("Z"))
+    reopened("A", False, lambda: ob("A").data.__setitem__("note", 7), move("A"), remove_data("A"), move("Z"))
+
+
+def test_two_rigs_of_one_armature_deleted():
+    """Only one of them records the bones; by round n their ids sort one way round or the other."""
+    from hindsight.bl import idmap
+
+    def rigs(n):
+        bpy.ops.object.armature_add()
+        C.active_object.name = "X"
+        C.scene.collection.objects.link(D.objects.new("Y", ob("X").data))
+        for name, c in zip("XY", "abab"[n % 2:]):
+            ob(name)[idmap.UID_PROP] = f"{c}{n:031d}"
+    for n in range(6):
+        replay(lambda: rigs(n), move("Z"), remove_data("X"), move("Z"))
 
 
 def test_mesh_deleted_after_an_edit():
