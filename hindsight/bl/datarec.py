@@ -681,6 +681,10 @@ def on_update(depsgraph) -> None:
                 _DIRTY[su] = now
             if isinstance(orig, bpy.types.Object) and uid is not None:
                 _BODY_DIRTY.add(uid)
+    if not len(depsgraph.updates):          # #1021: Blender names nothing it doesn't evaluate (hidden, excluded, another scene's),
+        adapters.forget_materials()         # but it doesn't call this for no change at all: one of those changed
+        idle = (idmap.uid_of(ob) for ob in bpy.data.objects if not ob.evaluated_get(depsgraph).is_evaluated)
+        _DIRTY.update((ou, now) for ou in (*scenes, *idle) if ou in uids)
     if _DIRTY and max(_DIRTY.values()) == now:
         _note_update(now)
 

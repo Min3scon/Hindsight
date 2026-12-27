@@ -1,0 +1,157 @@
+"""#1021: a number typed into something Blender doesn't evaluate (only a hidden, an excluded or another scene's object uses it):
+Blender keeps it but names nobody. It is one step, and no move of the slider writes over it or makes or cuts a step."""
+import os, sys, tempfile; sys.path.insert(0, os.environ.get("TYPED_TREE") or os.path.join(os.path.dirname(__file__), ".."))
+import bpy
+import tests.harness as H
+from hindsight.bl import datarec, prefs, runtime
+
+C, D, O = bpy.context, bpy.data, bpy.ops
+FILE = os.path.join(tempfile.mkdtemp(), "typed_idle.blend")
+KINDS, PLACES, ACTS = ("group", "mat", "light", "world", "obj", "plain"), ("hide", "excl", "scene", "vis"), ("still", "jump", "told", "mid", "open")
+
+
+def done(label=None):
+    C.view_layer.update()
+    runtime._tick_once()
+    datarec.tick()
+    if label:
+        datarec.finish_operation(label)
+    C.view_layer.update()
+
+
+def steps():
+    """The steps that exist, and what they hold."""
+    return {(h.uid, h.step(i).seq): str([(r.adapter, r.changes) for r in h.step(i).records if hasattr(r, "changes")])
+            for h in runtime.reg().histories.values() for i in range(len(h.entries))}
+
+
+def tree(kind):
+    return {"mat": lambda: D.materials["M"].node_tree, "light": lambda: D.lights["L"].node_tree,
+            "world": lambda: D.worlds["W"].node_tree}.get(kind, lambda: D.node_groups["G"])()
+
+
+def number(kind, v=None):
+    if kind.startswith("obj"):
+        if v is not None:
+            D.objects["Kept"].location.x = v
+        return round(D.objects["Kept"].location.x, 3)
+    s = tree(kind).nodes["V"].outputs[0]
+    if v is not None:
+        s.default_value = v
+    return round(s.default_value, 3)
+
+
+def scene(kind, place):
+    """The number is 0.0, keyed at frame 1 (plain: not keyed), and its user goes where Blender doesn't look."""
+    H.fresh()
+    O.mesh.primitive_cube_add()
+    C.object.name = "Box"
+    D.node_groups.new("G", "ShaderNodeTree")
+    me = D.meshes.new("Kept")
+    for new, name in ((D.materials.new, "M"), (D.worlds.new, "W"), (lambda n: D.lights.new(n, "POINT"), "L")):
+        new(name).use_nodes = True
+    D.worlds["W"].use_fake_user = True
+    if not kind.startswith("obj"):
+        n = tree(kind).nodes.new("ShaderNodeValue")
+        n.name = "V"
+        number(kind, 0.0)
+        if kind != "plain":
+            n.outputs[0].keyframe_insert("default_value", frame=1)
+    prefs.FORCE["record_scope"] = "EVERYTHING"
+    C.scene.hindsight.use_global = True
+    datarec.set_file_tracked(True)
+    done("Start")
+    me.materials.append(D.materials["M"])
+    if kind in ("group", "plain"):
+        D.materials["M"].node_tree.nodes.new("ShaderNodeGroup").node_tree = D.node_groups["G"]
+    to = D.scenes.new("Other") if place == "scene" else C.scene
+    if place in ("scene", "vis"):
+        to.world = D.worlds["W"]
+    c = D.collections.new("Away")
+    to.collection.children.link(c)
+    for name, data in (("Kept", me), ("Lamp", D.lights["L"])):
+        ob = D.objects.new(name, data)
+        c.objects.link(ob)
+        ob.hide_viewport = place == "hide"
+    if kind == "objkey":        # (only for the table: a keyed place is no step, visible or not)
+        D.objects["Kept"].keyframe_insert("location", frame=1)
+    if place == "excl":
+        C.view_layer.layer_collection.children["Away"].exclude = True
+    done("Place")
+    D.objects["Box"].location.y += 1
+    done("Move")
+    done()
+
+
+def goto(at):
+    runtime.goto(C, at)
+    done()
+    done()
+
+
+def play(kind, place, act):
+    """-> what is wrong"""
+    scene(kind, place)
+    if act == "open":
+        O.wm.save_as_mainfile(filepath=FILE)
+        O.wm.open_mainfile(filepath=FILE)
+        prefs.FORCE["record_scope"] = "EVERYTHING"
+        done()
+    end = len(runtime._groups(runtime._visible_uids()))
+    if act == "mid":
+        goto(end - 1)
+    before, bad = steps(), []
+    number(kind, .77)
+    if act in ("still", "mid", "open"):
+        done()
+        done("Value")
+    elif act == "told":
+        done("Value")
+    else:
+        runtime.goto(C, end - 1)
+    done()
+    now = steps()
+    made = now.keys() - before.keys()
+    if len(made) != 1 or "0.77" not in str(now[min(made)]) and "0.769" not in str(now[min(made)]):
+        bad.append(f"{len(made)} steps made")
+    if act != "mid" and before.keys() - now.keys():
+        bad.append("a step cut")
+    end = len(runtime._groups(runtime._visible_uids()))
+    for at in (end, end - 1, end, end - 2, end):
+        goto(at)
+        if at == end and number(kind) != .77:
+            bad.append(f"{number(kind)} at the end")
+        if at < end and made and number(kind) != 0.0:
+            bad.append(f"{number(kind)} at {at - end}")
+    if steps().keys() != now.keys():
+        bad.append(f"the slider made {len(steps().keys() - now.keys())}, cut {len(now.keys() - steps().keys())}")
+    elif steps() != now:
+        bad.append("a step holds something else")
+    O.wm.save_as_mainfile(filepath=FILE)
+    O.wm.open_mainfile(filepath=FILE)
+    if number(kind) != .77 and (place != "vis" or kind in ("obj", "plain")):      # (Blender plays a visible one's curve as it opens the file)
+        bad.append(f"{number(kind)} in the file")
+    return sorted(set(bad))
+
+
+def cells(kinds=KINDS, places=PLACES, acts=ACTS):
+    for kind in kinds:
+        for place in places:
+            for act in acts:
+                yield kind, place, act, play(kind, place, act)
+
+
+def test_a_number_typed_where_blender_does_not_look_is_a_step_and_stays():
+    bad = [c for c in cells() if c[3] and c[:2] != ("light", "vis")]       # (#1033: no step for a visible light's keyed node)
+    assert not bad, bad
+
+
+if __name__ == "__main__":
+    if os.environ.get("TYPED_TREE"):            # the table beside another tree
+        import hindsight
+        print("RESULT", hindsight.__file__, bpy.app.version_string, os.environ.get("PYTHONHASHSEED"))
+        for c in cells(*(a.split(",") for a in sys.argv[1:])):
+            print("RESULT", *c, flush=True)
+        os._exit(0)
+    H.run(test_a_number_typed_where_blender_does_not_look_is_a_step_and_stays)
+    H.finish()
