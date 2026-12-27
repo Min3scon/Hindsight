@@ -39,7 +39,7 @@ def _anim(vals, k, nt=None):
         p = f"{ACT_PREFIX}{idmap.uid_of(ad.action)}|{getattr(getattr(ad, 'action_slot', None), 'identifier', '')}"
     for q in (NGA_PREFIX, WORLDP_PREFIX):
         if isinstance(v := vals.get((k[0], q + uid)), dict):
-            return v.get("tree_anim", v).get(p)
+            return (v if q == NGA_PREFIX else v.get("tree_anim", {})).get(p)      # (4.2: a world without a tree)
     return vals.get((k[0], f"{MATA_PREFIX}{uid}|{p}" if nt is None else p))
 
 

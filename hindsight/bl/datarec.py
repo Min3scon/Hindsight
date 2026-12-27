@@ -1377,7 +1377,6 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
             if (changes or keyed._NOTED) and keyed.take_curves(idb, st.values, new):
                 hidden.clear()
                 changes = _diff(st.values, new, hidden)
-            keyed.own_numbers(st.values, changes, new)
         was = _SHOWN.get(uid)
         if as_shown(uid, new, mesh_step, seen):
             return
@@ -1385,7 +1384,6 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
             back.append(label)
             (new, mesh_step), label = was, "Undo in Blender"
             changes = _diff(st.values, new, hidden)
-            keyed.own_numbers(st.values, changes, new)
             if mesh_step is not None:
                 mesh_step.label = label
         if (is_scene and (changes or hidden) and settled and not made and uid not in late
@@ -1399,6 +1397,7 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
             changes = {k: (a, b if a is MISSING else adapters.drivers.with_current(b, a)) for k, (a, b) in changes.items()}
         if changes and not (made or gone):
             _owner_moves(st, changes, uid)         # (made or deleted: everything comes or goes with it)
+        keyed.own_numbers(st.values, changes, new)      # (after it: an action that only came with its owner is no change)
         if changes:
             adapters.drop_changed_refs(uid, changes)
         if changes and uid in _BODIES and isinstance(idb, bpy.types.Object):
