@@ -210,6 +210,7 @@ def set_registry(r: Registry) -> None:
     _GEN[0] += 1
     _STATES.clear()
     multires._BASE.clear()
+    datarec._SHOWN.clear()
     multires._PLAIN.clear()
     _DIRTY.clear()
     _STROKE_SEEN.clear()
@@ -1154,8 +1155,13 @@ def commit(obj, label: str | None = None, mode: str | None = None, full: bool = 
             # or drops later ones: put the mesh back and say so.
             _put_back_after_native_undo(obj, st, step, NATIVE_UNDO_EDIT_TEXT)
             return None
-        if _undo and to_end(h):
+        far = _undo and to_end(h)
+        if far or _undo == "now" and not visit:  # #1018: an undo makes no step
+            step = _observe(obj, st, full, label, mode) if far else step
+            datarec._SHOWN[uid] = datarec.capture(obj), step
             return None
+    if uid in datarec._SHOWN and datarec.as_shown(uid, datarec.capture(obj), step) and not stroked:
+        return None                              # only Blender's late updates after its undo
     if visit and native and _undo:           # 5.2.6 has an undo stop with Dyntopo off and the mesh in triangles (#579)
         snap = meshio.read_snapshot(obj.data, ob=obj, extras=extras_on(obj) or topo_extras_on(obj))
         _PAUSED.add(uid)
@@ -1661,7 +1667,7 @@ def _after_native_undo() -> None:
         return
     if obj is not None and obj.type == "MESH" and obj.mode in RECORD_MODES:
         if obj_uid(obj) in _STATES:
-            commit(obj, _undo=True)
+            commit(obj, _undo="now")
     elif obj is not None and obj.type == "MESH" and obj.mode == "EDIT" and edit_steps_on(obj):
         if obj_uid(obj) in _STATES:
             commit_edit(obj, "Edit")
@@ -2108,8 +2114,10 @@ def goto(context, pos: int, final: bool = True, compared: bool | list = False, f
             compared[:] = [None]             # (hide_set tells of the scene alone: every object is compared)
             datarec._DIRTY.update(dict.fromkeys(datarec.tracked_uids(), datarec._now()))
     # #107: so is a change still waiting to settle (a filter); later in the bar's drag only what its own jumps left waits (#793)
-    if not (drag and any(compared[:1])) and commit_waiting():
-        return
+    if not (drag and any(compared[:1])):
+        datarec.keep_shown()
+        if commit_waiting():
+            return
     if drag and _BAR_DRAG.get("of") is not compared:
         _BAR_DRAG.clear()
         _BAR_DRAG.update(of=compared, ids=_all_ids(), pre=_recorded_values(), hists={}, vb={}, va={}, meshes={}, wrote=False, object_mode=True)
@@ -2313,6 +2321,8 @@ def global_goto(context, g: int, final: bool = True, compared: bool = False, fai
     failed: a history whose move fails is put in it and the others go on (#628); without it the jump ends there."""
     if _PAUSED:
         end_paused(now=True)                 # D153
+    if not compared and not IN_HANDLER[0]:
+        datarec.keep_shown()
     vis = _visible_uids()
     if not compared:
         bridge_paused([h for h in list(_REG.histories.values()) if not vis.isdisjoint(h.members)])

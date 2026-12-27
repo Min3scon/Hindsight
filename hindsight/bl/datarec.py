@@ -1141,6 +1141,37 @@ def _mesh_step(ob, uid: str, label: str):
     return rt._observe(ob, st, True, label, "OBJECT", me=me, deep=deep)
 
 
+_SHOWN: dict = {}     # #1018: uid -> (values, mesh step) as Blender's undo left it, where no step beside the slider is
+
+
+def as_shown(uid: str, vals: dict, step) -> bool:
+    """Is it still as Blender's undo left it? Then no step: its next change, or a move of the slider, holds what differs."""
+    was, rt = _SHOWN.pop(uid, None), _rt()
+    if was and not _data_diff(was[0], vals) and (step is None or was[1] and rt._inverse_matches(step, was[1], _state(uid), False)):
+        _SHOWN[uid] = was
+        return True
+    if was and was[1] and step is None:
+        rt._DIRTY[uid] = 0.0                # a value changed in a sculpt mode: the mesh's difference is the next step
+    return False
+
+
+def keep_shown() -> None:
+    """Before the slider moves: what Blender's undo showed and no step holds becomes one step at the end."""
+    rt = _rt()
+    uids = [u for u in _SHOWN if (h := rt.reg().history_for(u)) is not None and h.cursor == len(h.entries)]
+    _SHOWN.clear()
+    if uids:
+        rt.OP_GROUP[0] = [None]
+        try:
+            for ob in map(idmap.find, uids):
+                if getattr(ob, "mode", "OBJECT") != "OBJECT":
+                    rt.commit(ob, "Undo in Blender", full=True)
+            _MESH_DIRTY.update(uids)
+            commit("Undo in Blender", uids)
+        finally:
+            rt.OP_GROUP[0] = None
+
+
 @guard.guarded("datarec")
 def flush_pending() -> bool | None:
     """#107: an operator that ended since the timer last ran, or a change still waiting to settle, is
@@ -1273,6 +1304,8 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
             _EXCLUDED.add(uid)       # D54: nothing is recorded for it (caught up when it's back)
             return
         mesh_step = None
+        if uid in _SHOWN:
+            _MESH_DIRTY.add(uid)
         if mesh and uid in _MESH_DIRTY and not (isinstance(idb, bpy.types.Object) and idb.type == "MESH"
                                                 and idb.mode == "OBJECT" and _mesh_busy(idb)):
             _MESH_DIRTY.discard(uid)
@@ -1301,6 +1334,8 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
         else:
             new = capture(idb)
             changes = {} if fast and _same_values(st.values, new) else _diff(st.values, new, hidden)
+        if as_shown(uid, new, mesh_step):
+            return
         if (is_scene and (changes or hidden) and settled and not made and uid not in late
                 and (_RECENT.keys() - {uid}) & set(targets) and not _brings(changes)):
             late.add(uid)            # #731: nothing another step points at: after the drag it joins,
@@ -2227,6 +2262,7 @@ def on_undo(direction: str = "undo") -> None:
 
 def _on_undo(direction: str):
     rt = _rt()
+    _SHOWN.clear()
     # #1018: with Global Undo off Blender's undo reads every mesh again, at another address: it is the mesh its state is of
     was, at = dict(*rt._IN_UNDO[1:]), {me.session_uid: me.as_pointer() for me in bpy.data.meshes}
     _MESH_OF.update({u: at.get(was.get(p), p) for u, p in _MESH_OF.items()})
@@ -2329,16 +2365,21 @@ def _on_undo(direction: str):
                     break
             else:
                 if h.cursor < len(h.entries):
-                    unknown.append((h, st, vals, mesh_step))
+                    unknown.append((h, st, vals, mesh_step, uid))
                 if h.entries:
+                    _SHOWN[uid] = vals, mesh_step
                     continue            # #1018: the state stays the slider's place's, the next change holds what differs
         st.values = vals
         if mesh_step is not None:
             rt._apply_to_state(st, mesh_step)
     ended = {h.uid for h in {x[0].uid: x[0] for x in unknown}.values() if h.uid not in moved and rt.to_end(h)}
     moved |= walked
-    for h, st, vals, mesh_step in unknown:
-        if h.uid not in ended:
+    for h, st, vals, mesh_step, uid in unknown:
+        if h.uid in ended:
+            ob = idmap.find(uid)                # its state is the end's now
+            _SHOWN[uid] = vals, _mesh_step(ob, uid, "") if getattr(ob, "type", "") == "MESH" and ob.mode == "OBJECT" else None
+        else:
+            _SHOWN.pop(uid, None)
             st.values = vals
             if mesh_step is not None:
                 rt._apply_to_state(st, mesh_step)
