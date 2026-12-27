@@ -5,7 +5,7 @@ W, plan, *a = sys.argv[1:]
 sys.path[:0] = [W]
 import bpy, hindsight, tests
 import numpy as np
-tests.__path__.append(os.environ["HS_W"] + "/tests")
+tests.__path__.append(os.path.dirname(os.path.abspath(__file__)))
 import tests.harness as H
 import tests.test_bl_group_copied as G
 from hindsight.bl import datarec, prefs, runtime
