@@ -468,6 +468,7 @@ def _set_socket(sock, v) -> None:
 
 
 def write_tree(nt, tree: dict) -> None:
+    _MAT_GROUPS.clear()             # #1073: which groups it uses changes here, and Blender tells it only after the jump
     want = [(n, t) for n, t in tree.get("nodes") or ()]
     names = {n for n, _t in want}
     for node in [x for x in nt.nodes if x.name not in names or (x.name, x.bl_idname) not in set(want)]:
