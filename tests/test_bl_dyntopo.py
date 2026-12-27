@@ -1099,7 +1099,7 @@ def put_back_after(act, dyn=False):
 
     for c in "SDsss" if dyn else "Sxx":
         click(c)
-    last, real, observe = shape(), runtime._flush_dyntopo, runtime._observe
+    last, real, observe, marker = shape(), runtime._flush_dyntopo, runtime._observe, datarec._ops_marker
     at = click("z")[0]
     while at > 2 or at and not dyn:
         at = click("z")[0]
@@ -1124,6 +1124,17 @@ def put_back_after(act, dyn=False):
                     bpy.data.meshes.remove(m)
             right = last if runtime.history_of(C.active_object).cursor != at else first
             assert any(np.array_equal(co, right) for co in saved), "the file holds the mesh of the slider's place"
+        elif act and act.startswith("same"):           # what is held comes back exactly
+            with runtime.suspended():
+                C.active_object.data.vertices.foreach_set("co", first.ravel())
+                C.active_object.data.update()
+            uid = runtime.obj_uid(C.active_object)
+            runtime._DIRTY[uid] = 0.0
+            if "stroke" in act:
+                runtime._STROKE_SEEN.add(uid)
+            elif "operator" in act:
+                datarec._ops_marker = lambda: (99, 1)      # without a window Blender lists no operator
+            window.later[-1]() if "late" in act else runtime._tick_once()
         elif act == "late":
             stroke()
             window.later[-1]()
@@ -1162,7 +1173,7 @@ def put_back_after(act, dyn=False):
         assert made or steps() == old
         return made
     finally:
-        runtime.bpy, runtime._flush_dyntopo, runtime._observe = app, real, observe
+        runtime.bpy, runtime._flush_dyntopo, runtime._observe, datarec._ops_marker = app, real, observe, marker
 
 
 def test_a_stroke_the_timer_meets_first_is_a_step():
@@ -1184,6 +1195,17 @@ def test_a_mesh_waiting_to_be_put_back_cuts_no_step():
 def test_a_change_before_the_mesh_is_put_back_is_a_step():
     for act in ("x", "operator"):
         assert put_back_after(act) == 1, act
+
+
+def test_an_act_back_to_the_held_shape_before_the_mesh_is_put_back_is_a_step():
+    bad = []
+    for act, want in (("same stroke", 2), ("same stroke late", 2), ("same operator", 2), ("same operator late", 2), ("same", 0)):
+        try:
+            made = put_back_after(act)         # what the undo showed, then the act; nobody's change is no step
+            assert made == want, made
+        except AssertionError as e:
+            bad.append((act, str(e)[:120]))
+    assert not bad, bad
 
 
 def test_a_visit_that_changes_nothing_leaves_nothing():
@@ -1318,6 +1340,7 @@ if __name__ == "__main__":
               test_a_visit_that_changes_nothing_leaves_nothing, test_a_stroke_in_a_visit_is_known_without_reading_the_mesh,
               test_once_hindsight_wrote_the_mesh_the_keys_are_its_own,
               test_a_mesh_waiting_to_be_put_back_cuts_no_step, test_a_change_before_the_mesh_is_put_back_is_a_step,
+              test_an_act_back_to_the_held_shape_before_the_mesh_is_put_back_is_a_step,
               test_a_stroke_the_timer_meets_first_is_a_step,
               test_changed_with_dyntopo_while_recording_is_off):
         H.run(t)
