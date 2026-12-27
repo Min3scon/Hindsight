@@ -104,6 +104,94 @@ namespace Hindsight.Editor.Tests
             }
         }
 
+        private const string KeptSteps = "HSPlay.Steps", KeptScene = "HSPlay.Scene", KeptRound = "HSPlay.Round";
+        private static EngineStepWriter Own => (EngineStepWriter)HindsightSceneCapture.DefaultWriter;
+        private static string UntitledOrSaved => HindsightSceneCapture.GetSceneIdForHistory(SceneManager.GetActiveScene());
+
+        /// <summary>WHICH steps there are, with their contents, and the position: a count hides one cut and one made.</summary>
+        private static string Steps(string sceneId)
+        {
+            var text = new System.Text.StringBuilder("at ").Append(Own.Position(sceneId)).Append(" on ").Append(Own.BranchOf(sceneId));
+            using (var history = new HindsightSceneHistory(Own, sceneId))
+                for (int i = 0; i < history.Count; i++)
+                {
+                    Hindsight.Data.HistoryRecord step = history.ReadAt(i);
+                    text.Append("\n").Append(i + 1).Append(' ').Append(step.Id).Append(' ').Append(step.Kind).Append(' ').Append(System.Text.Encoding.UTF8.GetString(step.CopyPayload()));
+                }
+            return text.ToString();
+        }
+
+        private static IEnumerator Edit(string name, Action edit)
+        {
+            string sceneId = UntitledOrSaved;
+            int before = Own.StepCount(sceneId);
+            Undo.IncrementCurrentGroup();
+            Undo.SetCurrentGroupName(name);
+            edit();
+            Undo.FlushUndoRecordObjects();
+            yield return WaitUntil(() => Own.StepCount(sceneId) > before, "the step of " + name);
+            yield return Quiet(Own, sceneId);
+        }
+
+        private static IEnumerator EightSteps(bool saved)
+        {
+            yield return WaitUntil(() => HindsightSceneCapture.IsRecording, "recording to start");
+            Scene scene = EditorSceneManager.NewScene(NewSceneSetup.DefaultGameObjects, NewSceneMode.Single);
+            if (saved) Assert.IsTrue(EditorSceneManager.SaveScene(scene, ScenePath));
+            yield return Quiet(Own, UntitledOrSaved);
+            GameObject cube = null;
+            yield return Edit("Create Cube", () => Undo.RegisterCreatedObjectUndo(cube = GameObject.CreatePrimitive(PrimitiveType.Cube), "Create Cube"));
+            yield return Edit("Move", () => { Undo.RecordObject(cube.transform, "Move"); cube.transform.localPosition = new Vector3(1, 2, 3); });
+            yield return Edit("Scale", () => { Undo.RecordObject(cube.transform, "Scale"); cube.transform.localScale = new Vector3(2, 2, 2); });
+            yield return Edit("Trigger", () => { Undo.RecordObject(cube.GetComponent<BoxCollider>(), "Trigger"); cube.GetComponent<BoxCollider>().isTrigger = true; });
+            yield return Edit("Renderer", () => { Undo.RecordObject(cube.GetComponent<MeshRenderer>(), "Renderer"); cube.GetComponent<MeshRenderer>().enabled = false; });
+            yield return Edit("Static", () => { Undo.RecordObject(cube, "Static"); cube.isStatic = true; });
+            yield return Edit("Duplicate", () => { var copy = UnityEngine.Object.Instantiate(cube); copy.name = "Cube (1)"; Undo.RegisterCreatedObjectUndo(copy, "Duplicate"); });
+            yield return Edit("Delete", () => Undo.DestroyObjectImmediate(cube));
+        }
+
+        private static IEnumerator Settled()
+        {
+            yield return WaitUntil(() => HindsightSceneCapture.IsRecording, "recording to go on");
+            double until = EditorApplication.timeSinceStartup + 1.5; // longer than the settle time and the dirty check
+            while (EditorApplication.timeSinceStartup < until) yield return null;
+            yield return Quiet(Own, UntitledOrSaved);
+        }
+
+        public enum Reload { DomainAndScene, SceneOnly, Nothing }
+
+        /// <summary>Play and Stop, twice, make and cut no step wherever the slider stands (#553).</summary>
+        [UnityTest]
+        public IEnumerator PlayAndStopLeaveEveryStep([Values] Reload reload, [Values] bool saved, [Values(0, 1, 8)] int back)
+        {
+            yield return EightSteps(saved);
+            if (back > 0) Jumps.JumpTo(UntitledOrSaved, Own.StepCount(UntitledOrSaved) - back);
+            yield return Settled();
+            EditorSettings.enterPlayModeOptionsEnabled = reload != Reload.DomainAndScene;
+            EditorSettings.enterPlayModeOptions = reload == Reload.Nothing ? EnterPlayModeOptions.DisableDomainReload | EnterPlayModeOptions.DisableSceneReload : EnterPlayModeOptions.DisableDomainReload;
+            SessionState.SetString(KeptScene, UntitledOrSaved);
+            SessionState.SetString(KeptSteps, Steps(UntitledOrSaved));
+            // A domain reload empties this method's locals, never its arguments.
+            for (SessionState.SetInt(KeptRound, 1); SessionState.GetInt(KeptRound, 0) <= 2; SessionState.SetInt(KeptRound, SessionState.GetInt(KeptRound, 0) + 1))
+            {
+                yield return new EnterPlayMode(reload == Reload.DomainAndScene);
+                GameObject.Find("Main Camera").transform.position = new Vector3(9, 9, 9);
+                new GameObject("HS_played");
+                yield return Settled0();
+                yield return new ExitPlayMode();
+                yield return Settled();
+                Assert.AreEqual(SessionState.GetString(KeptScene, ""), UntitledOrSaved, "the scene's history");
+                Assert.AreEqual(SessionState.GetString(KeptSteps, ""), Steps(UntitledOrSaved), "the steps after round " + SessionState.GetInt(KeptRound, 0));
+                AssertSame(Own.StateAt(UntitledOrSaved, Own.Position(UntitledOrSaved), out _), Live(SceneManager.GetActiveScene()), "the recorded state where the slider stands");
+            }
+        }
+
+        private static IEnumerator Settled0()
+        {
+            double until = EditorApplication.timeSinceStartup + 1;
+            while (EditorApplication.timeSinceStartup < until) yield return null;
+        }
+
         private IEnumerator PlayWithoutADomainReload(EnterPlayModeOptions options)
         {
             yield return WaitUntil(() => HindsightSceneCapture.IsRecording, "recording to start");
