@@ -9,7 +9,7 @@ from tests import t1_gate_lib as L
 from tests.test_bl_evening_rest import look
 from tests.test_bl_open_path import KINDS, ents, files
 from hindsight.bl import datarec, multires, paths, persistence, prefs, runtime
-from hindsight.core import codec, globaltl, persist
+from hindsight.core import codec, globaltl, persist, step
 
 D, C = bpy.data, bpy.context
 WHO = b"hindsight_person_"
@@ -240,6 +240,13 @@ def test_old_file():
         assert got == want and got[-1][:2] == (True, True) and ents() == was, (turn, got, want)
         bpy.ops.wm.save_as_mainfile(filepath=f, compress=False)
         assert not stored(f, False), (turn, "whole paths in the saved file")
+    e = next(e for h in runtime.reg().histories.values() for e in h.entries if e.load().records)
+    e.pack()
+    good = e.blob
+    for bad in (good[:len(good) // 2], step.with_encoding(good, step.WALL), step.with_encoding(good, 200)):
+        e.blob = bad
+        paths.clean_old(runtime.reg())
+        assert e.blob == bad, "a step that can't be read was changed"
     print("RESULT ok  old file", flush=True)
 
 

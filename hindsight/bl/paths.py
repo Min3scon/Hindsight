@@ -113,7 +113,7 @@ def clean_old(reg) -> None:
                 was = b"" if e.step is not None else step.packed_records(e.blob)
                 if e.step is None and (b'"@ls:' not in was and b'"lib:' not in was or step.is_wall(e.blob)):
                     continue
-                s = e.load()
+                s = e.step or step.step_from_bytes(e.blob)      # (not the door: also what the slider can't get to)
                 for p, (a, b) in ((p, v) for r in s.records or () for p, v in r.changes.items()):
                     learn(p, a), learn(p, b)
                 new = [{p: (value(p, a), value(p, b)) for p, (a, b) in r.changes.items()} for r in s.records or ()]
@@ -128,9 +128,9 @@ def clean_old(reg) -> None:
             n[2] = value(n[1], n[2])
 
 
-def _rel(w: str, folder: str) -> str:
-    near = os.path.splitdrive(w)[0].lower() == os.path.splitdrive(folder)[0].lower()
-    return "//" + os.path.relpath(w, folder).replace("\\", "/") if near else w
+def _rel(w: str, base: str) -> str:
+    near = os.path.splitdrive(w)[0].lower() == os.path.splitdrive(base)[0].lower()
+    return "//" + os.path.relpath(w, base).replace("\\", "/") if near else w
 
 
 def named_again(idb) -> None:
@@ -147,8 +147,8 @@ def named_again(idb) -> None:
 def for_file(reg, path: str) -> dict:
     """The table as the .blend at path gets it; the session's names every file whole from now on ("//" may change)."""
     kept = {os.path.normcase(os.path.normpath(bpy.path.abspath(p))): p for p in bpy.utils.blend_paths(packed=True)}
-    folder = os.path.dirname(os.path.abspath(path))
-    out, below = {}, os.path.normcase(os.path.join(folder, ""))
+    base = os.path.dirname(os.path.abspath(path))
+    out, below = {}, os.path.normcase(os.path.join(base, ""))
     for t, q in reg.files.items():
         if q.startswith("//"):
             _REL.add(t)
@@ -158,5 +158,5 @@ def for_file(reg, path: str) -> dict:
         if k.startswith(below):
             out[t] = "//" + w[len(below):].replace("\\", "/")
         elif k in kept:
-            out[t] = _rel(w, folder) if kept[k].startswith("//") or not bpy.data.filepath else w
+            out[t] = _rel(w, base) if kept[k].startswith("//") or not bpy.data.filepath else w
     return out

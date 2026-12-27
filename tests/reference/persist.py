@@ -141,6 +141,7 @@ def registry_parts(reg, codec: str = "auto") -> list:
         "disabled": sorted(getattr(reg, "disabled", ()) or ()),
         "everything": sorted(getattr(reg, "everything", ()) or ()),
         "saved": getattr(reg, "saved", None) or {},
+        "files": getattr(reg, "files_out", {}),     # #1067: token -> path
         "histories": hjson,
     }
     sid = getattr(reg, "save_id", None)
