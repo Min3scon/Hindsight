@@ -763,11 +763,15 @@ def _mesh_snapshot(uid, body, through, by_mesh):
     if me is None:
         # #360: the mesh was deleted, and its objects with it: as the object that records it last read it. Only an
         # owner has a _MESH_OF; of two (one deleted before, and its successor) the one with the newest step of a mesh
+        def newest(u):
+            h = _rt().reg().history_for(u)
+            return next((e.meta.get("seq") or 0 for e in reversed(h.entries[:h.cursor])
+                         if e.target == u and e.meta.get("kind") != DATA), -1) if h is not None else -1
         if not by_mesh:
             for u, s in _rt()._STATES.items():
                 if s.counts:
                     by_mesh.setdefault(s.values.get(("rna", "data")), []).append(u)
-        have = [(u in _MESH_OF, _newest(u, DATA), u) for u in by_mesh.get(body["data"], ())]
+        have = [(u in _MESH_OF, newest(u), u) for u in by_mesh.get(body["data"], ())]
         return (_state(max(have)[2]).to_snapshot(), None) if have else None      # the rest: finish_remade
     from . import meshio
     snap = meshio.read_snapshot(me)
@@ -787,29 +791,6 @@ def _extras(ob, me, snap, st) -> dict:
             st.light[k].flags.writeable = False
         return {k: st.light[k] for k in want}
     return meshio.read_extras(ob, me)
-
-
-def _held(uid, data, holders) -> dict:
-    """What the object uid has recorded, and what hangs on its data (bones, shape keys, materials, drivers): the step
-    keeps it, the state of a deleted object isn't saved. Of two objects with one data only one records the data's.
-    holders: {} for a whole look, filled here once: the uid of data -> the objects that record it."""
-    own, first = _state(uid).values, ("object", adapters.DATA_PREFIX + adapters.DATA_VALUES)
-    if first not in own and not holders:
-        holders[None] = []
-        for u, s in _rt()._STATES.items():
-            if first in s.values:
-                holders.setdefault(s.values.get(("rna", "data")), []).append(u)
-    have = holders.get(data) if first not in own else None
-    out = {p: v for (aid, p), v in _state(max(have, key=lambda u: (_newest(u), u))).values.items() if aid == "object"
-           and p.startswith(("@", adapters.DATA_PREFIX, adapters.SK_PREFIX))} if have else {}
-    return {**out, **{p: v for (aid, p), v in own.items() if aid == "object"}}
-
-
-def _newest(uid, but=None) -> int:
-    """The number of the newest step of this object, of any kind but one; -1: none."""
-    h = _rt().reg().history_for(uid)
-    return next((e.meta.get("seq") or 0 for e in reversed(h.entries[:h.cursor])
-                 if e.target == uid and (but is None or e.meta.get("kind") != but)), -1) if h is not None else -1
 
 
 def _mesh_rest(me, snap, through, st=None) -> list:
@@ -1480,7 +1461,7 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
             for ou in sorted(new_set - old_set):
                 _track_new(ou)
             tracked = tracked_uids()
-            snaps, read, by_mesh, holders, linked = {}, {}, {}, {}, linked_meshes()
+            snaps, read, by_mesh, linked = {}, {}, {}, linked_meshes()
             with _through_object() as through:
                 for ou in sorted(old_set ^ new_set):
                     body = _body(ou)
@@ -1495,8 +1476,6 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
                         if read[mu] is not None:
                             snaps[ou], rest = read[mu]
                             body = dict(body, mesh=rest)    # #497: Blender doesn't save a mesh nothing uses
-                        if mu and not body.get("mesh"):
-                            body = dict(body, held=_held(ou, mu, holders))
                         own, has, s = rt.reg().history_for(ou), rt._STATES.get(ou), snaps.get(ou)
                         from numpy import array_equal
                         # #1060: the step of its own this mesh is of; none where the history stands at another mesh (Ctrl+Z, redo).
