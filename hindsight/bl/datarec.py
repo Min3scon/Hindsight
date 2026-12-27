@@ -1576,6 +1576,7 @@ def _brings(changes: dict) -> bool:
 
 
 _SCENES_SEEN = [None]   # #110: the ids of the local scenes at the last commit (None: not read yet)
+_SCENES_QUIET = [None]  # Blender's own numbers of the scenes when _scene_waits last found none waiting (#972)
 _MADE: set = set()      # scenes made since, recorded from their making
 
 
@@ -1606,11 +1607,21 @@ def _scene_waits() -> str:
     """#972: a script made or deleted a scene since the last commit (no operator and no update tells of it): what to
     call that step. A scene a jump made or removed is recorded already, or has no values."""
     known, reg = _SCENES_SEEN[0], _rt().reg()
-    if not known or (here := _scenes_here()) == known or not known & (ev := tracked_uids()):
+    if not known:
         return ""
-    if here - known - reg.everything - reg.disabled:
-        return "New Scene"
-    return "Delete Scene" if any(map(is_scene_state, known & ev - here)) else ""
+    now = [0] * len(bpy.data.scenes)
+    bpy.data.scenes.foreach_get("session_uid", now)
+    if now == _SCENES_QUIET[0]:      # every tick comes here: the ids are read only when a scene came or went
+        return ""
+    if (here := _scenes_here()) != known:
+        if not known & (ev := tracked_uids()):
+            return ""
+        if here - known - reg.everything - reg.disabled:
+            return "New Scene"
+        if any(map(is_scene_state, known & ev - here)):
+            return "Delete Scene"
+    _SCENES_QUIET[0] = now
+    return ""
 
 
 def is_scene_state(uid: str) -> bool:
