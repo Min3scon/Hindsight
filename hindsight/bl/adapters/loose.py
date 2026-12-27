@@ -249,6 +249,7 @@ def _load_snapshot(uid, rec, values, recorded):
             os.remove(path)
     got = None
     new = [(c, x) for c in colls for x in getattr(bpy.data, c) if x not in before[c]]
+    multires.unnamed(x for _c, x in new)
     for c, x in new:
         xu = x.get(idmap.UID_PROP)
         if xu == uid and c == name and got is None:

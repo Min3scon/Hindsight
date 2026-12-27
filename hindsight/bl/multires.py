@@ -59,6 +59,15 @@ def _tmp_path() -> str:
     return path
 
 
+def unnamed(ids) -> None:
+    """Blender's append notes in what it loads the path of the file it came from: not one of _tmp_path's (#1067)."""
+    for d in ids:
+        w = getattr(d, "library_weak_reference", None)
+        if w is not None and "hindsight_mr_" in w.filepath:
+            w.filepath = "_" * len(os.fsencode(w.filepath))     # (else "" leaves the rest of the path behind it)
+            w.filepath = ""
+
+
 @contextlib.contextmanager
 def guests():
     """What this block loads into the open file goes again at its end, also after an error. (Never Blender's temporary
@@ -100,6 +109,7 @@ def read_again(rec, raw: bytes) -> bytes:
         with guests():
             with bpy.data.libraries.load(path, link=False) as (_src, dst):
                 setattr(dst, rec[0], [rec[3]])
+            unnamed(getattr(dst, rec[0]))
             w = snapshot_bytes(getattr(dst, rec[0])[0])
     finally:
         with contextlib.suppress(OSError):
@@ -155,6 +165,7 @@ def restore(obj, arr) -> None:
     finally:
         with contextlib.suppress(OSError):
             os.remove(path)
+    unnamed(x for c in before for x in getattr(bpy.data, c) if x not in before[c])
     new = dst.meshes[0]
     for i, m in enumerate(mats):                  # the load made copies of the materials: use the originals
         if i < len(new.materials):

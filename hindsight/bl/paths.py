@@ -91,6 +91,8 @@ def clean_old(reg) -> None:
     before anything is read from them; the next save writes them so. One that can't be read stays as it is.
     shortcut: not the packed mesh of a Multires step; when "Record Multires" is no longer off by default."""
     from .adapters import loose
+    colls = [c for c in (getattr(bpy.data, k) for k in dir(bpy.data)) if isinstance(c, bpy.types.bpy_prop_collection)]
+    multires.unnamed(d for c in colls for d in c)
     dna: dict = {}
 
     @functools.lru_cache(16)        # a step's old value is the one before's new one
