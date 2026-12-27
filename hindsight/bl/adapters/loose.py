@@ -17,7 +17,7 @@ from .keys import (
     COLL_NAMES, DNA_PREFIX, IDPROPS_KEY, INV_GROUPS, INV_LOOSE, LMAT_PREFIX, LOOSE_PREFIXES, LPROPS_PREFIX,
     LWORLD_PREFIX, META_PREFIX, NG_PREFIX, SNAP_PREFIX, SYSPROPS_KEY, TEXT_PREFIX, _MAT_CACHE)
 from .materials import group_owner_map, material_owner_map, write_material
-from .snapdigest import _DINFO, _digest, _dna_digest, _dna_info, _heads  # noqa: F401 (tests)
+from .snapdigest import state_of, take_state, _DINFO, _digest, _dna_digest, _dna_info, _heads  # noqa: F401 (tests)
 
 
 LOOSE_READ_MAX = 32        # unused materials and worlds read again per operation, in turn (see forget_loose_data)
@@ -53,14 +53,10 @@ def _unused(idb) -> bool:
     return idb.library is None and idb.users - int(bool(idb.use_fake_user)) <= 0
 
 
-# which recorded state a datablock is set aside in (a material's or world's: "", its record is written into it)
-_state = lambda rec: str(hash(rec[2])) if rec else ""
-
-
 def _remove(coll: str, idb, aside: bool = False) -> None:
     """Remove a datablock from the file (cache files and paint curves have no remove(): batch_remove), or set it aside."""
     c = getattr(bpy.data, coll)
-    if not (aside and set_aside(coll, idb, _state(_SNAPS.get(idb.get(idmap.UID_PROP), (0, None))[1]))):
+    if not (aside and set_aside(coll, idb, state_of(_SNAPS.get(idb.get(idmap.UID_PROP), (0, None))[1]))):
         c.remove(idb) if hasattr(c, "remove") else bpy.data.batch_remove([idb])
 
 
@@ -314,18 +310,8 @@ def _snapshots_back(values: dict, recorded=None, replace: bool = False, colls: b
                     now[1] = rec
                     _SNAPS[uid] = now
                     continue
-            new = take_again(uid, rec[3], _state(rec))
-            if new is not None:
-                was, new.use_fake_user = old and old.name, rec[4]
-                if old is not None:
-                    old.name = "?"          # (the name counts in the digest)
-                new.name = rec[3]
-                if _take(rec[0], new, None, False)[2] != want:      # not as recorded then: made anew
-                    set_aside(rec[0], new, "?")
-                    new = None
-                    if old is not None:
-                        old.name = was
-            new = new or _load_snapshot(uid, rec, values, recorded)
+            new = (take_state(uid, rec, old, lambda x: _take(rec[0], x, None, False)[2] == want)
+                   or _load_snapshot(uid, rec, values, recorded))
             if new is None:
                 continue
             if old is not None:
