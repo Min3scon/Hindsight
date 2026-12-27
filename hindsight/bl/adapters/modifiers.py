@@ -114,6 +114,9 @@ def _set_modifier(ob, m, rec: dict) -> None:
         set_struct_values(m, {"node_group": vals["node_group"]}, ob, f'modifiers["{m.name}"].')
     set_struct_values(m, vals, ob, f'modifiers["{m.name}"].')
     _set_id_props(m, rec.get("custom"))
+    for k in _id_props(m).keys() - (rec.get("custom") or {}).keys():    # a record leaves an empty pointer out (#1022)
+        if isinstance(m[k], bpy.types.ID):
+            m[k] = None
     _set_gn_inputs(m, rec.get("gn"))
     _set_physics_modifier(ob, m, {"nested": rec.get("nested"), "particles": None})
     pr = rec.get("particles")
