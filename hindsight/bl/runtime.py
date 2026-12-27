@@ -3351,7 +3351,8 @@ def turned(was, now, name=""):
     if isinstance(was, dict) and isinstance(now, dict):
         if name == "render" and was.get("threads_mode") == now.get("threads_mode") == "AUTO":
             was = {**was, "threads": now["threads"]}      # #971: this computer's cores, counted by Blender: nobody's change
-        return {k: turned(v, now[k], n) if (n := k[-1] if isinstance(k, tuple) else k) not in _TEXT and k in now else v for k, v in was.items()}
+        new = {k: turned(v, now[k], n) if (n := k[-1] if isinstance(k, tuple) else k) not in _TEXT and k in now else v for k, v in was.items()}
+        return was if new == was else new       # (the same record, not a copy: keyed._OWN knows it by that)
     if type(was) is type(now) and isinstance(was, (list, tuple)) and len(was) == len(now):
         return type(was)(turned(a, b, name) for a, b in zip(was, now))
     if (name in adapters.core.PATHS and isinstance(was, str) and isinstance(now, str) and was.replace("\\", "/") == now.replace("\\", "/")

@@ -17,10 +17,10 @@ _NOTED: dict = {}       # node tree -> what its curves played when its recorded 
 _WHOLE: list = []       # Global: the end of the whole slider this jump leaves, its last step if the jump goes there
 _TOUCHED: dict = {}     # (datablock, key) of such a tree -> the state
 _LEFT: dict = {}        # history (0: Global) -> the last step and the frame when the slider left the end (None: of the one that jumps)
-_OWN: dict = {}         # (values of a state, key) -> the record with played numbers, the numbers the steps hold instead
+_OWN: dict = {}         # (the owner's uid, key) -> the record with played numbers, the numbers the steps hold instead
 _END: dict = {}         # node tree -> the last step and the frame, its keyed numbers when the slider left the end, its (datablock, key), the state
 _TYPED: set = set()     # (node tree, node) whose number was the person's when take_curves looked last
-_SEEN: dict = {}        # (values of a state, key) of such a tree -> its record take_curves looked at last
+_SEEN: dict = {}        # (the owner's uid, key) of such a tree -> its record take_curves looked at last
 _TREES = (MAT_PREFIX, NG_PREFIX, LMAT_PREFIX, WORLD_PREFIX, LWORLD_PREFIX)
 
 
@@ -98,21 +98,21 @@ def _filled(v, rec):
     return rec if v is None else v
 
 
-def _take(vals, k, nums) -> None:
+def _take(uid, vals, k, nums) -> None:
     """The record takes these numbers; what the steps hold is kept for the next step (own_numbers)."""
-    a, (rec, own) = vals[k], _OWN.get((id(vals), k), (None, {}))
+    a, (rec, own) = vals[k], _OWN.get((uid, k), (None, {}))
     vals[k] = _with_numbers(a, nums)
-    _OWN[id(vals), k] = vals[k], {**{n: _number(a, n) for n in nums}, **(own if rec is a else {})}
+    _OWN[uid, k] = vals[k], {**{n: _number(a, n) for n in nums}, **(own if rec is a else {})}
 
 
 @guard.guarded("keyed")
-def own_numbers(vals, changes, new) -> None:
+def own_numbers(uid, vals, changes, new) -> None:
     """What a step holds from before it: the number of the step before, not what the curve played since (unless that number was typed again).
     A step that gives the tree another action, or takes it, holds the number too: no curve plays it on the other side."""
     changes.update({k: (vals[k], new[k]) for k in (new if changes else ())
                     if k[1].startswith(_TREES) and k in vals and k not in changes and _anim(vals, k) != _anim(new, k)})
     for k, (a, b) in changes.items():
-        rec, own = _OWN.get((id(vals), k), (None, {}))
+        rec, own = _OWN.get((uid, k), (None, {}))
         if own and rec is a:
             changes[k] = (_with_numbers(a, {n: v for n, v in own.items() if not isinstance(b, dict) or _number(b, n) != v}), b)
 
@@ -179,7 +179,7 @@ def whole(groups, old: int, new: int) -> None:
 
 
 @guard.guarded("keyed")       # (an error here must not cost the person's step)
-def take_curves(idb, vals, new) -> bool:
+def take_curves(idb, uid, vals, new) -> bool:
     """#912: a keyed number that changed is the curve's only if it equals the curve now and the frame, the action or the
     curve changed since the recorded one was set: the record takes it. Else it is the person's; so is the recorded number
     typed again after Blender played another one: the record takes the played one. -> did it take one?"""
@@ -190,9 +190,9 @@ def take_curves(idb, vals, new) -> bool:
         if marked := _marked(a):        # (its action is gone, no jump took the marks off: they are no change)
             a = vals[k] = _with_numbers(a, marked)
             took = True
-        if _SEEN.get((id(vals), k)) is b:
+        if _SEEN.get((uid, k)) is b:
             continue            # (a record looked at is made again only when its tree changed)
-        _SEEN[id(vals), k] = b
+        _SEEN[uid, k] = b
         if (nt := tree_of(k[1])) is None or not isinstance(_anim(new, k, nt), dict):
             continue            # (an action two trees play is recorded nowhere, nobody can say what it played before: the number is the person's)
         curves, noted = _curves(nt), nt.session_uid in _NOTED
@@ -213,7 +213,7 @@ def take_curves(idb, vals, new) -> bool:
         nums = {n: v for n, v in curves.items() if isinstance(a, dict) and _number(a, n) not in (None, v)
                 and (_number(b, n) == v or played and _number(b, n) == _number(a, n) and None not in (v if isinstance(v, list) else ()))}
         if nums:
-            _take(vals, k, nums)
+            _take(uid, vals, k, nums)
             took = True
     return took
 
@@ -266,7 +266,7 @@ def arrive() -> None:
                     _TOUCHED.setdefault(k, st)
 
 
-def settle_curves(vals, k, nt, h) -> None:
+def settle_curves(uid, vals, k, nt, h) -> None:
     """The end of a jump, after Blender played the keyframes: the number back that was there (at the end of the slider) or
     the recorded one, and the record takes it."""
     nums, curves = {}, _curves(nt)
@@ -282,5 +282,5 @@ def settle_curves(vals, k, nt, h) -> None:
                 _set_socket(sock, want)
             nums[n] = _socket_value(sock)
     if nums:
-        _take(vals, k, nums)
+        _take(uid, vals, k, nums)
     _note(nt, curves)

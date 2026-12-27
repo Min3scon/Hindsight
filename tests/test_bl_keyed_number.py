@@ -660,6 +660,34 @@ def test_the_slider_at_another_frame_and_then_another_setting():
         shows(0.7)
 
 
+def test_a_jump_over_another_material_keeps_what_the_steps_hold():
+    """The jump writes the other one's record, and the object's values were a new dict after it (#924 with #1024)."""
+    def second():
+        D.materials.new("Red").use_nodes = True
+        C.object.data.materials.append(D.materials["Red"])
+
+    for own in (False, True):
+        start(own, more=second)
+        assert typed(0.7) == 1
+        next(n for n in D.materials["Red"].node_tree.nodes if n.bl_idname == "ShaderNodeBsdfPrincipled").inputs["Metallic"].default_value = 0.3
+        done("Metallic")
+        C.scene.frame_set(10)
+        done()
+        for at in (0, None, -1, None):
+            go(at)
+            done()
+            done()
+        before = steps()
+        rough()
+        done("Roughness")
+        done()
+        assert before < steps() and len(steps() - before) == 1, (before - steps(), steps() - before)
+        held = [keyed._number(a, "Value") for h in runtime.reg().histories.values() for i in range(len(h.entries))
+                if (h.uid, h.step(i).seq) not in before for r in h.step(i).records for a, _b in getattr(r, "changes", {}).values()
+                if isinstance(a, dict) and "tree" in a]
+        assert len(held) == 1 and abs(held[0] - 0.7) < 1e-6, held
+
+
 def test_what_the_steps_hold_is_kept_until_the_next_step():
     """Straight on the two functions: a step's old side is the number of the step before, unless that one is typed again."""
     def rec(v):
@@ -668,10 +696,10 @@ def test_what_the_steps_hold_is_kept_until_the_next_step():
     vals, k = {"k": rec(0.7)}, "k"
     keyed._OWN.clear()
     for played in (0.461, 0.2):         # (two frame changes, no step between)
-        keyed._take(vals, k, {"Value": played})
+        keyed._take("u", vals, k, {"Value": played})
     for new, old in ((rec(0.3), 0.7), (None, 0.7), (rec(0.7), 0.2)):       # (None: the material is gone)
         changes = {k: (vals[k], new)}
-        keyed.own_numbers(vals, changes, {})
+        keyed.own_numbers("u", vals, changes, {})
         assert keyed._number(changes[k][0], "Value") == old, (new, changes)
     keyed._OWN.clear()
 

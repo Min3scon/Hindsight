@@ -1374,7 +1374,7 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
             if label == rt.OUTSIDE_LABEL:
                 st.values = rt.turned(st.values, new)
             changes = {} if fast and _same_values(st.values, new) else _diff(st.values, new, hidden)
-            if (changes or keyed._NOTED) and keyed.take_curves(idb, st.values, new):
+            if (changes or keyed._NOTED) and keyed.take_curves(idb, uid, st.values, new):
                 hidden.clear()
                 changes = _diff(st.values, new, hidden)
         was = _SHOWN.get(uid)
@@ -1397,7 +1397,7 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
             changes = {k: (a, b if a is MISSING else adapters.drivers.with_current(b, a)) for k, (a, b) in changes.items()}
         if changes and not (made or gone):
             _owner_moves(st, changes, uid)         # (made or deleted: everything comes or goes with it)
-        keyed.own_numbers(st.values, changes, new)      # (after it: an action that only came with its owner is no change)
+        keyed.own_numbers(uid, st.values, changes, new)      # (after it: an action that only came with its owner is no change)
         if changes:
             adapters.drop_changed_refs(uid, changes)
         if changes and uid in _BODIES and isinstance(idb, bpy.types.Object):
@@ -1793,7 +1793,7 @@ def let_drivers_run() -> None:
     played = list(_PLAYED.items())
     _PLAYED.clear()
     keyed.arrive()
-    trees = [(st.values, k, nt, _rt().reg().history_for(uid)) for (uid, k), st in keyed._TOUCHED.items()
+    trees = [(uid, st.values, k, nt, _rt().reg().history_for(uid)) for (uid, k), st in keyed._TOUCHED.items()
              if k in st.values and (nt := keyed.tree_of(k[1])) is not None]
     ran = False
     with _rt().suspended():
