@@ -1256,6 +1256,7 @@ def commit(obj, label: str | None = None, mode: str | None = None, full: bool = 
     _number(step)
     at = h.cursor
     removed = h.push(step)
+    datarec.takes_over(obj, uid)
     _apply_to_state(st, step)
     if step.kind != DELTA and obj.mode == "TEXTURE_PAINT" and texture_on():
         refresh_images(obj, st)      # a rebuilt mesh dropped the image baselines

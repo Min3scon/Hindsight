@@ -8,7 +8,8 @@ history, every position is a real state of the shared mesh, and both objects sho
 import os, sys; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import bpy
 import tests.harness as H
-from hindsight.bl import datarec, runtime
+import tests.t1_gate_lib as L
+from hindsight.bl import datarec, prefs, runtime
 from hindsight.core import topopack
 
 C = bpy.context
@@ -151,9 +152,41 @@ def test_the_copy_takes_its_owners_mesh_and_keeps_its_own_values():
     assert S[ub].values[("rna", "name")] == "B", "the copy is recorded under its owner's name"
 
 
+def test_a_first_stroke_on_the_copy_is_recorded_once():
+    """Neither object has a history yet: the stroke on the copy is its own step. The next operation compared the original
+    with its older state and recorded the same stroke again, so the start showed a shape nobody made. What else that
+    operation changed on the mesh is still recorded, and both objects show every place as it was."""
+    prefs.FORCE["record_scope"] = "EVERYTHING"
+    for change in (False, True):
+        H.fresh()
+        a = H.make_mesh(1500, name="O")
+        b = linked_dup(a)
+        L.track_all()
+        datarec.finish_operation("Duplicate Linked")
+        start = H.snapshot(a)
+        C.view_layer.objects.active = b
+        stroke(b, 1, [])
+        H.enter(b, "OBJECT")
+        if change:
+            b.data.vertices[7].co.z += 1.0
+        b.data.update()
+        C.view_layer.update()
+        end = H.snapshot(a)
+        datarec.finish_operation("Move")
+        assert not datarec.mesh_owned_elsewhere(b), "the original still counts as the one that records the mesh"
+        assert datarec._MESH_OWNER, "nobody records the mesh: this proves nothing"
+        n = sum(e.meta.get("kind") != "DATA" for h in runtime.reg().histories.values() for e in h.entries)
+        assert n == 1 + change, f"{n} mesh steps for one stroke" + " and one change" * change
+        ha = runtime.reg().history_for(runtime.obj_uid(b))
+        runtime.goto(C, 0)
+        H.assert_same(H.snapshot(a), start, "the start isn't the mesh from before the stroke")
+        runtime.goto(C, len(ha.entries))
+        H.assert_same(H.snapshot(a), end, "the end isn't the mesh that was there")
+
+
 if __name__ == "__main__":
     for t in (test_strokes_on_both_are_one_history, test_b_sculpted_first,
               test_make_single_user_leaves_the_shared_history, test_each_object_keeps_its_own_values, test_a_jump_leaves_another_mesh_alone,
-              test_the_copy_takes_its_owners_mesh_and_keeps_its_own_values):
+              test_the_copy_takes_its_owners_mesh_and_keeps_its_own_values, test_a_first_stroke_on_the_copy_is_recorded_once):
         H.run(t)
     H.finish()
