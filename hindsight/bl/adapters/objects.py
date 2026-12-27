@@ -289,9 +289,13 @@ def _recreate_object(scene, uid, body, snap):
         return None
     data = idmap.find(body["data"]) if body.get("data") else None
     if data is None and body.get("type") == "MESH" and snap is not None:
-        from .. import datarec
+        from .. import datarec, runtime
         data = datarec.make_mesh(body.get("data_name") or body.get("name") or "Mesh", body.get("data"), snap,
                                  body.get("mesh"))
+        st = runtime._STATES.get(uid)
+        if st is None or not st.counts:         # #1059: a file opened without it
+            s = snap.copy()
+            runtime._STATES[uid] = datarec.MeshState(s.counts, s.arrays, st.values if st is not None else None)
     if data is None and body.get("data_type"):
         try:
             data = _remake_data(body)                # D122: its data left the file: made again
