@@ -72,9 +72,9 @@ def change(path, how):
     return record
 
 
-def opened(path, shapes, want):
+def opened(path, shapes, want, by=R.interrupt):
     """The file opened again: want[name] steps are there, each with its shape. -> what was said about damage"""
-    R.interrupt(path)
+    by(path)
     said = [n for n in R.notes() if "crash record" in n]
     for name, n in want.items():
         ob = bpy.data.objects[name]
@@ -420,7 +420,8 @@ def test_a_whole_record_whose_names_are_no_names_costs_nothing():
 
 
 def test_a_damaged_length_of_any_record_costs_nothing():
-    """Not only of a step: of a slider move, of a cut (alone, and before the step that replaces) and of a cleared history."""
+    """Not only of a step: of a slider move, of a cut (alone, and before the step that replaces) and of a cleared history.
+    After a crash the history is cleared; closed without saving its saved step is there (#670)."""
     def work():
         ob, other = bpy.data.objects[R.NAME], bpy.data.objects[OTHER]
         bpy.context.view_layer.objects.active = ob
@@ -452,8 +453,12 @@ def test_a_damaged_length_of_any_record_costs_nothing():
         change(path, how)
         if not how.hit:
             break
-        said = opened(path, shapes, {R.NAME: want[0]})
+        said = opened(path, shapes, {R.NAME: want[0]}, R.crash)
         assert (F.count(bpy.data.objects[OTHER]), said) == (want[1], []), (n, want, said)
+        path, shapes = two_objects(f"length{n}closed")
+        want = work()
+        change(path, how)
+        assert not (said := opened(path, shapes, {R.NAME: want[0], OTHER: 1})), (n, "closed", said)
         n += 1
     assert tried == {"CURSOR", "TRUNC", "RESET"}, tried
 

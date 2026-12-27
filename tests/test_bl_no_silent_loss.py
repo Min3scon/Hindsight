@@ -2,11 +2,13 @@
 paused) in the middle of the history keeps the paused work and every later step; Clear history and Delete earlier steps
 ask first, with what goes, and don't ask when nothing goes."""
 import os, sys; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+import contextlib
 import tempfile
 from types import SimpleNamespace
+from unittest import mock
 import bpy
 import tests.harness as H
-from hindsight.bl import datarec, guard, joinsep, morph, prefs, runtime, ui_menu
+from hindsight.bl import datarec, guard, joinsep, morph, persistence, prefs, runtime, ui_menu
 from hindsight.core import persist
 from hindsight.core.types import SETTINGS
 
@@ -829,16 +831,22 @@ def test_a_history_without_members_does_not_stop_a_far_stroke():
     assert len(runtime.history_of(a).entries) == n + 1
 
 
-def after_a_crash(names, act):
-    """Save, act(), and the file is opened again without a save: every history has the steps it had. Returns the objects."""
+def after_a_crash(names, act, closed=False):
+    """Save, act(), and the file is opened again without a save: every history has the steps it had. Returns the objects.
+    closed: not a crash, a person closed it without saving: every saved step is there, and no step nobody made (#670)."""
     path = os.path.join(tempfile.mkdtemp(prefix="hs_cut_"), "cut.blend")
     bpy.ops.wm.save_as_mainfile(filepath=path)
+    saved = {n: [e.seq for e in runtime.history_of(bpy.data.objects[n]).entries] for n in names}
     act()
     want = {n: [e.seq for e in runtime.history_of(bpy.data.objects[n]).entries] for n in names}
-    bpy.ops.wm.open_mainfile(filepath=path)
+    with contextlib.nullcontext() if closed else mock.patch.object(persistence, "_left", lambda: None):
+        bpy.ops.wm.open_mainfile(filepath=path)
     timer(2)
     got = {n: [e.seq for e in runtime.history_of(bpy.data.objects[n]).entries] for n in names}
-    assert got == want, (got, want)
+    if closed:
+        assert all(got[n][:len(saved[n])] == saved[n] and set(got[n]) <= {*saved[n], *want[n]} for n in names), (got, saved, want)
+    else:
+        assert got == want, (got, want)
     return [bpy.data.objects[n] for n in names]
 
 
@@ -857,25 +865,26 @@ def test_a_crash_after_a_far_stroke_was_put_back():
 
 
 def test_a_crash_after_back_went_with_its_stroke():
-    a, b, _ = far_back_with_b(lambda b, k: H.fake_stroke(b, 60 + k, n=40))
-    runtime.goto(C, 1)                      # what far_back_with_b changed is recorded: a save while it is not would do that
-    runtime.commit(a)
-    runtime.goto(C, 1)
+    for closed in (False, True):
+        a, b, _ = far_back_with_b(lambda b, k: H.fake_stroke(b, 60 + k, n=40))
+        runtime.goto(C, 1)                      # what far_back_with_b changed is recorded: a save while it is not would do that
+        runtime.commit(a)
+        runtime.goto(C, 1)
 
-    def act():
-        for ob, at in ((a, 1), (a, runtime.scrub_info(C)["len"])):
-            runtime.goto(C, at)
-            H.enter(ob, "SCULPT")
-            H.fake_stroke(ob, 910 + at, n=40)
-            assert runtime.commit(ob, label="Sculpt") is not None
-        assert runtime.history_of(b).entries[-1].meta["label"] == runtime.BACK_LABEL, "no Back: proves nothing"
-        while runtime.history_of(b).entries[-1].meta["label"] == runtime.BACK_LABEL and runtime.history_of(b).future_count() == 0:
-            runtime.step(C, -1)
-        H.enter(a, "SCULPT")
-        H.fake_stroke(a, 990, n=40)
-        assert runtime.commit(a, label="Sculpt") is not None
-        assert runtime.history_of(b).entries[-1].meta["label"] != runtime.BACK_LABEL
-    after_a_crash("AB", act)
+        def act():
+            for ob, at in ((a, 1), (a, runtime.scrub_info(C)["len"])):
+                runtime.goto(C, at)
+                H.enter(ob, "SCULPT")
+                H.fake_stroke(ob, 910 + at, n=40)
+                assert runtime.commit(ob, label="Sculpt") is not None
+            assert runtime.history_of(b).entries[-1].meta["label"] == runtime.BACK_LABEL, "no Back: proves nothing"
+            while runtime.history_of(b).entries[-1].meta["label"] == runtime.BACK_LABEL and runtime.history_of(b).future_count() == 0:
+                runtime.step(C, -1)
+            H.enter(a, "SCULPT")
+            H.fake_stroke(a, 990, n=40)
+            assert runtime.commit(a, label="Sculpt") is not None
+            assert runtime.history_of(b).entries[-1].meta["label"] != runtime.BACK_LABEL
+        after_a_crash("AB", act, closed)
 
 
 def test_a_crash_after_a_stroke_behind_an_applied_modifier():
