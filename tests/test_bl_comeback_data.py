@@ -53,11 +53,17 @@ def _anim(idb):
             ad.action and ad.action.name, [(t.name, [s.name for s in t.strips]) for t in ad.nla_tracks])
 
 
+def _no_group(n):
+    """A group node whose group is gone: Blender 4.2 drops its sockets when it opens the file or a jump takes the group out."""
+    return n.bl_idname.endswith("NodeGroup") and n.node_tree is None
+
+
 def _group(g):
     """A node group, or a material's tree: its nodes, the groups in them, input values, links, sockets and drivers."""
     return g and (g.name, sorted((n.name, n.bl_idname, _group(getattr(n, "node_tree", None)),
-                                  [round(i.default_value, 4) for i in n.inputs if i.type == "VALUE"]) for n in g.nodes),
-                  sorted((x.from_node.name, x.from_socket.name, x.to_node.name, x.to_socket.name) for x in g.links),
+                                  [round(i.default_value, 4) for i in n.inputs if i.type == "VALUE" and not _no_group(n)]) for n in g.nodes),
+                  sorted((x.from_node.name, x.from_socket.name, x.to_node.name, x.to_socket.name) for x in g.links
+                         if not _no_group(x.from_node) and not _no_group(x.to_node)),
                   [(i.name, i.item_type, i.parent.name if i.parent else "", getattr(i, "identifier", None),
                     getattr(i, "in_out", None), getattr(i, "default_closed", None)) for i in g.interface.items_tree],
                   _anim(g))

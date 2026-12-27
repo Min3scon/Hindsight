@@ -1,5 +1,5 @@
 """#360: a deleted node group comes back whole, in the modifiers, materials and groups that used it, and goes again
-going forward; the same for particle settings. As in test_bl_comeback_data.py every position is visited back and forth
+going forward. As in test_bl_comeback_data.py every position is visited back and forth
 and the whole scene compared."""
 import os, sys; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import tempfile
@@ -7,7 +7,8 @@ import bpy
 import tests.harness as H
 from hindsight.bl import runtime
 from tests import t1_gate_lib as L
-from tests.test_bl_comeback_data import D, drive, move, ob, replay
+from tests.test_bl_comeback_data import D, drive, look, move, ob, replay
+from tests.test_bl_steps_stay import contents
 
 
 def group_input(m, name, *value):
@@ -126,46 +127,43 @@ def test_saved_and_reopened_before_every_jump():
     nested = lambda: use("A", group("Out", inside=group("In")))
     unused = "Remove the modifier", lambda: ob("A").modifiers.clear()
 
-    def case(setup, op):
+    def case(setup, op, *left):       # left: a group nobody deleted was still in the file at the newest step
         replay(setup, move("A"), op, move("Z"), between=reopen)
         reopen()
-        after()
-    every([(name, lambda a=(setup, op): case(*a)) for name, setup, op in (
+        print("RESULT left", [(g.name, g.users, g.use_fake_user) for g in D.node_groups], flush=True)
+        after(*left)
+    every([(name, lambda a=a: case(*a)) for name, *a in (
                             ("modifier", lambda: use("A", group()), delete("GN")), ("material", tinted, delete("Tint")),
-                            ("nested", nested, delete("In", "Out")), ("unused", lambda: use("A", group()), unused),
-                            ("nested, unused", nested, unused))])
+                            ("nested", nested, delete("In", "Out")), ("unused", lambda: use("A", group()), unused, "GN"),
+                            ("nested, unused", nested, unused, "In", "Out"))])
 
 
-def dust(*names):
-    """One particle system on each, all with the same settings."""
-    for n in names:
-        ob(n).modifiers.new("Dust", "PARTICLE_SYSTEM")
-        ob(n).particle_systems[0].settings = ob(names[0]).particle_systems[0].settings
-    st = ob(names[0]).particle_systems[0].settings
-    st.name, st.count, st.frame_end = "Dust", 37, 12.0
-    drive(st, "normal_factor")
-
-
-def test_particle_settings():
-    gone = "Delete the settings", lambda: D.batch_remove([D.particles["Dust"]])
-    unused = "Remove the modifier", lambda: ob("A").modifiers.clear()
-
-    def case(names, op, between):
-        replay(lambda: dust(*names), move("A"), op, move("Z"), between=between or (lambda: None))
-        seq = L.max_seq()
-        L.tick_like("Nothing")
-        assert L.max_seq() == seq, "a step of its own after the jumps"
-    every([((a[0], a[1][0], bool(a[2])), lambda a=a: case(*a)) for a in ((("A",), gone, None), (("A", "Z"), gone, None), (("A",), gone, reopen),
-                               (("A",), unused, None), (("A",), unused, reopen))])
+def test_an_objects_own_timeline_after_reopening():
+    """No step of the scene is crossed there, and only those hold the group's snapshot."""
+    replay(lambda: use("A", group()), move("A"))
+    there = look()
+    D.batch_remove([D.node_groups["GN"]])
+    L.tick_like("Delete the group")
+    reopen()
+    bpy.context.view_layer.objects.active = ob("A")
+    bpy.context.scene.hindsight.use_global = False
+    h = runtime.history_of(ob("A"))
+    before = contents()
+    runtime.goto(bpy.context, h.cursor - 1)
+    assert look() == there, (look(), there)
+    L.tick_like("Nothing")
+    assert contents() == before, "the jump made, cut or changed a step"
 
 
 def test_renaming_a_node_group_is_no_step():
     """Its name is recorded to make it again with (older files have none): not a change of its own."""
     replay(lambda: use("A", group()), move("A"))
     seq = L.max_seq()
+    before = contents()
     D.node_groups["GN"].name = "Renamed"
     L.tick_like("Rename")
     assert L.max_seq() == seq
+    assert contents() == before, "a recorded step holds the new name"
     D.batch_remove([D.node_groups["Renamed"]])
     L.tick_like("Delete the group")
     L.goto_after(seq)

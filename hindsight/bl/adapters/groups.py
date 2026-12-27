@@ -86,12 +86,13 @@ def _groups_back(values: dict) -> None:
     for p, v in values.items():
         if p.startswith(NG_PREFIX) and isinstance(v, dict):
             u = p[len(NG_PREFIX):]
-            want.setdefault(u, _recorded_loose(SNAP_PREFIX + u) or _GROUPS.get(u))
+            if u not in want and idmap.find(u) is None:
+                want[u] = _recorded_loose(SNAP_PREFIX + u) or _GROUPS.get(u) or _in_steps(SNAP_PREFIX + u)
     for u, rec in want.items():
         if rec is None or idmap.find(u) is not None:
             continue
         try:
-            g = _load_snapshot(u, rec, values, lambda k: _recorded_loose(k, str))
+            g = _load_snapshot(u, rec, values, lambda k: _recorded_loose(k, str) or _in_steps(k))
             if g is None:
                 continue
             idmap.note(g, u)
@@ -102,6 +103,20 @@ def _groups_back(values: dict) -> None:
             _REMADE_GROUPS.add(u)
         except Exception as e:
             log.error_once(("snap_load", u, str(e)), f"could not make {rec[3]} again: {e}", e)
+
+
+def _in_steps(key: str):
+    """A snapshot, or its DNA, from the newest step of a scene that has it: on an object's own timeline no step of the
+    scene is crossed, and after the file was opened again nothing else holds it (#426)."""
+    from .. import runtime
+    scenes = {idmap.uid_of(s) for s in bpy.data.scenes}
+    for h in list(runtime.reg().histories.values()):
+        for i in range(len(h.entries) - 1, -1, -1) if not scenes.isdisjoint(h.members) else ():
+            for r in getattr(h.step(i), "records", None) or ():
+                if r.adapter == "scene" and key in r.changes:
+                    old, new = r.changes[key]
+                    return old if new is MISSING else new
+    return None
 
 
 def first_group_snapshots(changes: dict) -> list:

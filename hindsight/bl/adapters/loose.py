@@ -536,7 +536,12 @@ def flush_loose_removals() -> bool:
     stays = False
     if not _LOOSE_GONE:
         return stays
-    todo = dict(sorted(_LOOSE_GONE.items(), key=lambda x: x[1] == "images"))     # (after the textures that use them)
+    def order(x):       # what uses another one goes before it: textures, materials, a group before the groups in it
+        inside: list = []
+        if x[1] == "ng" and (g := idmap.find(x[0])) is not None:
+            materials._groups_in_tree(g, inside, set())
+        return {"ng": 1, "actions": 2, "images": 3}.get(x[1], 0), -len(inside)
+    todo = dict(sorted(_LOOSE_GONE.items(), key=order))
     _LOOSE_GONE.clear()
     for uid, kind in todo.items():
         idb = idmap.find(uid)
