@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import struct
 
 import numpy as np
@@ -264,7 +265,8 @@ def ids_in(e) -> set:
     if s is None and not _N.step_info(_plain(e.blob))[-1]:
         return set()            # no records: a mesh step isn't unpacked for this
     b = records_to_bytes(s.records or []) if s is not None else _N.step_decode(_plain(e.blob))[13] or b""
-    return {x for x in set(b.decode().split('"')) if len(x) == 16}      # (and other texts that long, harmless)
+    ids = {x for x in set(b.decode().split('"')) if len(x) == 16}      # (and other texts that long, harmless)
+    return ids.union(map(json.loads, re.findall(r'"lib:(?:[^"\\]|\\.)*"', b.decode())))        # data from another file
 
 
 def version_of(b) -> int:
