@@ -1163,8 +1163,8 @@ def keep_shown() -> None:
     if uids:
         rt.OP_GROUP[0] = [None]
         try:
-            for ob in map(idmap.find, uids):
-                if getattr(ob, "mode", "OBJECT") != "OBJECT":
+            for u, ob in zip(uids, map(idmap.find, uids)):
+                if getattr(ob, "mode", "OBJECT") != "OBJECT" or not uid_tracked(u):      # not tracked: Record "Sculpting only"
                     rt.commit(ob, "Undo in Blender", full=True)
             _MESH_DIRTY.update(uids)
             commit("Undo in Blender", uids)

@@ -1,14 +1,16 @@
-"""#1018, #1028: Ctrl+Z to where no recorded step is makes no step: not by itself, not by the timer, not by a save. What a
-person does next is one step, and a move of the slider keeps what the undo brought as one step "Undo in Blender"."""
-import os, sys, tempfile; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+"""#1018, #1028: Ctrl+Z to where no recorded step is makes no step: not by itself, not by the timer. What a person does
+next is one step; a move of the slider and a save first keep what the undo brought as one step "Undo in Blender"."""
+import os, shutil, sys; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 import bpy
 
 import tests.harness as H
 from tests import t1_gate_lib as L
+from tests import test_bl_crash_objects as T
 from tests.t1_real_undo import RealUndo
 from tests.test_bl_evening_rest import look
-from hindsight.bl import datarec, prefs, runtime
+from hindsight.bl import datarec, persistence, prefs, runtime
+from hindsight.core.types import SETTINGS
 
 C, O = bpy.context, bpy.ops
 
@@ -215,11 +217,49 @@ def test_a_filter_is_a_step():
         assert len(steps) == 1, (scope, steps)
 
 
-def test_a_save_is_no_step():
-    path = os.path.join(tempfile.mkdtemp(), "quiet.blend")
-    for scope in ("STROKES", "EVERYTHING"):
-        steps = beside("SCULPT", scope, sculpted, lambda: O.wm.save_as_mainfile(filepath=path))
-        assert not steps, (scope, steps)
+def test_a_slider_move_in_object_mode_keeps_what_the_undo_showed():
+    """Two quick strokes are one step, Ctrl+Z shows the first of them: no step holds it until the slider moves."""
+    def quick(i):
+        sculpted(i)
+        if i == 3:
+            O.ed.undo_push(message="first")
+            sculpted(4)
+            O.ed.undo_push(message="second")
+
+    for scope in ("SCULPT", "EVERYTHING"):
+        for mode in ("SCULPT", "OBJECT"):
+            def back():
+                O.object.mode_set(mode=mode)
+                C.view_layer.update()
+                look()
+                shown, h = H.snapshot(C.object), runtime.history_of(C.object)
+                runtime.goto(C, 1)
+                runtime.goto(C, len(h.entries))
+                H.assert_same(H.snapshot(C.object), shown, f"{scope}, {mode}: what the undo showed")
+            steps = beside("SCULPT", scope, quick, back)
+            assert steps == ["Undo in Blender"], (scope, mode, steps)
+
+
+def test_a_save_keeps_it_once():
+    path = os.path.join(T.TMP, "quiet.blend")
+    for scope in ("SCULPT", "EVERYTHING"):
+        for mode in ("SCULPT", "OBJECT"):
+            def saved():
+                O.object.mode_set(mode=mode)
+                look()
+                for _ in range(2):
+                    O.wm.save_as_mainfile(filepath=path)
+                    look()
+            steps = beside("SCULPT", scope, sculpted, saved)
+            assert steps == ["Undo in Blender"], (scope, mode, steps)
+            shown = H.snapshot(C.object)
+            T.opened(path)
+            look()
+            H.assert_same(H.snapshot(C.object), shown, f"{scope}, {mode}: opened")
+            for g in (0, places() if runtime.use_global() else len(runtime.history_of(C.object).entries)):
+                runtime.goto(C, g)
+                look()
+            H.assert_same(H.snapshot(C.object), shown, f"{scope}, {mode}: at the end")
 
 
 def test_objects_made_by_a_timer():
@@ -251,7 +291,126 @@ def test_objects_made_by_a_timer():
         assert obj("T0") is None and not made(n), (whole, made(n))
 
 
-for name, fn in list(globals().items()):
-    if name.startswith("test_"):
-        H.run(fn)
+# --- a file holds what Ctrl+Z showed: opened again it is right at every place
+
+def put(kind, i):
+    """X as act i leaves it"""
+    if kind == "value":
+        obj("X").location.x = i
+    else:
+        for v in obj("X").data.vertices[:6]:
+            v.co.y = 10 + i
+        obj("X").data.update()
+        obj("X").update_tag()
+    C.view_layer.update()
+
+
+def shown():
+    return round(obj("X").location.x, 3), [round(v.co.y, 3) for v in obj("X").data.vertices[:6]]
+
+
+def act(kind, i, was):
+    put(kind, i)
+    was[i] = shown()
+    O.ed.undo_push(message="act")
+    L.tick_like("act")
+    look()
+
+
+def undone(kind, path):
+    """Two quick acts in one step, each with its entry on Blender's undo, and Ctrl+Z: the first shows, and is no step"""
+    L.fresh_scene()
+    SETTINGS.crash_recovery = "INTERRUPTED"
+    prefs.FORCE["record_scope"] = "EVERYTHING"
+    C.scene.hindsight.use_global = True
+    L.track_all()
+    add("X", 0)
+    O.ed.undo_push(message="start")
+    L.tick_like("start")
+    look()
+    was = {0: shown()}
+    O.wm.save_as_mainfile(filepath=path)
+    put(kind, 1)
+    was[1] = shown()
+    O.ed.undo_push(message="act")
+    act(kind, 2, was)
+    n = ids()
+    O.ed.undo()
+    look()
+    assert shown() == was[1] and not made(n), (kind, shown(), made(n))
+    return was
+
+
+def right(path, order, was, what):
+    """Opened again: the scene and every place from the last down are what they were, and no step is lost or made"""
+    n = ids()
+    T.opened(path)
+    look()
+    end = places()
+    for g in (None, *range(end, end - len(order), -1), *range(end - len(order) + 1, end + 1)):
+        if g is not None:
+            runtime.global_goto(C, g, True)
+            look()
+        i = order[0 if g is None else end - g]
+        assert shown() == was[i], (what, "place", g, "of", end, "holds", shown(), "not", was[i])
+        assert not made(n), (what, "place", g, "made", made(n))
+
+
+def turned_off(path):
+    H.hindsight.unregister()
+    try:
+        O.wm.save_mainfile()
+    finally:
+        H.hindsight.register()
+
+
+WAYS = {"save": lambda p: O.wm.save_mainfile(), "save as": lambda p: O.wm.save_as_mainfile(filepath=p),
+        "a copy": lambda p: O.wm.save_as_mainfile(filepath=p, copy=True),
+        "incremental": lambda p: O.wm.save_mainfile(incremental=True), "turned off": turned_off}
+
+
+def test_a_save_keeps_what_ctrl_z_showed():
+    wrong = []
+    for kind in ("value", "mesh"):
+        for way, save in WAYS.items():
+            path = os.path.join(T.TMP, "shown.blend")
+            was, n = undone(kind, path), ids()
+            other = path[:-6] + " 2.blend"
+            save(other)
+            look()
+            steps = made(n)
+            O.wm.save_mainfile()
+            look()
+            try:
+                assert steps == made(n) == ["Undo in Blender"], (kind, way, "made", steps, made(n))
+                right(other if way in ("save as", "a copy") else bpy.data.filepath, [1, 2, 0], was, (kind, way))
+            except AssertionError as e:
+                wrong.append(e.args[0])
+    assert not wrong, wrong
+
+
+def test_saved_and_a_crash_after_more_acts():
+    wrong = []
+    for kind in ("value", "mesh"):
+        path = os.path.join(T.TMP, "crash.blend")
+        was = undone(kind, path)
+        O.wm.save_mainfile()
+        look()
+        for i in (3, 4):
+            act(kind, i, was)
+        persistence.current_journal().flush()
+        try:
+            with T.mock.patch.object(persistence, "_left", lambda: None):
+                right(path, [4, 3, 1, 2, 0], was, kind)
+        except AssertionError as e:
+            wrong.append(e.args[0])
+    assert not wrong, wrong
+
+
+try:
+    for name, fn in list(globals().items()):
+        if name.startswith("test_") and (len(sys.argv) < 2 or not sys.argv[0].endswith(".py") or sys.argv[1] in name):
+            H.run(fn)
+finally:
+    shutil.rmtree(T.TMP, ignore_errors=True)
 H.finish()
