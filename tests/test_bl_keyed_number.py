@@ -738,6 +738,111 @@ def test_a_number_typed_before_recording_began_stays():
         shows(0.7)
 
 
+def key_in_one_go(v, sock=out, path=PATH):
+    sock().default_value = v
+    D.materials["Paint"].node_tree.keyframe_insert(path, frame=C.scene.frame_current)
+
+
+def places_of_a_key(v, sock=out, path=PATH, below=True):
+    """Typed and keyed in one go is one step: the place before it shows what was there, to the last digit, from both ends."""
+    def now():
+        x = sock().default_value
+        return x if isinstance(x, float) else list(x)
+    was, before = now(), steps()
+    key_in_one_go(v, sock, path)
+    done("Value")
+    done()
+    assert before < steps() and len(steps() - before) == 1, (before - steps(), steps() - before)
+    then = now()
+    D.objects["Box"].location.x += 1
+    done("Move")
+    all_steps = steps()
+    below = ((0, None), (-2, was), (-1, then), (0, None), (-1, then), (-2, was)) if below else ()
+    for at, want in ((-1, then), (-2, was), (-1, then), (None, then), (-2, was), (None, then), *below):
+        go(at)
+        done()
+        done()
+        assert want is None or now() == want, (at, now(), want)
+    assert steps() == all_steps, (all_steps - steps(), steps() - all_steps)
+
+
+@both
+def test_typed_and_keyed_in_one_go():
+    C.scene.frame_set(10)
+    done()
+    assert 0.4 < out().default_value < 0.5
+    places_of_a_key(0.9)
+
+
+@both
+def test_typed_then_typed_again_and_keyed_in_one_go():
+    C.scene.frame_set(10)
+    done()
+    assert typed(0.7) == 1
+    places_of_a_key(0.9)
+
+
+@both
+def test_a_colour_typed_and_keyed_in_one_go():
+    nt = D.materials["Paint"].node_tree
+    name = nt.nodes.new("ShaderNodeRGB").name
+    path = f'nodes["{name}"].outputs[0].default_value'
+    def sock():
+        return D.materials["Paint"].node_tree.nodes[name].outputs[0]
+    for frame, v in ((1, (0.0, 0.1, 0.2, 1.0)), (20, (1.0, 0.7, 0.4, 1.0))):
+        C.scene.frame_set(frame)
+        key_in_one_go(v, sock, path)
+        done("Colour")
+        done()
+    C.scene.frame_set(10)
+    done()
+    assert 0.1 < sock().default_value[0] < 0.9
+    places_of_a_key((0.9, 0.8, 0.3, 1.0), sock, path, below=False)      # (from below: the number it had at frame 20)
+
+
+@both
+def test_a_file_saved_and_opened_between_a_number_and_its_key():
+    import tempfile
+    C.scene.frame_set(10)
+    done()
+    assert typed(0.7) == 1
+    with tempfile.TemporaryDirectory() as d:
+        path = os.path.join(d, "keyed.blend")
+        bpy.ops.wm.save_as_mainfile(filepath=path)
+        bpy.ops.wm.open_mainfile(filepath=path)
+    done()
+    done()
+    assert 0.4 < out().default_value < 0.5      # (Blender plays the curve when it opens a file)
+    places_of_a_key(0.9, below=False)       # (from below: the 0.7 its step recorded)
+
+
+@both
+def test_an_error_in_what_a_step_holds_costs_no_step():
+    class Planted(dict):
+        def get(self, *_):
+            raise RuntimeError("planted")
+    with mock.patch.object(keyed, "_OWN", Planted()), mock.patch.object(log, "_emit"):
+        assert typed(0.7) == 1
+        assert typed(0.6) == 1
+    there_and_back()
+    shows(0.6)
+
+
+@both
+def test_an_error_while_an_old_curve_is_worked_out_costs_no_step():
+    C.scene.frame_set(10)
+    done()
+    before, files = steps(), {x.session_uid for x in D.user_map()}
+    key_in_one_go(0.9)
+    with mock.patch.object(keyed, "_at", side_effect=RuntimeError("planted")) as planted, mock.patch.object(log, "_emit"):
+        done("Value")
+        done()
+    assert planted.called and len(steps() - before) == 1 and before < steps()
+    assert {x.session_uid for x in D.user_map()} == files
+    there_and_back()
+    shows(0.9)
+
+
 if __name__ == "__main__":
     for test in (test_a_drag_and_then_its_key_stay, test_the_curves_number_typed_after_a_slider_move_is_a_step,
                  test_the_number_shown_typed_on_a_hidden_object_makes_no_step, test_a_key_on_the_number_shown_keeps_it,
@@ -756,6 +861,12 @@ if __name__ == "__main__":
                  test_the_same_number_typed_again_at_another_frame, test_the_slider_at_another_frame_and_then_another_setting,
                  test_what_the_steps_hold_is_kept_until_the_next_step, test_the_end_of_a_material_that_is_gone_is_left_alone,
                  test_a_jump_keeps_nothing_and_leaves_a_material_of_an_older_end,
-                 test_a_node_deleted_on_a_hidden_object_in_the_middle_stops_no_jump, test_a_number_typed_before_recording_began_stays):
+                 test_a_node_deleted_on_a_hidden_object_in_the_middle_stops_no_jump, test_a_number_typed_before_recording_began_stays,
+                 test_typed_and_keyed_in_one_go,
+                 test_typed_then_typed_again_and_keyed_in_one_go,
+                 test_a_colour_typed_and_keyed_in_one_go,
+                 test_a_file_saved_and_opened_between_a_number_and_its_key,
+                 test_an_error_in_what_a_step_holds_costs_no_step,
+                 test_an_error_while_an_old_curve_is_worked_out_costs_no_step):
         H.run(test)
     H.finish()

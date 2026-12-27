@@ -1,7 +1,9 @@
 """Data adapters: whose the number of a keyed Value or RGB node is, the person's or the curve's (#912, see ADAPTERS.md)."""
 from __future__ import annotations
 
+import bisect
 import contextlib
+import struct
 
 import bpy
 from .. import guard, idmap
@@ -16,6 +18,8 @@ _TOUCHED: dict = {}     # (datablock, key) of such a tree -> the state
 _LEFT: dict = {}        # history (0: Global) -> the last step and the frame when the slider left the end (None: of the one that jumps)
 _OWN: dict = {}         # (values of a state, key) -> the record with played numbers, the numbers the steps hold instead
 _END: dict = {}         # node tree -> the last step and the frame, its keyed numbers when the slider left the end, its (datablock, key), the state
+_TYPED: set = set()     # (node tree, node) whose number was the person's when take_curves looked last
+_SEEN: dict = {}        # (values of a state, key) of such a tree -> its record take_curves looked at last
 _TREES = (MAT_PREFIX, NG_PREFIX, LMAT_PREFIX, WORLD_PREFIX, LWORLD_PREFIX)
 
 
@@ -32,6 +36,11 @@ def _curves(nt) -> dict:
     for f in _fcurves(nt.animation_data.action, getattr(nt.animation_data, "action_slot", None)):
         if _live(f) and f.data_path.endswith(".outputs[0].default_value"):
             at.setdefault(f.data_path, {})[f.array_index] = f.evaluate(frame)
+    return _shown(nt, at)
+
+
+def _shown(nt, at) -> dict:
+    """RNA path -> channel -> number, as node -> the number Blender gives it (None: not known)."""
     out = {}
     for p, v in at.items():
         with contextlib.suppress(Exception):        # (its node is gone)
@@ -39,7 +48,7 @@ def _curves(nt) -> dict:
             if n.bl_idname in ("ShaderNodeValue", "ShaderNodeRGB"):
                 r = n.outputs[0].bl_rna.properties["default_value"]     # (Blender clamps what a curve plays)
                 v = {i: min(max(x, r.hard_min), r.hard_max) for i, x in v.items()}
-                out[n.name] = v[0] if n.bl_idname == "ShaderNodeValue" else [v.get(i) for i in range(4)]
+                out[n.name] = v.get(0) if n.bl_idname == "ShaderNodeValue" else [v.get(i) for i in range(4)]
     return out
 
 
@@ -55,10 +64,25 @@ def _number(rec, name):
     return ((rec.get("tree") or {}).get("node") or {}).get(name, {}).get("out")
 
 
-def _with_numbers(rec, nums) -> dict:
-    """A copy of the record with these numbers: the old one may be in a recorded step."""
+def _with_numbers(rec, nums, curve=False) -> dict:
+    """A copy of the record with these numbers: the old one may be in a recorded step. curve: marked as the curve's: a jump
+    there shows what Blender plays, this number only if no curve plays any more."""
     node = rec["tree"]["node"]
-    return {**rec, "tree": {**rec["tree"], "node": {**node, **{n: {**node[n], "out": v} for n, v in nums.items()}}}}
+    new = {n: {**{x: y for x, y in node[n].items() if x != "curve"}, "out": v, **({"curve": True} if curve else {})} for n, v in nums.items()}
+    return {**rec, "tree": {**rec["tree"], "node": {**node, **new}}}
+
+
+def _marked(rec) -> dict:
+    """Node -> its number, where the record says it is the curve's."""
+    node = (rec.get("tree") or {}).get("node") if isinstance(rec, dict) else None
+    return {n: x.get("out") for n, x in (node or {}).items() if isinstance(x, dict) and "curve" in x}
+
+
+def _filled(v, rec):
+    """A curve's number, what it doesn't give (a channel without a curve) from the recorded one."""
+    if isinstance(v, list) and isinstance(rec, list):
+        return [y if x is None else x for x, y in zip(v, rec)]
+    return rec if v is None else v
 
 
 def _take(vals, k, nums) -> None:
@@ -75,6 +99,51 @@ def own_numbers(vals, changes) -> None:
         rec, own = _OWN.get((id(vals), k), (None, {}))
         if own and rec is a:
             changes[k] = (_with_numbers(a, {n: v for n, v in own.items() if not isinstance(b, dict) or _number(b, n) != v}), b)
+
+
+def _at(r, x):
+    """What a recorded curve gives at a frame, None if it isn't plain (Blender's own sum: evaluate_fcurve)."""
+    xs, ys, n = r["co"][::2], r["co"][1::2], len(r["co"]) // 2
+    i = bisect.bisect_right(xs, x) - 1
+    if not n or not 0 <= i < n - 1 and r.get("extrapolation") != "CONSTANT" and x != xs[-1]:
+        return None
+    kind = r["interpolation"][i] if 0 <= i < n - 1 else 0
+    if kind == 0 or xs[i] == x:
+        return ys[max(i, 0)]
+    x0, y0, x3, y3 = xs[i], ys[i], xs[i + 1], ys[i + 1]
+    if kind == 1:
+        return y0 + (y3 - y0) * (x - x0) / (x3 - x0)
+    if kind != 2:
+        return None
+    (hx, hy), (gx, gy) = r["handle_right"][2 * i:2 * i + 2], r["handle_left"][2 * i + 2:2 * i + 4]
+    p, q = (min(1, (x3 - x0) / abs(d)) if d else 1 for d in (hx - x0, x3 - gx))      # (Blender shortens handles that cross)
+    x1, y1, x2, y2 = x0 + p * (hx - x0), y0 + p * (hy - y0), x3 - q * (x3 - gx), y3 - q * (y3 - gy)
+    lo, hi = 0.0, 1.0
+    for _ in range(40):
+        t = (lo + hi) / 2
+        s = 1 - t
+        if s * s * s * x0 + 3 * s * s * t * x1 + 3 * s * t * t * x2 + t * t * t * x3 < x:
+            lo = t
+        else:
+            hi = t
+    return s * s * s * y0 + 3 * s * s * t * y1 + 3 * s * t * t * y2 + t * t * t * y3
+
+
+def _old(nt, rec) -> dict:
+    """Keyed node -> the number its recorded curves give at this frame, by our own sum: right to about 0.00002."""
+    at, frame = {}, bpy.context.scene.frame_current_final
+    for r in rec.get("fcurves") or ():
+        if r["path"].endswith(".outputs[0].default_value") and r.get("interpolation") and not r.get("mute"):
+            chans = at.setdefault(r["path"], {})
+            if (v := _at(r, frame)) is not None:
+                chans[r["index"]] = struct.unpack("f", struct.pack("f", v))[0]
+    return _shown(nt, at)
+
+
+def _near(v, w) -> bool:
+    if isinstance(v, list) and isinstance(w, list):
+        return len(v) == len(w) and all(map(_near, v, w))
+    return isinstance(v, float) and isinstance(w, float) and abs(v - w) <= 1e-4 * max(1, abs(v))
 
 
 def _live_numbers(nt, curves) -> dict:
@@ -100,12 +169,32 @@ def take_curves(idb, vals, new) -> bool:
     typed again after Blender played another one: the record takes the played one. -> did it take one?"""
     took = False
     for k, b in new.items():
-        a = vals.get(k)
-        if a is b or not isinstance(b, dict) or (nt := tree_of(k[1])) is None:
+        if not k[1].startswith(_TREES) or (a := vals.get(k)) is b or not isinstance(b, dict):
+            continue
+        if marked := _marked(a):        # (its action is gone, no jump took the marks off: they are no change)
+            a = vals[k] = _with_numbers(a, marked)
+            took = True
+        if _SEEN.get((id(vals), k)) is b:
+            continue            # (a record looked at is made again only when its tree changed)
+        _SEEN[id(vals), k] = b
+        if (nt := tree_of(k[1])) is None:
             continue
         curves, noted = _curves(nt), nt.session_uid in _NOTED
-        if any(v != _number(b, n) for n, v in _live_numbers(nt, curves).items()) or not _note(nt, curves):
+        live = _live_numbers(nt, curves)
+        act = idmap.uid_of(nt.animation_data.action)
+        _TYPED.update((nt.session_uid, n) for n, v in live.items() if v != curves[n])
+        if any(v != _number(b, n) for n, v in live.items()) or not _note(nt, curves):
             continue            # (kept from before the frame changed, or nothing changed)
+        moved = next((x for x, v in new.items() if x[1].startswith(ACT_PREFIX) and act in x[1] and vals.get(x) != v), None)
+        if moved is not None:       # typed and keyed in one go, or the curve changed: before it the old curve played
+            if isinstance(vals.get(moved), dict) and isinstance(a, dict):
+                nums = {n: _filled(v, _number(a, n)) for n, v in _old(nt, vals[moved]).items()
+                        if (nt.session_uid, n) not in _TYPED and isinstance(_number(a, n), (float, list))}
+                if nums:        # (our sum's last digits are no change)
+                    vals[k] = _with_numbers(a, {n: _number(b, n) if _near(v, _number(b, n)) else v for n, v in nums.items()}, curve=True)
+                    took = True
+            _TYPED.difference_update([(nt.session_uid, n) for n in curves])
+            continue
         played = noted and isinstance(idb, bpy.types.Object) and idb.visible_get()
         nums = {n: v for n, v in curves.items() if isinstance(a, dict) and _number(a, n) not in (None, v)
                 and (_number(b, n) == v or played and _number(b, n) == _number(a, n) and None not in (v if isinstance(v, list) else ()))}
@@ -170,6 +259,8 @@ def settle_curves(vals, k, nt, h) -> None:
     end, kept = _END.get(nt.session_uid, (None, None))[:2]
     if end is None or end != _end(h):
         kept = {}
+    if marked := {n: _filled(curves[n], v) for n, v in _marked(vals[k]).items() if n in curves}:
+        vals[k] = _with_numbers(vals[k], marked)        # the curve's: what Blender plays, not our sum
     for n in curves.keys() | kept.keys() if isinstance(vals[k], dict) else ():     # (a node made again: Blender has its curve off)
         want, sock = _number(vals[k], n), nt.nodes[n].outputs[0]
         if want is not None:
