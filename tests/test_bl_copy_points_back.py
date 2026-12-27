@@ -51,8 +51,8 @@ KNOWN = {"bone's shape": 751, "particle object": 1051, "instance": 1000}      # 
 def steps(): return {(h, e.meta.get("label"), e.meta.get("t"), i) for h, x in runtime.reg().histories.items() for i, e in enumerate(x.entries)}
 
 
-def lost(kind, first):
-    """What is wrong when the copy (first) or what it points at comes back first: the ids decide."""
+def lost(kind, first, then=None):
+    """What is wrong when the copy (first) or what it points at comes back first: the ids decide. then: another walk of the slider."""
     add, source, point, read = KINDS[kind]
     n, real = [2000 if first else 1000], uuid.uuid4
     def ids(): n[0] += -1 if first else 1; return uuid.UUID(int=n[0] << 112 | real().int >> 16)
@@ -71,6 +71,7 @@ def lost(kind, first):
                     copy, lambda: setattr(D.objects["Copy"].location, "x", 3), lambda: setattr(D.objects["Target"].location, "y", 2)):
             E.act(act); seen[runtime.scrub_info(bpy.context)["pos"]] = who(read)
         if (idmap.uid_of(D.objects["Copy"]) < idmap.uid_of(D.objects["Target"])) != first: return ["the ids are not in the order asked for"]
+        if then: return then(read)
         was, top, bad = steps(), max(seen), []
         for p in [*range(top - 1, low - 1, -1), *range(low + 1, top + 1), low, top, low, top - 1, top]:
             E.goto("global", p); E.look()
@@ -80,6 +81,53 @@ def lost(kind, first):
         return bad
     finally:
         uuid.uuid4 = real
+
+
+def together(read):
+    """All three deleted in one step and back: what points comes back before what it points at in one of the two orders."""
+    def kill(): D.batch_remove([D.objects[n] for n in ("Target", "Source", "Copy")])
+    wanted = who(read); E.act(kill); was, top, bad = steps(), runtime.scrub_info(bpy.context)["pos"], []
+    for p in (top - 1, top, top - 1):
+        E.goto("global", p); E.look()
+        if p < top and who(read) != wanted: bad.append(f"all back: {who(read)}, was {wanted}")
+    return bad + ([] if steps() == was else ["the steps are not the same"])
+
+
+def own(read):
+    """Source's own slider over the pointer while Target is deleted, then the scene's own slider brings Target back."""
+    def kill(): D.objects.remove(D.objects["Target"])
+    wanted = who(read)["Source"]; E.act(kill); was = steps()
+    mine, scene = (runtime.reg().history_for(idmap.uid_of(x)) for x in (D.objects["Source"], bpy.context.scene))
+    for h, k in ((mine, 0), (mine, len(mine.entries) - 1), (scene, len(scene.entries) - 1)): runtime._goto_history(h, k, True); E.look()
+    return ([] if who(read)["Source"] == wanted else [f"Target is back: {who(read)}, was {wanted}"]) + ([] if steps() == was else ["the steps are not the same"])
+
+
+def third(): o = D.objects.new("Third", D.objects["Copy"].data); bpy.context.scene.collection.objects.link(o)
+
+
+def depth_set(read, shared=False):
+    """The bevel depth a person set stays (and the bevel object) when the scene's own slider goes back over the copy and forward.
+    shared: another object uses the copy's curve, and the depth is set there."""
+    def deeper(): D.objects["Third" if shared else "Copy"].data.bevel_depth = 0.4
+    if shared: E.act(third)
+    E.act(deeper); h = runtime.reg().history_for(idmap.uid_of(bpy.context.scene))
+    for k in (*range(len(h.entries) - 1, -1, -1), *range(1, len(h.entries) + 1)): runtime._goto_history(h, k, True); E.look()
+    d = D.objects["Copy"].data
+    return [] if (round(d.bevel_depth, 2), read(D.objects["Copy"])) == (0.4, D.objects["Target"]) else [f"depth {d.bevel_depth:.2f}, bevel object {d.bevel_object}"]
+
+
+def depth_set_shared(read): return depth_set(read, True)
+
+
+def in_use(read):
+    """Another object uses the copy's curve and its depth is set after the copy was deleted: the copy that comes back leaves it."""
+    def kill(): D.objects.remove(D.objects["Copy"])
+    def deeper(): D.objects["Third"].data.bevel_depth = 0.4
+    for f in (third, kill, deeper): E.act(f)
+    h = runtime.reg().history_for(idmap.uid_of(bpy.context.scene))
+    runtime._goto_history(h, len(h.entries) - 1, True); E.look()
+    d = D.objects["Third"].data
+    return [] if (round(d.bevel_depth, 2), "Copy" in D.objects, d.users) == (0.4, True, 2) else [f"depth {d.bevel_depth:.2f}, {sorted(D.objects.keys())}, users {d.users}"]
 
 
 def who(read):
@@ -100,6 +148,18 @@ def test_a_copy_points_at_what_it_did():
     assert not red, sorted({*red})
 
 
+def test_what_points_comes_back_before_its_target():
+    red = []
+    for kind, walks in {"bevel object": (together, own, depth_set, depth_set_shared, in_use), "camera's focus": (together, own)}.items():
+        for walk in walks:
+            for first in (False, True):
+                bad = lost(kind, first, walk)
+                print(f"{'ROW' if not bad else 'LOST'} {kind}, {walk.__name__}, {'the copy' if first else 'the other'} has the lower id:", *bad)
+                if bad: red.append((kind, walk.__name__, first))
+    assert not red, red
+
+
 if __name__ == "__main__":
     H.run(test_a_copy_points_at_what_it_did)
+    H.run(test_what_points_comes_back_before_its_target)
     H.finish()
