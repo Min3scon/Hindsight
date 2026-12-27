@@ -1108,6 +1108,7 @@ TESTS = [
     test_a_step_nobody_can_read_costs_its_object_or_the_whole_join,
     test_tied_objects_stop_together_the_others_go_on,
     test_a_damaged_header_with_other_types_counts_as_unread,
+    test_a_damaged_history_key_is_not_taken_for_the_last_number,
     test_many_damaged_pieces_are_read_within_the_limit,
     test_half_a_join_never_comes_back,
     test_every_record_type_last,
