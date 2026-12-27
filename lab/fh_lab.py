@@ -36,5 +36,5 @@ elif part == "sc2":
     for arg in "two", "mesh":
         for n in "new", "base":
             for i in range(6):
-                rc, o = run([os.path.join(HERE, "sc2_timer.py"), "one", "act", n, arg], os.path.join(HERE, "t", n), {"new": "HS_ENG", "base": "HS_BASE_ENG"}[n], tag=f"sc2-{arg}-{n}-{i}", PYTHONHASHSEED=str(i))
+                rc, o = run([os.path.join(HERE, "fh_sc2.py"), "one", "act", n, arg], os.path.join(HERE, "t", n), {"new": "HS_ENG", "base": "HS_BASE_ENG"}[n], tag=f"sc2-{arg}-{n}-{i}", PYTHONHASHSEED=str(i))
                 print("RESULT sc2", i, *[l[7:330] for l in o.splitlines() if l.startswith("RESULT")] or [o[-300:]], sep=" || ", flush=True)
