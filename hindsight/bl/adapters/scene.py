@@ -204,6 +204,8 @@ def write_scene_settings(sc, rec) -> None:
         for path in SCENE_STRUCTS:
             st = _scene_struct(sc, path)
             if st is not None and path in rec:
+                if path == "view_settings" and (rec[path] or {}).get("curve_mapping") and st.curve_mapping is None:
+                    st.use_curve_mapping = True     # #1040: a scene made anew has no curves until they were on once
                 set_struct_values(st, rec[path] or {})
         if isinstance(rec.get("anim"), dict):
             write_anim_of(sc, rec["anim"])
