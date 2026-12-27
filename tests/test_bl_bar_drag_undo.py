@@ -244,7 +244,7 @@ def test_an_image_a_texture_and_a_light_are_taken_again_as_they_were():
     C.scene.hindsight.use_global = True
 
     def make():
-        im, t, li = bpy.data.images.new("Pic", 4, 4), bpy.data.textures.new("Tex", "IMAGE"), bpy.data.lights.new("Li", "SPOT")
+        im, t, li = bpy.data.images.new("Photo", 4, 4), bpy.data.textures.new("Tex", "IMAGE"), bpy.data.lights.new("Li", "SPOT")
         m = bpy.data.materials.new("Mat")
         m.use_nodes = True
         m.node_tree.nodes.new("ShaderNodeTexImage").image = t.image = im
@@ -255,17 +255,17 @@ def test_an_image_a_texture_and_a_light_are_taken_again_as_they_were():
 
     def them():
         return [(x.name, x.session_uid, x.users, x.use_fake_user) for x in (
-            bpy.data.images["Pic"], bpy.data.textures["Tex"], bpy.data.lights["Li"], bpy.data.materials["Mat"])]
+            bpy.data.images["Photo"], bpy.data.textures["Tex"], bpy.data.lights["Li"], bpy.data.materials["Mat"])]
     u = RealUndo()
     try:
         u.op("make", make)
         made, one = them(), runtime.scrub_info(C)["len"]
-        assert bpy.data.textures["Tex"].image == bpy.data.images["Pic"]
+        assert bpy.data.textures["Tex"].image == bpy.data.images["Photo"]
         u.op("move", lambda: T.translate("O", (0, 0, 1)).run())
         before, n = ids(), runtime.scrub_info(C)["len"]
         bar([0, n])
         assert ids() == before and them() == made, f"{them()}, not {made}"
-        assert bpy.data.textures["Tex"].image == bpy.data.images["Pic"]
+        assert bpy.data.textures["Tex"].image == bpy.data.images["Photo"]
         for way in ("undo", "redo"):
             label, problems = u.move(way)
             assert not problems and ids() == before, f"{way} to '{label}': {problems}"
@@ -273,7 +273,7 @@ def test_an_image_a_texture_and_a_light_are_taken_again_as_they_were():
         assert sum(map(len, ids().values())) == sum(map(len, before.values())) + 1, "one move, one step"
     finally:
         u.close()
-    im, ob = bpy.data.images["Pic"], bpy.data.objects["O"]      # (new after an undo)
+    im, ob = bpy.data.images["Photo"], bpy.data.objects["O"]      # (new after an undo)
     H.enter(ob, "TEXTURE_PAINT")
     look()
     n, seen = runtime.scrub_info(C)["len"], {}
@@ -290,7 +290,7 @@ def test_an_image_a_texture_and_a_light_are_taken_again_as_they_were():
     for path in ([0, one], [n + 1], [0, n + 2], [0, n], [n + 2], [0, n + 1]):
         bar(path)
         assert runtime.scrub_info(C)["pos"] == path[-1] and ids() == before, f"{path}: at {runtime.scrub_info(C)['pos']}, {ids()}, not {before}"
-        assert list(bpy.data.images["Pic"].pixels) == seen[path[-1]], f"{path}: other pixels"
+        assert list(bpy.data.images["Photo"].pixels) == seen[path[-1]], f"{path}: other pixels"
     assert len(seen) == 4 and len({str(v) for v in seen.values()}) == 3
 
 

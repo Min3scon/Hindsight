@@ -11,7 +11,7 @@ from ...core import codec
 from ...core.types import MISSING
 from .. import idmap, log
 from . import core, materials
-from .core import HELD, SHOWN, note_name, refused, set_aside, take_again
+from .core import HELD, SHOWN, keep_paint, note_name, refused, set_aside, take_again
 from .idprops import _ID_EMPTY4, _ID_EMPTY5, id_props, write_id_props
 from .keys import (
     COLL_NAMES, DNA_PREFIX, IDPROPS_KEY, INV_GROUPS, INV_LOOSE, LMAT_PREFIX, LOOSE_PREFIXES, LPROPS_PREFIX,
@@ -284,14 +284,6 @@ def _load_snapshot(uid, rec, values, recorded):
     return got
 
 
-def _keep_paint(old, new) -> None:
-    """A snapshot holds no pixels of an image painted and not saved: its copy gets them."""
-    if isinstance(old, bpy.types.Image) and old.is_dirty and len(old.pixels) == len(new.pixels) > 0:
-        px = np.empty(len(old.pixels), np.float32)
-        old.pixels.foreach_get(px)
-        new.pixels.foreach_set(px)
-
-
 def _snapshots_back(values: dict, recorded=None, replace: bool = False, colls: bool = False) -> None:
     """D154: a file-level datablock deleted since is made again from its snapshot, with its id (before the
     other writers). replace: after them, one that still differs from its snapshot is replaced by it (what
@@ -326,7 +318,7 @@ def _snapshots_back(values: dict, recorded=None, replace: bool = False, colls: b
             if new is None:
                 continue
             if old is not None:
-                _keep_paint(old, new)
+                keep_paint(old, new)
                 old.user_remap(new)
                 idmap.unnote(old)
                 old.pop(idmap.UID_PROP, None)

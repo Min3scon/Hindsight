@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import bpy
+import numpy as np
 import math
 import struct
 from itertools import repeat
@@ -226,7 +227,8 @@ def set_aside(coll: str, idb) -> bool:
         tree = getattr(idb, "node_tree", None)
         for x in (idb, tree):               # what it uses may go too
             getattr(x, "animation_data_clear", bool)()
-        if tree is not None:
+        # (5.x gives every light nodes: kept, or it isn't the same one, unless they use something)
+        if tree is not None and (coll != "lights" or any(getattr(n, p, None) for n in tree.nodes for p in ("image", "node_tree", "ies"))):
             tree.nodes.clear()
         if getattr(idb, "image", None):
             idb[HELD] = idmap.uid_of(idb.image) or ""       # (take_again puts it back)
@@ -235,6 +237,14 @@ def set_aside(coll: str, idb) -> bool:
         idb.use_fake_user = False
         idb.name = HELD
     return True
+
+
+def keep_paint(old, new) -> None:
+    """A snapshot holds no pixels of an image painted and not saved: its copy gets them."""
+    if isinstance(old, bpy.types.Image) and old.is_dirty and len(old.pixels) == len(new.pixels) > 0:
+        px = np.empty(len(old.pixels), np.float32)
+        old.pixels.foreach_get(px)
+        new.pixels.foreach_set(px)
 
 
 def take_again(idb, name: str, fake: bool) -> None:
