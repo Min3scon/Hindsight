@@ -174,6 +174,7 @@ def case(kind, where, removed, first):
     back("session")
     bpy.ops.wm.save_as_mainfile(filepath=f, compress=False)
     table = where == "below" or removed         # (else our table of files names it, as the .blend itself does)
+    assert table or own, "Blender itself doesn't name it"
     if ours := {x for x in raw_names(f) - own if table or x[0] != b"DATA"}:
         bad.append(f"raw bytes named {sorted(ours)[:3]}")
     if n := stored(f, table):
@@ -299,6 +300,158 @@ def test_a_line_cut_short():
     print("RESULT ok  a line cut short", flush=True)
 
 
+def everything(up) -> list:
+    """In memory, of every kind with a file: one with a user, one without, and libraries in every state. Their files' names."""
+    names = []
+
+    def new(n):
+        names.append(n)
+        return f"{up}/{n}"
+
+    def lib(n, inner=""):
+        p, me = new(n), D.meshes.new(n)
+        if inner:
+            with D.libraries.load(inner, link=True) as (src, dst):
+                dst.meshes = src.meshes[:1]
+        ob = D.objects.new(n, dst.meshes[0] if inner else me)
+        D.libraries.write(p, {ob})
+        D.objects.remove(ob)
+        D.meshes.remove(me)
+        for x in list(D.libraries):
+            D.libraries.remove(x)
+        return p
+
+    def link(p, what="objects"):
+        with D.libraries.load(p, link=True) as (src, dst):
+            setattr(dst, what, getattr(src, what)[:1])
+        return getattr(dst, what)[0]
+
+    lone, used, gone_, inner, late, local = map(lib, ("lone.blend", "used.blend", "gone.blend", "inner.blend", "late.blend", "local.blend"))
+    outer, outer2 = lib("outer.blend", inner), lib("outer2.blend", late)
+    for k in ("without", "with"):
+        for ext, load in (("i.png", D.images.load), ("c.png", D.movieclips.load), ("s.wav", D.sounds.load), ("t.txt", D.texts.load),
+                          ("v.vdb", lambda p: D.volumes.new(p[-9:]))):
+            p = new(k + "_" + ext)
+            shutil.copy(f"{up}/a.{ext[2:]}", p) if os.path.exists(f"{up}/a.{ext[2:]}") else open(p, "wb").close()
+            d = load(p)
+            d.filepath = p
+            d.use_fake_user = k == "with"
+    m = D.materials.new("NoUser")
+    m.use_nodes = True
+    m.node_tree.nodes.new("ShaderNodeTexImage").image = D.images.load(shutil.copy(f"{up}/a.png", new("nousers_i.png")))
+    to = C.scene.collection.objects
+    link(lone)
+    for p in (used, outer, outer2, gone_):
+        to.link(link(p))
+    D.objects.remove(next(o for o in D.objects if o.name == "gone.blend"))
+    D.objects.new("NoUser", link(local, "meshes"))              # (an object Blender doesn't write)
+    ob = D.objects.new("Late", link(late, "meshes"))            # used here, now only by another library
+    to.link(ob)
+    D.objects.remove(ob)
+    return names
+
+
+def test_only_what_blender_writes():
+    """Blender keeps files in memory that it doesn't write: our table names whole exactly those it does write."""
+    got = []
+    for ours in (False, True):
+        H.fresh(register=ours)
+        t = os.path.realpath(tempfile.mkdtemp(prefix=WHO.decode())).replace("\\", "/")
+        files(t)
+        f = f"{t}/p/f.blend"
+        H.make_mesh(8, name="O")
+        names = everything(f"{t}/up")
+        if ours:
+            L.track_all()
+            datarec.finish_operation("start")
+            for n in names:
+                paths.hide(f"{t}/up/{n}")
+        bpy.ops.wm.save_as_mainfile(filepath=f, compress=False, relative_remap=False)
+        there_ = [x.replace(b"\\\\", b"\\") for _c, _a, x in raw_names(f)]
+        got.append({n for n in names if any(b"\\up\\" + n.encode() in x for x in there_)})
+        codes = {n: {c for c, _a, x in raw_names(f) if b"\\up\\" + n.encode() in x.replace(b"\\\\", b"\\")} for n in names}
+    table = {os.path.basename(q.replace("\\", "/")) for q in runtime.reg().files_out.values()}
+    print("RESULT", "ok " if got[0] == got[1] == table else "BAD", "Blender writes", sorted(got[0]), "with us more", sorted(got[1] - got[0]),
+          [codes[n] for n in sorted(got[1] - got[0])],
+          "table more", sorted(table - got[0]), "less", sorted(got[0] - table), flush=True)
+    assert got[0] == got[1] == table and {"used.blend", "with_i.png"} <= got[0] and not {"gone.blend", "without_i.png"} & got[0]
+
+
+def test_a_library_no_longer_used():
+    """A linked object a modifier used: the modifier removed, the object deleted. Blender writes no library, and we name none."""
+    H.fresh()
+    prefs.FORCE["record_scope"] = "EVERYTHING"
+    t = os.path.realpath(tempfile.mkdtemp(prefix=WHO.decode())).replace("\\", "/")
+    files(t)
+    f = f"{t}/p/f.blend"
+    H.make_mesh(8, name="O")
+    L.track_all()
+    datarec.finish_operation("start")
+    for g in (lambda: add("library", f"{t}/up/a.png"), lambda: gone("library"),
+              lambda: D.objects.remove(next(o for o in D.objects if o.library))):
+        g()
+        C.view_layer.update()
+        bpy.ops.ed.undo_push(message="act")
+        datarec.finish_operation("act")
+        look()
+    was = ents()
+    assert paths._BY[2] and runtime.reg().files, "no step names the library"
+    bpy.ops.wm.save_as_mainfile(filepath=f, compress=False)
+    assert not any(c == b"LI\0\0" for _p, c, _n in multires.blend_blocks(open(f, "rb").read())), "Blender itself writes the library"
+    assert not raw_names(f) and not stored(f, True), (sorted(raw_names(f))[:2], stored(f, True))
+    want = places()
+    bpy.ops.wm.save_as_mainfile(filepath=f, compress=False)
+    bpy.ops.wm.open_mainfile(filepath=f)
+    look()
+    assert places() == want and ents() == was, (places(), want, len(ents() ^ was))
+    print("RESULT ok  a library no longer used", want, flush=True)
+
+
+def test_a_damaged_table():
+    """The table of files damaged in any way costs at most the names: the file opens, its steps play, none is made or lost."""
+    H.fresh()
+    prefs.FORCE["record_scope"] = "EVERYTHING"
+    t = os.path.realpath(tempfile.mkdtemp(prefix=WHO.decode())).replace("\\", "/")
+    files(t)
+    H.make_mesh(8, name="O")
+    L.track_all()
+    datarec.finish_operation("start")
+    for g in (lambda: add("library", f"{t}/up/a.png"), lambda: add("image", f"{t}/up/a.png"), lambda: gone("library")):
+        g()
+        C.view_layer.update()
+        bpy.ops.ed.undo_push(message="act")
+        datarec.finish_operation("act")
+        look()
+    want, was, for_file, doc_of = places(), ents(), paths.for_file, persist._registry_doc
+    assert any(x[0] for x in want) and any(x[1] for x in want), want
+    w = f"{t}/up/a.png"
+    bad = {"list": [["hs:1", w]], "flat list": [1, 2], "string": "hs:", "number": 7, "null": None, "true": True, "wrong keys": {"": w, w: w, "hs:": w},
+           "wrong values": lambda d: dict(zip(d, (5, None, [w], {}))), "zero bytes": lambda d: dict.fromkeys(d, "C:/\0x"), "missing": ...}
+    for what, x in bad.items():
+        paths.for_file = lambda *a: x(for_file(*a) or runtime.reg().files) if callable(x) else x
+        if x is ...:
+            paths.for_file = for_file
+            persist._registry_doc = lambda *a: json.dumps({k: v for k, v in json.loads(doc_of(*a)).items() if k != "files"}).encode()
+        try:
+            bpy.ops.wm.save_as_mainfile(filepath=f"{t}/p/f.blend", compress=False)
+        finally:
+            paths.for_file, persist._registry_doc = for_file, doc_of
+        for pc in (True, False):                # this PC, and one that never saw these files
+            if not pc:
+                os.remove(paths._pc())
+                paths._PC.clear()
+                paths._READ[0] = -1
+            bpy.ops.wm.open_mainfile(filepath=f"{t}/p/f.blend")
+            look()
+            got = places()
+            assert ents() == was, (what, pc, len(was - ents()), "lost", len(ents() - was), "made")
+            assert len(got) == len(want) and (got == want if pc else [g[2] for g in got] == [g[2] for g in want]), (what, pc, got, want)
+            assert not held(), (what, pc, "a whole path in a step")
+        for n in ("a.png", "a.blend"):          # (the PC knows them again)
+            paths.hide(f"{t}/up/{n}")
+        print("RESULT ok  damaged table:", what, flush=True)
+
+
 def test_image(): all_of("image")
 def test_sound(): all_of("sound")
 def test_clip(): all_of("clip")
@@ -308,6 +461,7 @@ def test_library(): all_of("library")
 
 if __name__ == "__main__":
     print("RESULT product", runtime.__file__)
-    for t in (test_old_file, test_old_file_worked_on_and_undone, test_a_line_cut_short, test_image, test_sound, test_clip, test_volume, test_library):
+    for t in (test_old_file, test_old_file_worked_on_and_undone, test_a_line_cut_short, test_only_what_blender_writes, test_a_library_no_longer_used,
+              test_a_damaged_table, test_image, test_sound, test_clip, test_volume, test_library):
         H.run(t)
     H.finish()

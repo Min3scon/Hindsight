@@ -586,7 +586,8 @@ def _settings_from_doc(reg, doc, found) -> dict:
     reg.preserve_modes = bool(doc.get("preserve_modes", True))
     reg.by_object = dict(doc.get("by_object", {}))
     saved = doc.get("saved")
-    reg.files = dict(doc.get("files") or {})
+    files = doc.get("files")            # damaged, it costs at most the names
+    reg.files = {t: q for t, q in files.items() if t.startswith("hs:") and isinstance(q, str)} if isinstance(files, dict) else {}
     reg.whole_paths = "files" not in doc
     # notes that can't be read: one that can't be read for every object, so none counts as unchanged
     reg.saved = dict(saved) if isinstance(saved, dict) else {} if saved is None else dict.fromkeys(reg.by_object)
