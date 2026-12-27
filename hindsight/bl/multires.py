@@ -100,6 +100,10 @@ def _digest_of(folder: str, salt: str) -> str:
     return salt + hashlib.pbkdf2_hmac("sha256", folder.encode("utf-8", "surrogateescape"), salt.encode(), 100_000, 4).hex()
 
 
+def folder_mark(folder: str) -> str:
+    return _digest_of(_whole(folder), idmap.uid_of(bpy.data.scenes[0]) or "")
+
+
 def file_mark(idb) -> list:
     """[the digest of a folder / the file's path from there] of a file named relative to the .blend: a save into
     another folder writes that path anew (#1064). Never the folder itself: people give their .blend files away."""
@@ -110,7 +114,7 @@ def file_mark(idb) -> list:
     while tail.startswith("../"):
         tail = tail[3:]
     tail = "/" + os.path.normcase(tail).replace("\\", "/")
-    return [_digest_of(_whole(p).removesuffix(tail), idmap.uid_of(bpy.data.scenes[0]) or "") + tail]
+    return [folder_mark(_whole(p).removesuffix(tail)) + tail]
 
 
 def same_file(rec, path: str, idb) -> bool:

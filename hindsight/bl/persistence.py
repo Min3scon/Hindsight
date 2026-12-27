@@ -35,7 +35,7 @@ from ..core.journal import Journal
 from ..core.registry import Registry
 from ..core.step import ids_in
 from ..core.types import SETTINGS
-from . import guard, idmap, log, runtime
+from . import guard, idmap, log, paths, runtime
 
 TEXT_NAME = ".hindsight_history"
 DATA_PROP = "hindsight_data"            # base64 text: earlier builds (read; never written since R061)
@@ -837,7 +837,7 @@ def on_save_pre(*args, turning_off=False) -> None:
         if not _PROTECT["embed"]:          # else: history from a newer Hindsight, kept exactly as it was
             # Format 5 (dev/FORMAT5_LAYOUT.md): the stub, and the parts, which on_save_post takes back. Anything
             # that can go wrong in building them happens here, before the stored copy is touched.
-            index, parts = persist.registry_to_format5(reg, _codec())
+            index, parts = persist.registry_to_format5(reg, _codec(), paths.for_file(reg, _handler_path(args)))
             group = {"index": index, "index_copy": index}
             group.update({uid: {} for uid in parts})
             del index                   # #125: the step parts go over one at a time (hand_over)

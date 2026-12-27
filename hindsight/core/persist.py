@@ -240,12 +240,12 @@ class _Part:
         parts), each with the bytes it holds (the packer swaps them whole, which a save then sees)."""
         self.keys = [(weakref.ref(e), id(e._bc)) for e in entries]
 
-    def own(self) -> None:
+    def own(self, shared) -> None:
         """#125: each packed step whose bytes this step part was built from is read out of it from now on, so it
         lets go of its own bytes (a raw step stays raw for the packer)."""
         for k, (ref, bc) in enumerate(self.keys):
             e = ref()
-            if e is not None and e.step is None and id(e._bc) == bc:
+            if e is not None and e.step is None and id(e._bc) == bc and not shared.get(id(e)):
                 e._bc = (Slice(self, self.offs[k], self.lens[k]), self.crcs[k])
                 self.keys[k] = (ref, id(e._bc))
 
@@ -312,19 +312,29 @@ def _history_parts(h, cached, loc, step_bytes, built: list) -> list:
     return out
 
 
-def registry_to_format5(reg, codec: str = "auto"):
+def registry_to_format5(reg, codec: str = "auto", shared=None):
     """(index part, {history uid: [step parts]}): every step of the registry, in step parts of up to PART_LIMIT
     bytes of steps (a bigger step gets one of its own). The steps are copied, never decoded. #65: only the steps
     added since the step parts in `reg.parts` (the last save's, or the ones read at open) are encoded, and only
-    the step parts they changed are built; `reg.parts` becomes this save's."""
+    the step parts they changed are built; `reg.parts` becomes this save's.
+    shared: {id(step): (bytes, CRC-32) the file gets instead of the step's own, or None} (#1067); the session keeps its own."""
+    shared = shared or {}
     hists = list(reg.histories.values())
     old = getattr(reg, "parts", None) or {}
     locs = {h.uid: _located(old.get(h.uid, ())) for h in hists}
-    raw = [e for h in hists for e in h.entries if e.step is not None and id(e) not in locs[h.uid]]
+    for loc in locs.values():
+        for e in (e for h in hists for e in h.entries if id(e) in shared and id(e) in loc):
+            p, k = loc[id(e)]
+            crc = (shared[id(e)] or e._bc)[1]
+            if crc is not None and crc != p.crcs[k]:
+                del loc[id(e)]          # the last save's bytes name its files as they were for that file
+    raw = [e for h in hists for e in h.entries if e.step is not None and id(e) not in locs[h.uid] and not shared.get(id(e))]
     SAVE_WORK.update(encoded=len(raw), built=0)
     done = _encode_raw(raw, codec)
 
     def step_bytes(e, loc):
+        if shared.get(id(e)):
+            return shared[id(e)]
         b, c = e._bc                    # R046: packed steps carry their CRC-32
         if b is not None:
             return (b.view() if type(b) is Slice else b), c
@@ -348,7 +358,7 @@ def registry_to_format5(reg, codec: str = "auto"):
     index = ENGINE.index_build(_registry_doc(reg, FORMAT5, hjson))
     del locs, done
     for p in built:                     # only once every step part is built: a save that fails changes no step
-        p.own()
+        p.own(shared)
     reg.parts = new
     return index, out
 
