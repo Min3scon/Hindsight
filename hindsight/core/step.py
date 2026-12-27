@@ -129,7 +129,18 @@ def _dec_value(v):
 def records_to_bytes(records: list) -> bytes:
     out = [[r.adapter, r.target, [[p, _enc_value(o), _enc_value(n)] for p, (o, n) in r.changes.items()]]
            for r in records]
-    return json.dumps(out, separators=(",", ":"), allow_nan=True).encode("utf-8")
+    return no_paths(json.dumps(out, separators=(",", ":"), allow_nan=True)).encode("utf-8")
+
+
+PATHS = {"filepath"}      # the names of the properties Blender marks as a path (bl/adapters/core.py)
+_TOKEN = re.compile(r'(?<=":)"hs:[0-9a-f]{16}/(?:[^"\\]|\\.)*"')
+write_path = read_path = str       # bl/paths.py: a whole path as its token, and back
+
+
+def no_paths(s: str, f=None) -> str:
+    """JSON with the whole path of every such property put through f: a step's bytes hold a token (#1067)."""
+    return re.sub(rf'"({"|".join(sorted(PATHS))})":("(?:[^"\\]|\\.)+")',
+                  lambda m: f'"{m[1]}":{json.dumps((f or write_path)(json.loads(m[2])))}', s)
 
 
 _LIB = re.compile(r'(?<!\\)"lib:(?:[^"\\]|\\.)*"')
@@ -139,6 +150,8 @@ read_ref = str       # bl/idmap.py: a reference to data from another file, as th
 def text_of(b) -> str:
     """JSON as text. A reference recorded before #1067 holds a whole path: never compared with a token as another file."""
     s = bytes(b).decode("utf-8")
+    if '":"hs:' in s:
+        s = _TOKEN.sub(lambda m: json.dumps(read_path(json.loads(m[0]))), s)
     return _LIB.sub(lambda m: json.dumps(read_ref(json.loads(m[0]))), s) if '"lib:' in s else s
 
 

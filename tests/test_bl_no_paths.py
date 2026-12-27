@@ -1,7 +1,7 @@
 import os, sys; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 """#1067: people give their .blend files away. A saved file names no folder of the person (but where Blender itself does), and
 the slider still finds each file: in the session, after a save, reopened, saved elsewhere, moved, and without the PC's private file."""
-import base64, contextlib, glob, json, shutil, subprocess, tempfile
+import base64, contextlib, glob, json, re, shutil, subprocess, tempfile
 
 import bpy
 import tests.harness as H
@@ -438,6 +438,59 @@ def test_a_modifiers_file():
             new = [e.meta["label"] for h in runtime.reg().histories.values() for e in h.entries if (h.uid, e.seq) not in was]
             assert was <= ents() and new in ([], [runtime.OUTSIDE_LABEL][:NO_MAP and used and not pc]), (used, pc, len(was - ents()), "lost", new, "made")
     print("RESULT ok  a modifier's file", flush=True)
+
+
+def test_any_path_property():
+    """What Blender marks as a path in any struct: no step names it whole, and the slider brings each value back."""
+    H.fresh()
+    prefs.FORCE["record_scope"] = "EVERYTHING"
+    t = os.path.realpath(tempfile.mkdtemp(prefix=WHO.decode())).replace("\\", "/")
+    files(t)
+    f = f"{t}/p/f.blend"
+    H.make_mesh(8, name="O")
+    L.track_all()
+    datarec.finish_operation("start")
+    C.scene.hindsight.use_global = True
+    ob = lambda: D.objects["O"]
+    get = {"cache": lambda: (ob().modifiers["Ca"], "filepath"), "ocean": lambda: (ob().modifiers["Oc"], "filepath"),
+           "fluid": lambda: (ob().modifiers["Fl"].domain_settings, "cache_directory"), "render": lambda: (C.scene.render, "filepath")}
+
+    def fluid():
+        ob().modifiers.new("Fl", "FLUID").fluid_type = "DOMAIN"
+    acts = [lambda: ob().modifiers.new("Ca", "MESH_CACHE"), lambda: ob().modifiers.new("Oc", "OCEAN"), fluid]
+    acts += [lambda k=k, d=d: setattr(*get[k](), f"{t}/{d}/{k}" + "/" * (k == "render")) for d in ("up", "q") for k in get]
+    whole = lambda k: os.path.normcase(os.path.abspath(bpy.path.abspath(getattr(*get[k]()).replace("\\", "/"))))
+    for g in acts:
+        act(g)
+    n = runtime.scrub_info(C)["len"]
+
+    def right(when):
+        for back, d in ((4, "up"), (0, "q")):
+            runtime.global_goto(C, n - back)
+            look()
+            got = {k: whole(k) for k in get}
+            assert all(w == os.path.normcase(os.path.abspath(f"{t}/{d}/{k}")) for k, w in got.items()), (when, back, got)
+        assert C.scene.render.filepath[-1] in "/\\"
+    right("unsaved")
+    was = ents()
+    for dest in (f, f, f"{t}/q/g.blend"):
+        bpy.ops.wm.save_as_mainfile(filepath=dest, compress=False)
+        look()
+        bpy.ops.wm.open_mainfile(filepath=dest)
+        look()
+        assert ents() == was, (dest, len(was - ents()), len(ents() - was))
+        for h in runtime.reg().histories.values():
+            for e in h.entries:
+                held = step.packed_records(e.blob) if e.step is None else step.records_to_bytes(e.step.records or [])
+                assert WHO not in held.lower(), held[:600]
+        raw = open(dest, "rb").read().lower()
+        texts = {raw[max(0, i.start() - 90):i.end() + 30] for x in (WHO, WHO.decode().encode("utf-16-le")) for i in re.finditer(re.escape(x), raw)}
+        ours = [x for x in texts if b'"filepath"' in x or b'"cache_directory"' in x or b"hs:" in x]
+        if not C.scene.render.filepath.startswith("//"):        # (the one in use now, which Blender writes whole itself)
+            ours = [x for x in ours if b"render" not in x[90:]]
+        assert not ours, ours
+        right(dest[len(t):])
+        assert ents() == was
 
 
 def test_a_library_no_longer_used():

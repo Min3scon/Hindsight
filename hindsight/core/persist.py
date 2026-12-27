@@ -195,6 +195,10 @@ def _hist_doc(h) -> dict:
 
 
 def _registry_doc(reg, fmt: int, hjson: list) -> bytes:
+    from .step import no_paths
+    saved = getattr(reg, "saved", None) or {}
+    if f := getattr(reg, "note_path", None):
+        saved = json.loads(no_paths(json.dumps(saved, separators=(",", ":")), f))
     doc = {
         "version": fmt,
         "format": fmt,
@@ -205,7 +209,7 @@ def _registry_doc(reg, fmt: int, hjson: list) -> bytes:
         "by_object": dict(reg.by_object),
         "disabled": sorted(getattr(reg, "disabled", ()) or ()),
         "everything": sorted(getattr(reg, "everything", ()) or ()),
-        "saved": getattr(reg, "saved", None) or {},
+        "saved": saved,
         "files": getattr(reg, "files_out", {}),
         "histories": hjson,
     }

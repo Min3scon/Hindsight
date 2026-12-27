@@ -6,6 +6,7 @@ import numpy as np
 import math
 import struct
 from itertools import repeat
+from ...core.step import PATHS      # noted as their struct is first read (#901)
 from ...core.types import MISSING
 from .. import idmap, log
 from .drivers import animated_slots, with_current, without_driven
@@ -447,9 +448,6 @@ _UI_PROPS = frozenset({"rna_type", "show_expanded", "is_override_data_editable",
                        "error_location", "error_rotation", "is_override_data", "show_in_editmode",
                        "show_on_cage", "show_viewport_toggle", "is_active", "set_inverse_pending"})
 _PROPS: dict = {}         # (struct type, skip set, skip prefixes) -> ((identifier, type, is_enum_flag), ...)
-
-
-PATHS = {"filepath"}      # the names of the properties Blender marks as a path, noted as their struct is first read (#901)
 
 
 def _props(st, skip, skip_prefix):

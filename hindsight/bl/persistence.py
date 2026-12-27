@@ -926,6 +926,7 @@ def on_save_pre(*args, turning_off=False) -> None:
             # that can go wrong in building them happens here, before the stored copy is touched.
             from . import paths
             reg.files_out = paths.for_file(reg, _handler_path(args))
+            reg.note_path = None if bpy.data.filepath else paths.as_first_saved(_handler_path(args))
             index, parts = persist.registry_to_format5(reg, _codec())
             group = {"index": index, "index_copy": index}
             group.update({uid: {} for uid in parts})

@@ -53,11 +53,34 @@ def show(p: str, ask=False) -> str:
     return _PC.get(p) or p.rpartition("/")[2]
 
 
+def _norm(p: str) -> str:
+    return os.path.join(os.path.normpath(p), "") if p[-1:] in ("/", "\\") else os.path.normpath(p)      # (a folder's last slash counts)
+
+
+def _write_path(p: str) -> str:
+    """A path property's value in a step: "//" as Blender has it, and Blender's own default, name nobody's folder."""
+    return p if p.startswith("//") or p.rstrip("/\\") == "/tmp" else hide(p)
+
+
+def _read_path(t: str) -> str:
+    q = show(t)
+    return _rel(q, os.path.dirname(bpy.data.filepath)) if t in _REL and bpy.data.filepath and isabs(q) else q
+
+
+step.write_path, step.read_path = _write_path, _read_path
+
+
+def as_first_saved(path: str):
+    """How Blender's first save, to path, writes a whole path: so it stands in the notes too."""
+    base = os.path.dirname(os.path.abspath(path))
+    return lambda p: _rel(p, base) if os.path.isabs(p) and not p.startswith("//") else p
+
+
 def hide(p: str) -> str:
     if p.startswith(MARK) or not (bpy.data.filepath if p.startswith("//") else isabs(p) or p[:1] in ("/", "\\")):
         return p
     other = os.name == "nt" and p[0] in "/\\" and p[1:2] not in ("/", "\\")       # another system's: kept as it is
-    files, w = runtime.reg().files, p if other else os.path.normpath(bpy.path.abspath(p))
+    files, w = runtime.reg().files, p if other else _norm(bpy.path.abspath(p))
     if _BY[0] is not files or _BY[1] != (len(files), len(_PC), bpy.data.filepath):
         _pc()
         _BY[2] = {**{os.path.normcase(show(t)): t for t in (*_PC, *files)}, **{w: t for t, w in _LOST.items()}}
@@ -96,6 +119,8 @@ def clean_old(reg) -> None:
     shortcut: not the packed mesh of a Multires step; when "Record Multires" is no longer off by default."""
     from .adapters import loose
     multires.unnamed(multires.every())
+    step.PATHS.update(p.identifier for n in dir(bpy.types) if (r := getattr(getattr(bpy.types, n), "bl_rna", None)) for p in r.properties
+                      if getattr(p, "subtype", "") in ("FILE_PATH", "DIR_PATH") and not p.is_runtime and p.identifier != "default_value")
     dna: dict = {}
 
     @functools.lru_cache(16)        # a step's old value is the one before's new one
@@ -122,7 +147,7 @@ def clean_old(reg) -> None:
         for e in h.entries:
             try:
                 was = b"" if e.step is not None else step.packed_records(e.blob)
-                if e.step is None and (b'"@ls:' not in was and b'"lib:' not in was or step.is_wall(e.blob)):
+                if e.step is None and (b'"@ls:' not in was and b'"lib:' not in was and step.no_paths(t := was.decode()) == t or step.is_wall(e.blob)):
                     continue
                 s = e.step or step.step_from_bytes(e.blob)      # (not the door: also what the slider can't get to)
                 for p, (a, b) in ((p, v) for r in s.records or () for p, v in r.changes.items()):
@@ -141,7 +166,7 @@ def clean_old(reg) -> None:
 
 def _rel(w: str, base: str) -> str:
     near = os.path.splitdrive(w)[0].lower() == os.path.splitdrive(base)[0].lower()
-    return "//" + os.path.relpath(w, base).replace("\\", "/") if near else w
+    return "//" + os.path.relpath(w, base).replace("\\", "/") + "/" * (w[-1:] in ("/", "\\")) if near else w
 
 
 def named_again(idb) -> None:
@@ -160,7 +185,7 @@ def _blenders() -> list:
     # What Blender writes: the files of ids with a user (their modifiers' and nodes' too; the map leaves packed ones out), a
     # library only if a local one of them uses something in it. Blender keeps more in memory.
     of = bpy.data.file_path_map() if hasattr(bpy.data, "file_path_map") else {}
-    return [(q, repr(x.library or x)) for x, us in bpy.data.user_map().items()
+    return [(s.render.filepath, repr(s)) for s in bpy.data.scenes if s.render.filepath and not s.library] + [(q, repr(x.library or x)) for x, us in bpy.data.user_map().items()
             if x.users and not isinstance(x, bpy.types.Library) and (not x.library or any(u.users and not u.library for u in us))
             for q in (getattr(x.library or x, "filepath", ""), *(() if x.library else of.get(x, ()))) if q]
 
@@ -208,7 +233,7 @@ def opened(reg, table) -> None:
             q = noted[t][0]
         if q.startswith("//"):
             _REL.add(t)
-        w = os.path.normpath(bpy.path.abspath(q.replace("\\", "/"))) if q.startswith("//") else q
+        w = _norm(bpy.path.abspath(q.replace("\\", "/"))) if q.startswith("//") else q
         _LOST.pop(t, None)
         reg.files[t] = _PC.get(t, "") if q.startswith("bpy.data.") else w
 
