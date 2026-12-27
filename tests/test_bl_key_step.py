@@ -4,7 +4,7 @@ import os, sys, time; sys.path.insert(0, os.path.join(os.path.dirname(__file__),
 import bpy
 import hindsight
 import tests.harness as H
-from hindsight.bl import adapters, datarec, prefs, runtime
+from hindsight.bl import adapters, datarec, idmap, prefs, runtime
 
 C, D = bpy.context, bpy.data
 
@@ -119,6 +119,22 @@ def test_a_changed_key_is_one_step():
     assert not bad, len(bad)
 
 
+def test_only_what_plays_the_action_is_compared():
+    get, path = scene("property")
+    child = D.objects.new("P", None)
+    C.collection.objects.link(child)
+    child.parent = get()
+    C.view_layer.update()
+    datarec.finish_operation("Child")
+    timer()
+    cube, p = idmap.uid_of(get()), idmap.uid_of(child)
+    assert {cube, p} <= set(datarec.tracked_uids())
+    move_key(get(), 1, 8)
+    C.view_layer.update()
+    assert cube in datarec._DIRTY and p not in datarec._DIRTY, (cube, p, list(datarec._DIRTY))
+
+
 if __name__ == "__main__":
     H.run(test_a_changed_key_is_one_step)
+    H.run(test_only_what_plays_the_action_is_compared)
     H.finish()
