@@ -204,9 +204,8 @@ def places():
     return got
 
 
-def test_old_file():
-    """A file from before #1067: its steps and notes hold whole paths. Opening it makes no step, cleans them, and its
-    places are as before; so does the next save's file."""
+def old_file():
+    """A file from before #1067: its steps and notes hold whole paths. (where it is, its places)"""
     H.fresh()
     prefs.FORCE["record_scope"] = "EVERYTHING"
     t = os.path.realpath(tempfile.mkdtemp(prefix=WHO.decode())).replace("\\", "/")
@@ -230,6 +229,48 @@ def test_old_file():
         bpy.ops.wm.save_as_mainfile(filepath=f, compress=False)
     finally:
         paths.hide, persist._registry_doc = hide, doc
+    return f, want
+
+
+def undone(f):
+    """The old file at f opened and worked on, then Ctrl+Z back to right after opening and Ctrl+Shift+Z forward again:
+    the slider, the picture and the steps go with it, and no whole path comes back."""
+    bpy.ops.wm.open_mainfile(filepath=f)
+    bpy.ops.ed.undo_push(message="Original")    # as Blender's window does after opening
+    look()
+
+    def seen():
+        return runtime.scrub_info(C)["pos"], there("library"), there("image"), round(D.objects["O"].location.z, 3)
+
+    first, was = seen(), ents()
+    for z in (7, 8):
+        D.objects["O"].location.z = z
+        C.view_layer.update()
+        bpy.ops.ed.undo_push(message="act")
+        datarec.finish_operation("act")
+        look()
+    now = ents()
+    assert was < now and len(now - was) == 2, (len(was - now), len(now - was))
+    n, *files_there, _z = first
+    at = [first] + [(n + i, *files_there, 6.0 + i) for i in (1, 2)]
+    for go, want in ((None, 2), ("undo", 1), ("undo", 0), ("redo", 1), ("redo", 2), ("undo", 1), ("undo", 0)):
+        go and getattr(bpy.ops.ed, go)()
+        C.view_layer.update()
+        look()
+        assert seen() == at[want], (go, seen(), at[want])
+        assert ents() == now, (go, len(now - ents()), "lost", len(ents() - now), "made")
+        assert not held(), (go, held(), "whole paths came back")
+    bpy.ops.wm.save_as_mainfile(filepath=f, compress=False)
+    assert not stored(f, False), "whole paths in the saved file"
+    print("RESULT ok  old file undone", at, flush=True)
+
+
+def test_old_file_worked_on_and_undone(): undone(old_file()[0])
+
+
+def test_old_file():
+    """Opening an old file makes no step, cleans its steps, and its places are as before; so does the next save's file."""
+    f, want = old_file()
     was = ents()
     for turn in (1, 2):
         bpy.ops.wm.open_mainfile(filepath=f)
@@ -267,6 +308,6 @@ def test_library(): all_of("library")
 
 if __name__ == "__main__":
     print("RESULT product", runtime.__file__)
-    for t in (test_old_file, test_a_line_cut_short, test_image, test_sound, test_clip, test_volume, test_library):
+    for t in (test_old_file, test_old_file_worked_on_and_undone, test_a_line_cut_short, test_image, test_sound, test_clip, test_volume, test_library):
         H.run(t)
     H.finish()
