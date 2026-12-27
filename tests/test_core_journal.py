@@ -1155,6 +1155,15 @@ def test_a_deletion_counts_in_the_session_that_made_it_and_after_its_crash_only(
     alone, all5 = cut(3, alone=True), [1, 2, 3, 4, 5]
     own = cut(1, "s2"), step(42, 2, "H2", 2, 40, "s2", 41)         # its step on A is missing too
     hurt = cut(1), step(41, 1, "H1", 1, 1, op=41), ("STEP", {**step(42, 2, "H2", 1, 31, op=41)[1], "tied": ["H1"]}, b"x")
+    unopened = [(r, {**x, "from": ["s1", "X"]}, b) for r, x, b in (step(38, 1, "H1", 5, 5, "s2"), *lost("s2", 2))]
+
+    def played(recs, saved=5):
+        reg, h = _saved_history(5, saved)
+        x = reg.histories["H2"] = History("H2", ["objB"])
+        x.entries, x.cursor, reg.by_object["objB"] = [Entry(_delta_step(31, "objB", np.random.default_rng(31)))], 1, "H2"
+        reg.save_id, reg.next_seq = "X", 40
+        replay(reg, [("SAVE", {"save_id": "X", "s": "s1", "ties": 1}, b""), *recs])
+        return h
     wrong = []
     for name, recs, want in (
             ("the same session", (alone, *lost("s1", 2)), [1, 2, 3]),
@@ -1165,6 +1174,7 @@ def test_a_deletion_counts_in_the_session_that_made_it_and_after_its_crash_only(
             ("crash, opened", (alone, opened(2, 1)), [1, 2, 3]),
             ("crash, the file's steps, an operation",
              (alone, opened(2, 1), step(38, 1, "H1", 5, 5, "s2"), *lost("s2", 3)), [*all5, 38]),
+            ("the same, the record of that opening is missing", (alone, *unopened), [*all5, 38]),
             ("crash, the file's steps, no step of it on A", (alone, opened(2, 1), *own), all5),
             ("crash, brought back, an operation", (alone, opened(2, 1), taken(2), *lost("s2", 2)), [1, 2, 3]),
             ("crash, brought back, crash, an operation",
@@ -1178,15 +1188,15 @@ def test_a_deletion_counts_in_the_session_that_made_it_and_after_its_crash_only(
             ("crash, a script that deletes and ends",
              (alone, opened(2, 1), cut(2, "s2", alone=True), left(2, script=True), opened(3, 1), taken(3), *lost("s3", 2)), [1, 2, 3]),
             ("a damaged record", (alone, *hurt), [1, 2, 3])):
-        reg, h = _saved_history(5, 5)
-        x = reg.histories["H2"] = History("H2", ["objB"])
-        x.entries, x.cursor, reg.by_object["objB"] = [Entry(_delta_step(31, "objB", np.random.default_rng(31)))], 1, "H2"
-        reg.save_id, reg.next_seq = "X", 40
-        replay(reg, [("SAVE", {"save_id": "X", "s": "s1", "ties": 1}, b""), *recs])
+        h = played(recs)
         if h.branch:
             h.take_branch()
         if _seqs(h) != want:
             wrong.append((name, _seqs(h), want))
+    # Saved with the slider at 3 of 5, step 5 deleted: the slider stays at 3, where the mesh is
+    h = played((cut(4, alone=True), *lost("s1", 1)), 3)
+    if (h.cursor, _seqs(h), h.branch) != (3, [1, 2, 3, 4], None):
+        wrong.append(("the slider before the file's last steps", h.cursor, _seqs(h), h.branch))
     assert not wrong, "\n".join(map(str, wrong))
 
 
