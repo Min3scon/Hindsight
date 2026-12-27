@@ -58,8 +58,9 @@ DAMAGED_ALL_TEXT = ("The history of '{obj}' is damaged before the step it was sa
 UNKNOWN_TEXT = ("{n} step{s} of '{obj}' {were} saved by a newer Hindsight, so {they} kept untouched. Update "
                 "Hindsight to go back past {them}")
 HELD_TEXT = ". What you change on '{obj}' is recorded after {them}"
-LEFT_OUT_TEXT = ("{n} step{s} of '{obj}' from the interrupted session could not be brought back. "
-                 "They were made after going back past the last save. '{obj}' is as you saved it")
+LEFT_OUT_TEXT = ("{n} unsaved step{s} of '{obj}' could not be brought back. {why}"
+                 "The file on the disk is as it was last saved")
+WENT_BACK_TEXT = "{They} made after going back past the last save. "
 CRASH_DAMAGED_TEXT = ("Part of the crash record is damaged. Steps of '{obj}' from the damage on could not be brought back. "
                 "The damaged record is kept in {folder}")
 CRASH_SOME_TEXT = ("Part of the crash record is damaged; some unsaved steps may be missing. "
@@ -82,6 +83,7 @@ OTHER_SAVE_TEXT = ("Unsaved steps of another save of this file are kept on this 
                    "under this name")
 OTHER_SAVE_45_TEXT = OTHER_SAVE_TEXT + " in Blender 4.5"      # which read that save in the file
 # whole in a window 1180 px wide: bringing the steps back after a crash failed (_not_back)
+CUT_TEXT = "The crash record was cut short: {} missing"
 NOT_NOW_TEXT = ("Unsaved steps did not come back, but are kept on this computer. Free memory or disk space, then "
                 "open this file again before you save it")
 NOT_READ_TEXT = ("Unsaved steps did not come back, but are kept on this computer. Update Hindsight, then open this "
@@ -95,7 +97,7 @@ LEFT_IN_5_TEXT = ("Steps made in Blender 5 after its last save were found too, f
                   "when you open this file in Blender 5. Do that before you save it here")
 KEPT_FROM_5_TEXT = ("The steps made in Blender 5 after its last save did not come back before this file was saved here. "
                     + _KEPT.format("the earlier saved file") + " and opened in Blender 5")
-TWO_LEFT_TEXT = ("Steps from two interrupted sessions were found for this save of the file. Those of the shorter one were "
+TWO_LEFT_TEXT = ("Steps from two interrupted sessions were found for this save of the file. Those of one of them were "
                  "not brought back. " + _KEPT.format("this save"))
 _UNLISTED = [False]      # the last history read left step parts its index doesn't list: from a newer save (Blender 5's)
 NO_PARTS_TEXT = ("This file holds no history: Blender saved it on its own (an autosave). Open the .blend you saved "
@@ -121,7 +123,8 @@ _ROOT_PACKAGE = (__package__ or "hindsight").rsplit(".bl", 1)[0]
 # file with a history; "named": see _named_file, None for a file without one; "told": the journal has the names of all
 # ids but the newest (_tell_ids)
 _J = {"journal": None, "path": None, "sid": uuid.uuid4().hex[:12], "unsaved": False, "beside": None,
-      "hold": None, "sure": False, "bare": None, "named": None, "told": False}
+      "hold": None, "sure": False, "bare": None, "named": None, "told": False,
+      "lost": {}, "left": False, "no": 0, "from": None}
 MAX_OPEN = 256        # records of one file, one for each Blender that has it open
 # the history couldn't be stored in the .blend, which keeps the last save's: on_save_post keeps the journal
 _FALLBACK = {"kept": False}
@@ -172,10 +175,13 @@ def _names(blend_path: str, reg=None) -> list:
 
     def rank(p):
         recs = _look(p)
-        if not _since_save(recs, getattr(reg, "save_id", None)):
+        since = _since_save(recs, getattr(reg, "save_id", None))
+        if not since:
             return 0, 0.0
         if not persist.journal_belongs(reg, recs):
             return 0 if _was_left(recs) else 1, 0.0
+        if p in there and all(r[0] in ("CURSOR", "META") for r in since):
+            return 1.2, os.path.getmtime(p)         # only the slider was moved: steps that were set aside go first
         # a record set aside for a longer one of the same save (_pick_record) comes after it, however that one ended
         return 1.5 if p not in there else 2 if _was_left(recs) else 3, os.path.getmtime(p)
     ranks = {p: rank(p) for p in there + aside}
@@ -241,11 +247,22 @@ def _others_steps(p: str) -> bool:
         recs = journal.headers(p)
     except OSError as e:
         return not isinstance(e, FileNotFoundError) or os.path.isfile(p)
-    return bool(_since_save(recs) or _made_since_save(recs)) and recs[-1][1].get("s") != _J["sid"]
+    # Journal.last's record names no session: the one before it does
+    owner = next((r[1].get("s") for r in reversed(recs) if "last" not in r[1]), None)
+    return bool(_since_save(recs) or _made_since_save(recs)) and owner != _J["sid"]
 
 
 def _was_left(recs) -> bool:
-    return recs[-1][0] == "META" and bool(recs[-1][1].get("left"))
+    if recs[-1][0] == "META" and recs[-1][1].get("left") is True:
+        return True
+    no = 0
+    for rtype, header, _p in reversed(recs):        # no room for that record: Journal.last
+        if header.get("end") in ("1", "2"):
+            return str(header.get("last")) >= f"{no:06d}"
+        if rtype == "SAVE" or "end" in header or header.get("resync"):
+            break
+        no = max(no, header["no"] if type(header.get("no")) is int else 0)
+    return False
 
 
 def current_journal():
@@ -270,14 +287,10 @@ def _writer_loop(q) -> None:
         try:
             if item is None:
                 return
-            j, rtype, header, fn = item
-            payload = fn() if fn is not None else b""
-            with _JLOCK:
-                if not j.closed:
-                    j.append(rtype, header, payload)
-                    j.flush(fsync=False)
+            _write(*item)
         except Exception as e:
             _JW["error"] = e
+            runtime.unwritten(e)
         finally:
             q.task_done()
 
@@ -634,6 +647,20 @@ def _on_journal(rtype, header, payload_fn=None) -> None:
             _J["told"] = False
             log.error_once(("names", str(e)), f"crash-recovery names error: {e}", e)
     header = dict(header, s=_J["sid"])
+    if _J["from"]:
+        header["from"] = _J["from"]             # the session this one went on from, if its "resync" is missing
+    if "branch" in header:
+        header["members"] = persist.NEWER
+    if rtype in ("STEP", "DROP", "RESET", "TRUNC"):
+        _J["left"] = True                       # the end of a script that made something is told (_left)
+    if rtype in ("STEP", "DROP", "RESET"):
+        _J["no"] += 1
+        header["no"] = _J["no"]                 # a number left out: that record is missing
+    if (h := runtime.reg().histories.get(header.get("hist"))) is not None:
+        header["under"] = h.gone                # where its places start in the file (core.persist.replay)
+        if rtype in ("STEP", "TRUNC"):
+            at = header["at" if rtype == "STEP" else "keep"]
+            header["after"] = h.entries[at - 1].seq if at else h.below      # the step it stands on
     if rtype == "STEP":
         try:
             was = _was_tied(payload_fn.step, payload_fn.op)       # first: it says whether the operation is tied
@@ -650,17 +677,44 @@ def _on_journal(rtype, header, payload_fn=None) -> None:
     elif (q is not None and q.unfinished_tasks) or getattr(payload_fn, "size", 0) >= BIG_RECORD[0]:
         _writer_queue().put((j, rtype, header, payload_fn))       # R079: encoded and written by the helper
         return
-    payload = payload_fn() if payload_fn is not None else b""
-    with _JLOCK:
-        j.append(rtype, header, payload)
-        j.flush(fsync=False)
+    _write(j, rtype, header, payload_fn)
+
+
+def _write(j: Journal, rtype, header, payload_fn) -> None:
+    """One record into the journal. When one is lost (no room on the disk) the next that is written says where: what
+    comes after it doesn't follow what was there, and a recovery stops in front of it (core.persist.replay, #644)."""
+    lost = _J["lost"]
+    try:
+        payload = payload_fn() if payload_fn is not None else b""
+        with _JLOCK:
+            if j.closed:
+                return
+            if lost:
+                j.append("META", {"s": header["s"], "hist": next(iter(lost)), "members": persist.NEWER})
+            j.append(rtype, dict(header, lost=lost) if lost else header, payload)
+            j.flush(fsync=False)
+    except Exception:
+        if rtype in ("STEP", "DROP", "RESET") or "branch" in header or "file_at" in header:
+            at = header["at"] if rtype == "STEP" else -2 if "file_at" in header else 10**9 if "branch" in header else -1
+            lost[header["hist"]] = min(at, lost.get(header["hist"], at))
+        if rtype == "STEP":
+            with contextlib.suppress(Exception), _JLOCK:
+                j.last(header["no"])            # there may be no next record
+        elif header.get("left"):
+            with contextlib.suppress(Exception), _JLOCK:
+                j.last(_J["no"], 2 if header.get("script") else 1)
+        raise
+    lost.clear()
+    runtime.UNWRITTEN["fails"] = False
 
 
 def _new_session() -> None:
     """A new id for the records this Blender writes from now on (a file was opened). The journal is
     keyed by the file's path, so the same file open in two Blenders shares one: replay keeps to the
     records of the session that saved or opened it last (core.persist.replay)."""
-    _J["sid"] = uuid.uuid4().hex[:12]
+    _J["sid"], _J["lost"], _J["left"] = uuid.uuid4().hex[:12], {}, False
+    _J["no"], _J["from"] = 0, None
+    runtime.UNWRITTEN.update(fails=False, why=None)
 
 
 def _mark_saved(j: Journal, blend_path: str, save_id=None) -> None:
@@ -672,6 +726,11 @@ def _mark_saved(j: Journal, blend_path: str, save_id=None) -> None:
         header["file"], _J["told"] = [*_J["bare"]["file"], _sample(blend_path)], False
     j.append("SAVE", header)
     j.flush(fsync=True)
+    j.room_for_last()
+    for h in runtime.reg().all():
+        h.gone = h.below = 0        # the file starts with its first step now
+    _J["lost"].clear()
+    _J["no"], _J["from"] = 0, None
 
 
 # ----------------------------------------------------------------------------- helpers
@@ -783,6 +842,9 @@ def _bridge_paused(reg) -> int:
     saved, the step Turn On would make (the history stays paused). Without it the file holds a mesh
     that isn't the history's state: opened again, that mesh is taken as the state at the cursor, and
     going back plays the steps onto a mesh they weren't made on."""
+    for h in reg.all():
+        if h.branch is not None:        # a script saves: the file gets the interrupted session's steps too (#637)
+            runtime.branch_in_memory(h)
     return runtime.bridge_paused(list(reg.histories.values()))
 
 
@@ -1226,9 +1288,13 @@ def _folder_message(path) -> None:
 
 
 def _left() -> None:
-    """#496: the person leaves this file (another one, Revert, Blender closes): not saving was their choice, no crash."""
+    """#496: the person leaves this file (another one, Revert, Blender closes): not saving was their choice, no crash.
+    A script in the background that only read a crashed file says nothing: its steps wait for the next window; and what
+    one made ends with it, not what that crash left (core.persist.replay, #637)."""
+    if bpy.app.background and not _J["left"] and any(h.waits for h in runtime._REG.all()):
+        return
     if _J["journal"] is not None and not _J["journal"].closed:
-        runtime._journal("META", {"left": True})
+        runtime._journal("META", {"left": True, "script": True} if bpy.app.background else {"left": True})
 
 
 @bpy.app.handlers.persistent
@@ -1433,6 +1499,42 @@ def _report_load(reg) -> None:
                          f"it is saved as format {persist.FORMAT_VERSION} from now on")
 
 
+def _take_branches(reg, steps: dict) -> set:
+    """#637: the last session went back past the saved state and went on from there: the mesh goes back through the
+    file's steps to that place, and what the session made there replaces them, as it did then. In the background the scene
+    stays as it was saved and they wait (#496). Returns the steps left out: the mesh can't go back (not there, or changed
+    without Hindsight: more than its `steps` now)."""
+    from . import datarec
+    left, reg.replay_report, reg.replay_back = set(), {"stopped": {}}, set()
+    for h in reg.all():
+        if h.branch is None:
+            continue
+        go = len(h.entries) == steps.get(h.uid)
+        at, entries, _mt, _unknown = branch = h.branch
+        if go and bpy.app.background:
+            h.waits = next(iter(entries[at:]), True)        # its first step; True: the branch only cut steps off
+            continue
+        h.branch = None
+        try:
+            datarec.LOADING[0] = True       # Blender's undo starts after the load handlers, from what is there then
+            if go:
+                runtime._goto_history(h, at, True)
+        except Exception as e:
+            guard.fail("loading", e, "could not go back to where the interrupted session went on")
+        finally:
+            datarec.LOADING[0] = False
+        if go and h.cursor == at:
+            h.branch = branch
+            h.take_branch()
+            runtime._journal("META", {"hist": h.uid, "branch": True})
+        elif new := {e.seq for e in entries} - {e.seq for e in h.entries}:       # none: it only cut, and the file's steps are all there
+            left |= new
+            reg.replay_report["stopped"][h.uid] = len(new)
+            reg.replay_back.add(h.uid)
+    _report_replay(reg)
+    return left
+
+
 def _report_replay(reg) -> None:
     """Sidebar notes for steps crash recovery had to leave out (persist.replay says which)."""
     report = getattr(reg, "replay_report", None) or {}
@@ -1447,7 +1549,8 @@ def _report_replay(reg) -> None:
         if n is None:
             _note("WARNING", (CRASH_DAMAGED_TEXT if obj else CRASH_SOME_TEXT).format(obj=obj, folder=journal_dir()))
             continue
-        _note("WARNING", LEFT_OUT_TEXT.format(n=n, s="" if n == 1 else "s", obj=obj or "an object"))
+        why = WENT_BACK_TEXT.format(They="It was" if n == 1 else "They were") if uid in getattr(reg, "replay_back", ()) else ""
+        _note("WARNING", LEFT_OUT_TEXT.format(n=n, s="" if n == 1 else "s", obj=obj or "an object", why=why))
 
 
 def _tell_elsewhere(n: int, after: bool) -> None:
@@ -1469,7 +1572,7 @@ def _since_save(recs, save_id=None) -> list:
             start = i + 1
     return [r for r in recs[start:]
             if not (r[0] == "META" and not r[1].get("hist")
-                    and (r[1].get("resync") or r[1].get("parts") or r[1].get("left") or r[1].get("ids")))]
+                    and (r[1].get("resync") or r[1].get("parts") or r[1].get("left") or r[1].get("ids") or "last" in r[1]))]
 
 
 def _made_since_save(recs, save_id=None) -> list:
@@ -1563,6 +1666,7 @@ def on_load_post(*args) -> None:
         _close_journal(remove_untitled=True)
 
     back = set()          # steps brought back from the journal (#496)
+    branch, on_it = False, set()      # a crash left a branch, however scripts ended after it (#637); its steps among `back`
     crashed = None        # False: the person left the file without saving; None: nobody can say (journal.hold)
     kept = False          # the journal goes on (recovered from it); otherwise it starts again here
     elsewhere = 0         # unsaved steps in another Blender that has the file open
@@ -1571,31 +1675,45 @@ def on_load_post(*args) -> None:
             try:
                 drain_journal_writer()
                 recs = j.read()
+                if j.cut:
+                    _note("WARNING", CUT_TEXT.format("at least one unsaved step is" if j.cut == "STEP" else "unsaved steps may be"))
+                    j.cut = ""
                 hurt = persist.damage_seen(recs)            # and replay finds the steps nobody can read
-                with contextlib.suppress(Exception):        # only a message: the steps here come back without it
+                with contextlib.suppress(Exception):        # only messages: the steps here come back without them
                     elsewhere = _unsaved_elsewhere(path, reg)
-                if persist.journal_belongs(reg, recs) and any(r[0] in ("SAVE", "DAMAGED") for r in recs):
+                    # set aside (by an older Hindsight that couldn't read it, too), and a later session of this save goes first;
+                    # with "had" this version brought that one back before, and said so
+                    if not any("had" in r[1] for r in recs) and any("-kept" in os.path.basename(p) and p != j.path
+                                                                    and not journal.held(p) for p in _names(path, reg)):
+                        _warn_once(TWO_LEFT_TEXT)
+                if any(r[0] in ("SAVE", "DAMAGED") for r in recs) and persist.journal_belongs(reg, recs):
                     _ids_from(recs)
                     had = {e.seq for h in reg.all() for e in h.entries}
                     persist.replay(reg, recs)
                     hurt = j._hurt = reg.replay_hurt        # Journal.truncate keeps such a record
                     crashed = False if _was_left(recs) else True if _J["sure"] and recs[-1][0] != "DAMAGED" else None
-                    back = {e.seq for h in reg.all() for e in h.entries} - had
+                    branch = any(h.branch for h in reg.all())
+                    on_it = {e.seq for h in reg.all() if h.branch for e in h.branch[1]} - had
+                    back = {e.seq for h in reg.all() for e in h.entries} - had | on_it
                     # This session goes on from the recovered state and owns the journal from here:
                     # a second recovery starts again at this record.
-                    j.append("META", {"resync": True, "s": _J["sid"], "ties": 1, **({"damaged": hurt} if hurt else {})})
+                    _J["from"] = [getattr(reg, "journal_owner", None), getattr(reg, "save_id", None)]     # not after another save
+                    j.append("META", {"resync": True, "s": _J["sid"], "had": getattr(reg, "journal_no", 0), "ties": 1,
+                                      **({"damaged": hurt} if hurt else {})})
                     j.flush(fsync=False)
                     kept = True
+                    j.room_for_last()
                     _report_replay(reg)
                 elif hurt and not any(r[0] == "SAVE" for r in recs):
                     _note("WARNING", CRASH_UNREAD_TEXT.format(folder=journal_dir()))    # whose steps, nobody can say
-                elif _made_since_save(recs, getattr(reg, "save_id", None)):
+                elif any(r[0] not in ("CURSOR", "META") for r in _made_since_save(recs, getattr(reg, "save_id", None))):
                     _warn_once(OTHER_SAVE_45_TEXT if _J["beside"] else OTHER_SAVE_TEXT)
                     j = _start_new(path, j)
             except Exception as e:
                 guard.fail("loading", e, "crash recovery failed")
                 if not kept:
                     failed, back = e, set()
+                    _new_session()                  # its "resync" may be written: the steps in it are not this session's
                     record, j = j, None             # #581: never emptied with steps in it
                     with contextlib.suppress(Exception):
                         j = _start_new(path, record) if _others_steps(record.path) else record
@@ -1655,16 +1773,22 @@ def on_load_post(*args) -> None:
         except Exception as e:
             log.error_once(("nowhere", str(e)), f"could not tell which steps can't be shown: {e}", e)
         seen = len(runtime.load_notes)
+        steps = {h.uid: len(h.entries) for h in reg.all()}
         try:
             runtime.check_outside_changes(getattr(reg, "saved", None))       # D46
         except Exception as e:
             guard.fail("loading", e, "could not compare the file with its history")
+        back -= _take_branches(reg, steps)
         if back and bpy.app.background:
             runtime.keep_recovered(back)
         elif back and crashed:
             runtime.show_recovered(back)
         elif back:
-            runtime.say_left(back, crashed is None)
+            if crashed is False and on_it & back:       # what the script made itself stays ahead
+                runtime.show_recovered(on_it & back)
+                back -= on_it
+            if back:
+                runtime.say_left(back, crashed is None)
         lost = [t for sev, t in runtime.load_notes[seen:] if sev == "WARNING"]      # steps out of reach from now on
         if not bpy.app.timers.is_registered(_offer_idle_work):
             # not here: up to Blender 5.0 (Python 3.11) a thread woken while a script's operator still opens the
@@ -1676,6 +1800,9 @@ def on_load_post(*args) -> None:
             datarec.record_file_default()
     except Exception as e:
         guard.fail("loading", e, "could not switch on Everything in this file")
+    if crashed is False and (bpy.app.background or not branch):        # opening the file doesn't change how it was left, however this Blender ends (#637)
+        _J["left"] = True
+        _left()
 
     runtime.tag_redraw_all()
     problems = ([runtime.missing_message[0]] if runtime.missing_message[0] else []) + [

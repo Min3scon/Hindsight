@@ -36,7 +36,7 @@ def records(data):
         at = end
 
 
-def two_objects(tag, before_saving=lambda: None):
+def two_objects(tag, before_saving=lambda: None, between=lambda: None):
     """A saved file with two objects, and two unsaved strokes on each: (path, {name: shapes})."""
     H.fresh()
     R.setup()
@@ -54,6 +54,7 @@ def two_objects(tag, before_saving=lambda: None):
         shapes[name] = {"file": H.snapshot(ob)}
         H.enter(ob, "SCULPT")
         R.stroke(ob, 2, shapes[name])
+        between()
         R.stroke(ob, 3, shapes[name])
         H.enter(ob, "OBJECT")
     persistence.current_journal().flush()
@@ -275,7 +276,8 @@ def test_nothing_is_said_when_nothing_is_missing():
 
 
 def test_a_damaged_record_of_an_opening_is_said():
-    """What an opening after a crash adds, before a change made without Hindsight: nobody can say that all of it is there."""
+    """What an opening after a crash adds, before a change made without Hindsight: nobody can say that all of it is there.
+    Where only its length is damaged (5) its checksum says it: nothing is missing, nothing is said."""
     for hit in (0, 4, 5, HEAD.size, HEAD.size + 7):
         path, shapes = two_objects(f"opening{hit}")
         assert opened(path, shapes, {R.NAME: 3, OTHER: 3}) == [], R.notes()
@@ -284,7 +286,34 @@ def test_a_damaged_record_of_an_opening_is_said():
             data[[r[1] for r in records(data) if data[r[1] + HEAD.size:].startswith(b'{"resync":')][-1] + hit] ^= 1
         change(path, how)
         said = opened(path, shapes, {R.NAME: 3, OTHER: 3})
-        assert said == [persistence.CRASH_SOME_TEXT.format(folder=persistence.journal_dir())], (hit, said)
+        assert said == ([] if hit == 5 else [persistence.CRASH_SOME_TEXT.format(folder=persistence.journal_dir())]), (hit, said)
+
+
+def family():
+    """Both objects have the same parent, so the steps of both name their ties."""
+    bpy.data.objects[R.NAME].parent = bpy.data.objects[OTHER].parent = leader("EMPTY")
+
+
+def hit(nth, field, by=0xFF):
+    """Changes one byte of the nth step's header: the third behind the start of this field."""
+    def how(data):
+        step = [r for r in records(data) if r[0] == "STEP"][nth]
+        data[data.index(b'"%s"' % field, step[1], step[2]) + 2] ^= by
+    return how
+
+
+def test_a_whole_step_comes_back_whatever_byte_of_its_header_is_wrong():
+    for n, field in enumerate((b"hist", b"at", b"s", b"no", b"under", b"after", b"tied", b"op", b"len")):
+        path, shapes = two_objects(f"field{n}", family)
+        change(path, hit(3, field))
+        assert opened(path, shapes, {R.NAME: 3, OTHER: 3}) == [], (field, R.notes())
+
+
+def test_a_step_whose_ties_can_no_longer_be_read_stops_the_other_too():
+    """Only its last step says them: the wrong byte in the key must not read as "it has none"."""
+    path, shapes = two_objects("key", between=family)
+    change(path, hit(1, b"tied"))
+    assert opened(path, shapes, {R.NAME: 2, OTHER: 1}), "nothing said"
 
 
 def test_a_half_written_end_is_no_damage():
@@ -295,7 +324,8 @@ def test_a_half_written_end_is_no_damage():
         data += data[step[1]:step[1] + 200]
     persistence._close_journal()            # a crash: nothing is written behind it
     record = change(path, how)
-    assert opened(path, shapes, {R.NAME: 3, OTHER: 3}) == [], R.notes()
+    said = opened(path, shapes, {R.NAME: 3, OTHER: 3})
+    assert said == ["The crash record was cut short: at least one unsaved step is missing"], said      # half a step was lost
     bpy.ops.wm.save_mainfile()
     assert not aside(record)
 
@@ -387,6 +417,62 @@ def test_a_whole_record_whose_names_are_no_names_costs_nothing():
         assert not [n for n in R.notes() if "recovery" in n], (bad, R.notes())
         opened(path, shapes, {R.NAME: 3, OTHER: 3})      # a second crash: the same steps
         kept_when_saved(record)
+
+
+def test_a_damaged_length_of_any_record_costs_nothing():
+    """Not only of a step: of a slider move, of a cut (alone, and before the step that replaces) and of a cleared history."""
+    def work():
+        ob, other = bpy.data.objects[R.NAME], bpy.data.objects[OTHER]
+        bpy.context.view_layer.objects.active = ob
+        runtime.goto(bpy.context, 2)
+        H.enter(ob, "SCULPT")
+        R.stroke(ob, 4, shapes[R.NAME])
+        R.stroke(ob, 5, shapes[R.NAME])
+        H.enter(ob, "OBJECT")
+        runtime.goto(bpy.context, 3)
+        assert runtime.confirm_truncate(ob) == 1
+        bpy.context.view_layer.objects.active = other
+        runtime.reset_history(bpy.context, other)
+        persistence.current_journal().flush()
+        return F.count(ob), F.count(other)
+
+    n, tried = 0, set()
+    while True:
+        path, shapes = two_objects(f"length{n}")
+        want = work()
+
+        def how(data):
+            tail = [r for r in records(data) if r[0] in ("CURSOR", "TRUNC", "RESET")]
+            if n < 2 * len(tail):
+                kind, start, _at, _end = tail[n // 2]
+                data[start + (5, 9)[n % 2]] ^= 1            # of its header, of its payload
+                tried.add(kind)
+                how.hit = True
+        how.hit = False
+        change(path, how)
+        if not how.hit:
+            break
+        said = opened(path, shapes, {R.NAME: want[0]})
+        assert (F.count(bpy.data.objects[OTHER]), said) == (want[1], []), (n, want, said)
+        n += 1
+    assert tried == {"CURSOR", "TRUNC", "RESET"}, tried
+
+
+def test_names_that_cannot_be_read_beside_other_damage():
+    """Nobody knows what that step is tied to, so the damage stops the other object too: less comes back, and it is said."""
+    path, shapes = two_objects("names beside")
+
+    def how(data):
+        steps = [r for r in records(data) if r[0] == "STEP"]
+        data[(steps[1][2] + steps[1][3]) // 2] ^= 0xFF          # the second unsaved stroke of the first object
+        _t, start, at, end = steps[2]                           # the first one of the other
+        head = bytes(data[start + HEAD.size:at - 1]) + b',"tied":[7]}'
+        rec = data[start:start + 5] + struct.pack("<IQ", len(head), end - 4 - at) + head + data[at:end - 4]
+        data[start:end] = rec + struct.pack("<I", zlib.crc32(rec))
+    record = change(path, how)
+    said = opened(path, shapes, {R.NAME: 2, OTHER: 1})
+    assert persistence.CRASH_SOME_TEXT.format(folder=persistence.journal_dir()) in said, said
+    kept_when_saved(record)
 
 
 def test_a_step_of_a_newer_version_is_no_damage():

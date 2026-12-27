@@ -130,7 +130,7 @@ def interrupted_session(recovery, tag):
     states = sculpt_and_save(path, 2)
     j = persistence.current_journal()
     assert j is not None and j.path == os.path.abspath(persistence.journal_path(path))
-    assert [r[0] for r in j.read()] == ["SAVE"]
+    assert [r[0] for r in j.read()] == ["SAVE", "META"]
     ob = bpy.data.objects[NAME]
     H.enter(ob, "SCULPT")
     strokes(ob, [50, 51], states)            # unsaved work
@@ -160,7 +160,7 @@ def test_crash_recovery_last_saved():
     h = runtime.history_of(ob)
     assert len(h.entries) == 2 and h.cursor == 2, (len(h.entries), h.cursor)
     H.assert_same(H.snapshot(ob), states[2], "mesh is the saved state")
-    assert [r[0] for r in persistence.current_journal().read()] == ["SAVE"], "fresh session journal"
+    assert [r[0] for r in persistence.current_journal().read()] == ["SAVE", "META"], "fresh session journal"
     check_scrub(ob, states[:3], [0, 2, 1])
 
 
