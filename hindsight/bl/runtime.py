@@ -137,6 +137,7 @@ _REG = Registry()
 _STATES: dict = {}          # object uid -> MeshState (what the mesh shows at the cursor)
 _DIRTY: dict = {}           # object uid -> time of last geometry update
 _STROKE_SEEN: set = set()   # object uids changed while a stroke operator was running
+_NAMED = [None]             # datarec._ops_marker() when no change waited: the operators listed then made none of the next one
 _TRACK = {"name": None, "uid": None, "mode": None}
 _SUSPEND = [0]
 IN_HANDLER = [False]          # True while Movie Mode applies a step from a frame-change handler
@@ -1109,7 +1110,8 @@ def commit(obj, label: str | None = None, mode: str | None = None, full: bool = 
                  "EDIT": "Edit Mode"}.get(mode, "Change")
         with contextlib.suppress(Exception):
             ops = bpy.context.window_manager.operators
-            if len(ops):
+            # Blender lists no sculpt or texture stroke: the newest one listed can be an older action (#594, #1030)
+            if len(ops) and datarec._ops_marker() != _NAMED[0] and (not stroked or ops[-1].bl_idname in _STROKE_OPS):
                 label = ops[-1].bl_label or label
     label = _shared(label)
     dyn = dyntopo_active(obj)
@@ -1568,6 +1570,8 @@ def _commit_dirty(wait: float) -> None:
                 _STROKE_SEEN.discard(uid)
                 continue
             commit(ob, _undo=True)
+    if not _DIRTY:
+        _NAMED[0] = datarec._ops_marker()
 
 
 # R069: a baseline's topology (edge and corner indices: about 50 MB at 1M vertices) is packed on a helper
