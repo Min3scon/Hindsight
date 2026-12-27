@@ -43,6 +43,7 @@ def go(k):
 
 BASE = [lambda: put(mat(), cp("Grp", "Copy")), lambda: own("Copy"), lambda: key("Copy", .2)]
 ATTACKS = {
+    "a number": [lambda: setattr(mat().nodes["Principled BSDF"].inputs["Roughness"], "default_value", .7), move, move],
     "copy of a copy": BASE + [lambda: use("Paint", "Copy", cp("Copy", "Copy2").name), lambda: own("Copy2"), lambda: key("Copy2", .7), move],
     "in an unused group": [lambda: put(tree("Outer"), cp("Grp", "Copy")), lambda: own("Copy"), lambda: key("Copy", .4), lambda: put(mat(), D.node_groups["Outer"]), move],
     "made single twice": [lambda: put(mat("Second"), D.node_groups["Grp"]), lambda: use("Paint", "Grp", cp("Grp", "S1").name), lambda: own("S1"), lambda: key("S1", .3),
@@ -240,7 +241,7 @@ def beside_a_missing_group(change, before):
     if real:
         datarec._but_lost = lambda rec, now, lost: (hits.append(len(lost)), real(rec, now, lost))[1]
     try:
-        for name in ("copy of a copy", "original deleted"):
+        for name in ("a number", "copy of a copy", "original deleted"):
             played(name)
             for k in range(1, count()):
                 played(name)
@@ -260,6 +261,7 @@ def beside_a_missing_group(change, before):
                     act(lambda: None)
                 made = which() - was
                 assert made, ("no step", name, k, n, rough().default_value)
+                assert not before or was <= which(), ("cut", name, k, n, sorted(was - which(), key=str))
                 for x in (count(), 0, count()):
                     go(x)
                     look()

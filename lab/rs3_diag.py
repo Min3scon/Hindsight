@@ -19,6 +19,14 @@ def recs(d):
 def stage(tag, was):
     st = [x for u in datarec.tracked_uids() for x in recs(datarec._state(u).values or {})]
     print("RESULT   ", tag, "blender", round(rough().default_value, 3), "state", st, "wanted", recs(adapters.WANTED), "waits", sorted(p.split("|")[-1] for d in adapters.MISSING_REFS.values() for p in d), "n", S.count(), "new", sorted((s, l) for _u, s, l in S.which() - was), "cut", sorted((s, l) for _u, s, l in was - S.which()), flush=True)
+def leaves(a, b, p=""):
+    if isinstance(a, dict) and isinstance(b, dict):
+        for k in [*a, *(k for k in b if k not in a)]:
+            yield from leaves(a.get(k, "-"), b.get(k, "-"), p + "/" + str(k))
+    elif a != b:
+        yield p[-90:], repr(a)[:130], repr(b)[:130]
+def held():
+    return {u: dict(datarec._state(u).values or {}) for u in datarec.tracked_uids()}
 def jump(kind, k):
     if kind == "drag":
         c = []
@@ -41,7 +49,11 @@ def one(kind, name, k, loud=False):
     now = S.which() - was
     loud and stage("jumped to %d" % k, was)
     for i in range(3):
+        a, w = held() if loud else {}, S.which()
         S.act(lambda: None)
+        if loud and S.which() != w:
+            b = held()
+            [print("RESULT     the operator's step:", getattr(idmap.find(u), "name", u), *x, flush=True) for u in a for x in [*leaves(a[u], b.get(u, {}))][:4]]
         loud and stage("act %d" % i, was)
     made, cut = S.which() - was, was - S.which()
     for x in (S.count(), 0, S.count()):

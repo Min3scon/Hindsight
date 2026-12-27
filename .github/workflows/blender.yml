@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include: [{"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 0, "args": "test"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 1, "args": "diag"}, {"version": "4.5", "bpy": "4.5.*", "py": "3.11", "n": 0, "args": "test"}, {"version": "4.5", "bpy": "4.5.*", "py": "3.11", "n": 1, "args": "diag"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 0, "args": "test"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 1, "args": "diag"}]
+        include: [{"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 0, "args": "test"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 1, "args": "diag"}, {"version": "4.5", "bpy": "4.5.*", "py": "3.11", "n": 0, "args": "test"}, {"version": "4.5", "bpy": "4.5.*", "py": "3.11", "n": 1, "args": "diag"}, {"version": "5.0", "bpy": "5.0.*", "py": "3.11", "n": 0, "args": "test"}, {"version": "5.0", "bpy": "5.0.*", "py": "3.11", "n": 1, "args": "diag"}, {"version": "5.1", "bpy": "5.1.*", "py": "3.13", "n": 0, "args": "test"}, {"version": "5.1", "bpy": "5.1.*", "py": "3.13", "n": 1, "args": "diag"}, {"version": "5.2", "bpy": "5.2.*", "py": "3.13", "n": 0, "args": "test"}, {"version": "5.2", "bpy": "5.2.*", "py": "3.13", "n": 1, "args": "diag"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 0, "args": "test"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 1, "args": "diag"}]
     env:
       PIP_DISABLE_PIP_VERSION_CHECK: "1"
       PYTHONHASHSEED: "0"
@@ -26,7 +26,7 @@ jobs:
       - uses: actions/checkout@v4
         with: {sparse-checkout: lab, persist-credentials: false}
       - uses: actions/checkout@v4
-        with: {ref: "5fa089c476879c6cad830feed7ecfbc8e0a5e3b0", path: product, persist-credentials: false}
+        with: {ref: "4e64e74b4b124a1b6ca9ac484df06da15f34e276", path: product, persist-credentials: false}
       - uses: actions/checkout@v4
         with: {ref: "bd63d2a904b12e1a22dbe6c9263dc3b62904e39d", path: base, persist-credentials: false}
       - uses: actions/setup-python@v5
