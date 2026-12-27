@@ -40,8 +40,9 @@ def typed(v):
     return len(steps() - before)
 
 
-def start(own, first=None):
-    """0.0 keyed at frame 1 and 1.0 at frame 20, recorded at frame 1 (first: a number typed there before that)."""
+def start(own, first=None, more=None):
+    """0.0 keyed at frame 1 and 1.0 at frame 20, recorded at frame 1 (first: a number typed there before that;
+    more: done before recording)."""
     H.fresh()
     bpy.ops.mesh.primitive_cube_add()
     C.object.name = "Box"
@@ -52,6 +53,8 @@ def start(own, first=None):
     for frame, v in ((1, 0.0), (20, 1.0)):
         out().default_value = v
         m.node_tree.keyframe_insert(PATH, frame=frame)
+    if more:
+        more()
     prefs.FORCE["record_scope"] = "EVERYTHING"
     C.scene.hindsight.use_global = not own
     if first is not None:
@@ -843,6 +846,100 @@ def test_an_error_while_an_old_curve_is_worked_out_costs_no_step():
     shows(0.9)
 
 
+def ends_of_a_key(trees, first):
+    """0.9 typed and keyed in the first tree is one step: place 0 shows what all trees had there at one time, the end the last."""
+    def now():
+        return [round(t().nodes["Value"].outputs[0].default_value, 3) for t in trees]
+    before = steps()
+    trees[0]().nodes["Value"].outputs[0].default_value = 0.9
+    trees[0]().keyframe_insert(PATH, frame=C.scene.frame_current)
+    done("Value")
+    done()
+    assert before < steps() and len(steps() - before) == 1, (before - steps(), steps() - before)
+    last = now()
+    D.objects["Box"].location.x += 1
+    done("Move")
+    all_steps = steps()
+    for at in (0, None, -1, None, -1, -2, -3, 0, 1, None):
+        go(at)
+        done()
+        done()
+        assert now() in (first if at == 0 else [last] if at in (None, -1) else [now()]), (at, now())
+    assert steps() == all_steps, (all_steps - steps(), steps() - all_steps)
+
+
+def tree(name="Paint"):
+    return D.materials[name].node_tree
+
+
+def to_frame_10():
+    C.scene.frame_set(10)
+    done()
+    done()
+
+
+def test_a_node_in_a_group_typed_and_keyed_in_one_go():
+    def group():
+        g = D.node_groups.new("Grp", "ShaderNodeTree")
+        g.nodes.new("ShaderNodeValue")
+        tree().nodes.new("ShaderNodeGroup").node_tree = g
+        for frame, v in ((1, 0.0), (20, 1.0)):
+            g.nodes["Value"].outputs[0].default_value = v
+            g.keyframe_insert(PATH, frame=frame)
+    for own in (False, True):
+        start(own, more=group)
+        to_frame_10()
+        ends_of_a_key([lambda: D.node_groups["Grp"]], [[0.0], [0.461]])
+
+
+def test_one_of_two_materials_on_one_action_typed_and_keyed_in_one_go():
+    """An action two materials play is in no step: their numbers are plain ones. Frames alone make no step, the act makes one."""
+    def two():
+        ob = D.objects.new("Box2", D.objects["Box"].data.copy())
+        C.collection.objects.link(ob)
+        m = D.materials["Paint"].copy()
+        m.name = "Two"
+        ob.data.materials[0] = m
+    for own in (False, True):
+        start(own, 0.0, two)
+        before = steps()
+        for frame in (2, 3, 4, 20, 1, 20, 10):
+            C.scene.frame_set(frame)
+            done()
+            done()
+        assert steps() == before, (before - steps(), steps() - before)
+        tree("Two").nodes["Value"].outputs[0].default_value = 0.7
+        done("Value")
+        done()
+        before = steps()
+        out().default_value = 0.9
+        tree().keyframe_insert(PATH, frame=10)
+        done("Value")
+        done()
+        assert before < steps() and len(steps() - before) == 1, (own, before - steps(), steps() - before)
+        shows(0.9)
+        before = steps()
+        for at in (0, None, -1, None):      # (which numbers the places between show: #1056)
+            go(at)
+            done()
+            done()
+        assert steps() == before, (own, before - steps(), steps() - before)
+
+
+def test_the_first_keys_in_one_go_and_then_a_key():
+    """Before its first keys the material has no action: no curve plays there."""
+    for own in (False, True):
+        start(own, 0.0, lambda: tree().animation_data_clear())
+        for frame, v in ((1, 0.0), (20, 1.0)):
+            out().default_value = v
+            tree().keyframe_insert(PATH, frame=frame)
+        out().default_value = 0.0
+        done("Two keys")
+        to_frame_10()
+        assert round(out().default_value, 3) == 0.461
+        ends_of_a_key([tree], [[0.0]])
+
+
 if __name__ == "__main__":
     for test in (test_a_drag_and_then_its_key_stay, test_the_curves_number_typed_after_a_slider_move_is_a_step,
                  test_the_number_shown_typed_on_a_hidden_object_makes_no_step, test_a_key_on_the_number_shown_keeps_it,
@@ -862,7 +959,8 @@ if __name__ == "__main__":
                  test_what_the_steps_hold_is_kept_until_the_next_step, test_the_end_of_a_material_that_is_gone_is_left_alone,
                  test_a_jump_keeps_nothing_and_leaves_a_material_of_an_older_end,
                  test_a_node_deleted_on_a_hidden_object_in_the_middle_stops_no_jump, test_a_number_typed_before_recording_began_stays,
-                 test_typed_and_keyed_in_one_go,
+                 test_typed_and_keyed_in_one_go, test_a_node_in_a_group_typed_and_keyed_in_one_go,
+                 test_one_of_two_materials_on_one_action_typed_and_keyed_in_one_go, test_the_first_keys_in_one_go_and_then_a_key,
                  test_typed_then_typed_again_and_keyed_in_one_go,
                  test_a_colour_typed_and_keyed_in_one_go,
                  test_a_file_saved_and_opened_between_a_number_and_its_key,

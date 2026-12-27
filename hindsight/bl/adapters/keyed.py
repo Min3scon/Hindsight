@@ -8,7 +8,8 @@ import struct
 import bpy
 from .. import guard, idmap
 from .drivers import _fcurves, _live
-from .keys import ACT_PREFIX, LMAT_PREFIX, LWORLD_PREFIX, MAT_PREFIX, NG_PREFIX, WORLD_PREFIX
+from .keys import (ACT_PREFIX, ANIM_KEY, LMAT_PREFIX, LWORLD_PREFIX, MATA_PREFIX, MAT_PREFIX, NGA_PREFIX, NG_PREFIX,
+                   WORLDP_PREFIX, WORLD_PREFIX)
 from .materials import _set_socket, _socket_value
 
 _FRAME = [None]         # the frame the timer saw last
@@ -23,11 +24,24 @@ _SEEN: dict = {}        # (values of a state, key) of such a tree -> its record 
 _TREES = (MAT_PREFIX, NG_PREFIX, LMAT_PREFIX, WORLD_PREFIX, LWORLD_PREFIX)
 
 
-def tree_of(path: str):
-    """The node tree a recorded value holds, if an action plays on it."""
-    x = idmap.find(path.rpartition(":")[2]) if path.startswith(_TREES) else None
+def tree_of(vals, k):
+    """The node tree a recorded value holds, if a recorded action plays on it (one that two trees play is recorded nowhere:
+    nobody can say what it played before, the tree's numbers are plain ones)."""
+    x = idmap.find(k[1].rpartition(":")[2]) if k[1].startswith(_TREES) else None
     nt = x if isinstance(x, bpy.types.NodeTree) else getattr(x, "node_tree", None)
-    return nt if getattr(getattr(nt, "animation_data", None), "action", None) is not None else None
+    return nt if getattr(getattr(nt, "animation_data", None), "action", None) and isinstance(_anim(vals, k, nt), dict) else None
+
+
+def _anim(vals, k, nt=None):
+    """What is recorded of how a tree plays its animation (nt: of its action), a node group's or a world's inside one value."""
+    uid, p = k[1].rpartition(":")[2], ANIM_KEY
+    if nt is not None:
+        ad = nt.animation_data
+        p = f"{ACT_PREFIX}{idmap.uid_of(ad.action)}|{getattr(getattr(ad, 'action_slot', None), 'identifier', '')}"
+    for q in (NGA_PREFIX, WORLDP_PREFIX):
+        if isinstance(v := vals.get((k[0], q + uid)), dict):
+            return v.get("tree_anim", v).get(p)
+    return vals.get((k[0], f"{MATA_PREFIX}{uid}|{p}" if nt is None else p))
 
 
 def _curves(nt) -> dict:
@@ -93,8 +107,11 @@ def _take(vals, k, nums) -> None:
 
 
 @guard.guarded("keyed")
-def own_numbers(vals, changes) -> None:
-    """What a step holds from before it: the number of the step before, not what the curve played since (unless that number was typed again)."""
+def own_numbers(vals, changes, new) -> None:
+    """What a step holds from before it: the number of the step before, not what the curve played since (unless that number was typed again).
+    A step that gives the tree another action, or takes it, holds the number too: no curve plays it on the other side."""
+    changes.update({k: (vals[k], new[k]) for k in (new if changes else ())
+                    if k[1].startswith(_TREES) and k in vals and k not in changes and _anim(vals, k) != _anim(new, k)})
     for k, (a, b) in changes.items():
         rec, own = _OWN.get((id(vals), k), (None, {}))
         if own and rec is a:
@@ -177,18 +194,16 @@ def take_curves(idb, vals, new) -> bool:
         if _SEEN.get((id(vals), k)) is b:
             continue            # (a record looked at is made again only when its tree changed)
         _SEEN[id(vals), k] = b
-        if (nt := tree_of(k[1])) is None:
+        if (nt := tree_of(new, k)) is None:
             continue
         curves, noted = _curves(nt), nt.session_uid in _NOTED
         live = _live_numbers(nt, curves)
-        act = idmap.uid_of(nt.animation_data.action)
         _TYPED.update((nt.session_uid, n) for n, v in live.items() if v != curves[n])
         if any(v != _number(b, n) for n, v in live.items()) or not _note(nt, curves):
             continue            # (kept from before the frame changed, or nothing changed)
-        moved = next((x for x, v in new.items() if x[1].startswith(ACT_PREFIX) and act in x[1] and vals.get(x) != v), None)
-        if moved is not None:       # typed and keyed in one go, or the curve changed: before it the old curve played
-            if isinstance(vals.get(moved), dict) and isinstance(a, dict):
-                nums = {n: _filled(v, _number(a, n)) for n, v in _old(nt, vals[moved]).items()
+        if (was := _anim(vals, k, nt)) != _anim(new, k, nt):       # typed and keyed in one go, or the curve changed: before it the old curve played
+            if isinstance(was, dict) and isinstance(a, dict):
+                nums = {n: _filled(v, _number(a, n)) for n, v in _old(nt, was).items()
                         if (nt.session_uid, n) not in _TYPED and isinstance(_number(a, n), (float, list))}
                 if nums:        # (our sum's last digits are no change)
                     vals[k] = _with_numbers(a, {n: _number(b, n) if _near(v, _number(b, n)) else v for n, v in nums.items()}, curve=True)
@@ -233,7 +248,7 @@ def touch(idb, uid, st, keys) -> None:
     for k in list(st.values) if every else [(a, t + i) for a in keys for i in ids for t in _TREES]:
         if k not in st.values or not k[1].startswith(_TREES):
             continue
-        nt = tree_of(k[1])
+        nt = tree_of(st.values, k)
         written = k[1].rpartition(":")[2] in ids or nt is not None and idmap.uid_of(nt.animation_data.action) in ids
         if hidden or written:
             _TOUCHED[uid, k] = st
@@ -247,7 +262,7 @@ def arrive() -> None:
     """Global: at the end a tree this jump did not cross shows its numbers of the end again too (not one typed on since)."""
     if _WHOLE and (now := _end(None)):
         for end, nums, k, st in _END.values():
-            if end == now and (nt := tree_of(k[1][1])) is not None and isinstance(rec := st.values.get(k[1]), dict):
+            if end == now and (nt := tree_of(st.values, k[1])) is not None and isinstance(rec := st.values.get(k[1]), dict):
                 if all(_number(rec, n) == v for n, v in _live_numbers(nt, nums.keys() & nt.nodes.keys()).items()):
                     _TOUCHED.setdefault(k, st)
 

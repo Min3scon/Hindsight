@@ -1251,7 +1251,7 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
             if (changes or keyed._NOTED) and keyed.take_curves(idb, st.values, new):
                 hidden.clear()
                 changes = _diff(st.values, new, hidden)
-            keyed.own_numbers(st.values, changes)
+            keyed.own_numbers(st.values, changes, new)
         if (is_scene and (changes or hidden) and settled and not made and uid not in late
                 and (_RECENT.keys() - {uid}) & set(targets) and not _brings(changes)):
             late.add(uid)            # #731: nothing another step points at: after the drag it joins,
@@ -1631,7 +1631,7 @@ def let_drivers_run() -> None:
     _PLAYED.clear()
     keyed.arrive()
     trees = [(st.values, k, nt, _rt().reg().history_for(uid)) for (uid, k), st in keyed._TOUCHED.items()
-             if k in st.values and (nt := keyed.tree_of(k[1])) is not None]
+             if k in st.values and (nt := keyed.tree_of(st.values, k)) is not None]
     ran = False
     with _rt().suspended():
         for x in again:
