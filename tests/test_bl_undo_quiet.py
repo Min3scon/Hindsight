@@ -438,6 +438,96 @@ def test_saved_and_a_crash_after_more_acts():
             wrong.append(e.args[0])
     assert not wrong, wrong
 
+def did(fn, *a):
+    """One act of a person and the timer after it: the labels of its new steps"""
+    n = ids()
+    fn(*a)
+    C.view_layer.update()
+    O.ed.undo_push(message="act")
+    L.tick_like("act")
+    runtime._tick_once()
+    datarec.tick()
+    return made(n)
+
+
+def held_scene(before=None):
+    L.fresh_scene()
+    C.preferences.edit.use_global_undo = C.scene.hindsight.use_global = True
+    datarec.push_undo, datarec.PUSH_IN_BACKGROUND[0] = lambda message="": bool(O.ed.undo_push(message=message)), True
+    O.mesh.primitive_cube_add()
+    C.object.name = "X"
+    O.ed.undo_push(message="cube")
+    if before:
+        before()
+        O.ed.undo_push(message="before")
+    L.track_all()
+
+
+def to(z):
+    obj("X").location.z = z
+
+
+def look_x():
+    return round(obj("X").location.z, 2), obj("X").data.polygons[0].use_smooth
+
+
+def walk(want):
+    """The last places from the end back and forward again"""
+    n = places()
+    for i in list(range(len(want))) + list(range(len(want)))[::-1]:
+        runtime.goto(C, n - i)
+        assert look_x() == want[i], (i, look_x(), want[i])
+
+
+def test_an_act_back_to_what_is_held_is_a_step():
+    was = datarec.push_undo, datarec.PUSH_IN_BACKGROUND[0]
+    try:
+        held_scene(O.object.shade_smooth)
+        assert did(to, 1.0)
+        O.ed.undo()
+        O.ed.undo()
+        assert look_x() == (0.0, False), look_x()
+        assert len(did(O.object.shade_smooth)) >= 1
+        assert look_x() == (0.0, True)
+        walk([(0.0, True)])
+        held_scene()
+        O.ed.undo_push(message="start")
+        assert did(to, 5.0)
+        to(1.0)                         # two quick acts: one step
+        O.ed.undo_push(message="move")
+        assert did(O.object.shade_smooth)
+        O.ed.undo()
+        assert look_x() == (1.0, False), look_x()
+        assert len(did(O.object.shade_smooth)) == 2      # what the undo showed, then the act
+        walk([(1.0, True), (1.0, False), (1.0, True), (5.0, False)])
+        assert len(did(O.object.shade_flat)) == 1
+    finally:
+        datarec.push_undo, datarec.PUSH_IN_BACKGROUND[0] = was
+
+
+def test_frames_do_not_leave_what_the_undo_showed():
+    was = datarec.push_undo, datarec.PUSH_IN_BACKGROUND[0]
+    try:
+        held_scene()
+        O.ed.undo_push(message="start")
+        assert did(to, 5.0)
+        O.object.shade_smooth()
+        O.ed.undo_push(message="smooth")
+        assert did(to, 1.0)
+        O.ed.undo()
+        assert look_x()[0] == 5.0, look_x()
+        runtime.IN_HANDLER[0] = True
+        try:
+            runtime.global_goto(C, 1, True)
+            runtime.global_goto(C, places(), True)
+        finally:
+            runtime.IN_HANDLER[0] = False
+        z = look_x()[0]
+        assert did(to, 3.0 if z == 5.0 else 5.0), z
+    finally:
+        datarec.push_undo, datarec.PUSH_IN_BACKGROUND[0] = was
+
+
 
 try:
     for name, fn in list(globals().items()):

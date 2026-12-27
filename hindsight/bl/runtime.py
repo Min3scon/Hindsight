@@ -1109,6 +1109,12 @@ def commit(obj, label: str | None = None, mode: str | None = None, full: bool = 
                 bpy.data.meshes.remove(src)
     native = uid in _NATIVE_PENDING
     _NATIVE_PENDING.discard(uid)
+    back = None
+    if step is None and not native and not _undo and (datarec._SHOWN.get(uid) or (0, None))[1] is not None \
+            and _observe(obj, st, True, label, mode) is None:
+        back = datarec._SHOWN.pop(uid)       # an act brought back what is held: what the undo showed is a step first
+        step = back[1]
+        step.label = "Undo in Blender"
     if step is None:
         return None
     if visit and step.kind == DELTA and all(d.key == MASK_KEY and not d.idx.size for d in step.deltas):
@@ -1160,7 +1166,7 @@ def commit(obj, label: str | None = None, mode: str | None = None, full: bool = 
             step = _observe(obj, st, full, label, mode) if far else step
             datarec._SHOWN[uid] = datarec.capture(obj), step
             return None
-    if (shown := uid in datarec._SHOWN) and datarec.as_shown(uid, datarec.capture(obj), step) and not stroked:
+    if (shown := back or uid in datarec._SHOWN) and not back and datarec.as_shown(uid, datarec.capture(obj), step) and not stroked:
         return None                              # only Blender's late updates after its undo
     if visit and native and _undo:           # 5.2.6 has an undo stop with Dyntopo off and the mesh in triangles (#579)
         snap = meshio.read_snapshot(obj.data, ob=obj, extras=extras_on(obj) or topo_extras_on(obj))
@@ -1225,7 +1231,7 @@ def commit(obj, label: str | None = None, mode: str | None = None, full: bool = 
     with contextlib.suppress(Exception):
         datarec.drop_undone_jumps()
     tag_redraw_all()
-    return step
+    return commit(obj, label, mode, True) or step if back else step
 
 
 PUT_BACK_TEXT = ("The later steps can't be played right now, so your last change was put back. "
@@ -2323,8 +2329,8 @@ def global_goto(context, g: int, final: bool = True, compared: bool = False, fai
     failed: a history whose move fails is put in it and the others go on (#628); without it the jump ends there."""
     if _PAUSED:
         end_paused(now=True)                 # D153
-    if not compared and not IN_HANDLER[0]:
-        datarec.keep_shown()
+    if not compared:
+        datarec.keep_shown()                 # Movie Mode's frames too, as goto does
     vis = _visible_uids()
     if not compared:
         bridge_paused([h for h in list(_REG.histories.values()) if not vis.isdisjoint(h.members)])

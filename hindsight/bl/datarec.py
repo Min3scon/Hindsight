@@ -387,6 +387,8 @@ def take_shown(obj, st, step) -> None:
         for a in dict.fromkeys(k[0] for k in changes):
             step.records.append(DataChange(a, step.target, {p: c for (b, p), c in changes.items() if a == b}))
         st.values = new
+        if step.target in _BODIES:              # D149: what brings it back if it's deleted later
+            _BODIES[step.target] = _pack_body(adapters.object_body(obj))
 
 
 # adapter -> path -> the (adapter, path) key: every object's recorded values share the same key
@@ -1147,17 +1149,19 @@ def _mesh_step(ob, uid: str, label: str):
     if st is None or not st.counts or rt.is_excluded(ob) or rt._blocking(ob):
         rt.ensure_state(ob, refresh=True)                 # Multires and Dyntopo pause recording
         return None
-    deep = "corners" if len(me.vertices) <= OBJECT_DEEP_MAX else False
+    deep = uid in _SHOWN or ("corners" if len(me.vertices) <= OBJECT_DEEP_MAX else False)      # (as _on_undo compared it)
     return rt._observe(ob, st, True, label, "OBJECT", me=me, deep=deep)
 
 
 _SHOWN: dict = {}     # #1018: uid -> (values, mesh step) as Blender's undo left it, where no step beside the slider is
 
 
-def as_shown(uid: str, vals: dict, step) -> bool:
-    """Is it still as Blender's undo left it? Then no step: its next change, or a move of the slider, holds what differs."""
+def as_shown(uid: str, vals: dict, step, seen: bool = True) -> bool:
+    """Is it still as Blender's undo left it? Then no step: its next change, or a move of the slider, holds what differs.
+    seen: its mesh was compared, so no step means it is as the history holds it, which an act brought back."""
     was, rt = _SHOWN.pop(uid, None), _rt()
-    if was and not _data_diff(was[0], vals) and (step is None or was[1] and rt._inverse_matches(step, was[1], _state(uid), False)):
+    if was and not _data_diff(was[0], vals) and (
+            not seen or step is was[1] or step and was[1] and rt._inverse_matches(step, was[1], _state(uid), False)):
         _SHOWN[uid] = was
         return True
     if was and was[1] and step is None:
@@ -1302,8 +1306,10 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
         rt._journal("STEP", {"hist": h.uid, "at": at}, rt.step_payload(h.entries[-1]))
         rt._enforce(h)
 
+    back = []
+
     def one(uid):
-        nonlocal op_first, tracked
+        nonlocal op_first, tracked, label
         if uid not in tracked:
             return
         idb = idmap.find(uid)
@@ -1313,7 +1319,7 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
         if isinstance(idb, bpy.types.Object) and rt.is_excluded(idb):
             _EXCLUDED.add(uid)       # D54: nothing is recorded for it (caught up when it's back)
             return
-        mesh_step = None
+        mesh_step, seen = None, getattr(idb, "type", "") != "MESH"
         if uid in _SHOWN:
             _MESH_DIRTY.add(uid)
         if mesh and uid in _MESH_DIRTY and not (isinstance(idb, bpy.types.Object) and idb.type == "MESH"
@@ -1323,6 +1329,7 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
                 if adapter_ok("object_mesh"):
                     try:
                         mesh_step = _mesh_step(idb, uid, label)
+                        seen = True
                     except Exception as e:
                         _adapter_failed("object_mesh", e, "capture")
         st = _state(uid)
@@ -1344,8 +1351,15 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
         else:
             new = capture(idb)
             changes = {} if fast and _same_values(st.values, new) else _diff(st.values, new, hidden)
-        if as_shown(uid, new, mesh_step):
+        was = _SHOWN.get(uid)
+        if as_shown(uid, new, mesh_step, seen):
             return
+        if was and not changes and mesh_step is None:   # an act brought back what is held: what the undo showed is a step first
+            back.append(label)
+            (new, mesh_step), label = was, "Undo in Blender"
+            changes = _diff(st.values, new, hidden)
+            if mesh_step is not None:
+                mesh_step.label = label
         if (is_scene and (changes or hidden) and settled and not made and uid not in late
                 and (_RECENT.keys() - {uid}) & set(targets) and not _brings(changes)):
             late.add(uid)            # #731: nothing another step points at: after the drag it joins,
@@ -1498,6 +1512,10 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
         n, kept = len(steps), ({uid} & _MESH_DIRTY, {uid} & _MADE, {k: v for k, v in _SWITCHES.items() if k == uid})
         try:
             one(uid)
+            if back:                 # then the act, at a place of its own
+                label, op_first = back.pop(), None
+                _MESH_DIRTY.add(uid)
+                one(uid)
         except Exception as e:       # #731: the others' changes are recorded; this one is read again at the next tick
             log.error_once(("commit", str(e)), f"could not record a change, it is tried again: {e}", e)
             rt.tell(guard.LOST_TEXT.format(guard.LABELS["datarec"]))
