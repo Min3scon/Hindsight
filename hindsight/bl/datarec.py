@@ -2011,8 +2011,7 @@ def resolve_missing_refs() -> None:
                     w = adapters.WANTED.pop((ou, aid, p), MISSING)
                     if p == adapters.DATA_PREFIX + adapters.DATA_VALUES and (now := capture(owner, {aid}).get((aid, p))):     # #870: only the empty pointers
                         w = _pointing(now, st.values.get((aid, p)) if w is MISSING else w)
-                        if w != now and (owner.data.users > 1 + owner.data.use_fake_user or [s.values.get(("rna", "data")) for s in _rt()._STATES.values()].count(st.values.get(("rna", "data"))) > 1):
-                            w = now         # another object used this data too: it may have taken the pointer off since
+                        if w != now and (owner.data.users > 1 + owner.data.use_fake_user or [s.values.get(("rna", "data")) for s in _rt()._STATES.values()].count(st.values.get(("rna", "data"))) > 1): w = now      # another object used this data too: it may have taken the pointer off since
                     if w is not MISSING:
                         st.values[(aid, p)] = w
             write(owner, st, todo)

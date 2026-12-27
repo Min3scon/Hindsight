@@ -311,7 +311,8 @@ def _recreate_object(scene, uid, body, snap):
     idmap.note(ob, uid)
     note_name(ob, body.get("name") or "Object")
     _link_recorded(scene, ob, body)
-    if body.get("data_type"):       # #870: data that stayed lost what it pointed at when that left: resolve_missing_refs looks when all are back
+    from .. import datarec
+    if body.get("data_type") and "'ref': '" in repr(datarec._state(uid).values.get(("object", DATA_PREFIX + DATA_VALUES))):     # #870: data that stayed lost what it pointed at when that left: resolve_missing_refs looks when all are back
         _note_ref(ob, "its data", uid, None, "object", DATA_PREFIX + DATA_VALUES)
     ob.matrix_basis = to_rna(body["matrix"])
     if body.get("parent_inverse"):        # kept without a parent too: deleting a parent leaves it (setting one resets it)

@@ -147,7 +147,8 @@ def set_later(read):
 
 def through_third(change, *killed):
     """Another object uses the copy's data; the copy is deleted, the data changed through the other one, then killed deleted at once.
-    The scene's own slider brings them back in jumps, whichever comes first: the data stays as the person left it."""
+    The scene's own slider brings them back in jumps, whichever comes first: the data stays as the person left it.
+    For a number the other one has the highest id: the copy can come back before both others (its old number came with the pointer)."""
     def walk(read):
         def pointer(d): return (d.dof, "focus_object") if hasattr(d, "dof") else (d, "bevel_object")
         def number(d): return (d.dof, "aperture_fstop") if hasattr(d, "dof") else (d, "bevel_depth")
@@ -155,7 +156,11 @@ def through_third(change, *killed):
         def set_it(): d = D.objects["Third"].data; setattr(*(pointer(d) if change == "off" else number(d)), None if change == "off" else 0.6)
         def kill_copy(): D.objects.remove(D.objects["Copy"])
         def kill(): D.batch_remove([D.objects[n] for n in killed])
-        for f in (third, kill_copy, set_it): E.act(f)
+        ids = uuid.uuid4
+        if change == "number": uuid.uuid4 = lambda: uuid.UUID(int=5000 << 112 | ids().int >> 16)
+        E.act(third); uuid.uuid4 = ids
+        if change == "number" and idmap.uid_of(D.objects["Third"]) < max(idmap.uid_of(D.objects[n]) for n in ("Copy", "Target")): return ["the ids are not in the order asked for"]
+        for f in (kill_copy, set_it): E.act(f)
         wanted, bad = look(D.objects["Third"].data), []
         E.act(kill); h = runtime.reg().history_for(idmap.uid_of(bpy.context.scene)); top = len(h.entries)
         for k in (top - 2, top, 1, top - 2, top - 1, top, 0, top - 2):
