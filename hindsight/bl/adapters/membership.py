@@ -58,6 +58,12 @@ def _write_constraints(ob, want: list, holder=None, base: str = "") -> None:
     else:
         names = {(w["type"], w["name"]) for w in want}
         for c in [c for c in st.constraints if (c.type, c.name) not in names]:
+            if bpy.app.version >= (4, 4) and ob.animation_data is not None:
+                # Blender deletes its drivers too, but doesn't tell the dependency graph: the next evaluation reads
+                # past the end of the driver list and can crash. drivers.remove does tell it.
+                path = f'{base}constraints["{bpy.utils.escape_identifier(c.name)}"]'
+                for fc in [f for f in ob.animation_data.drivers if f.data_path.startswith(path)]:
+                    ob.animation_data.drivers.remove(fc)
             st.constraints.remove(c)
         # each constraint made gets its own recorded values: one that can't be made is left out
         # (zipping the stack with the recorded list gave every later one the wrong values)
