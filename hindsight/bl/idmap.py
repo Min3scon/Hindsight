@@ -186,6 +186,8 @@ def set_gone(uids) -> None:
             _gone.update({*uids}.difference(
                 [x.get(UID_PROP) for c in COLLECTIONS for x in getattr(bpy.data, c, ())],
                 [t.get(UID_PROP) for t in _own_trees()]))
+        for u in _gone:
+            _owner.pop(u, None)      # or _claim() walks the file for each to see that its owner is gone
 
 
 def unnote(idb) -> None:

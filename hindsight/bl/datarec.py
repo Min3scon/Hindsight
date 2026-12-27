@@ -2144,6 +2144,7 @@ def resolve_missing_refs() -> None:
     let_drivers_run()
     resolve_taken_names()
     _sync_hidden_keys()
+    adapters.objects._REMADE.clear()    # not after each scene: one may hold the object that records the data
     while adapters.objects.AGAIN:       # #901: made again with its paths as recorded, not as Blender turned them at the opening
         u = adapters.objects.AGAIN.pop()
         ob, st = idmap.find(u), _rt()._STATES.get(u)

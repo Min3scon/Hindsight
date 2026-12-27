@@ -402,6 +402,9 @@ def write_extras(ob, me, arrays: dict, removed=(), rebuilt: bool = False) -> Non
         # #362: clearing deletes the Key itself, and with it its drivers, action, NLA tracks, properties and id
         from . import adapters, idmap
         anim = adapters.anim_of(key) if key.animation_data is not None else None
+        # and what drivers elsewhere read of it. shortcut: not one in a material's node tree, when somebody misses it
+        readers = [(x, adapters.anim_of(x)) for x in bpy.data.user_map(subset=[key]).get(key, ())
+                   if x != key and x.library is None and getattr(x, "animation_data", None) is not None]
         props, uid = adapters.id_props(key), key.get(idmap.UID_PROP)
         ob.shape_key_clear()
         made = {}
@@ -426,6 +429,8 @@ def write_extras(ob, me, arrays: dict, removed=(), rebuilt: bool = False) -> Non
             idmap.note(key, uid)
         if anim is not None:
             adapters.write_anim_of(key, anim)
+        for x, a in readers:
+            adapters.write_anim_of(x, a)
         return
     for kb in blocks:
         co = sk_arrays.get(kb.name)

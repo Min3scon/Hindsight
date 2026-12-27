@@ -383,7 +383,7 @@ def _link_recorded(scene, ob, body, others=None) -> None:
 AGAIN: set = set()       # the objects this jump made again (#901: datarec.resolve_missing_refs)
 
 
-_REMADE: dict = {}         # uid of object data _recreate_object made again -> its mesh snapshot (None: no mesh)
+_REMADE: set = set()       # the object data this jump made again (its uids): cleared where AGAIN is
 
 
 def finish_remade(obs) -> None:
@@ -391,13 +391,11 @@ def finish_remade(obs) -> None:
     The rest (shape keys, vertex groups, custom properties, drivers and animation) is what the object that records
     the data holds. After every object is there: drivers and modifiers point to others. A material, node group,
     action or particle settings still in the file stay as they are: they may have been changed since."""
-    from .. import datarec, meshio, runtime
-    remade = dict(_REMADE)
-    _REMADE.clear()
+    from .. import datarec, runtime
     for ob in obs:
         du = idmap.uid_of(ob.data) if ob.data is not None else None
         st = runtime._STATES.get(idmap.uid_of(ob))
-        if du not in remade or st is None or st.values.get(("rna", "data")) != du:
+        if du not in _REMADE or st is None or st.values.get(("rna", "data")) != du:
             continue
         paths: dict = {}
         for aid, path in st.values:
@@ -405,9 +403,6 @@ def finish_remade(obs) -> None:
                                      idmap.find(path.partition(":")[2].partition("|")[0]) is not None):
                 paths.setdefault(aid, set()).add(path)
         datarec.write(ob, st, paths)
-        if remade[du] is not None:
-            meshio.write_extras(ob, ob.data, {k: a for k, a in remade[du].arrays.items()
-                                              if k.startswith((meshio.SK_PREFIX, meshio.VG_PREFIX))})
 
 
 def _recreate_object(scene, uid, body, snap, others=None):
@@ -429,12 +424,12 @@ def _recreate_object(scene, uid, body, snap, others=None):
             s = snap.copy()
             runtime._STATES[uid] = datarec.MeshState(s.counts, s.arrays, st.values if st is not None else None)
         if body.get("data") and not body.get("mesh"):
-            _REMADE[body["data"]] = snap        # #360: the mesh was gone when the step was made
+            _REMADE.add(body["data"])           # #360: the mesh was gone when the step was made
     if data is None and body.get("data_type"):
         try:
             data = _remake_data(body, uid)                # D122: its data left the file: made again
             if data is not None and body.get("data"):
-                _REMADE[body["data"]] = None
+                _REMADE.add(body["data"])
         except Exception as e:
             refused(("remake", str(e)), f"could not make {body.get('name')}'s data again: {e}", e)
             data = None

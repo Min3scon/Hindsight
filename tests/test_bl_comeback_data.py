@@ -230,6 +230,25 @@ def test_shared_mesh_deleted():
         replay(_shared(n), ("Subdivide A", lambda: subdivide("A")), remove_data("A"), move("Z"))
 
 
+def test_shared_mesh_of_two_scenes_deleted():
+    """One jump writes both scenes, and only one of the two objects records the mesh: it may be in the second."""
+    def setup(first):
+        keys()
+        b = cube("B", 9.0)
+        b.data = ob("A").data
+        for sc in D.scenes[1:]:
+            D.scenes.remove(sc)
+        away = ob("BA"[first])
+        D.scenes.new("Two").collection.objects.link(away)
+        C.scene.collection.objects.unlink(away)
+    try:
+        for first in 0, 1:
+            replay(lambda: setup(first), remove_data("A"), move("Z"))
+    finally:
+        for sc in D.scenes[1:]:
+            D.scenes.remove(sc)
+
+
 def test_shared_mesh_deleted_after_its_first_owner():
     """A recorded the mesh and is gone; B recorded on. The mesh comes back as B knew it, not as A left it."""
     for n in range(20):
