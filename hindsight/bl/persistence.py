@@ -799,6 +799,7 @@ def on_save_pre(*args, turning_off=False) -> None:
     if not (runtime._SUSPEND[0] or runtime.stroke_running() or runtime.datarec._operation_running(own=True)):   # half a drag is no step
         try:
             bpy.context.view_layer.update()     # Ctrl+S in the moment a stroke ends: its update hasn't come yet
+            runtime.put_back_now()              # #619: the right mesh, when the timer hasn't put it back yet
             runtime.datarec.keep_shown()        # #1018: what Blender's undo showed: the file holds the scene it's in
             runtime.commit_waiting()
         except Exception as e:

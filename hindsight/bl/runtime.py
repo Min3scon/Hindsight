@@ -1146,8 +1146,8 @@ def commit(obj, label: str | None = None, mode: str | None = None, full: bool = 
         # Native undo / redo / F9 redo moved the mesh onto a neighbouring recorded state. The
         # direction Blender went is tried first: after a step that returned to an earlier state,
         # both neighbours can match.
-        back, fwd = (h.cursor - 1, True, -1), (h.cursor, False, 1)
-        for idx, inverse, move in ((fwd, back) if UNDO_DIRECTION[0] == "redo" else (back, fwd)):
+        prev, nxt = (h.cursor - 1, True, -1), (h.cursor, False, 1)
+        for idx, inverse, move in ((nxt, prev) if UNDO_DIRECTION[0] == "redo" else (prev, nxt)):
             near = h.step(idx)
             if near is not None and _inverse_matches(step, near, st, inverse):
                 h.cursor += move
@@ -1270,6 +1270,19 @@ def _put_back_far(obj, step: Step, hists, dirty) -> None:
 
 KEPT_LATER_TEXT = "The {n} later steps are kept. Your change comes after them, as the last step"
 BEHIND_TEXT = ". The slider is not at the end: the later steps of {names} could not be played"
+
+
+def put_back_now() -> None:
+    """Before a save: a mesh that waits to be put back is put back now, or the file holds what Blender's undo left."""
+    for uid in [u for u, left in _PUT_BACK.items() if left is not None]:
+        ob = find_object(uid)
+        if ob is None:
+            continue
+        commit(ob, full=True)                # what the person changed since is a step, then nothing is put back
+        if (left := _PUT_BACK[uid]) is not None:
+            st = _STATES[uid]
+            _write_state(ob, st, {d.key for d in left.deltas} | set(st.removed) if left.kind == DELTA else {"__TOPO__"})
+            _PUT_BACK[uid] = None            # the timer has nothing left to do
 
 
 def _put_back_after_native_undo(obj, st: MeshState, step: Step, text: str = NATIVE_UNDO_TEXT) -> None:

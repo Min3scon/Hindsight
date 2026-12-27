@@ -1100,6 +1100,13 @@ def put_back_after(act):
         elif act == "save":
             with tempfile.TemporaryDirectory() as d:
                 bpy.ops.wm.save_as_mainfile(filepath=os.path.join(d, "a.blend"), copy=True)
+                with bpy.data.libraries.load(os.path.join(d, "a.blend")) as (there, here):
+                    here.meshes = there.meshes
+                saved = [meshio.read_channel(m, meshio.POSITION_KEY).copy() for m in here.meshes]
+                for m in here.meshes:
+                    bpy.data.meshes.remove(m)
+            right = last if runtime.history_of(C.active_object).cursor else first
+            assert any(np.array_equal(co, right) for co in saved), "the file holds the mesh of the slider's place"
         elif act == "operator":
             bpy.ops.object.mode_set(mode="OBJECT")
             bpy.ops.object.modifier_add(type="DISPLACE")
