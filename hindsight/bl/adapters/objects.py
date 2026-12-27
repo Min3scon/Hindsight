@@ -240,10 +240,8 @@ _REMAKE = {"Camera": lambda n, v: bpy.data.cameras.new(n),
            "Armature": lambda n, v: bpy.data.armatures.new(n),
            "Curves": lambda n, v: bpy.data.hair_curves.new(n),
            "PointCloud": lambda n, v: bpy.data.pointclouds.new(n)}
-_REMAKE["GreasePencil"] = _REMAKE["GreasePencilv3"] = (     # Blender 4.3 to 4.5 have both kinds
-    lambda n, v: getattr(bpy.data, "grease_pencils_v3", bpy.data.grease_pencils).new(n))
-# their shape is only in what their object records: a second copy in each body would double big hair and drawings
-_SHAPE_RECORDED = {"Armature": BONES, "Curves": GEOM, "PointCloud": GEOM, "GreasePencil": GEOM, "GreasePencilv3": GEOM}
+# their shape is only in what their object records: a second copy in each body would double big hair
+_SHAPE_RECORDED = {"Armature": BONES, "Curves": GEOM, "PointCloud": GEOM}
 for _lt in ("PointLight", "SunLight", "SpotLight", "AreaLight"):
     _REMAKE[_lt] = (lambda t: lambda n, v: bpy.data.lights.new(n, type=t))(_lt[:-5].upper())
 OBJECT_TYPES_REMADE = frozenset({"MESH", "EMPTY", "CAMERA", "SPEAKER", "LATTICE", "META", "CURVE", "SURFACE",

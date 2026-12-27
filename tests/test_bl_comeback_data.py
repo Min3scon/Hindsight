@@ -286,11 +286,6 @@ def _points():
     _add(pc)
 
 
-def _pencil():
-    add = getattr(bpy.ops.object, "grease_pencil_add" if bpy.app.version >= (4, 3) else "gpencil_add")
-    add(type="STROKE")
-
-
 def _prop(d):
     d["note"] = 1.0
     drive(d, '["note"]')
@@ -302,10 +297,6 @@ def test_hair_data_deleted():
 
 def test_point_cloud_data_deleted():
     replay(_other(_points, _prop), move("X"), remove_data("X"), move("Z"))
-
-
-def test_grease_pencil_data_deleted():
-    replay(_other(_pencil, _prop), move("X"), remove_data("X"), move("Z"))
 
 
 def test_bring_back_keeps_what_was_changed_since():
