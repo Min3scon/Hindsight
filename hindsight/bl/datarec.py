@@ -1128,20 +1128,26 @@ def _data_diff(old: dict, new: dict) -> dict:
 def _moves_only(changes: dict) -> list:
     """The keys of changes that only come and go with ownership. An action that appears or goes
     while the object starts or stops playing one (the first keyframe, D120) is a change of its own, and so
-    is a material put in or taken out of the slots (D163: made with a slot, it goes back with it; D188)."""
+    is a material put in or taken out of the slots (D163: made with a slot, it goes back with it; D188).
+    A node group that was deleted didn't change owner either: only its record can make it again (#360)."""
     assigned = any(k[0] == "object" and adapters.assignment_path(k[1]) for k in changes)
     # D163 only for a material put in or taken out of the slots: one in them on both sides that an
     # object starts or stops recording changed owner (a stale owner's values after a jump, say)
     old, new = ({m for row in v[:-1] for m in row[1:] if m} if v is not MISSING else set()
                 for v in changes.get(("object", "slots"), (MISSING, MISSING)))
     slotted = old ^ new
-    return [k for k, (a, b) in changes.items()
+    return adapters.first_group_snapshots(changes) + [
+            k for k, (a, b) in changes.items()
             if (a is MISSING or b is MISSING) and adapters.owned_path(k[0], k[1])
             and not (assigned and k[1].startswith(adapters.ACT_PREFIX))
-            and not (k[1].startswith(_MAT_PATHS) and k[1].split(":", 1)[1].split("|", 1)[0] in slotted)]
+            and not (k[1].startswith(_MAT_PATHS) and k[1].split(":", 1)[1].split("|", 1)[0] in slotted)
+            and not (b is MISSING and k[1].startswith(_GROUP_PATHS) and idmap.find(k[1].split(":", 1)[1]) is None)
+            and not (a is MISSING and k[1].startswith(_GROUP_PATHS)      # one just made: only this step holds it
+                     and adapters.recorded_loose("@ls:" + k[1].split(":", 1)[1]) is None)]
 
 
 _MAT_PATHS = (adapters.MAT_PREFIX, adapters.MATP_PREFIX, adapters.MATA_PREFIX)
+_GROUP_PATHS = (adapters.NG_PREFIX, adapters.NGA_PREFIX)
 
 
 def _owner_moves(st, changes: dict, uid: str) -> None:

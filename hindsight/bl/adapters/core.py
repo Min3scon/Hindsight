@@ -9,7 +9,7 @@ from itertools import repeat
 from ...core.types import MISSING
 from .. import idmap, log
 from .drivers import animated_slots, with_current, without_driven
-from .keys import ANIMATED, ANIM_KEY
+from .keys import ANIMATED, ANIM_KEY, SNAP_PREFIX
 
 
 # ID type (bl_rna identifier) -> ((path, kind, category), ...). kind: "value" or "ref" (ID pointer).
@@ -324,6 +324,10 @@ class Adapter:
     def changed(self, path: str, old, new) -> bool:
         """True if a recorded value differs from the one read now, outside what an animation or driver sets
         (a step from before #715 holds the number a driver had set)."""
+        if path.startswith(SNAP_PREFIX) and isinstance(old, list) and isinstance(new, list) \
+                and len(old) == len(new) == 6 and old[5] == new[5]:
+            old[3:5] = new[3:5]     # #426: a node group's name and fake user are no step of their own
+            return False
         return _without_animated(old, new, path)
 
 
