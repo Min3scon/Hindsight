@@ -9,6 +9,7 @@ import bpy
 import tests.harness as H
 from hindsight.bl import datarec, persistence, runtime
 from hindsight.core import journal, persist
+from tests import t1_gate_lib as L
 from tests import test_bl_first_crash as F
 from tests import test_bl_recovery as R
 from tests.test_bl_two_blenders import forget, kill, say, wait_for
@@ -27,7 +28,7 @@ def state():
 def child(path, ops):
     """ops, one word each: sA a stroke on A, 0 or 12 the slider, save, global, cut (killed before the step after it), full (no room
     on the disk for the next cut), nostep (none for the next step), norec (none for
-    anything) until room, later (Delete later steps), undo (Ctrl+Z), leave (closed without saving)."""
+    anything) until room, later (Delete later steps), undo (Ctrl+Z), track (every object is recorded), made ("Undo in Blender" is the last step), leave (closed without saving)."""
     R.setup()
     known = {}
     if os.path.exists(path):
@@ -85,6 +86,14 @@ def child(path, ops):
             runtime._tick_once()
             datarec.tick()
             assert len(runtime.history_of(ob).entries) == n, "the undo made a step"
+            assert runtime.obj_uid(ob) in datarec._SHOWN, "nothing holds what the undo brought"
+            shown = H.snapshot(ob)
+        elif op == "track":
+            L.track_all()
+        elif op == "made":
+            last = runtime.history_of(bpy.data.objects["A"]).entries[-1]
+            assert last.meta.get("label") == "Undo in Blender", last.meta
+            known[last.seq] = shown
         elif op == "leave":
             persistence._left()
         elif op.isdigit():
@@ -367,7 +376,8 @@ def test_ctrl_z_to_where_no_step_is_then_a_crash():
 
 
 def test_a_crash_with_the_slider_in_the_past_after_undo_in_blender():
-    back(crashes("undo_in_blender", "oA oA save oA far 1"), slider=1)
+    back(crashes("undo_in_blender", "track oA oA save oA far 1 made"), slider=1)
+    back(crashes("undo_in_blender_later", "track oA oA save oA far 1 made oB"), slider=1)
 
 
 def test_a_save_and_another_branch_below_it():

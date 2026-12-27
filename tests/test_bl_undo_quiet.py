@@ -215,6 +215,29 @@ def test_a_filter_is_a_step():
         assert len(steps) == 1, (scope, steps)
 
 
+def test_a_slider_move_in_object_mode_keeps_what_the_undo_showed():
+    """Two quick strokes are one step, Ctrl+Z shows the first of them: no step holds it until the slider moves."""
+    def quick(i):
+        sculpted(i)
+        if i == 3:
+            O.ed.undo_push(message="first")
+            sculpted(4)
+            O.ed.undo_push(message="second")
+
+    for scope in ("SCULPT", "EVERYTHING"):
+        for mode in ("SCULPT", "OBJECT"):
+            def back():
+                O.object.mode_set(mode=mode)
+                C.view_layer.update()
+                look()
+                shown, h = H.snapshot(C.object), runtime.history_of(C.object)
+                runtime.goto(C, 1)
+                runtime.goto(C, len(h.entries))
+                H.assert_same(H.snapshot(C.object), shown, f"{scope}, {mode}: what the undo showed")
+            steps = beside("SCULPT", scope, quick, back)
+            assert steps == ["Undo in Blender"], (scope, mode, steps)
+
+
 def test_a_save_is_no_step():
     path = os.path.join(tempfile.mkdtemp(), "quiet.blend")
     for scope in ("STROKES", "EVERYTHING"):
