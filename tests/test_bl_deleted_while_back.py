@@ -124,9 +124,49 @@ def test_undo_past_a_slider_move_while_it_was_away():
     assert all(s in (None, first, second) for s in seen), "a shape it never had"
 
 
+def test_a_linked_copy_shows_the_same_at_every_visit():
+    """X is deleted with the slider back, its linked copy Y stays and gets a stroke: nothing is noted or played on for
+    X's mesh, so each place shows Y as it did the visit before."""
+    L.fresh_scene()
+    bpy.context.scene.hindsight.use_global = True
+    L.track_all(); look()
+
+    def stroke(name, first, y):
+        for v in list(bpy.data.objects[name].data.vertices)[first:first + 5]:
+            v.co.y = y
+        bpy.data.objects[name].data.update(); bpy.data.objects[name].update_tag()
+        L.tick_like("stroke"); look()
+
+    def shown():
+        return [o and [round(v.co.y, 3) for v in o.data.vertices] for o in map(bpy.data.objects.get, "XY")]
+
+    bpy.ops.mesh.primitive_uv_sphere_add(segments=8, ring_count=5)
+    bpy.context.object.name = "X"
+    L.tick_like("new"); look(); stroke("X", 0, 4)
+    bpy.ops.object.duplicate(linked=True)
+    bpy.context.object.name = "Y"
+    L.tick_like("copy"); look(); stroke("X", 5, 6)
+    n = len(runtime._groups(frozenset(runtime._visible_uids())))
+    runtime.global_goto(bpy.context, n - 1, True); look()
+    bpy.ops.object.select_all(action="DESELECT")
+    bpy.data.objects["X"].select_set(True)
+    bpy.ops.object.delete(); L.tick_like("delete"); look()
+    stroke("Y", 10, 8)
+    n, seen = len(runtime._groups(frozenset(runtime._visible_uids()))), {}
+    for g in (*range(n, -1, -1), *range(n + 1), *range(n, -1, -1)):
+        runtime.global_goto(bpy.context, g, True); look()
+        seen.setdefault(g, []).append(shown())
+    assert n >= 5 and seen[n][0][0] is None and seen[n][0][1], (n, seen[n][0])
+    assert all(v == v[:1] * len(v) for v in seen.values()), [g for g, v in seen.items() if v != v[:1] * len(v)]
+    notes = [o.get("at") for h in runtime.reg().histories.values() for i in range(len(h.entries)) for r in h.step(i).records
+             for k, (o, _) in r.changes.items() if k.startswith("body:") and isinstance(o, dict)]
+    assert notes == [None], notes
+
+
 if __name__ == "__main__":
     H.run(test_deleted_while_the_slider_stands_back)
     H.run(test_only_a_true_pair_is_noted)
     H.run(test_redo_of_a_slider_move_that_took_it_away)
     H.run(test_undo_past_a_slider_move_while_it_was_away)
+    H.run(test_a_linked_copy_shows_the_same_at_every_visit)
     H.finish()

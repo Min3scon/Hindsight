@@ -1951,7 +1951,7 @@ def _jump(h, pos: int, final: bool, acc: dict | None, at: dict) -> dict:
                 states[m] = datarec.baseline(other, m)
             elif _scene_history(h):
                 states[m] = _STATES.setdefault(m, MeshState({}, {}))    # #110: a scene that isn't there
-            elif getattr(_STATES.get(m), "counts", None):
+            elif getattr(_STATES.get(m), "counts", None) and not datarec.linked_mesh(_STATES[m].values.get(("rna", "data"))):
                 states[m] = _STATES[m]      # #1061: away: nothing is written, but its state walks with its cursor
                 away.add(m)
             continue

@@ -586,6 +586,12 @@ def mesh_owned_elsewhere(ob) -> bool:
     return owner is not None and owner != idmap.uid_of(ob)
 
 
+def linked_mesh(mu) -> bool:
+    """Do two objects of the record, there or away, use the mesh mu? What is held of a deleted one isn't played on then
+    (#1060): the copy that stayed can have strokes of its own on it. Asked of the record: the same at every place."""
+    return sum(s.values.get(("rna", "data")) == mu for s in list(_rt()._STATES.values())) > 1
+
+
 def mesh_owner_name(ob) -> str | None:
     me = getattr(ob, "data", None)
     owner = _MESH_OWNER.get(me.as_pointer()) if me is not None else None
@@ -1441,7 +1447,7 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
                         from numpy import array_equal
                         # #1060: the step of its own this mesh is of; none where the history stands at another mesh (Ctrl+Z, redo).
                         # #503: a new object has no history yet: its mesh is the one from before all its steps
-                        if (own is not None or ou in new_set) and isinstance(body, dict) and (s is None or has is None or not has.counts or (
+                        if (own is not None or ou in new_set) and isinstance(body, dict) and (s is None or not linked_mesh(mu) and (has is None or not has.counts or
                                 has.counts == s.counts and all(array_equal(has.arrays.get(k), v) for k, v in s.arrays.items()))):
                             body = dict(body, at=own.entries[own.cursor - 1].seq if own is not None and own.cursor else 0)
                     if ou in new_set:
