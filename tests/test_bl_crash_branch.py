@@ -74,6 +74,17 @@ def child(path, ops):
             runtime.reset_history(bpy.context, bpy.data.objects["B"])
         elif op == "undo":
             bpy.ops.ed.undo()
+        elif op == "far":                 # Blender's undo brings a place that no step has
+            ob = bpy.data.objects["A"]
+            runtime.before_undo()
+            for v in list(ob.data.vertices)[:40]:
+                v.co *= 1.37
+            ob.data.update()
+            runtime.on_undo()
+            n = len(runtime.history_of(ob).entries)
+            runtime._tick_once()
+            datarec.tick()
+            assert len(runtime.history_of(ob).entries) == n, "the undo made a step"
         elif op == "leave":
             persistence._left()
         elif op.isdigit():
@@ -87,6 +98,8 @@ def child(path, ops):
             H.enter(ob, "SCULPT")
             seed += 1
             R.stroke(ob, seed, known)
+            if op[0] == "o":
+                bpy.ops.object.mode_set(mode="OBJECT")
         if "undo" in ops and op != "undo":
             bpy.ops.ed.undo_push(message=op)
     with open(path + ".state", "wb") as fh:
@@ -176,19 +189,22 @@ def test_a_history_a_script_cleared_after_a_crash_stays_cleared():
     H.assert_same(H.snapshot(ob()), as_saved, "opened again")
 
 
-def back(path, want=None):
+def back(path, want=None, slider=None):
     """The file, opened again in a window, has the steps it had, each with its shape."""
     with open(path + ".state", "rb") as fh:
         was, known = pickle.load(fh)
     opened(path)
     assert state() == (want or was), f"{state()}, before the crash {was}"
     assert not R.notes(), R.notes()
+    if slider is not None:
+        assert runtime.history_of(bpy.data.objects["A"]).stood == state()["A"][slider - 1]
     for name in NAMES:
         ob = bpy.data.objects[name]
         h = runtime.history_of(ob)
         for i in range(len(h.entries) if h is not None else 0, 0, -1):
             runtime._goto_history(h, i, True)
-            H.assert_same(H.snapshot(ob), known[h.entries[i - 1].seq], f"{name} at {i}")
+            if h.entries[i - 1].seq in known:       # else "Undo in Blender", or a stroke on what the undo brought
+                H.assert_same(H.snapshot(ob), known[h.entries[i - 1].seq], f"{name} at {i}")
 
 
 def test_a_stroke_after_the_slider_went_back():
@@ -283,6 +299,7 @@ def test_strokes_that_could_not_come_back_are_not_shown_as_back():
     finally:
         runtime._goto_history = jump
     assert state()["A"] == [1, 2, 3] and not shown and R.notes(), (state(), shown, R.notes())
+    assert any("It was made after going back past the last save" in n for n in R.notes()), R.notes()
 
 
 def test_the_last_step_of_the_session_before_is_gone_since():
@@ -336,6 +353,21 @@ def test_a_step_at_the_start_when_the_first_step_of_the_file_is_gone():
 
 def test_ctrl_z_after_the_new_stroke():
     back(crashes("ctrl_z", "sA sA sA save 1 sA sA undo"))
+
+
+def test_ctrl_z_after_a_slider_move_and_a_stroke():
+    back(crashes("ctrl_z_back", "sA sA sA save sA 1 sA undo"))
+
+
+def test_ctrl_z_to_where_no_step_is_then_a_crash():
+    """#1018: what the undo brought is in no step yet. Every step comes back, and none that nobody made."""
+    back(crashes("quiet", "sA sA save sA far"))
+    back(crashes("quiet_back", "sA sA sA save 1 sA far"))
+    back(crashes("quiet_stroke", "sA sA sA save 1 sA far sA"))
+
+
+def test_a_crash_with_the_slider_in_the_past_after_undo_in_blender():
+    back(crashes("undo_in_blender", "oA oA save oA far 1"), slider=1)
 
 
 def test_a_save_and_another_branch_below_it():

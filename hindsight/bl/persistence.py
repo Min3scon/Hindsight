@@ -58,8 +58,9 @@ DAMAGED_ALL_TEXT = ("The history of '{obj}' is damaged before the step it was sa
 UNKNOWN_TEXT = ("{n} step{s} of '{obj}' {were} saved by a newer Hindsight, so {they} kept untouched. Update "
                 "Hindsight to go back past {them}")
 HELD_TEXT = ". What you change on '{obj}' is recorded after {them}"
-LEFT_OUT_TEXT = ("{n} unsaved step{s} of '{obj}' could not be brought back. "
+LEFT_OUT_TEXT = ("{n} unsaved step{s} of '{obj}' could not be brought back. {why}"
                  "The file on the disk is as it was last saved")
+WENT_BACK_TEXT = "{They} made after going back past the last save. "
 CRASH_DAMAGED_TEXT = ("Part of the crash record is damaged. Steps of '{obj}' from the damage on could not be brought back. "
                 "The damaged record is kept in {folder}")
 CRASH_SOME_TEXT = ("Part of the crash record is damaged; some unsaved steps may be missing. "
@@ -1502,7 +1503,7 @@ def _take_branches(reg, steps: dict) -> set:
     stays as it was saved and they wait (#496). Returns the steps left out: the mesh can't go back (not there, or changed
     without Hindsight: more than its `steps` now)."""
     from . import datarec
-    left, reg.replay_report = set(), {"stopped": {}}
+    left, reg.replay_report, reg.replay_back = set(), {"stopped": {}}, set()
     for h in reg.all():
         if h.branch is None:
             continue
@@ -1529,6 +1530,7 @@ def _take_branches(reg, steps: dict) -> set:
             new = {e.seq for e in entries} - had
             left |= new
             reg.replay_report["stopped"][h.uid] = len(new)
+            reg.replay_back.add(h.uid)
     _report_replay(reg)
     return left
 
@@ -1547,7 +1549,8 @@ def _report_replay(reg) -> None:
         if n is None:
             _note("WARNING", (CRASH_DAMAGED_TEXT if obj else CRASH_SOME_TEXT).format(obj=obj, folder=journal_dir()))
             continue
-        _note("WARNING", LEFT_OUT_TEXT.format(n=n, s="" if n == 1 else "s", obj=obj or "an object"))
+        why = WENT_BACK_TEXT.format(They="It was" if n == 1 else "They were") if uid in getattr(reg, "replay_back", ()) else ""
+        _note("WARNING", LEFT_OUT_TEXT.format(n=n, s="" if n == 1 else "s", obj=obj or "an object", why=why))
 
 
 def _tell_elsewhere(n: int, after: bool) -> None:

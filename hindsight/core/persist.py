@@ -979,6 +979,7 @@ def replay(reg, records: list) -> int:
 
     skew = {}        # uid -> steps kept at the head that the session had dropped
     stopped = {}     # uid -> steps left out since replaying this history stopped
+    went_back = set()       # those of them whose first one was made below the file's place: the words say so
     live = {}        # uid -> the session's own cursor, as a position in the recovered history
     resets = {}      # uid -> [was the session at the saved state?, steps put back, sources replayed
                      #         in full?, numbers of the file's steps that must come back]
@@ -1233,7 +1234,7 @@ def replay(reg, records: list) -> int:
         if left:
             leave()
         astray.clear(); uncut.clear()
-        skew.clear(); stopped.clear(); live.clear(); cuts.clear(); lost.clear(); gaps.clear(); sure.clear()
+        skew.clear(); stopped.clear(); went_back.clear(); live.clear(); cuts.clear(); lost.clear(); gaps.clear(); sure.clear()
         holes = 0
         for u, (at, v) in filed.items():        # opened as the file is; a branch taken before stays offered
             offered[u] = (at, view(reg.histories[u]))
@@ -1431,6 +1432,8 @@ def replay(reg, records: list) -> int:
             if not 0 <= at <= len(h.entries):
                 stopped.setdefault(uid, 0)           # the step before it is missing, or the file's first one is
             if uid in stopped:
+                if not stopped[uid] and 0 <= at < h.cursor:
+                    went_back.add(uid)
                 stopped[uid] += 1
                 left_ops.add(_group(entry))
                 return
@@ -1660,6 +1663,7 @@ def replay(reg, records: list) -> int:
     if everything[0]:
         damaged.setdefault("", 0)
     reg.replay_report = {"stopped": {u: n for u, n in stopped.items() if n}}
+    reg.replay_back = went_back
     if crc:
         reg.replay_report["damaged"] = {**told, **{u: n for u, n in damaged.items() if n or not u}}
     reg.replay_hurt = crc
