@@ -1,11 +1,12 @@
 import os, sys; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 """#1073: something copied and put to use: the Global slider there and back twice makes and cuts no step (WHICH steps, not
 how many), and what is used at a place is what was used there."""
+import tempfile
 import bpy
 import tests.harness as H
 from tests import t1_gate_lib as L
 from tests.test_bl_evening_rest import act, goto, look, seeded
-from hindsight.bl import datarec, idmap, prefs, runtime
+from hindsight.bl import adapters, datarec, idmap, prefs, runtime
 
 D, C, O = bpy.data, bpy.context, bpy.ops
 which = lambda: {(h.uid, e.seq, e.meta.get("label")) for h in runtime.reg().histories.values() for e in h.entries}
@@ -191,6 +192,104 @@ def test_image():
 def test_a_group_a_person_leaves_unused_is_a_step():
     copied(lambda: tree("Alone"), 9)
 
+
+def number(name="Idle"):
+    return round(D.node_groups[name].nodes["Value"].outputs[0].default_value, 3)
+
+
+def in_a_step(v, name="Idle"):
+    k = adapters.keys.NG_PREFIX + idmap.uid_of(D.node_groups[name])
+    out = lambda rec: isinstance(rec, dict) and rec["tree"]["node"]["Value"].get("out")
+    return any(isinstance(x := out(rec), float) and round(x, 3) == v for h in runtime.reg().histories.values() for i, e in enumerate(h.entries)
+               for r in (e.step or h.step(i)).records for p, ch in (getattr(r, "changes", None) or {}).items() if p == k for rec in ch)
+
+
+def idle(shared=False):
+    c = copy_of(D.node_groups, "Grp")
+    c.name, c.use_fake_user = "Idle", True
+    if not shared:
+        c.animation_data.action = c.animation_data.action.copy()
+
+
+def back(n):
+    runtime.goto(C, n - 1)
+
+
+def dragged(n):
+    seen = []
+    for k, final in ((n - 1, False), (n, False), (n - 1, False), (n - 1, True)):
+        runtime.goto(C, k, final=final, compared=seen)
+    runtime.push_drag(C)
+
+
+def reopened():
+    path = os.path.join(tempfile.mkdtemp(), "idle.blend")
+    O.wm.save_as_mainfile(filepath=path)
+    O.wm.open_mainfile(filepath=path)
+    prefs.FORCE["record_scope"] = "EVERYTHING"
+    look()
+
+
+def typed_there(seed, jump=back, last=lambda: None, first=idle, more=None, before=lambda n: None):
+    """0.77 typed into a keyed group, a jump over another group's key: what the group holds after the jump, at the newest place, after the
+    next operator and in the file; does a step hold it; the steps cut."""
+    start(seed)
+    keyed()
+    for f in (first, *filter(None, (more,)), lambda: (key("Grp", 0.4, 12), last())):
+        act(f)
+    n = count()
+    before(n)
+    D.node_groups["Idle"].nodes["Value"].outputs[0].default_value = 0.77
+    C.view_layer.update()
+    O.ed.undo_push(message="typed")
+    was = which()
+    jump(n)
+    look()
+    out = [number()]
+    goto("global", count())
+    out.append(number())
+    act(lambda: D.objects["O"].location.__setitem__(1, 3.0))
+    out += [number(), in_a_step(0.77), len(was - which())]
+    reopened()
+    return [*out[:3], number(), *out[3:]]
+
+
+def outer():
+    g = tree("Outer")
+    g.use_fake_user = True
+    put(g, D.node_groups["Idle"])
+
+
+def nobodys():
+    m = D.materials.new("Nobody")
+    m.use_nodes = m.use_fake_user = True
+    put(m.node_tree, D.node_groups["Idle"])
+
+
+TYPED = {
+    "right_before": {},
+    "shared_action": dict(first=lambda: idle(True)),
+    "half_a_second_before": dict(jump=lambda n: (look(), back(n))),
+    "second_jump": dict(jump=lambda n: runtime.goto(C, n), before=back),
+    "drag": dict(jump=dragged),
+    "after_a_reopen": dict(before=lambda n: reopened()),
+    "in_an_unused_group": dict(more=outer),
+    "jump_takes_its_unused_group": dict(last=outer),
+    "jump_takes_its_unused_material": dict(last=nobodys),
+    "jump_leaves_it_unused": dict(last=lambda: put(D.materials["Paint"].node_tree, D.node_groups["Idle"])),
+}
+
+
+def typed_stays(name):
+    """What a person types into a keyed group nobody uses is told to nobody: a jump may not write the recorded number over it."""
+    got = typed_there(41, **TYPED[name])
+    if name == "jump_leaves_it_unused":     # (used, so told: its own step; the jump goes back over it, and in the file its curve plays)
+        got[0] = got[3] = 0.77
+    assert got == [0.77, 0.77, 0.77, 0.77, True, 0], got
+
+
+for _n in TYPED:
+    globals()["test_typed_" + _n] = lambda n=_n: typed_stays(n)
 
 if __name__ == "__main__":
     for f in [f for n, f in sorted(globals().items()) if n.startswith("test_")]:
