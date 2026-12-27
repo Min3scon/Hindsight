@@ -433,11 +433,232 @@ def test_a_modifiers_file():
             for k in (0, 1):
                 runtime.global_goto(C, k)
                 look()
-            q = D.collections["Kept"].objects[0].modifiers["Cache"].filepath
+            q = bpy.path.abspath(D.collections["Kept"].objects[0].modifiers["Cache"].filepath)       # ("//" again)
             assert os.path.normcase(os.path.normpath(q)) == os.path.normcase(os.path.normpath(p)) if pc or used and not NO_MAP else os.path.basename(q) == "a.mdd" and (used or q == "a.mdd"), (used, pc, q)
             new = [e.meta["label"] for h in runtime.reg().histories.values() for e in h.entries if (h.uid, e.seq) not in was]
             assert was <= ents() and new in ([], [runtime.OUTSIDE_LABEL][:NO_MAP and used and not pc]), (used, pc, len(was - ents()), "lost", new, "made")
     print("RESULT ok  a modifier's file", flush=True)
+
+
+def test_spelling():
+    """A picture's path made whole, or "//" again, is the person's step, once, and the slider brings back each spelling. The
+    first save, a save elsewhere and an opening spell it anew too: no step."""
+    for rel, d in (("//tex/a.png", "p/tex"), ("//../up/a.png", "up")):
+        t = start()
+        f, full = f"{t}/p/f.blend", f"{t}/{d}/a.png".replace("/", os.sep)
+
+        def add():
+            D.images.load(full).name = "pic"
+            D.images["pic"].use_fake_user = True
+        act(add)
+        n, was = length(), ents()
+        at = lambda: D.images["pic"].filepath.replace("\\", "/")
+        for _ in range(2):          # (the first save writes "//")
+            bpy.ops.wm.save_as_mainfile(filepath=f, compress=False)
+            look()
+            assert at() == rel and ents() == was, ("a save", at(), length() - n)
+        bpy.ops.wm.open_mainfile(filepath=f)
+        look()
+        assert at() == rel and ents() == was, ("opened", at(), length() - n)
+        whole = full.replace("\\", "/")
+        for k, (g, q) in enumerate(((lambda: setattr(D.images["pic"], "filepath", full), whole), (bpy.ops.file.make_paths_relative, rel),
+                                    (bpy.ops.file.make_paths_absolute, whole)), 1):
+            act(g)
+            assert at() == q and length() == n + k, ("the person's", k, at(), length() - n)
+        was = ents()
+        for x, q in ((n, rel), (n + 1, whole), (n - 1, None), (n + 2, rel), (n + 3, whole), (n, rel), (n + 3, whole)):
+            runtime.global_goto(C, x)
+            look()
+            assert (at() if q else D.images.get("pic")) == q and ents() == was, ("slider", x, at() if q else 0)
+        for dest in (f, f"{t}/q/g.blend"):
+            bpy.ops.wm.save_as_mainfile(filepath=dest, compress=False)
+            look()
+            bpy.ops.wm.open_mainfile(filepath=dest)
+            look()
+            assert at() == whole and ents() == was, (dest, at())
+        for h in runtime.reg().histories.values():
+            for e in h.entries:
+                assert WHO not in (step.packed_records(e.blob) if e.step is None else step.records_to_bytes(e.step.records or [])).lower()
+    print("RESULT ok  spelling", flush=True)
+
+
+def test_words_and_modifiers():
+    """What a snapshot brings along: a modifier's file is "//" again, and a text the person typed is no path."""
+    t = start()
+    bpy.ops.wm.save_as_mainfile(filepath=f"{t}/p/f.blend", compress=False)
+    look()
+    words = {"one": "/", "two": "//", "three": "// a note", "four": "/tmp/../x", "five": "C:\\a\\..\\b/"}
+
+    def add():
+        c = D.collections.new("Un")
+        c.use_fake_user = True
+        ob = D.objects.new("Sea", D.meshes.new("SeaM"))
+        c.objects.link(ob)
+        ob.modifiers.new("Ocean", "OCEAN").filepath = "//cache_ocean"
+        g = D.node_groups.new("Words", "GeometryNodeTree")
+        for k, v in words.items():
+            nd = g.nodes.new("GeometryNodeStringJoin")
+            nd.name, nd.inputs["Delimiter"].default_value = k, v
+        ob.modifiers.new("GN", "NODES").node_group = g
+    act(add)
+    n = length()
+
+    def gone():
+        D.collections.remove(D.collections["Un"])
+        D.objects.remove(D.objects["Sea"])
+        D.node_groups.remove(D.node_groups["Words"])
+    act(gone)
+    shut = persistence.journal_dir
+    bpy.ops.wm.save_mainfile(compress=False)
+    persistence.journal_dir = lambda: t         # (another PC: no private file)
+    paths._PC.clear()
+    paths._READ[0] = -1
+    try:
+        bpy.ops.wm.open_mainfile(filepath=f"{t}/p/f.blend")
+        look()
+        runtime.global_goto(C, n)
+        look()
+        assert D.objects["Sea"].modifiers["Ocean"].filepath.replace("\\", "/") == "//cache_ocean", D.objects["Sea"].modifiers["Ocean"].filepath
+        got = {x.name: x.inputs["Delimiter"].default_value for x in D.node_groups["Words"].nodes}
+        assert got == words, got
+        bpy.ops.wm.save_mainfile(compress=False)
+        assert WHO not in open(D.filepath, "rb").read().lower()
+    finally:
+        persistence.journal_dir = shut
+    print("RESULT ok  words and modifiers", flush=True)
+
+
+def no_folder():
+    for h in runtime.reg().histories.values():
+        for e in h.entries:
+            assert WHO not in (step.packed_records(e.blob) if e.step is None else step.records_to_bytes(e.step.records or [])).lower(), "the folder in a step"
+
+
+def retyped(t, f, texts, key="filepath"):
+    """The picture's path typed as each of texts, all one file: a step each, the slider brings each back letter for letter;
+    a save, a save elsewhere and back, and an opening make none."""
+    pic, n = lambda: D.images["pic"], length()
+    said = [pic().filepath]
+    for k, q in enumerate(texts, 1):
+        act(lambda: setattr(pic(), key, q))
+        assert pic().filepath == q and length() == n + k, ("typed", q, pic().filepath, length() - n)
+        said.append(q)
+    was = ents()
+    for k in (0, len(texts), 1, 2, 0, len(texts)):
+        runtime.global_goto(C, n + k)
+        look()
+        assert pic().filepath == said[k] and ents() == was, ("slider", said[k], pic().filepath)
+    for dest in (f, f"{t}/q/g.blend", f):
+        bpy.ops.wm.save_as_mainfile(filepath=dest, compress=False)
+        look()
+        assert ents() == was, ("a save", dest, pic().filepath, length() - n)
+        bpy.ops.wm.open_mainfile(filepath=dest)
+        look()
+        assert ents() == was, ("opened", dest, pic().filepath, length() - n)
+    for k in (1, len(texts)):
+        runtime.global_goto(C, n + k)
+        look()
+        assert os.path.samefile(bpy.path.abspath(pic().filepath), f"{t}/p/tex/a.png") and ents() == was, ("slider, opened", k, pic().filepath)
+    act(lambda: setattr(pic(), key, "//tex/./a.png"))
+    assert length() == n + len(texts) + 1, "typed after the opening"
+    no_folder()
+
+
+def pictured(saved=True):
+    t = start()
+    f, full = f"{t}/p/f.blend", f"{t}/p/tex/a.png".replace("/", os.sep)
+    if saved:
+        bpy.ops.wm.save_as_mainfile(filepath=f, compress=False)
+        look()
+
+    def add():
+        D.images.load(full).name = "pic"
+        D.images["pic"].use_fake_user = True
+    act(add)
+    return t, f, full
+
+
+def test_other_slashes_and_case():
+    """A path typed with other slashes or in another letter case is a step, as any text the person changes."""
+    t, f, full = pictured()
+    retyped(t, f, ["//tex//a.png", "//tex/./a.png", *(["//tex/a.png", "//TEX\\a.png", "//tex\\a.png"] if os.name == "nt" else [])])
+    t, f, full = pictured()
+    more = [full.replace("\\", "/"), full.upper().replace("A.PNG", "a.png"), full.replace("tex", "Tex")] if os.name == "nt" else []
+    retyped(t, f, [full.replace("tex", "tex" + os.sep), full, *more])
+    t, f, full = pictured()         # (Blender for Windows turns the slashes as it opens the file)
+    retyped(t, f, [full.replace("\\", "/"), "//tex//a.png", "//tex/a.png"][os.name != "nt":2 + (os.name == "nt")])
+    t, f, full = pictured()
+    retyped(t, f, ["//tex//a.png", *([full.replace("\\", "/")] if os.name == "nt" else [])])
+    print("RESULT ok  other slashes and case", flush=True)
+
+
+def test_from_the_folder_of_no_file():
+    """"//x" typed before the first save: that save makes no step of it."""
+    t, f, _full = pictured(False)
+    n = length()
+    act(lambda: setattr(D.images["pic"], "filepath", "//tex/a.png"))
+    was = ents()
+    assert length() == n + 1
+    for dest in (f, f):
+        bpy.ops.wm.save_as_mainfile(filepath=dest, compress=False)
+        look()
+        assert ents() == was, ("a save", D.images["pic"].filepath, length() - n)
+    bpy.ops.wm.open_mainfile(filepath=f)
+    look()
+    assert ents() == was, ("opened", D.images["pic"].filepath, length() - n)
+    for x in (n, n + 1, n - 1, n + 1):
+        runtime.global_goto(C, x)
+        look()
+        assert ents() == was and (x < n or os.path.samefile(bpy.path.abspath(D.images["pic"].filepath), _full)), ("slider", x)
+    print("RESULT ok  // before the first save", flush=True)
+
+
+def test_another_drive():
+    """Saved on another drive than the picture's Blender writes it whole, and back again "//" or whole: no step."""
+    here = os.path.splitdrive(tempfile.gettempdir())[0].lower()
+    far = next((d for d in "DCE" if os.name == "nt" and d.lower() + ":" != here and os.path.isdir(d + ":/")), None)
+    if not far:
+        print("RESULT not played: no second drive", flush=True)
+        return
+    t, f, full = pictured()
+    n, was = length(), ents()
+    away = tempfile.mkdtemp(prefix=WHO.decode(), dir=far + ":/").replace("\\", "/")
+    try:
+        for dest in (f"{away}/g.blend", f, f"{away}/h.blend"):
+            bpy.ops.wm.save_as_mainfile(filepath=dest, compress=False)
+            look()
+            assert ents() == was, ("a save", dest, D.images["pic"].filepath, length() - n)
+            bpy.ops.wm.open_mainfile(filepath=dest)
+            look()
+            assert ents() == was, ("opened", dest, D.images["pic"].filepath, length() - n)
+            for x in (n - 1, n):
+                runtime.global_goto(C, x)
+                look()
+                assert ents() == was and (x < n or os.path.samefile(bpy.path.abspath(D.images["pic"].filepath), full)), ("slider", dest, x)
+        act(lambda: setattr(D.images["pic"], "filepath", full.replace("\\", "/")))
+        assert length() == n + 1, "typed"
+        no_folder()
+    finally:
+        bpy.ops.wm.read_homefile(use_empty=True)
+        shutil.rmtree(away, ignore_errors=True)
+    print("RESULT ok  another drive", flush=True)
+
+
+def test_a_recorded_modifiers_path():
+    """The person's "//" to whole, and back, in a modifier of a recorded object."""
+    t, _f, _full = pictured()
+    whole = f"{t}/p/tex/a.mdd".replace("/", os.sep)
+    act(lambda: setattr(D.objects["O"].modifiers.new("MC", "MESH_CACHE"), "filepath", "//tex/a.mdd"))
+    n = length()
+    for k, q in enumerate((whole, "//tex/a.mdd", whole), 1):
+        act(lambda: setattr(D.objects["O"].modifiers["MC"], "filepath", q))
+        assert length() == n + k, ("typed", q, length() - n)
+    was = ents()
+    for k, q in ((1, whole), (2, "//tex/a.mdd"), (0, "//tex/a.mdd"), (3, whole)):
+        runtime.global_goto(C, n + k)
+        look()
+        assert D.objects["O"].modifiers["MC"].filepath == q and ents() == was, ("slider", k, D.objects["O"].modifiers["MC"].filepath)
+    print("RESULT ok  a recorded modifier's path", flush=True)
 
 
 def test_a_library_no_longer_used():
@@ -945,7 +1166,8 @@ def test_library(): all_of("library")
 
 if __name__ == "__main__":
     print("RESULT product", runtime.__file__)
-    for t in (test_old_file, test_old_file_worked_on_and_undone, test_a_line_cut_short, test_only_what_blender_writes, test_a_library_no_longer_used,
+    for t in (test_old_file, test_old_file_worked_on_and_undone, test_a_line_cut_short, test_only_what_blender_writes, test_a_library_no_longer_used, test_spelling, test_words_and_modifiers,
+              test_other_slashes_and_case, test_from_the_folder_of_no_file, test_another_drive, test_a_recorded_modifiers_path,
               test_a_modifiers_file, test_a_damaged_table, test_save_as_elsewhere, test_changed_after_a_save_elsewhere, test_named_whole_in_the_next_file,
               test_another_systems_path, test_no_private_folder, test_our_temporary_file, test_our_temporary_file_multires,
               test_no_question_to_the_disk, test_folder_whose_lower_case_is_longer, test_no_private_note, test_two_blenders, test_image, test_sound, test_clip, test_volume, test_library):

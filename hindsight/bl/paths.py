@@ -15,13 +15,13 @@ import bpy
 from ..core import journal, step
 from . import log, multires, persistence, runtime
 from .adapters.keys import DNA_PREFIX, SNAP_PREFIX
-from .adapters.snapdigest import _DINFO, _dna_of, _heads
+from .adapters.snapdigest import REL as _REL, _DINFO, _dna_of, _heads
 
 MARK = "hs:"
 _PC: dict = {}          # token -> whole path, from that private file
 _READ = [-1]            # that file's size when it was read
 _BY: list = [None, None, {}]        # whole path -> token, and what that was built from
-_REL: set = set()       # tokens of files named from the .blend's folder ("//")
+_WANT: dict = {}        # whole path with "./" -> the text it gets once it is loaded (loaded, named_again)
 _LOST: dict = {}        # token -> the path its id has since Blender saved it elsewhere without "Remap Relative": no file there
 
 
@@ -34,18 +34,31 @@ def _pc() -> str:
         if (n := os.path.getsize(f)) != _READ[0]:
             with open(f, encoding="utf-8", errors="surrogateescape") as fh:
                 _PC.update((t, w) for t, _, w in (x.rstrip("\n").partition("\t") for x in fh)
-                           if t.startswith(MARK) and t.rpartition("/")[2] == basename(w))      # (else cut short)
+                           if t.startswith(MARK) and t.rpartition("/")[2].lower() == basename(w).lower())      # (else cut short)
             _READ[0] = n
     return f
+
+
+def _plain(t: str) -> str:
+    """A file's token "hs:0123456789abcdef/a.png" out of one of its spellings', "hs:0123456789abcdef.012345/a.png" (spelled)."""
+    return t[:19] + t[t.find("/", 19):] if t[19:20] == "." else t
+
+
+def _line(t: str, w: str) -> None:
+    with contextlib.suppress(OSError), open(_pc(), "ab") as fh:
+        any(journal._lock(fh.fileno()) is not False or time.sleep(.001) for _ in range(100))   # another Blender's line first
+        _READ[0] += fh.write(f"\n{t}\t{w}\n".encode("utf-8", "surrogateescape"))     # (a line a crash cut short ends here)
+    _PC[t] = w
 
 
 def show(p: str, ask=False) -> str:
     """The path a token stands for. ask: where the .blend and this PC's private file name two, the one with a file there. Only
     the slider asks, as it loads that file: a server that is gone answers after 2 to 20 s, no save or opening waits for it."""
+    p = _plain(p.lstrip("/")) if MARK in p[:5] else p
     if not p.startswith(MARK):
         return p
     if q := (files := runtime.reg().files).get(p):
-        if ask and _PC.get(p, q) != q and not os.path.exists(q):
+        if ask and _PC.get(p, q) != q and not os.path.exists(q.replace("<UDIM>", "1001").replace("<UVTILE>", "u1_v1")):
             files[p], _LOST[p], _BY[0] = _PC[p], os.path.normcase(q), None
         return files[p]
     if p not in _PC:
@@ -54,25 +67,71 @@ def show(p: str, ask=False) -> str:
 
 
 def hide(p: str) -> str:
-    if p.startswith(MARK) or not (bpy.data.filepath if p.startswith("//") else isabs(p) or p[:1] in ("/", "\\")):
+    if MARK in p[:5] or not (bpy.data.filepath if p.startswith("//") else isabs(p) or p[:1] in ("/", "\\")):
         return p
     other = os.name == "nt" and p[0] in "/\\" and p[1:2] not in ("/", "\\")       # another system's: kept as it is
     files, w = runtime.reg().files, p if other else os.path.normpath(bpy.path.abspath(p))
     if _BY[0] is not files or _BY[1] != (len(files), len(_PC), bpy.data.filepath):
         _pc()
-        _BY[2] = {**{os.path.normcase(show(t)): t for t in (*_PC, *files)}, **{w: t for t, w in _LOST.items()}}
+        _BY[2] = {**{os.path.normcase(show(t)): t for t in (*_PC, *files) if t[19:20] != "."}, **{w: t for t, w in _LOST.items()},
+                  **{(_plain(t), w): t for t, w in _PC.items() if t[19:20] == "."}}
     t = _BY[2].get(os.path.normcase(w))
     if t is None:
         t = _BY[2][os.path.normcase(w)] = f"{MARK}{uuid.uuid4().hex[:16]}/{basename(w)}"
-        with contextlib.suppress(OSError), open(_pc(), "ab") as fh:
-            any(journal._lock(fh.fileno()) is not False or time.sleep(.001) for _ in range(100))   # another Blender's line first
-            _READ[0] += fh.write(f"\n{t}\t{w}\n".encode("utf-8", "surrogateescape"))     # (a line a crash cut short ends here)
-        _PC[t] = w
+        _line(t, w)
     files.setdefault(t, w)
     if p.startswith("//"):
         _REL.add(t)
     _BY[:2] = files, (len(files), len(_PC), bpy.data.filepath)
     return t
+
+
+def spelled(p: str, old=False) -> str:
+    """hide's token with how the path is spelled: "//hs:", "/hs:" whole though "//" was possible, "hs:" where it wasn't (or old:
+    not known). Other slashes or letter case than Blender's own: a random number, its text only this PC's private file has."""
+    t = hide(p)
+    if t == p or not t.startswith(MARK):
+        return t
+    k = "//" if p.startswith("//") else "/" * (not old and os.path.isabs(p) and _near(show(t)).startswith("//"))
+    if p != _text(k + t):
+        if (v := _BY[2].get((t, p))) is None:
+            v = _BY[2][t, p] = f"{t[:19]}.{uuid.uuid4().hex[:6]}{t[19:]}"
+            _line(v, p)
+            _BY[1] = (len(_BY[0]), len(_PC), bpy.data.filepath)
+        t = v
+    return k + t
+
+
+def _text(q: str):
+    """What the person wrote for spelled's q, while it names that file from here; else as Blender writes it; None: not known."""
+    t, w = q.lstrip("/"), show(q)
+    if t[19:20] == ".":
+        if (s := _PC.get(t)) is None or os.path.normcase(os.path.normpath(bpy.path.abspath(s))) == os.path.normcase(w):
+            return s
+    return _near(w) if q.startswith("//") else w
+
+
+def same(p: str, q: str) -> bool:
+    """One file, and nobody but Blender spelled it anew. A save never makes "//" of a whole path that could be "//" before, nor
+    the other way round: that is the person's. "hs:" stands on one side of all it does."""
+    if p == q:
+        return True
+    for a, b in ((p, q), (q, p)):       # "//x" from before the first save: as it was typed, or as Blender writes it
+        if MARK not in a[:5]:
+            return MARK in b[:5] and b.startswith("//") and hide(a)[:19] == b[2:21] and _text(b) in (None, a, _near(show(b)))
+    a, b = (f"//{x[:19]}./" if _plain(x) in _REL else x for x in (p, q))
+    i, j = a.index(MARK), b.index(MARK)
+    return a[i:i + 19] == b[j:j + 19] and (0 in (i, j) if i != j else None in (s := (_text(a), _text(b))) or s[0] == s[1])
+
+
+def loaded(p: str, ask=False) -> str:
+    """The path Blender loads for p: whole. "./" before the file's name: named_again gives it another text than its own."""
+    q = show(p := p if MARK in p[:5] else spelled(p) if p.startswith("//") else hide(p), ask)
+    d, s = _near(q) if os.path.isabs(q) else q, _text(p) if MARK in p[:5] else q
+    if s in (None, d) or d == q and not os.path.isabs(q) or d != q and p.startswith(MARK):
+        return q
+    n = basename(q)
+    return next(m for k in range(1, 99) if _WANT.setdefault(m := q[:len(q) - len(n)] + "./" * k + n, s) == s)
 
 
 def each(raw: bytes, f, info=None) -> bytes:
@@ -83,7 +142,7 @@ def each(raw: bytes, f, info=None) -> bytes:
     hs, so = _heads(raw)
     for p, c, n in blocks:
         size, _p, _r, txt = info[1].get(int.from_bytes(raw[p + so:p + so + 4], "little"), (0, (), (), ()))
-        for at in (x for a, m in txt if m == 1024 and size for x in range(p + hs + int(a), p + n - 1023, size)):
+        for at in (x for a, m in txt if m >= 1023 and size for x in range(p + hs + int(a), p + n - 1023, size) if m > 1023 or raw[x - 8] in (1, 2)):      # (a socket's text: only a file's or folder's)
             s = raw[at:raw.index(b"\0", at)].decode("utf-8", "surrogateescape")
             if s:
                 out[at:at + 1024] = (f(s) if c != b"GLOB" else "").encode("utf-8", "surrogateescape")[:1023].ljust(1024, b"\0")
@@ -104,7 +163,7 @@ def clean_old(reg) -> None:
         if did not in _DINFO:
             whole = loose._with_dna(["", did, s], dna, None)
             _dna_of(whole, multires.blend_blocks(whole))
-        new = each(raw, hide, _DINFO.get(did, ((), {})))
+        new = each(raw, lambda p: spelled(p, True), _DINFO.get(did, ((), {})))
         return s if new == raw else loose._b64(new)
 
     def value(p, v):
@@ -141,18 +200,23 @@ def clean_old(reg) -> None:
 
 def _rel(w: str, base: str) -> str:
     near = os.path.splitdrive(w)[0].lower() == os.path.splitdrive(base)[0].lower()
-    return "//" + os.path.relpath(w, base).replace("\\", "/") if near else w
+    return "//" + os.path.relpath(w, base) if near else w       # (with this system's slashes, as Blender writes it)
 
 
-def named_again(idb) -> None:
-    """What the slider loaded has its file's whole path: "//" again below the .blend's folder, or if it was that before."""
-    q = getattr(idb, "filepath", "")
-    if bpy.data.filepath and os.path.isabs(q) and not q.startswith("//"):
-        r = _rel(q, os.path.dirname(bpy.data.filepath))
-        if not r.startswith("//../") or hide(q) in _REL:
-            key = "filepath_raw" if hasattr(idb, "filepath_raw") else "filepath"
-            setattr(idb, key, "_" * len(os.fsencode(q)))      # (else a shorter text leaves the rest of the old one behind it)
-            setattr(idb, key, r)
+def _near(w: str) -> str:
+    return _rel(w, os.path.dirname(bpy.data.filepath)) if bpy.data.filepath else w
+
+
+def named_again(ids) -> None:
+    """What the slider loaded has its files' whole paths: "//" again wherever it can, but for the ones the person wrote whole."""
+    for o in (o for x in ids for m in (x, *getattr(x, "modifiers", ()), *getattr(getattr(x, "node_tree", None) or x, "nodes", ())) for o in (m, getattr(m, "domain_settings", None))):
+        for key in ("filepath_raw" if hasattr(o, "filepath_raw") else "filepath", "cache_directory", "bake_directory", "directory", "base_path"):
+            q = getattr(o, key, None)
+            if isinstance(q, str) and os.path.isabs(q) and not q.startswith("//"):
+                r = _WANT.get(q) or _near(q)
+                if r != q:
+                    setattr(o, key, "_" * len(os.fsencode(q)))      # (else a shorter text leaves the rest of the old one behind it)
+                    setattr(o, key, r)
 
 
 def _blenders() -> list:
@@ -202,15 +266,26 @@ def opened(reg, table) -> None:
     _BY[0] = None
     had, noted = {(x, basename(q.lstrip("/"))): q for q, x in _blenders()}, _noted(reg)     # ("//a/b.png" alone reads as a share's name)
     for t, q in list(table.items()):
+        if t[19:20] == ".":
+            _PC[t] = q
+            reg.files.pop(t, None)
+            continue
         byid = q.startswith("bpy.data.")
         q = had.get((q, basename(t)), q)
         if byid and t in noted and q.replace("\\", "/") not in noted[t]:       # another file since that save: a change
             q = noted[t][0]
-        if q.startswith("//"):
-            _REL.add(t)
+        (_REL.add if q.startswith("//") else _REL.discard)(t)
         w = os.path.normpath(bpy.path.abspath(q.replace("\\", "/"))) if q.startswith("//") else q
         _LOST.pop(t, None)
         reg.files[t] = _PC.get(t, "") if q.startswith("bpy.data.") else w
+    now = {q.replace("\\", "/"): q for q, _ in _blenders()}
+    for t in [t for t in _PC if t[19:20] == "." and _plain(t) in reg.files]:
+        q = _PC[t]
+        if table is reg.files:          # Blender may turn the slashes as it opens a file
+            _PC[t] = now.get(q.replace("\\", "/")) or q[:2] + q[2:].replace("/", os.sep)
+        elif q.startswith("//"):        # saved elsewhere: Blender wrote each "//" anew
+            _line(t, basename(t))
+    _BY[0] = None
 
 
 def for_file(reg, path: str) -> dict:
@@ -225,4 +300,6 @@ def for_file(reg, path: str) -> dict:
             out[t] = kept[k][base != os.path.dirname(bpy.data.filepath)]
         elif k.startswith(below):
             out[t] = "//" + w[len(os.path.join(base, "")):].replace("\\", "/")
+    if base == os.path.dirname(bpy.data.filepath):
+        out.update((t, q) for q, _ in kept.values() if (t := spelled(q).lstrip("/"))[19:20] == "." and MARK in t[:3])
     return out

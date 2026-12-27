@@ -97,7 +97,7 @@ def snapshot_bytes(me) -> bytes:
         with open(path, "rb") as fh:
             raw = fh.read()
         from . import paths
-        return paths.each(raw, paths.hide)
+        return paths.each(raw, paths.spelled)
     finally:
         with contextlib.suppress(OSError):
             os.remove(path)
@@ -105,6 +105,7 @@ def snapshot_bytes(me) -> bytes:
 
 def read_again(rec, raw: bytes) -> bytes:
     """The digest of rec's datablock in the snapshot raw once this Blender has read it."""
+    from . import paths
     from .adapters.snapdigest import _dna_digest
     path = _tmp_path()
     try:
@@ -114,6 +115,7 @@ def read_again(rec, raw: bytes) -> bytes:
             with bpy.data.libraries.load(path, link=False) as (_src, dst):
                 setattr(dst, rec[0], [rec[3]])
             unnamed(getattr(dst, rec[0]))
+            paths.named_again(getattr(dst, rec[0]))
             w = snapshot_bytes(getattr(dst, rec[0])[0])
     finally:
         with contextlib.suppress(OSError):
@@ -131,7 +133,7 @@ def _mesh_bytes(obj) -> bytes:
 def shown(raw: bytes, ask=False) -> bytes:
     """A snapshot as this PC reads it: with whole paths in it (ask: paths.show)."""
     from . import paths
-    return paths.each(raw, lambda p: paths.show(paths.hide(p), ask))
+    return paths.each(raw, lambda p: paths.loaded(p, ask))
 
 
 def pack(raw: bytes) -> np.ndarray:
@@ -159,6 +161,7 @@ def restore(obj, arr) -> None:
     name = old.name
     uid = old.get(idmap.UID_PROP)
     mats = list(old.materials)
+    from . import paths
     before = set(every())
     path = _tmp_path()
     try:
@@ -170,6 +173,7 @@ def restore(obj, arr) -> None:
         with contextlib.suppress(OSError):
             os.remove(path)
     unnamed(x for x in every() if x not in before)
+    paths.named_again(x for x in every() if x not in before)
     new = dst.meshes[0]
     for i, m in enumerate(mats):                  # the load made copies of the materials: use the originals
         if i < len(new.materials):
