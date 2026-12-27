@@ -1525,9 +1525,7 @@ def _take_branches(reg, steps: dict) -> set:
             h.branch = branch
             h.take_branch()
             runtime._journal("META", {"hist": h.uid, "branch": True})
-        else:
-            had = {e.seq for e in h.entries}
-            new = {e.seq for e in entries} - had
+        elif new := {e.seq for e in entries} - {e.seq for e in h.entries}:       # none: it only cut, and the file's steps are all there
             left |= new
             reg.replay_report["stopped"][h.uid] = len(new)
             reg.replay_back.add(h.uid)

@@ -989,6 +989,7 @@ def replay(reg, records: list) -> int:
     left_ops = set()  # operations (global positions) that lost a step
     cuts = {}        # uid -> steps to keep, of the cuts no step has followed yet
     filed = {}       # uid -> the history as the file's mesh needs it, while it is replayed on a branch below that (#637)
+    deleted = set()  # those whose branch starts where the person deleted the later steps
     lost = {}        # uid -> place of a record that is missing: nothing beyond it follows what is there (#644)
     gaps = set()     # those of `stopped` that a step can go on with: it names one that is there
     offered = {}     # uid -> (where the branch starts, the branch), not taken when the file was opened
@@ -1035,6 +1036,7 @@ def replay(reg, records: list) -> int:
         if keep < h.cursor:                          # replaces steps that lead to the saved state
             filed[h.uid] = (keep, filed[h.uid][1] if h.uid in filed else view(h))
             h.cursor = keep
+            deleted.discard(h.uid)
         h.entries = h.entries[:keep]
         _clamp_hist(h)
 
@@ -1462,6 +1464,8 @@ def replay(reg, records: list) -> int:
             cuts[uid] = min(keep, cuts.get(uid, keep))
             if header.get("alone"):
                 cut_all()
+                if keep == h.cursor:
+                    deleted.add(uid)
         elif rtype == "DROP":
             if not uid:
                 return
@@ -1657,7 +1661,8 @@ def replay(reg, records: list) -> int:
     for u, (at, v) in filed.items():
         entries, _cursor, mt, unknown = view(reg.histories[u])
         show(reg.histories[u], v)
-        reg.histories[u].branch = (at, entries, mt, unknown)
+        if len(entries) > at or u in deleted:        # else what replaced the file's steps is missing: they stay
+            reg.histories[u].branch = (at, entries, mt, unknown)
     for u, h in reg.histories.items():
         h.stood = stood.get(u)
     if everything[0]:

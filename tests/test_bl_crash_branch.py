@@ -69,6 +69,12 @@ def child(path, ops):
             journal.Journal.append = none
         elif op == "room":
             journal.Journal.append = write
+        elif op == "both":                # one operation on A and B
+            for name in NAMES[:2]:
+                bpy.data.objects[name].location.x += 1
+            bpy.context.view_layer.update()
+            runtime._tick_once()
+            datarec.tick()
         elif op == "later":
             assert runtime.confirm_truncate(bpy.data.objects["A"]), "nothing deleted"
         elif op == "clear":
@@ -265,6 +271,27 @@ def test_a_crash_between_the_cut_and_the_new_stroke():
     back(path, {"A": [1, 2, 3], "B": []})
     path = crashes("between_unsaved", "sA save sA sA 1 cut sA")
     back(path, {"A": [1, 2, 3], "B": []})
+
+
+def test_a_saved_step_stays_when_an_operation_lost_its_step_on_the_other_object():
+    """#640: B's stroke has no room, so the operation on A and B that follows can't come back: A's saved steps stay, also
+    after a save. All there, it replaces them."""
+    path = crashes("operation", "track sB sA sA save 1 nostep sB both")
+    with open(path + ".state", "rb") as fh:
+        was = pickle.load(fh)[0]
+    opened(path)
+    got = state()
+    assert len(was["A"]) == 2 and got["A"][0] == was["A"][0] and len(got["A"]) == 2 and got["A"][1] < was["B"][1], (was, got)
+    assert got["B"] == was["B"][:1] and R.notes(), (was, got, R.notes())
+    bpy.ops.wm.save_as_mainfile(filepath=path)
+    opened(path)
+    assert state() == got, (state(), got)
+    path = crashes("own_step", "sB sA sA save 1 nostep sA sB")          # its cut is written, its step has no room; B's has
+    with open(path + ".state", "rb") as fh:
+        was = pickle.load(fh)[0]
+    opened(path)
+    assert state() == {"A": [2, 3], "B": was["B"]} and R.notes(), (was, state(), R.notes())
+    back(crashes("operation_whole", "track sB sA sA save 1 both"))
 
 
 def test_deleting_the_later_steps_is_kept():

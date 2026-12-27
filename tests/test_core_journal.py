@@ -1076,6 +1076,54 @@ def _two_objects():
     return reg, h, h2
 
 
+def test_a_saved_step_stays_when_the_operation_that_cut_it_is_not_all_there():
+    """#640: one operation on several objects lost its step on B (it stands on one that is missing), so it is taken from A
+    too: nothing replaces the file's later steps then, and they stay. The person's own "Delete later steps" counts."""
+    from hindsight.core.persist import replay
+
+    def step(seq, no, uid, at, after, op=None):
+        s = _delta_step(seq, {"H1": "objA", "H2": "objB", "H3": "objC"}[uid], np.random.default_rng(seq))
+        s.extra = {**(s.extra or {}), **({"op": op} if op else {})}
+        return "STEP", {"hist": uid, "s": "s1", "no": no, "at": at, "after": after, "under": 0}, step_to_bytes(s)
+
+    def cut(uid, keep, **more):
+        return "TRUNC", {"hist": uid, "keep": keep, **more}, b""
+
+    def played(n, *recs):
+        reg, h = _saved_history(n, n)
+        for uid, obj, seq in ("H2", "objB", 31), ("H3", "objC", 32):
+            x = reg.histories[uid] = History(uid, [obj])
+            x.entries, x.cursor, reg.by_object[obj] = [Entry(_delta_step(seq, obj, np.random.default_rng(seq)))], 1, uid
+        reg.save_id, reg.next_seq = "X", 40
+        replay(reg, [("SAVE", {"save_id": "X", "s": "s1", "ties": 1}, b""), *recs])
+        for x in reg.histories.values():
+            if x.branch:
+                x.take_branch()
+        return [_seqs(x) for x in reg.histories.values()], reg.replay_report["stopped"]
+    from hindsight.core.history import History
+    from hindsight.core.step import step_to_bytes
+    a, b, c = step(41, 2, "H1", 1, 1, 41), step(42, 3, "H2", 2, 40, 41), step(43, 4, "H3", 1, 32, 41)      # 40, on B, is missing
+    ok = step(42, 3, "H2", 1, 31, 41)
+    alone = cut("H1", 1, alone=True)
+    for name, n, recs, want in (
+            ("two objects", 2, (cut("H1", 1), a, b), [[1, 2], [31], [32]]),
+            ("three", 2, (cut("H1", 1), a, b, c), [[1, 2], [31], [32]]),
+            ("five later steps", 6, (cut("H1", 1), a, b), [[1, 2, 3, 4, 5, 6], [31], [32]]),
+            ("both lose it", 2, (cut("H1", 1), step(41, 2, "H1", 2, 39, 41), b), [[1, 2], [31], [32]]),
+            ("A only cut, by an operation on B and C", 2, (cut("H1", 1), b, c), [[1, 2], [31], [32]]),
+            ("A's own step is missing", 2, (cut("H1", 1), step(42, 3, "H2", 1, 31)), [[1, 2], [31, 42], [32]]),
+            ("all there", 2, (cut("H1", 1), a, ok), [[1, 41], [31, 42], [32]]),
+            ("deleted", 2, (alone,), [[1], [31], [32]]),
+            ("deleted, then the operation", 2, (alone, a, b), [[1], [31], [32]]),
+            ("the operation, then deleted", 2, (cut("H1", 1), a, b, alone), [[1], [31], [32]]),
+            ("deleted, a stroke, then the operation", 2, (alone, step(38, 1, "H1", 1, 1), cut("H1", 1), a, b), [[1], [31], [32]]),
+            ("deleted, then lower", 4, (cut("H1", 3, alone=True), cut("H1", 1), a, b), [[1, 2, 3, 4], [31], [32]]),
+            ("replaced twice", 2, (cut("H1", 1), step(38, 1, "H1", 1, 1), cut("H1", 1), a, b), [[1, 2], [31], [32]])):
+        got, told = played(n, *recs)
+        assert got == want, (name, got, want)
+        assert b not in recs or sum(told.values()), (name, "nothing is said")
+
+
 def test_an_error_nobody_foresaw_costs_only_its_history():
     from hindsight.core.persist import replay
     save = ("SAVE", {"s": "s1", "ties": 1}, b"")
@@ -1580,6 +1628,7 @@ TESTS = [
     test_replay_keeps_the_saved_state_through_drops,
     test_replay_stops_where_the_saved_state_is_left_behind,
     test_a_branch_an_older_version_left_out_stays_out,
+    test_a_saved_step_stays_when_the_operation_that_cut_it_is_not_all_there,
     test_replay_join_rewrite_and_resync,
     test_replay_file_changed_without_hindsight,
     test_embed_base64,
