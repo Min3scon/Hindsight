@@ -1,0 +1,66 @@
+hindsight/bl/adapters/materials.py
+====
+                rec["out"] = ov
+====
+                if anim and f"{pre}outputs[0].default_value" in anim:
+                    from . import keyed
+                    ov = keyed.CURVE if keyed._curves(nt).get(n.name) == ov else ov
+                rec["out"] = ov
+####
+hindsight/bl/adapters/materials.py
+====
+node.outputs and rec["out"] != ANIMATED:
+====
+node.outputs and rec["out"] not in (ANIMATED, "~curve"):
+####
+hindsight/bl/adapters/keyed.py
+====
+_FRAME = [None]  
+====
+CURVE = "~curve"        # stands in a record for a number the curve plays: the slider lets it play
+_FRAME = [None]  
+####
+hindsight/bl/adapters/keyed.py
+====
+        if any(v != _number(b, n) for n, v in _live_numbers(nt, curves).items()) or not _note(nt, curves):
+====
+        act = idmap.uid_of(nt.animation_data.action)
+        if any(v != (curves[n] if (x := _number(b, n)) == CURVE else x) for n, v in _live_numbers(nt, curves).items()) or not _note(nt, curves) or any(
+                x[1].startswith(ACT_PREFIX) and act in x[1] and vals.get(x) != v for x, v in new.items()):
+####
+hindsight/bl/adapters/keyed.py
+====
+        nums = {n: v for n, v in curves.items() if isinstance(a, dict) and _number(a, n) not in (None, v)
+                and (_number(b, n) == v or played
+====
+        nums = {n: CURVE for n, v in curves.items() if isinstance(a, dict) and _number(a, n) not in (None, CURVE)
+                and (_number(b, n) == CURVE or played
+####
+hindsight/bl/adapters/keyed.py
+====
+_with_numbers(rec, {n: v for n, v in _live_numbers(nt, _curves(nt)).items() if _number(rec, n) is not None})
+====
+_with_numbers(rec, {n: CURVE if v == c.get(n) else v for c in (_curves(nt),) for n, v in _live_numbers(nt, c).items() if _number(rec, n) is not None})
+####
+hindsight/bl/adapters/keyed.py
+====
+                if all(_number(rec, n) == v for
+====
+                if all(_number(rec, n) in (v, CURVE) for
+####
+hindsight/bl/adapters/keyed.py
+====
+        if want is not None:
+            if _socket_value(sock) != (want := kept.get(n, want)):
+                _set_socket(sock, want)
+            nums[n] = _socket_value(sock)
+====
+        if want is not None:
+            mark = want == CURVE
+            want = kept.get(n, curves.get(n) if mark else want)
+            if want is None or isinstance(want, list) and None in want:
+                continue
+            if _socket_value(sock) != want:
+                _set_socket(sock, want)
+            if not mark:
+                nums[n] = _socket_value(sock)
