@@ -1,7 +1,7 @@
 import os, sys; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 """#1067: people give their .blend files away. A saved file names no folder of the person (but where Blender itself does), and
 the slider still finds each file: in the session, after a save, reopened, saved elsewhere, moved, and without the PC's private file."""
-import base64, glob, json, shutil, subprocess, tempfile
+import base64, contextlib, glob, json, shutil, subprocess, tempfile
 
 import bpy
 import tests.harness as H
@@ -755,6 +755,146 @@ def test_our_temporary_file():
     assert ob.data.library_weak_reference.filepath == t + "/own.blend"
 
 
+def test_our_temporary_file_multires():
+    """The real slider over steps of "Record Multires": nothing of our temporary file in the .blend, no datablock nobody made."""
+    from tests import test_bl_multires as M
+    plain = M.setup
+
+    def with_group(*a):
+        ob = plain(*a)
+        g = D.node_groups.new("Grp", "ShaderNodeTree")
+        g.use_fake_user = True
+        m = ob.data.materials[0]
+        m.use_nodes = True
+        m.node_tree.nodes.new("ShaderNodeGroup").node_tree = g
+        m.node_tree.nodes.new("ShaderNodeTexCoord").object = e = D.objects.new("Aim", D.lights.new("Aim", "POINT"))
+        C.scene.collection.objects.link(e)
+        return ob
+
+    def every():            # (a library any append leaves in memory is never written)
+        return sorted((k, d.name) for k in dir(D) if isinstance(getattr(D, k), bpy.types.bpy_prop_collection) for d in getattr(D, k)
+                      if not isinstance(d, bpy.types.Library))
+    M.setup = with_group
+    try:
+        ob, states = M.three_visits()
+    finally:
+        M.setup = plain
+    f, was = os.path.join(os.path.realpath(tempfile.mkdtemp(prefix=WHO.decode())), "m.blend"), every()
+    M.check_positions(ob, states, [2, 1, 0, 1, 3, 0, 3])
+    assert ob.data.library_weak_reference is not None, "the slider loaded nothing: this test tests nothing"
+    now = every()
+    bpy.ops.wm.save_as_mainfile(filepath=f, compress=False)
+    low = open(f, "rb").read().lower()
+    got = [low.count("hindsight_mr_".encode(how)) for how in ("utf-8", "utf-16-le")]
+    print("RESULT", "ok " if got == [0, 0] and now == was else "BAD", "Multires by the slider", got, sorted(set(now) ^ set(was)), flush=True)
+    prefs.FORCE["record_multires"] = None
+    assert got == [0, 0] and now == was
+
+
+@contextlib.contextmanager
+def disk_asked():
+    """Every file named srv*.png the block asks the disk about (Blender's own C code isn't seen): a server that is gone takes seconds to answer."""
+    asked, mods = [], [(m, n, getattr(m, n)) for m, n in ((os.path, "exists"), (os.path, "isfile"), (os.path, "isdir"), (os.path, "getsize"), (os, "stat"), (os, "lstat"))]
+
+    def stand_in(f):
+        def g(p, *a, **k):
+            if isinstance(p, str) and "srv" in os.path.basename(p):
+                asked.append(p)
+                return False
+            return f(p, *a, **k)
+        return g
+    for m, n, f in mods:
+        setattr(m, n, stand_in(f))
+    try:
+        yield asked
+    finally:
+        for m, n, f in mods:
+            setattr(m, n, f)
+
+
+def test_no_question_to_the_disk():
+    """A save and an opening never ask whether a file is there, on a server, a network drive or this PC's disk: no step made or lost."""
+    bad = []
+    for remap in (True, False):
+        t = start()
+
+        def pictures():
+            for i, p in enumerate(("\\\\hs-no-such-nas\\share\\tex\\srv0.png", "Q:\\tex\\srv1.png", f"{t}/p/srv2.png")):
+                im = D.images.new(f"P{i}", 4, 4)
+                im.source, im.use_fake_user, im.filepath_raw = "FILE", True, p
+        act(pictures)
+        was, n = ents(), length()
+        a, b, c = f"{t}/p/a.blend", f"{t}/r/s/b.blend", f"{t}/z/c.blend"
+        for x in (b, c):
+            os.makedirs(os.path.dirname(x))
+        for what, g in (("first save", lambda: bpy.ops.wm.save_as_mainfile(filepath=a, relative_remap=remap)),
+                        ("save as", lambda: bpy.ops.wm.save_as_mainfile(filepath=b, relative_remap=remap)),
+                        ("save copy", lambda: bpy.ops.wm.save_as_mainfile(filepath=c, relative_remap=remap, copy=True)),
+                        *((f"opening {x[-7:]}", lambda x=x: bpy.ops.wm.open_mainfile(filepath=x)) for x in (a, b, c))):
+            with disk_asked() as asked:
+                g()
+                look()
+            bad += [(remap, what, sorted(set(asked)))] * bool(asked) + [(remap, what, "steps changed")] * (ents() != was)
+        act(lambda: [D.images.remove(i) for i in list(D.images) if "srv" in i.filepath])
+        runtime.global_goto(C, n)
+        look()
+        got = sorted(bpy.path.abspath(i.filepath).replace("\\", "/").rpartition("/")[2] for i in D.images if "srv" in i.filepath)
+        bad += [(remap, "not back", got)] * (got != ["srv0.png", "srv1.png", "srv2.png"])
+    print("RESULT", "BAD" if bad else "ok ", "no question to the disk", bad, flush=True)
+    assert not bad
+
+
+def test_folder_whose_lower_case_is_longer():
+    """The table names a file nothing uses any more from the .blend's folder, whole, whatever letters that folder has."""
+    t = start()
+    d = f"{t}/Stra\u00dfe \u0130\u0130 \u1e9e"
+    shutil.copytree(f"{t}/p", f"{d}/tex")
+    act(lambda: add("image", f"{d}/tex/a.png"))
+    n = length()
+    act(lambda: gone("image"))
+    was, lower = ents(), os.path.normcase
+    os.path.normcase = lambda p: lower(p).lower()       # (Windows keeps the length; Python's own lower() doesn't)
+    try:
+        bpy.ops.wm.save_as_mainfile(filepath=f"{d}/f.blend", compress=False)
+        got = list(runtime.reg().files_out.values())
+    finally:
+        os.path.normcase = lower
+    bpy.ops.wm.open_mainfile(filepath=f"{d}/f.blend")
+    look()
+    print("RESULT", "ok " if got == ["//tex/a.png"] else "BAD", "lower case", ascii(got), flush=True)
+    assert got == ["//tex/a.png"] and ents() == was and back(n, "image")
+
+
+def test_no_private_note():
+    """A .blend1 and a copy made by hand have no private note of their own save: no step made or lost, the picture is found."""
+    bad, versions = [], C.preferences.filepaths.save_version
+    C.preferences.filepaths.save_version = 1
+    try:
+        for remap in (True, False):
+            t = start()
+            g = f"{t}/r/g.blend"
+            os.makedirs(f"{t}/r/copy")
+            bpy.ops.wm.save_as_mainfile(filepath=f"{t}/p/f.blend")
+            act(lambda: add("image", f"{t}/p/a.png"))
+            act(lambda: setattr(D.objects["O"], "location", (0, 0, 2)))
+            was, n = ents(), length()
+            bpy.ops.wm.save_as_mainfile(filepath=g, relative_remap=remap)
+            shutil.copy(g, f"{t}/r/copy/hand.blend")
+            bpy.ops.wm.save_mainfile()
+            [os.remove(x) for x in notes(g)]
+            for x in (f"{t}/r/copy/hand.blend", g + "1"):
+                os.replace(x, y := x.replace(".blend", "_.blend").removesuffix("1"))
+                bpy.ops.wm.open_mainfile(filepath=y)
+                look()
+                bad += [(remap, y[-14:], "steps changed")] * (ents() != was)
+                act(lambda: gone("image"))
+                bad += [(remap, y[-14:], "not found")] * (not back(n, "image"))
+    finally:
+        C.preferences.filepaths.save_version = versions
+    print("RESULT", "BAD" if bad else "ok ", "no private note", bad, flush=True)
+    assert not bad
+
+
 def test_no_private_folder():
     """Where the PC's private folder can't be made the slider still finds the file in this session."""
     was = persistence.journal_dir
@@ -807,6 +947,7 @@ if __name__ == "__main__":
     print("RESULT product", runtime.__file__)
     for t in (test_old_file, test_old_file_worked_on_and_undone, test_a_line_cut_short, test_only_what_blender_writes, test_a_library_no_longer_used,
               test_a_modifiers_file, test_a_damaged_table, test_save_as_elsewhere, test_changed_after_a_save_elsewhere, test_named_whole_in_the_next_file,
-              test_another_systems_path, test_no_private_folder, test_our_temporary_file, test_two_blenders, test_image, test_sound, test_clip, test_volume, test_library):
+              test_another_systems_path, test_no_private_folder, test_our_temporary_file, test_our_temporary_file_multires,
+              test_no_question_to_the_disk, test_folder_whose_lower_case_is_longer, test_no_private_note, test_two_blenders, test_image, test_sound, test_clip, test_volume, test_library):
         H.run(t)
     H.finish()

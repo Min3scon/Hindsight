@@ -241,7 +241,7 @@ def _load_snapshot(uid, rec, values, recorded):
     path = multires._tmp_path()
     try:
         with open(path, "wb") as fh:
-            fh.write(multires.shown(raw))
+            fh.write(multires.shown(raw, True))
         with bpy.data.libraries.load(path, link=False) as (src, dst):
             setattr(dst, name, list(getattr(src, name)))
     finally:

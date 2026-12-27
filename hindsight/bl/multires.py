@@ -59,6 +59,10 @@ def _tmp_path() -> str:
     return path
 
 
+def every() -> list:
+    return [d for k in dir(bpy.data) if isinstance(c := getattr(bpy.data, k), bpy.types.bpy_prop_collection) for d in c]
+
+
 def unnamed(ids) -> None:
     """Blender's append notes in what it loads the path of the file it came from: not one of _tmp_path's (#1067)."""
     for d in ids:
@@ -124,10 +128,10 @@ def _mesh_bytes(obj) -> bytes:
     return snapshot_bytes(obj.data)
 
 
-def shown(raw: bytes) -> bytes:
-    """A snapshot as this PC reads it: with whole paths in it."""
+def shown(raw: bytes, ask=False) -> bytes:
+    """A snapshot as this PC reads it: with whole paths in it (ask: paths.show)."""
     from . import paths
-    return paths.each(raw, lambda p: paths.show(paths.hide(p)))
+    return paths.each(raw, lambda p: paths.show(paths.hide(p), ask))
 
 
 def pack(raw: bytes) -> np.ndarray:
@@ -155,17 +159,17 @@ def restore(obj, arr) -> None:
     name = old.name
     uid = old.get(idmap.UID_PROP)
     mats = list(old.materials)
-    before = {c: set(getattr(bpy.data, c)) for c in ("materials", "images", "meshes", "shape_keys")}
+    before = set(every())
     path = _tmp_path()
     try:
         with open(path, "wb") as fh:
-            fh.write(shown(raw))
+            fh.write(shown(raw, True))
         with bpy.data.libraries.load(path) as (src, dst):
             dst.meshes = list(src.meshes)
     finally:
         with contextlib.suppress(OSError):
             os.remove(path)
-    unnamed(x for c in before for x in getattr(bpy.data, c) if x not in before[c])
+    unnamed(x for x in every() if x not in before)
     new = dst.meshes[0]
     for i, m in enumerate(mats):                  # the load made copies of the materials: use the originals
         if i < len(new.materials):
@@ -175,10 +179,8 @@ def restore(obj, arr) -> None:
     new.name = name
     if uid is not None:     # #104: and its id (one from an older snapshot is another mesh to Record everything)
         new[idmap.UID_PROP] = uid
-    for cat in ("materials", "images", "shape_keys"):
-        coll = getattr(bpy.data, cat)
-        for idb in [x for x in coll if x not in before[cat] and x.users == 0]:
-            coll.remove(idb)
+    while left := [x for x in every() if x not in before and x != new and x.users == x.use_fake_user]:     # (users counts it)
+        bpy.data.batch_remove(left)
 
 
 _OWN_IDS = (b"ME\x00\x00", b"KE\x00\x00")    # the mesh and its shape keys; DATA blocks follow their owner

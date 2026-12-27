@@ -39,11 +39,15 @@ def _pc() -> str:
     return f
 
 
-def show(p: str) -> str:
+def show(p: str, ask=False) -> str:
+    """The path a token stands for. ask: where the .blend and this PC's private file name two, the one with a file there. Only
+    the slider asks, as it loads that file: a server that is gone answers after 2 to 20 s, no save or opening waits for it."""
     if not p.startswith(MARK):
         return p
-    if q := runtime.reg().files.get(p):
-        return q
+    if q := (files := runtime.reg().files).get(p):
+        if ask and _PC.get(p, q) != q and not os.path.exists(q):
+            files[p], _LOST[p], _BY[0] = _PC[p], os.path.normcase(q), None
+        return files[p]
     if p not in _PC:
         _pc()
     return _PC.get(p) or p.rpartition("/")[2]
@@ -91,8 +95,7 @@ def clean_old(reg) -> None:
     before anything is read from them; the next save writes them so. One that can't be read stays as it is.
     shortcut: not the packed mesh of a Multires step; when "Record Multires" is no longer off by default."""
     from .adapters import loose
-    colls = [c for c in (getattr(bpy.data, k) for k in dir(bpy.data)) if isinstance(c, bpy.types.bpy_prop_collection)]
-    multires.unnamed(d for c in colls for d in c)
+    multires.unnamed(multires.every())
     dna: dict = {}
 
     @functools.lru_cache(16)        # a step's old value is the one before's new one
@@ -207,9 +210,7 @@ def opened(reg, table) -> None:
             _REL.add(t)
         w = os.path.normpath(bpy.path.abspath(q.replace("\\", "/"))) if q.startswith("//") else q
         _LOST.pop(t, None)
-        if not (there := os.path.exists(w)) and not q.startswith("bpy.data."):
-            _LOST[t] = os.path.normcase(w)
-        reg.files[t] = w if there else _PC.get(t, "" if q.startswith("bpy.data.") else w)
+        reg.files[t] = _PC.get(t, "") if q.startswith("bpy.data.") else w
 
 
 def for_file(reg, path: str) -> dict:
@@ -223,5 +224,5 @@ def for_file(reg, path: str) -> dict:
         if k in kept:
             out[t] = kept[k][base != os.path.dirname(bpy.data.filepath)]
         elif k.startswith(below):
-            out[t] = "//" + w[len(below):].replace("\\", "/")
+            out[t] = "//" + w[len(os.path.join(base, "")):].replace("\\", "/")
     return out
