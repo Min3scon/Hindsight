@@ -279,6 +279,24 @@ def through_third(change, *killed):
     return walk
 
 
+def pointed_elsewhere(read):
+    """Third and Fourth use the copy's data; the copy is deleted, Third points it at Source, both get other data. The scene's own
+    slider brings them back with the data they were made with, their own last state is of the other data: it isn't written into this one."""
+    def pointer(d): return (d.dof, "focus_object") if hasattr(d, "dof") else (d, "bevel_object")
+    def fourth(): bpy.context.scene.collection.objects.link(D.objects.new("Fourth", D.objects["Copy"].data))
+    def kill(): D.objects.remove(D.objects["Copy"])
+    def change(): setattr(*pointer(D.objects["Third"].data), D.objects["Source"])
+    def other(n): return lambda: setattr(D.objects[n], "data", D.objects["Source"].data)
+    for f in (third, fourth, kill, change, other("Third"), other("Fourth")): E.act(f)
+    data = next(d for d in (D.curves if hasattr(D.objects["Source"].data, "bevel_object") else D.cameras) if getattr(*pointer(d)) == D.objects["Source"])
+    h, bad = runtime.reg().history_for(idmap.uid_of(bpy.context.scene)), []
+    top = len(h.entries)
+    for k in (top - 3, top - 1, top - 2, top):
+        runtime._goto_history(h, k, True); E.look()
+        if (now := getattr(getattr(*pointer(data)), "name", None)) != "Source": bad.append(f"place {k} of {top}: points at {now}, left at Source")
+    return bad
+
+
 def who(read):
     """The names of what Source and Copy point at, or no such object."""
     def one(o):
@@ -287,7 +305,7 @@ def who(read):
     return {n: one(D.objects[n]) for n in ("Source", "Copy") if n in D.objects}
 
 
-LATER = moved_on, moved_on_unrecorded, other_and_back, changed_away, switched_off, through_third("off", "Third"), through_third("number", "Third", "Target"), taken_off("moved"), taken_off("scene")
+LATER = moved_on, moved_on_unrecorded, other_and_back, changed_away, switched_off, through_third("off", "Third"), through_third("number", "Third", "Target"), taken_off("moved"), taken_off("scene"), pointed_elsewhere
 
 
 def test_a_copy_points_at_what_it_did():

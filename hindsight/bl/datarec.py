@@ -2010,13 +2010,19 @@ def resolve_missing_refs() -> None:
         if todo and owner is not None:
             st = _state(ou)
             for aid, paths in todo.items():
-                for p in paths:
+                for p in list(paths):
                     w = adapters.WANTED.pop((ou, aid, p), MISSING)
-                    old = adapters._VAL_CACHE.pop(getattr(owner.data, "session_uid", None), None)       # Blender doesn't tell of a change in a scene no window shows: the pointer is looked at anew, the numbers stay the known ones
-                    if p == adapters.DATA_PREFIX + adapters.DATA_VALUES and (now := capture(owner, {aid}).get((aid, p))):     # #870: only the empty pointers
+                    if p == adapters.DATA_PREFIX + adapters.DATA_VALUES:     # #870: only the empty pointers, only in the data this state is of, and only if no other object uses or used it: that one may have changed them since
+                        data, u, now = owner.data, st.values.get(("rna", "data")), None
+                        if data is not None and idmap.uid_of(data) == u and data.users <= 1 + data.use_fake_user:
+                            old = adapters._VAL_CACHE.pop(data.session_uid, None)       # Blender doesn't tell of a change in a scene no window shows: the pointer is looked at anew, the numbers stay the known ones
+                            now = capture(owner, {aid}).get((aid, p))
+                        if not now:
+                            paths.discard(p)
+                            continue
                         w = _pointing(old or now, st.values.get((aid, p)) if w is MISSING else w)
-                        if w != now and (owner.data.users > 1 + owner.data.use_fake_user or [s.values.get(("rna", "data")) for s in _rt()._STATES.values()].count(st.values.get(("rna", "data"))) > 1
-                                         or any(x != ou and u == st.values.get(("rna", "data")) for x, u in had())): w = now      # another object used this data too: it may have taken the pointer off since
+                        if w != now and any(x != ou and d == u for x, d in {*had(), *((x, s.values.get(("rna", "data"))) for x, s in _rt()._STATES.items())}):
+                            w = now
                     if w is not MISSING:
                         st.values[(aid, p)] = w
             write(owner, st, todo)
