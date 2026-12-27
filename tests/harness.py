@@ -37,6 +37,24 @@ def grease_pencils():
     return getattr(bpy.data, "grease_pencils_v3", bpy.data.grease_pencils)
 
 
+def _previews():
+    """HS_PREVIEWS=1: Blender has made a preview of every material, world, light, texture and image a test makes, as a
+    window does (the background makes none), so a slider move sets them aside instead of removing them (#1035)."""
+    from hindsight.bl.adapters import core, loose
+    real = getattr(core, "set_aside", None)
+
+    def set_aside(coll, idb, *state):
+        if coll in core.SHOWN:
+            idb.preview_ensure()
+        return real(coll, idb, *state)
+    if real:
+        core.set_aside = loose.set_aside = set_aside
+
+
+if os.environ.get("HS_PREVIEWS"):
+    _previews()
+
+
 def fresh(register=True):
     """Factory settings, empty scene. register=False leaves Hindsight off (the replay oracle runs
     the same operations without it)."""

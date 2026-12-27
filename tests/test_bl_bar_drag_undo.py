@@ -463,17 +463,125 @@ def test_a_material_set_aside_is_in_no_other_objects_slot():
         bar([a, 0])
         act("B")
         bar([n, n - 1])
-        assert len(aside()) == 1 and D.objects["B"].data.materials[0] is None, D.objects["B"].data.materials[0]
+        assert any(a.startswith("materials") for a in aside()) and D.objects["B"].data.materials[0] is None, D.objects["B"].data.materials[0]
         act("A")
         bar([0, a])
         red = D.materials["Red"]
-        assert D.objects["A"].data.materials[0] == red == D.objects["B"].data.materials[0] and not aside(), "both have it again"
+        assert D.objects["A"].data.materials[0] == red == D.objects["B"].data.materials[0], "both have it again"
         assert tuple(red.diffuse_color) == (1, 0, 0, 1) and len(red.node_tree.nodes) == 2 and ids() == before
     finally:
         u.close()
 
 
+def test_the_nodes_of_a_material_set_aside_stay_where_they_stood():
+    """The slider before the material and back: its nodes lay on top of each other in the Shader Editor, all at (0, 0)."""
+    H.fresh()
+    H.make_mesh(8, name="O")
+    C.view_layer.update()
+    L.track_all()
+    look()
+    u = RealUndo()
+    try:
+        def make():
+            _painted()
+            tree = bpy.data.materials["Shown"].node_tree
+            tree.nodes["Principled BSDF"].location = (-450, 60)
+            tree.nodes.new("ShaderNodeTexImage").image = bpy.data.images.new("Pic", 4, 4)
+        u.op("material", make)
+        places = lambda: {n.name: tuple(n.location) for n in bpy.data.materials["Shown"].node_tree.nodes if n.bl_idname != "ShaderNodeTexImage"}
+        was, n = places(), runtime.scrub_info(C)["len"]
+        bar([0])
+        assert "Shown" not in bpy.data.materials and not bpy.data.materials[0].node_tree.nodes.get("Image Texture"), "aside, and its picture free"
+        bar([n])
+        assert places() == was and len(bpy.data.materials["Shown"].node_tree.nodes) == 3, (was, places())
+    finally:
+        u.close()
+
+
+def _data(coll, *args):
+    ob = bpy.data.objects.new("Gone", getattr(bpy.data, coll).new("Gone", *args))
+    C.collection.objects.link(ob)
+
+
+# every kind of thing that is added and deleted again: how it is made (None: the collection or the scene itself)
+KINDS = {"mesh": lambda: _data("meshes"), "curve": lambda: _data("curves", "CURVE"), "text": lambda: _data("curves", "FONT"),
+         "light": lambda: _data("lights", "POINT"), "camera": lambda: _data("cameras"), "armature": lambda: _data("armatures"),
+         "empty": lambda: C.collection.objects.link(bpy.data.objects.new("Gone", None)), "volume": lambda: _data("volumes"),
+         "hair": lambda: _data("hair_curves"), "cloud": lambda: _data("pointclouds"),
+         "pencil": lambda: _data("grease_pencils_v3" if hasattr(bpy.data, "grease_pencils_v3") else "grease_pencils"),
+         "collection": lambda: C.scene.collection.children.link(bpy.data.collections.new("Gone")),
+         "scene": lambda: bpy.data.scenes.new("Gone")}
+
+
+def _delete(kind):
+    coll = getattr(bpy.data, {"collection": "collections", "scene": "scenes"}.get(kind, "objects"))
+    coll.remove(coll["Gone"])
+
+
+KEYED = 'nodes["Principled BSDF"].inputs["Metallic"].default_value'
+
+KEYS = [("Shown", [0.6, 0.1])] if bpy.app.version >= (5, 1, 0) else []      # (before 5.1 the marker stays after Ctrl+Shift+Z: #1086)
+
+
+def _painted():
+    """a material Blender has made a picture of, as every material shown in a window (in the background nothing makes one)"""
+    m = bpy.data.materials.new("Shown")
+    m.use_nodes = True
+    m.preview_ensure()
+    bpy.data.objects["O"].data.materials.append(m)
+    for frame, value in ((1, 0.6), (40, 0.1)) if KEYS else ():
+        m.node_tree.nodes["Principled BSDF"].inputs["Metallic"].default_value = value
+        m.node_tree.keyframe_insert(KEYED, frame=frame)
+
+
+def _keys():
+    """(material, its keys) of every material"""
+    acts = {m.name: m.node_tree.animation_data.action for m in bpy.data.materials if m.node_tree.animation_data}
+    return [(n, [round(k.co.y, 3) for k in (getattr(a, "fcurves", None) or a.layers[0].strips[0].channelbags[0].fcurves)[0].keyframe_points]) for n, a in acts.items()]
+
+
+def test_ctrl_z_after_a_drag_over_a_material_and_a_deletion():
+    """The material the drag set aside is itself again after Ctrl+Z, not under its set-aside id: the drag's own entry was not
+    known again then, and the marker stood before the step that deleted a thing, whatever its kind; the next move made a step."""
+    wrong = []
+    for kind, make in KINDS.items():
+        if kind == "cloud" and not hasattr(bpy.data.pointclouds, "new") or kind == "pencil" and (bpy.app.version < (4, 3) or bpy.app.version[:2] == (5, 0)):     # (5.0: #1086)
+            continue        # (4.2 has no way to make them here)
+        H.fresh()
+        prefs.FORCE["record_scope"] = "EVERYTHING"
+        H.make_mesh(8, name="O")
+        C.view_layer.update()
+        L.track_all()
+        datarec.finish_operation("set up")
+        look()
+        C.scene.hindsight.use_global = True
+        u = RealUndo()
+        try:
+            u.op("add", make)
+            u.op("delete", lambda: _delete(kind))
+            u.op("material", _painted)
+            u.op("move", lambda: T.translate("O", (0, 0, 1)).run())
+            n, before, scene, seen = runtime.scrub_info(C)["len"], ids(), L.snap(), []
+            bar([0])
+            for do, pos in (("undo", n), ("redo", 0), ("undo", n), (None, 1), (None, n)):
+                u.move(do) if do else bar([pos])
+                at = runtime.scrub_info(C)["pos"]
+                seen.append((do or "bar", at, n, ids() == before, pos != n or L.snap() == scene))
+                if at != pos or not all(seen[-1][3:]):
+                    wrong.append(kind)
+            for i in range(4):
+                u.op("move", lambda: T.translate("O", (0, 0, 1)).run())
+            i = runtime.scrub_info(C)
+            seen.append(("four moves", i["pos"], i["len"], sum(map(len, ids().values())) - sum(map(len, before.values())), all(ids().get(h, [])[:len(e)] == e for h, e in before.items()), _keys()))
+            if seen[-1][1:] != (n + 4, n + 4, 4, True, KEYS):
+                wrong.append(kind)
+            print("RESULT", kind, "wrong" if kind in wrong else "right", seen)
+        finally:
+            u.close()
+    assert not wrong, f"marker, steps or scene wrong after {sorted(set(wrong))}"
+
+
 if __name__ == "__main__":
-    for t in (test_a_persons_action_is_left_alone, test_there_and_back_over_a_change_sets_one_copy_aside, test_a_material_set_aside_is_in_no_other_objects_slot, test_an_image_a_texture_and_a_light_are_taken_again_as_they_were, test_what_blender_makes_a_picture_of_is_set_aside_not_removed, test_an_undo_that_ends_in_a_mode_loses_no_step, test_undo_history_to_a_place_no_step_shows, test_a_mode_seen_inside_an_undo_makes_no_step, test_there_and_back, test_to_the_start, test_one_step_back, test_there_and_back_over_moves_is_no_entry):
+    for t in (test_the_nodes_of_a_material_set_aside_stay_where_they_stood, test_ctrl_z_after_a_drag_over_a_material_and_a_deletion, test_a_persons_action_is_left_alone, test_there_and_back_over_a_change_sets_one_copy_aside, test_a_material_set_aside_is_in_no_other_objects_slot, test_an_image_a_texture_and_a_light_are_taken_again_as_they_were, test_what_blender_makes_a_picture_of_is_set_aside_not_removed, test_an_undo_that_ends_in_a_mode_loses_no_step, test_undo_history_to_a_place_no_step_shows, test_a_mode_seen_inside_an_undo_makes_no_step, test_there_and_back, test_to_the_start, test_one_step_back, test_there_and_back_over_moves_is_no_entry):
         H.run(t)
     H.finish()
