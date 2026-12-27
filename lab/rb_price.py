@@ -4,6 +4,7 @@ if len(sys.argv) > 1 and sys.argv[1] == "one":
     W = sys.argv[2]
     sys.path[:0] = [W]
     import bpy, hindsight
+    import tests; tests.__path__.append(os.environ["HS_W"] + "/tests")      # (the base has no such file)
     import tests.test_bl_group_copied as T
     from hindsight.bl import datarec, runtime
     assert os.path.realpath(hindsight.__file__).startswith(os.path.realpath(W)), hindsight.__file__
