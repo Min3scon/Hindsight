@@ -2586,13 +2586,15 @@ def remake_mesh(h, mu: str, back: bool):
     return None
 
 
-def make_mesh(name: str, mu, snap, rest):
-    """A mesh made again from its snapshot and _mesh_rest (a step from before a part was kept has less of it)."""
+def make_mesh(name: str, mu, snap, rest, me=None):
+    """A mesh made again from its snapshot and _mesh_rest (a step from before a part was kept has less of it).
+    me: this one, with the snapshot written to it already, gets the rest."""
     from . import meshio
-    me = bpy.data.meshes.new(name)
-    meshio.write_snapshot(me, snap)
+    if me is None:
+        me = bpy.data.meshes.new(name)
+        meshio.write_snapshot(me, snap)
     mats, props, keys, anim, keys_anim, keys_uid, lists = (list(rest or ()) + [None] * 7)[:7]
-    for ref in mats or ():
+    for ref in (mats or ())[len(me.materials):]:
         me.materials.append(idmap.find(ref) if ref else None)    # deleted since: an empty slot
     if props:
         adapters.write_id_props(me, props)
