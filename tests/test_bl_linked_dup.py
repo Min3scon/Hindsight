@@ -9,6 +9,7 @@ import os, sys; sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..")
 import bpy
 import tests.harness as H
 from hindsight.bl import datarec, runtime
+from hindsight.core import topopack
 
 C = bpy.context
 
@@ -129,8 +130,30 @@ def test_a_jump_leaves_another_mesh_alone():
         assert [e.seq for e in h.entries] == seqs, f"at {pos}: a step was made or cut"
 
 
+def test_the_copy_takes_its_owners_mesh_and_keeps_its_own_values():
+    """#500: also while the owner's topology is packed, and when the owner has no state yet (the first look after a
+    file load)."""
+    H.fresh()
+    a = H.make_mesh(1500, name="A")
+    stroke(a, 1, [])
+    b = linked_dup(a)
+    for ob in (a, b):
+        datarec.baseline(ob, refresh=True)
+    ua, ub, S = runtime.obj_uid(a), runtime.obj_uid(b), runtime._STATES
+    job = S[ua].pack_job()
+    assert S[ua].finish_pack(job, {k: topopack.pack_array(v) for k, v in job.items()})
+    stroke(b, 2, [])
+    assert S[ua].is_packed(), "the owner's topology was unpacked: this proves nothing"
+    assert S[ub].all_keys() == S[ua].all_keys(), f"the copy's state has no {S[ua].all_keys() - S[ub].all_keys()}"
+    del S[ua]
+    H.fake_stroke(b, 3, n=60)
+    runtime.commit(b)
+    assert S[ub].values[("rna", "name")] == "B", "the copy is recorded under its owner's name"
+
+
 if __name__ == "__main__":
     for t in (test_strokes_on_both_are_one_history, test_b_sculpted_first,
-              test_make_single_user_leaves_the_shared_history, test_each_object_keeps_its_own_values, test_a_jump_leaves_another_mesh_alone):
+              test_make_single_user_leaves_the_shared_history, test_each_object_keeps_its_own_values, test_a_jump_leaves_another_mesh_alone,
+              test_the_copy_takes_its_owners_mesh_and_keeps_its_own_values):
         H.run(t)
     H.finish()
