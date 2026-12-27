@@ -760,7 +760,15 @@ def _mesh_snapshot(uid, body, through):
         return None
     me = idmap.find(body["data"])
     if me is None:
-        return None
+        # #360: the mesh was deleted, and its objects with it: as the object that records it last read it. Only an
+        # owner has a _MESH_OF; of two (one deleted before, and its successor) the one with the newest step of a mesh
+        def newest(u):
+            h = _rt().reg().history_for(u)
+            return next((e.meta.get("seq") or 0 for e in reversed(h.entries[:h.cursor])
+                         if e.target == u and e.meta.get("kind") != DATA), -1) if h is not None else -1
+        have = [(u in _MESH_OF, newest(u), u) for u, s in _rt()._STATES.items()
+                if s.counts and s.values.get(("rna", "data")) == body["data"]]
+        return (_state(max(have)[2]).to_snapshot(), None) if have else None      # the rest: finish_remade
     from . import meshio
     snap = meshio.read_snapshot(me)
     st = _rt()._STATES.get(uid) if uid not in _MESH_DIRTY and _MESH_OF.get(uid) == me.as_pointer() else None
@@ -1978,6 +1986,7 @@ def bring_back(uid: str):
         if par is not None:
             ob.parent = par
             ob.matrix_parent_inverse = adapters.to_rna(body["parent_inverse"])
+    adapters.finish_remade([ob])
     idmap.forget()
     finish_operation(BROUGHT_BACK)            # the scene records it coming back; references resolve
     resolve_missing_refs()
