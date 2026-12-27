@@ -990,7 +990,6 @@ def replay(reg, records: list) -> int:
     cuts = {}        # uid -> steps to keep, of the cuts no step has followed yet
     filed = {}       # uid -> the history as the file's mesh needs it, while it is replayed on a branch below that (#637)
     deleted = {}     # uid -> the branch as it was when the person had deleted the file's later steps, in the session that writes now or on the branch it took
-    ahead, held = {}, set()    # uid -> (view(), gone, below) before saved steps ahead of the file's place were cut (#670); those of a session before
     lost = {}        # uid -> place of a record that is missing: nothing beyond it follows what is there (#644)
     gaps = set()     # those of `stopped` that a step can go on with: it names one that is there
     offered = {}     # uid -> (where the branch starts, the branch, its `deleted`), not taken when the file was opened
@@ -1033,12 +1032,13 @@ def replay(reg, records: list) -> int:
     def show(h, v):
         h.entries, h.cursor, h.morph_target, h.unknown = v
 
+    as_is = lambda: {u: ((h.entries[:], *view(h)[1:]), h.gone, h.below, h.members) for u, h in reg.histories.items()}
+    asfile, found = as_is(), as_is()        # as the file was saved; as the session that writes now found it (#670)
+
     def cut(h, keep):
         if keep < h.cursor:                          # replaces steps that lead to the saved state
             filed[h.uid] = (keep, filed[h.uid][1] if h.uid in filed else view(h))
             h.cursor = keep
-        elif h.entries[keep:] and h.entries[keep].seq < first:
-            ahead.setdefault(h.uid, (view(h), h.gone, h.below))
         h.entries = h.entries[:keep]
         _clamp_hist(h)
 
@@ -1076,11 +1076,15 @@ def replay(reg, records: list) -> int:
         its = waiting if left.get("script") else {}
         for u in list(filed):
             off_branch(reg.histories[u], {e.seq for e in its[u][1][0][its[u][0]:]} if u in its else ())
-        for u in ahead.keys() - (held if left.get("script") else ()):
-            h, (v, h.gone, h.below) = reg.histories[u], ahead.pop(u)
-            filed[u] = 0, v
-            off_branch(h, {e.seq for e in v[0]})
-            spot.pop(u, None)
+        for u, (v, gone, below, members) in (found if left.get("script") else asfile).items():
+            h, tail = reg.histories[u], v[0][v[1]:]
+            if h.members == members and all(reg.by_object.get(m) == u for m in members):       # not one of a join
+                if h.entries[h.cursor:][:len(tail)] == tail:            # what follows the last saved step stays ahead
+                    v = v[0] + h.entries[h.cursor + len(tail):], v[1], v[2], h.unknown
+                filed[u] = 0, v
+                off_branch(h, {e.seq for e in v[0]})
+                h.gone, h.below = gone, below
+                spot.pop(u, None)
         offered.clear()
         offered.update(its)
         gaps.update(its)
@@ -1236,7 +1240,7 @@ def replay(reg, records: list) -> int:
 
     def resync():
         """The session went on from the recovered state."""
-        nonlocal holes, held
+        nonlocal holes
         for u in list(resets):
             settle(reg.histories[u])
         stand()
@@ -1251,7 +1255,7 @@ def replay(reg, records: list) -> int:
         filed.clear(); deleted.clear()
         waiting.clear()
         waiting.update(offered)
-        held = set(ahead)
+        found.update(as_is())
 
     max_seq = None
     applied = 0
@@ -1530,7 +1534,6 @@ def replay(reg, records: list) -> int:
             h.entries = []
             h.cursor, h.gone = 0, header.get("under", 0)
             h.morph_target = None
-            ahead.pop(uid, None)                 # a join may have put them into another history
             spot.pop(uid, None)
             skew.pop(uid, None)
             live[uid] = 0
@@ -1584,7 +1587,6 @@ def replay(reg, records: list) -> int:
                 # a step made when the file was opened, for changes the file already holds
                 settle(h)
                 h.cursor = int(header["file_at"]) + skew.get(uid, 0)
-                ahead.pop(uid, None)             # the file isn't at its place any more
                 live[uid] = h.cursor
             if header.get("members") not in (None, NEWER):
                 if absorbed and uid not in resets:      # the history a join puts the others into
@@ -1601,6 +1603,8 @@ def replay(reg, records: list) -> int:
             _clamp_hist(h)
         else:
             return
+        if "file_at" in header or "mesh" in header:         # the file was changed: the steps it was saved with don't lead to its mesh
+            asfile[uid] = found[uid] = as_is()[uid]
         applied += 1
 
     for r in records[start:]:

@@ -133,8 +133,8 @@ def test_delete_earlier_steps_past_the_saved_step():
     assert len(live) == 1
     ob = interrupt(path)
     h = runtime.history_of(ob)
-    # the step before the saved state goes, the two that lead to where the session went on stay
-    assert seqs(ob) == all4[1:3] + live and h.cursor == 0, (seqs(ob), h.cursor)
+    # closed without saving (#670): as it was saved. A crash keeps the deletion: test_bl_crash_branch, "crash_past"
+    assert seqs(ob) == all4 and h.cursor == 1, (seqs(ob), h.cursor)
     check(ob, after, file_state)
 
 
