@@ -83,7 +83,13 @@ def run(make, over, change, read):
     was = steps()
     change(0.875)
     look()                      # the timer runs for 1.5 s: nothing has told Hindsight yet
-    goto(end() - 1)             # back over `over`, which didn't touch the changed value
+    if change is rough:         # (#1021: but of a material nobody uses it knows at once: the step is there, and back over it is 0.25)
+        assert len(steps() - was) == 1
+        goto(end() - 1)
+        assert read() == 0.25
+        goto(end())
+    else:
+        goto(end() - 1)         # back over `over`, which didn't touch the changed value
     for _ in range(3):
         act(nothing)            # operators: each compares everything
     assert abs(read() - 0.875) < 1e-6, f"the jump itself took the change away: {read()}"
