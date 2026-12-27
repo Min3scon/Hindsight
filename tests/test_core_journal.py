@@ -1695,6 +1695,7 @@ TESTS = [
     test_replay_stops_where_the_saved_state_is_left_behind,
     test_a_branch_an_older_version_left_out_stays_out,
     test_a_saved_step_stays_when_the_operation_that_cut_it_is_not_all_there,
+    test_a_deletion_counts_in_the_session_that_made_it_and_after_its_crash_only,
     test_replay_join_rewrite_and_resync,
     test_replay_file_changed_without_hindsight,
     test_embed_base64,
