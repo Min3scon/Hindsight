@@ -11,7 +11,7 @@ from hindsight.core.types import (
     ChannelDelta, Entry, Snapshot, Step, DELTA, TOPO, JOIN,
     bits_dtype, key_dtype, key_width, split_key,
 )
-from hindsight.core.history import MeshState, History
+from hindsight.core.history import MeshState, History, _known
 
 COL_KEY = "Col|CORNER|BYTE_COLOR"
 UID = "objA"
@@ -502,7 +502,23 @@ def test_member_brought_back_mid_jump():
         assert_state(states["B"], (cb, b_states[0]))
 
 
-TESTS = [test_random_goto_exact, test_full_jumps, test_topo_vertex_count, test_removed_tracking,
+def test_a_record_that_lacks_nothing_stays_the_same_record():
+    """What only `now` holds is added in a new record; without any the old one itself comes back, whatever stands in it."""
+    curve, a = {"set": 1, "points": [0.0]}, np.zeros(3)
+    old = {"x": float("nan"), "a": a, "in": {"y": float("nan")}}
+    now = {"x": 1.0, "a": np.ones(3), "in": {"y": 1.0}, "other": 2}
+    assert _known(old, now, "") is old
+    got = _known(old, {**now, "curve": curve}, "")
+    assert got == {**old, "curve": curve} and got["a"] is a and "curve" not in old
+    got = _known(old, {**now, "in": {"y": 1.0, "curve": curve}}, "")
+    assert got["in"] == {**old["in"], "curve": curve} and "curve" not in old["in"]
+    tree = {"nodes": [["A", "t"], ["B", "t"]], "links": [], "node": {"A": {"v": 1}, "B": {"v": 2}}}
+    assert _known(tree, {**tree, "node": {"A": {"v": 1}, "B": {"v": 3}}}, "") is tree
+    got = _known(tree, {**tree, "nodes": tree["nodes"][::-1]}, "")
+    assert got["nodes"] == tree["nodes"][::-1] and tree["nodes"][0][0] == "A"
+
+
+TESTS = [test_a_record_that_lacks_nothing_stays_the_same_record, test_random_goto_exact, test_full_jumps, test_topo_vertex_count, test_removed_tracking,
          test_branching, test_drop_oldest_delete_past, test_reset_and_morph_target,
          test_targets_skipped_and_interleaved, test_join_hook, test_member_brought_back_mid_jump]
 
