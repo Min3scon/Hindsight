@@ -40,6 +40,7 @@ def used():
 
 
 def start(seed):
+    seeded(-seed - 1000)        # the new file's scene takes its id from here: one of the last file's ids comes again below, and two things had one
     H.fresh()
     seeded(seed)
     prefs.FORCE["record_scope"] = "EVERYTHING"
