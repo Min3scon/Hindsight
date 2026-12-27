@@ -250,13 +250,13 @@ def _slots_played(x, action) -> set:
 def slot_players(action, slot) -> int:
     """How many datablocks play this slot of the action. Never slot.users(): Blender still lists a deleted material's node
     tree there, and touching that crashes (#899). Counted from the datablocks that exist, once a recorder frame. A user that
-    plays no slot we can see counts for none: in doubt the keys are recorded, twice rather than not at all. Nor does one nobody uses: a jump leaves a copied group so (#1073)."""
+    plays no slot we can see counts for none: in doubt the keys are recorded, twice rather than not at all. Nor does one nobody uses: a jump leaves a copied group so (#1073; a material's action has a path of its own, its coming and going is no change)."""
     fc = {} if (fc := idmap.frame_cache()) is None else fc
     if "slot_players" not in fc:
         n = fc["slot_players"] = Counter()
         for a, users in bpy.data.user_map(key_types={"ACTION"}).items():
             for b in users if a.users > 1 + bool(a.use_fake_user) else ():      # (one user: nobody asks)
-                for x in filter(None, (b, getattr(b, "node_tree", None)) if b.users > bool(b.use_fake_user) else ()):
+                for x in filter(None, (b, getattr(b, "node_tree", None)) if b.users > bool(b.use_fake_user) or isinstance(b, bpy.types.Material) else ()):
                     n.update((a.session_uid, h) for h in _slots_played(x, a))
     return fc["slot_players"][action.session_uid, getattr(slot, "handle", 0)]
 
