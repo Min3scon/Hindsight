@@ -433,11 +433,99 @@ def test_a_modifiers_file():
             for k in (0, 1):
                 runtime.global_goto(C, k)
                 look()
-            q = D.collections["Kept"].objects[0].modifiers["Cache"].filepath
+            q = bpy.path.abspath(D.collections["Kept"].objects[0].modifiers["Cache"].filepath)       # ("//" again)
             assert os.path.normcase(os.path.normpath(q)) == os.path.normcase(os.path.normpath(p)) if pc or used and not NO_MAP else os.path.basename(q) == "a.mdd" and (used or q == "a.mdd"), (used, pc, q)
             new = [e.meta["label"] for h in runtime.reg().histories.values() for e in h.entries if (h.uid, e.seq) not in was]
             assert was <= ents() and new in ([], [runtime.OUTSIDE_LABEL][:NO_MAP and used and not pc]), (used, pc, len(was - ents()), "lost", new, "made")
     print("RESULT ok  a modifier's file", flush=True)
+
+
+def test_spelling():
+    """A picture's path made whole, or "//" again, is the person's step, once, and the slider brings back each spelling. The
+    first save, a save elsewhere and an opening spell it anew too: no step."""
+    for rel, d in (("//tex/a.png", "p/tex"), ("//../up/a.png", "up")):
+        t = start()
+        f, full = f"{t}/p/f.blend", f"{t}/{d}/a.png".replace("/", os.sep)
+
+        def add():
+            D.images.load(full).name = "pic"
+            D.images["pic"].use_fake_user = True
+        act(add)
+        n, was = length(), ents()
+        at = lambda: D.images["pic"].filepath.replace("\\", "/")
+        for _ in range(2):          # (the first save writes "//")
+            bpy.ops.wm.save_as_mainfile(filepath=f, compress=False)
+            look()
+            assert at() == rel and ents() == was, ("a save", at(), length() - n)
+        bpy.ops.wm.open_mainfile(filepath=f)
+        look()
+        assert at() == rel and ents() == was, ("opened", at(), length() - n)
+        whole = full.replace("\\", "/")
+        for k, (g, q) in enumerate(((lambda: setattr(D.images["pic"], "filepath", full), whole), (bpy.ops.file.make_paths_relative, rel),
+                                    (bpy.ops.file.make_paths_absolute, whole)), 1):
+            act(g)
+            assert at() == q and length() == n + k, ("the person's", k, at(), length() - n)
+        was = ents()
+        for x, q in ((n, rel), (n + 1, whole), (n - 1, None), (n + 2, rel), (n + 3, whole), (n, rel), (n + 3, whole)):
+            runtime.global_goto(C, x)
+            look()
+            assert (at() if q else D.images.get("pic")) == q and ents() == was, ("slider", x, at() if q else 0)
+        for dest in (f, f"{t}/q/g.blend"):
+            bpy.ops.wm.save_as_mainfile(filepath=dest, compress=False)
+            look()
+            bpy.ops.wm.open_mainfile(filepath=dest)
+            look()
+            assert at() == whole and ents() == was, (dest, at())
+        for h in runtime.reg().histories.values():
+            for e in h.entries:
+                assert WHO not in (step.packed_records(e.blob) if e.step is None else step.records_to_bytes(e.step.records or [])).lower()
+    print("RESULT ok  spelling", flush=True)
+
+
+def test_words_and_modifiers():
+    """What a snapshot brings along: a modifier's file is "//" again, and a text the person typed is no path."""
+    t = start()
+    bpy.ops.wm.save_as_mainfile(filepath=f"{t}/p/f.blend", compress=False)
+    look()
+    words = {"one": "/", "two": "//", "three": "// a note", "four": "/tmp/../x", "five": "C:\\a\\..\\b/"}
+
+    def add():
+        c = D.collections.new("Un")
+        c.use_fake_user = True
+        ob = D.objects.new("Sea", D.meshes.new("SeaM"))
+        c.objects.link(ob)
+        ob.modifiers.new("Ocean", "OCEAN").filepath = "//cache_ocean"
+        g = D.node_groups.new("Words", "GeometryNodeTree")
+        for k, v in words.items():
+            nd = g.nodes.new("GeometryNodeStringJoin")
+            nd.name, nd.inputs["Delimiter"].default_value = k, v
+        ob.modifiers.new("GN", "NODES").node_group = g
+    act(add)
+    n = length()
+
+    def gone():
+        D.collections.remove(D.collections["Un"])
+        D.objects.remove(D.objects["Sea"])
+        D.node_groups.remove(D.node_groups["Words"])
+    act(gone)
+    shut = persistence.journal_dir
+    bpy.ops.wm.save_mainfile(compress=False)
+    persistence.journal_dir = lambda: t         # (another PC: no private file)
+    paths._PC.clear()
+    paths._READ[0] = -1
+    try:
+        bpy.ops.wm.open_mainfile(filepath=f"{t}/p/f.blend")
+        look()
+        runtime.global_goto(C, n)
+        look()
+        assert D.objects["Sea"].modifiers["Ocean"].filepath.replace("\\", "/") == "//cache_ocean", D.objects["Sea"].modifiers["Ocean"].filepath
+        got = {x.name: x.inputs["Delimiter"].default_value for x in D.node_groups["Words"].nodes}
+        assert got == words, got
+        bpy.ops.wm.save_mainfile(compress=False)
+        assert WHO not in open(D.filepath, "rb").read().lower()
+    finally:
+        persistence.journal_dir = shut
+    print("RESULT ok  words and modifiers", flush=True)
 
 
 def test_a_library_no_longer_used():
@@ -945,7 +1033,7 @@ def test_library(): all_of("library")
 
 if __name__ == "__main__":
     print("RESULT product", runtime.__file__)
-    for t in (test_old_file, test_old_file_worked_on_and_undone, test_a_line_cut_short, test_only_what_blender_writes, test_a_library_no_longer_used,
+    for t in (test_old_file, test_old_file_worked_on_and_undone, test_a_line_cut_short, test_only_what_blender_writes, test_a_library_no_longer_used, test_spelling, test_words_and_modifiers,
               test_a_modifiers_file, test_a_damaged_table, test_save_as_elsewhere, test_changed_after_a_save_elsewhere, test_named_whole_in_the_next_file,
               test_another_systems_path, test_no_private_folder, test_our_temporary_file, test_our_temporary_file_multires,
               test_no_question_to_the_disk, test_folder_whose_lower_case_is_longer, test_no_private_note, test_two_blenders, test_image, test_sound, test_clip, test_volume, test_library):

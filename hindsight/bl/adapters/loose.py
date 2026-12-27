@@ -227,7 +227,7 @@ def _same_as_recorded(idb, c, rec, recorded) -> bool:
 def _load_snapshot(uid, rec, values, recorded):
     """D154: load a recorded snapshot (libraries.load). What it brought along that is in the file already
     (by id) is replaced by that; what nothing uses is removed. Returns the loaded datablock or None."""
-    from .. import multires
+    from .. import multires, paths
     name = rec[0]
     raw = _with_dna(rec, values, recorded)
     if raw is None:
@@ -250,6 +250,7 @@ def _load_snapshot(uid, rec, values, recorded):
     got = None
     new = [(c, x) for c in colls for x in getattr(bpy.data, c) if x not in before[c]]
     multires.unnamed(x for _c, x in new)
+    paths.named_again(x for _c, x in new)
     for c, x in new:
         xu = x.get(idmap.UID_PROP)
         if xu == uid and c == name and got is None:
@@ -274,7 +275,7 @@ def _snapshots_back(values: dict, recorded=None, replace: bool = False, colls: b
     uses it uses the loaded one); a change the other writers put back (custom properties) keeps it.
     colls: collections only, both ways, after the scene's objects (D179: a snapshot brought along an object
     not made again yet as a copy); without it, no collection."""
-    from .. import multires, paths
+    from .. import multires
     for path, rec in sorted(values.items(), key=lambda x: not (isinstance(x[1], list) and x[1][:1] == ["images"])):     # (a texture needs its image)
         if (not path.startswith(SNAP_PREFIX) or not isinstance(rec, list) or len(rec) < 5
                 or (rec[0] == "collections") != colls):
@@ -303,7 +304,6 @@ def _snapshots_back(values: dict, recorded=None, replace: bool = False, colls: b
                 old.user_remap(new)
                 idmap.unnote(old)
                 _remove(rec[0], old, True)
-            paths.named_again(new)
             new[idmap.UID_PROP] = uid
             idmap.note(new, uid)
             if new.name != rec[3]:

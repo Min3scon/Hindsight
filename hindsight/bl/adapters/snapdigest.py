@@ -19,7 +19,17 @@ _TEXT_MIN = 32
 # structs left out whole: custom properties (the D151 writer puts them back), and #496: the file a datablock was
 # appended from, which nobody can edit and 4.2 writes for one a jump makes again (a temporary file, new each time)
 _LEFT_OUT = (b"IDProperty", b"LibraryWeakReference")
+REL: set = set()       # tokens (bl/paths.py) of files that stand as "//" in the file
 _NOT_OWN = (b"REND", b"TEST", b"GLOB", b"DNA1", b"ENDB", b"USER")    # a .blend's file blocks, not the datablock's
+
+
+class Digest(tuple):
+    """(the hash of all but the paths, the paths with how each is spelled: paths.spelled). A save never spells "//" as a
+    whole path that could be "//", nor the other way round: that is the person's. "hs:" stands on one side of all it does."""
+    def __eq__(self, o):
+        a, b = (["//" + p if p in REL else p for p in x[1]] for x in (self, o))
+        return self[0] == o[0] and len(a) == len(b) and all(p == q or p.lstrip("/") == q.lstrip("/") and "hs:" in (p[:3], q[:3]) for p, q in zip(a, b))
+    __hash__ = tuple.__hash__
 
 
 def _heads(raw: bytes):
@@ -74,7 +84,7 @@ def _dna_info(raw: bytes, blocks: list) -> tuple:
                 if (types[t] == b"ID" and nm in _ID_RUNTIME) or nm.startswith(b"_pad"):
                     run += range(at, at + tlen[ft] * dims)
                 elif types[ft] == b"char" and nm.count(b"[") == 1 and dims >= _TEXT_MIN:
-                    txt.append((at, dims))
+                    txt.append((at, dims - (types[t] == b"bNodeSocketValueString")))      # (a person's text, no path: paths.each)
                 if ft in strc:
                     sub = ptr_offsets(ft)
                     out += [at + e * tlen[ft] + o for e in range(dims) for o in sub[0]]
@@ -98,7 +108,7 @@ def _ptr_words(n: int, info: tuple, sdna: int):
     return b[(b % 8 == 0) & (b < n - n % 8)] // 8
 
 
-def _digest(raw: bytes, blocks: list, info: tuple = ((), {})) -> bytes:
+def _digest(raw: bytes, blocks: list, info: tuple = ((), {})) -> Digest:
     """The hash of a snapshot's own blocks (not the file's: GLOB holds the .blend's path), with every
     block address (memory addresses, which change when Blender allocates the data again) and every
     pointer to one replaced by the block's number, and every pointer to nothing written by 0 (Blender reads
@@ -106,7 +116,7 @@ def _digest(raw: bytes, blocks: list, info: tuple = ((), {})) -> bytes:
     (_dna_info): the blocks of _LEFT_OUT and the data they point to are left out (an empty group where
     there was none is the same; the D151 writer puts them back; 4.2 leaves a text's byte after its end)."""
     if not blocks:
-        return hashlib.blake2b(raw, digest_size=16).digest()
+        return Digest((hashlib.blake2b(raw, digest_size=16).digest(), ()))
     hs, so = _heads(raw)
     left_out = info[0]
     addr = np.array([int.from_bytes(raw[p + 8:p + 16], "little") for p, _, _ in blocks], dtype=np.uint64)
@@ -120,7 +130,7 @@ def _digest(raw: bytes, blocks: list, info: tuple = ((), {})) -> bytes:
     num = np.cumsum([not x for x in left], dtype=np.uint64) * np.array([not x for x in left], dtype=np.uint64)
     order = np.argsort(addr)
     keys = addr[order]
-    h = hashlib.blake2b(digest_size=16)
+    h, named = hashlib.blake2b(digest_size=16), []
     for (pos, code, n), s, skip in zip(blocks, sdna, left):
         if skip:
             continue
@@ -141,12 +151,16 @@ def _digest(raw: bytes, blocks: list, info: tuple = ((), {})) -> bytes:
             r = r[r[:, -1] < 8 * k]
             u8 = words.view(np.uint8)
             u8[r[np.cumsum(u8[r] == 0, axis=1) > 0]] = 0
+            for x in r if m >= 1023 else ():
+                if (q := u8[x].tobytes().rstrip(b"\0").decode("utf-8", "surrogateescape")).lstrip("/").startswith("hs:"):
+                    named.append(q)
+                    u8[x] = 0
         body = words.tobytes() + raw[pos + hs + 8 * k:pos + n]
         z = raw.find(b"\0", pos + hs, pos + n) if code == b"DATA" and s == 0 else -1
         if z >= pos + n - 4:    # a string: 4.2 rounds its block up to 4 bytes, the rest as it was in memory
             body = body[:z + 1 - pos - hs] + bytes(pos + n - z - 1)
         h.update(body)
-    return h.digest()
+    return Digest((h.digest(), tuple(named)))
 
 
 def _dna_of(raw: bytes, blocks: list) -> tuple:
