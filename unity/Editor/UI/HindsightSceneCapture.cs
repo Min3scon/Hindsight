@@ -326,7 +326,8 @@ namespace Hindsight.Editor
         }
 
         private static bool Active => initialized && LastError == null && !HindsightTimelineReplay.IsPreviewing
-            && !Suspended && !EditorApplication.isPlayingOrWillChangePlaymode;
+            // From Stop until the scene is back only isPlaying is still true: Play Mode's values are no step (#553).
+            && !Suspended && !EditorApplication.isPlayingOrWillChangePlaymode && !EditorApplication.isPlaying;
 
         // ---- Jumps (#179): a restore writes the past into the scene; that is not a user step.
 
@@ -838,31 +839,9 @@ namespace Hindsight.Editor
         // the edit-mode values now, not with Play Mode's once it settles (#225).
         private static void OnPlayModeStateChanged(PlayModeStateChange change)
         {
-            if (!initialized || LastError != null) return;
-            if (change == PlayModeStateChange.ExitingEditMode) Timed(() => { CommitPending(); foreach (Scene scene in LoadedScenes()) SessionState.SetString(BeforePlayKey + SceneIdOf(scene), string.Join("\n", ObjectsOf(scene).ConvertAll(IdOf))); });
-            if (change == PlayModeStateChange.EnteredEditMode) Timed(() => { foreach (Scene scene in LoadedScenes()) KeepIds(scene); });
-        }
-        private const string BeforePlayKey = "Hindsight.BeforePlay.";
-        // Unity loads the scene again after Play Mode, in the same order but with new instance IDs: an object that has no
-        // other ID (an unsaved scene's) keeps the one it had, or it would be deleted and created in a step nobody made (#553).
-        private static void KeepIds(Scene scene)
-        {
-            string sceneId = GetSceneId(scene);
-            string[] ids = SessionState.GetString(BeforePlayKey + sceneId, string.Empty).Split('\n');
-            List<GameObject> objects = ObjectsOf(scene);
-            int at = 0;
-            if (ids.Length != objects.Count || objects.TrueForAll(g => ids[at++] == GetObjectId(g, sceneId))) return;
-            ForgetScene(SessionId.Of(scene));
-            for (int i = 0; i < ids.Length; i++) Bind(objects[i], ids[i]);
-            catchUpName = null;
-            try { SeedScene(scene); }
-            finally { catchUpName = ChangesOutside; }
-        }
-        private static List<GameObject> ObjectsOf(Scene scene)
-        {
-            var objects = new List<GameObject>();
-            foreach (GameObject root in scene.GetRootGameObjects()) Walk(root.transform, g => { if ((g.hideFlags & HideFlags.DontSaveInEditor) == 0) objects.Add(g); });
-            return objects;
+            // Unity loads the scene again after Play Mode with the same instance IDs: no other objects, so they keep their IDs (#553).
+            if (change == PlayModeStateChange.ExitingPlayMode) ephemeralIdentities.Clear();
+            if (change == PlayModeStateChange.ExitingEditMode && initialized && LastError == null) Timed(CommitPending);
         }
         private const string PlayModeChangeKey = "Hindsight.PlayModeChange";
         private const string RecordOffKey = "Hindsight.RecordOff";
@@ -2241,7 +2220,7 @@ namespace Hindsight.Editor
                 objectId = "session-object:" + Guid.NewGuid().ToString("N");
                 SessionState.SetString(key, objectId);
             }
-            ephemeralIdentities[instanceId] = new EphemeralIdentity(gameObject, objectId);
+            if (!EditorApplication.isPlaying) ephemeralIdentities[instanceId] = new EphemeralIdentity(gameObject, objectId);
             return objectId;
         }
 
