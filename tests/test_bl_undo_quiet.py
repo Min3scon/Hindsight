@@ -62,6 +62,24 @@ def delete(n):
     O.object.delete()
 
 
+def mat(n):
+    obj(n).data.materials.append(bpy.data.materials.new("M"))
+
+
+def quick(n):
+    move(n)
+    C.view_layer.update()
+    O.ed.undo_push(message="move")
+    stroke(n)
+
+
+def edit_mode(n):
+    pick(n)
+    O.object.mode_set(mode="EDIT")
+    O.mesh.select_all(action="SELECT")
+    O.transform.translate(value=(0, 0, .5))
+
+
 def dup(n, new):
     pick(n)
     O.object.duplicate(linked=True)
@@ -72,7 +90,9 @@ def dup(n, new):
 START = [(add, "X", 5), (add, "Y", 8), (stroke, "X"), (stroke, "Y", 0.8)]
 ROWS = {6: [(delete, "X"), 2, (move, "X"), "switch", "undo", "undo", (move, "Y"), "redo", 5],
         17: [(dup, "X", "D"), "undo", 4, 3, (dup, "X", "D"), 2, (move, "X"), "undo", "switch", "undo", 4],
-        36: ["undo", (move, "X"), 2, (move, "X"), 3, "switch", "undo", "undo", (dup, "X", "D"), 2, "undo", "redo", "undo", "undo"]}
+        36: ["undo", (move, "X"), 2, (move, "X"), 3, "switch", "undo", "undo", (dup, "X", "D"), 2, "undo", "redo", "undo", "undo"],
+        137: [(stroke, "Y"), (mat, "Y"), 2, "undo", 1, "undo", "undo", "undo", "undo"],
+        52: [(quick, "X"), (mat, "X"), "undo", "undo", (edit_mode, "X")]}
 
 
 def here(n):
@@ -81,8 +101,8 @@ def here(n):
     h = runtime.history_of(o) if o is not None else None
     if h is None or not h.cursor:
         return None
-    mesh = None if datarec.mesh_owned_elsewhere(o) else [round(x, 3) for v in o.data.vertices for x in v.co]
-    return h.entries[h.cursor - 1], ([round(x, 3) for x in o.location], mesh)
+    mesh = None if datarec.mesh_owned_elsewhere(o) or o.mode == "EDIT" else [round(x, 3) for v in o.data.vertices for x in v.co]
+    return h.entries[h.cursor - 1], ([round(x, 3) for x in o.location] + [s.material and s.material.name for s in o.material_slots], mesh)
 
 
 def row(acts):
@@ -95,7 +115,7 @@ def row(acts):
         O.ed.undo_push(message="start")
         at = []                                      # (step, what it showed when it was made)
         for a in START + acts:
-            n, by_hand = ids(), isinstance(a, tuple)
+            n, by_hand, shown = ids(), isinstance(a, tuple), [*filter(None, map(here, ("X", "Y", "D")))]
             if a == "switch":
                 edit.use_global_undo = not edit.use_global_undo
             elif by_hand:
@@ -111,10 +131,12 @@ def row(acts):
             if by_hand:
                 new = ids().keys() - n.keys()
                 assert new, (a, "is no step")
-                if a[0] in (move, stroke):
+                if a[0] in (move, stroke, mat, edit_mode):
                     at.append(here(a[1]))
             else:
                 assert set(made(n)) <= ({"Undo in Blender"} if isinstance(a, int) else set()), (a, "made", made(n))
+                assert not made(n) or not all(any(e is x[0] and was == x[1] for e, was in at) for x in shown), (a, "a step that holds nothing")
+            assert len(bpy.data.materials) < 2, (a, "a second material")
         n = ids()
         for g in (*range(places(), 1, -1), *range(2, places() + 1)):
             runtime.global_goto(C, g, True)
@@ -140,6 +162,16 @@ def test_row_17():
 
 def test_row_36():
     row(ROWS[36])
+
+
+def test_row_137():
+    """A material the slider made again is the same one after Ctrl+Z: no second one, no step"""
+    row(ROWS[137])
+
+
+def test_row_52():
+    """What a person does next in Edit Mode holds the values Ctrl+Z changed too"""
+    row(ROWS[52])
 
 
 # --- in a sculpt or paint mode
@@ -260,6 +292,54 @@ def test_a_save_keeps_it_once():
                 runtime.goto(C, g)
                 look()
             H.assert_same(H.snapshot(C.object), shown, f"{scope}, {mode}: at the end")
+
+
+def test_a_change_of_a_mesh_the_slider_made_again():
+    """#1059: Ctrl+Z takes an added object, the slider makes it again with a new mesh at another address (the old one is
+    held here, so it never repeats by luck). What a person does first with it is one step, and going back undoes it."""
+    def in_edit_mode():
+        O.object.mode_set(mode="EDIT")
+        O.mesh.select_all(action="SELECT")
+        O.transform.translate(value=(0, 0, 1))
+        O.object.mode_set(mode="OBJECT")
+
+    def moved():
+        for v in C.object.data.vertices:
+            v.co.y += 1
+        C.object.data.update()
+    for i, act in enumerate((moved, lambda: O.object.transform_apply(scale=False, rotation=False), in_edit_mode)):
+        L.fresh_scene()
+        C.scene.hindsight.use_global = True
+        L.track_all()
+        look()
+        O.ed.undo_push(message="start")
+        O.mesh.primitive_uv_sphere_add(segments=8, ring_count=5, location=(3, 5, 0))
+        C.object.name = "N"
+        C.view_layer.update()
+        L.tick_like("add")
+        look()
+        O.ed.undo_push(message="add")
+        was = obj("N").data.as_pointer()
+        O.ed.undo()
+        C.view_layer.update()
+        look()
+        assert obj("N") is None, "Ctrl+Z takes it"
+        held = [bpy.data.meshes.new("held") for _ in range(40)]
+        runtime.global_goto(C, places(), True)
+        look()
+        assert obj("N").data.as_pointer() != was, ("the bad case is played", len(held))
+        pick("N")
+        C.view_layer.objects.active = obj("N")
+        C.view_layer.update()
+        n, shape = ids(), [tuple(v.co) for v in obj("N").data.vertices]
+        act()
+        C.view_layer.update()
+        L.tick_like("act")
+        look()
+        assert [tuple(v.co) for v in obj("N").data.vertices] != shape, i
+        assert len(made(n)) == 1, (i, "one step", made(n))
+        runtime.global_goto(C, places() - 1, True)
+        assert [tuple(v.co) for v in obj("N").data.vertices] == shape, (i, "back before it")
 
 
 def test_objects_made_by_a_timer():
@@ -405,6 +485,96 @@ def test_saved_and_a_crash_after_more_acts():
         except AssertionError as e:
             wrong.append(e.args[0])
     assert not wrong, wrong
+
+def did(fn, *a):
+    """One act of a person and the timer after it: the labels of its new steps"""
+    n = ids()
+    fn(*a)
+    C.view_layer.update()
+    O.ed.undo_push(message="act")
+    L.tick_like("act")
+    runtime._tick_once()
+    datarec.tick()
+    return made(n)
+
+
+def held_scene(before=None):
+    L.fresh_scene()
+    C.preferences.edit.use_global_undo = C.scene.hindsight.use_global = True
+    datarec.push_undo, datarec.PUSH_IN_BACKGROUND[0] = lambda message="": bool(O.ed.undo_push(message=message)), True
+    O.mesh.primitive_cube_add()
+    C.object.name = "X"
+    O.ed.undo_push(message="cube")
+    if before:
+        before()
+        O.ed.undo_push(message="before")
+    L.track_all()
+
+
+def to(z):
+    obj("X").location.z = z
+
+
+def look_x():
+    return round(obj("X").location.z, 2), obj("X").data.polygons[0].use_smooth
+
+
+def walk(want):
+    """The last places from the end back and forward again"""
+    n = places()
+    for i in list(range(len(want))) + list(range(len(want)))[::-1]:
+        runtime.goto(C, n - i)
+        assert look_x() == want[i], (i, look_x(), want[i])
+
+
+def test_an_act_back_to_what_is_held_is_a_step():
+    was = datarec.push_undo, datarec.PUSH_IN_BACKGROUND[0]
+    try:
+        held_scene(O.object.shade_smooth)
+        assert did(to, 1.0)
+        O.ed.undo()
+        O.ed.undo()
+        assert look_x() == (0.0, False), look_x()
+        assert len(did(O.object.shade_smooth)) >= 1
+        assert look_x() == (0.0, True)
+        walk([(0.0, True)])
+        held_scene()
+        O.ed.undo_push(message="start")
+        assert did(to, 5.0)
+        to(1.0)                         # two quick acts: one step
+        O.ed.undo_push(message="move")
+        assert did(O.object.shade_smooth)
+        O.ed.undo()
+        assert look_x() == (1.0, False), look_x()
+        assert len(did(O.object.shade_smooth)) == 2      # what the undo showed, then the act
+        walk([(1.0, True), (1.0, False), (1.0, True), (5.0, False)])
+        assert len(did(O.object.shade_flat)) == 1
+    finally:
+        datarec.push_undo, datarec.PUSH_IN_BACKGROUND[0] = was
+
+
+def test_frames_do_not_leave_what_the_undo_showed():
+    was = datarec.push_undo, datarec.PUSH_IN_BACKGROUND[0]
+    try:
+        held_scene()
+        O.ed.undo_push(message="start")
+        assert did(to, 5.0)
+        O.object.shade_smooth()
+        O.ed.undo_push(message="smooth")
+        assert did(to, 1.0)
+        O.ed.undo()
+        assert look_x()[0] == 5.0, look_x()
+        runtime.IN_HANDLER[0] = True
+        try:
+            runtime.global_goto(C, 1, True)
+            runtime.global_goto(C, places(), True)
+        finally:
+            runtime.IN_HANDLER[0] = False
+        z = look_x()[0]
+        assert did(to, 3.0 if z == 5.0 else 5.0), z
+    finally:
+        datarec.push_undo, datarec.PUSH_IN_BACKGROUND[0] = was
+
 
 
 try:

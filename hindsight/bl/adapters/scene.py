@@ -15,7 +15,7 @@ from .keys import (
     SCENE_NAME, WORLDP_PREFIX, WORLD_PREFIX)
 from .loose import _make_loose_again, _queue_left_action, _queue_loose_removals, _snapshots_back, scene_loose, write_loose
 from .materials import capture_tree, group_owner_map, group_record, write_group, write_material, write_tree
-from .objects import _recreate_object, _remove_object
+from .objects import _leave_scene, _other_colls, _own_colls, _recreate_object
 
 
 class SceneAdapter(Adapter):
@@ -92,15 +92,17 @@ class SceneAdapter(Adapter):
         if "objects" not in values or values["objects"] is MISSING or recorded is None:
             _snapshots_back(values, recorded, colls=True)
             return
+        from .. import datarec
         want = set(values["objects"])
         # only what capture can list: a linked object, or one with no id yet, isn't this history's to remove
         have = {u: o for o in idb.objects if o.library is None and not rigmark.is_rig(o) and (u := idmap.uid_of(o))}
+        own, unheld = _own_colls(idb), datarec.unheld_before()
         for uid in sorted(set(have) - want):
             _queue_left_action(have[uid], recorded)
-            _remove_object(have[uid])
-        made = []
+            _leave_scene(have[uid], own, unheld)
+        made, others = [], _other_colls(idb) if want - set(have) else ()
         for uid in sorted(want - set(have)):
-            ob = _recreate_object(idb, uid, recorded(f"body:{uid}"), recorded(f"snapshot:{uid}"))
+            ob = _recreate_object(idb, uid, recorded(f"body:{uid}"), recorded(f"snapshot:{uid}"), others)
             if ob is not None:
                 made.append((ob, recorded(f"body:{uid}")))
         for ob, body in made:                       # parents after every object exists
@@ -110,6 +112,24 @@ class SceneAdapter(Adapter):
                     ob.parent = par
                     ob.matrix_parent_inverse = to_rna(body["parent_inverse"])
         _snapshots_back(values, recorded, colls=True)     # D179: collections after the objects they hold
+        from numpy import array_equal
+        from .. import datarec, meshio, runtime as rt
+        linked = datarec.linked_meshes() if made else ()
+        for ob, body in made:       # #1060: back as its delete kept it (the mesh in the file is of where the slider took it), then on
+            uid, at = idmap.uid_of(ob), body.get("at") if isinstance(body, dict) else None
+            own, snap = rt.reg().history_for(uid), recorded(f"snapshot:{uid}")
+            if at is None or own is None or ob.type == "MESH" and body["data"] in linked or len(own.members) > 1 or at and all(e.seq != at for e in own.entries):
+                continue
+            if snap is not None and ob.type == "MESH":
+                rt._STATES[uid] = datarec.MeshState((s := snap.copy()).counts, s.arrays, getattr(rt._STATES.get(uid), "values", None))
+                me, now, kept = ob.data, meshio.read_snapshot(ob.data), body.get("mesh")
+                rest = datarec._mesh_rest(me, now, lambda _me: ob)
+                if now.counts != snap.counts or not all(
+                        array_equal(now.arrays.get(k), snap.arrays.get(k)) for k in {*now.arrays, *snap.arrays}):
+                    rt._write_state(ob, rt._STATES[uid], {"__TOPO__"})      # which loses drivers and active layers:
+                    datarec.make_mesh("", body.get("data"), snap, kept or rest, me)
+            to, own.cursor = own.cursor, sum(e.seq <= at for e in own.entries)
+            rt._goto_history(own, to, True, {"hists": {}, "vb": {}, "va": {}, "meshes": {}, "wrote": False, "object_mode": True})
 
 
 _SCENE_SKIP = frozenset(_UI_PROPS | {

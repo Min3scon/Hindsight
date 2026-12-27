@@ -56,7 +56,8 @@ def _known(old, now, at):
     if tree:         # a node or link made again is the last of its list: its place there is no change
         # (but the order of the links into ONE socket is a change: a Join Geometry node's result depends on it)
         new.update({k: now[k] for k, by in (("nodes", None), ("links", lambda r: r[2:4])) if sorted(old[k], key=by) == sorted(now[k], key=by)})
-    return {**old, **new} if any(old.get(k, MISSING) is not v for k, v in new.items()) else old
+    # (the same record if it lacks nothing: keyed._OWN knows it by that)
+    return old if all(k in old and (old[k] is v or old[k] == v) for k, v in new.items()) else {**old, **new}
 
 
 class MeshState:
@@ -231,9 +232,17 @@ class History:
         self.enabled = True
         self.morph_target = None
         self._span = None       # reach(), kept: (first, last, the steps that bound it, steps, unknown)
+        self.stood = None       # persist.replay: the step it stood on when the session crashed (#671)
+        self.branch = None      # (position, entries, morph target, unknown) the session went on with below the file's state (#637)
+        self.gone = 0           # how many of the file's steps lie below the first one here: unreadable, deleted or cleared
+        self.below = 0          # the number of the step deleted or cleared last, right below the first one here; 0: none
         self.waits = False      # the first recovered step ahead that nobody was shown (its entry): a change goes after them all (#496)
         self.stuck = None       # the first step that couldn't be shown after a crash (its entry): reach() ends there (#628)
         self.unknown = 0        # steps read at open in an encoding this build doesn't know (#66)
+
+    def take_branch(self) -> None:
+        """The interrupted session's steps, from where it went on (#637). For an object that is there again."""
+        (self.cursor, self.entries, self.morph_target, self.unknown), self.branch, self._span = self.branch, None, None
 
     def __len__(self) -> int:
         return len(self.entries)
@@ -321,6 +330,7 @@ class History:
         n = max(0, min(int(n), len(self.entries)))
         if n == 0:
             return 0
+        self.gone, self.below = self.gone + n, self.entries[n - 1].seq
         del self.entries[:n]
         self.cursor = max(0, self.cursor - n)
         if self.morph_target is not None:
@@ -332,10 +342,11 @@ class History:
         return self.drop_oldest(self.cursor)
 
     def reset(self) -> None:
+        self.drop_oldest(self.cursor)
         self.entries = []
         self.cursor = 0
         self.morph_target = None
-        self.waits, self.stuck, self._span, self.unknown = False, None, None, 0     # they were about the steps that are gone
+        self.waits, self.stuck, self._span, self.unknown, self.branch = False, None, None, 0, None     # they were about the steps that are gone
 
     def positions_of(self, target: str) -> list:
         return [i for i, e in enumerate(self.entries) if e.target == target]

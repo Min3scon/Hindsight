@@ -22,6 +22,7 @@ from ..core.step import SNAPSHOTS_KEY
 from ..core.types import DATA, MISSING, DataChange, Entry, Step
 from .prefs import value as _pref
 from . import adapters, guard, idmap, log, rigmark
+from .adapters import keyed
 
 SETTLE = 0.3
 CONTINUE = 1.5               # a "Change" step is continued, not followed by another, if the next update comes this soon
@@ -379,6 +380,18 @@ def take_uvmaps(obj, st, step) -> None:
         st.values[UVMAPS] = new
 
 
+def take_shown(obj, st, step) -> None:
+    """#1018: the values Blender's undo changed go with the next step of the mesh: no later one would say they were so."""
+    new = capture(obj)
+    changes = _data_diff(st.values, new) if is_tracked(obj) else {}
+    if changes and ("rna", "data") not in changes:
+        for a in dict.fromkeys(k[0] for k in changes):
+            step.records.append(DataChange(a, step.target, {p: c for (b, p), c in changes.items() if a == b}))
+        st.values = new
+        if step.target in _BODIES:              # D149: what brings it back if it's deleted later
+            _BODIES[step.target] = _pack_body(adapters.object_body(obj))
+
+
 # adapter -> path -> the (adapter, path) key: every object's recorded values share the same key
 # tuples instead of each holding its own (about a quarter of what an object's values take)
 _KEYS: dict = {}
@@ -574,6 +587,16 @@ def mesh_owned_elsewhere(ob) -> bool:
     return owner is not None and owner != idmap.uid_of(ob)
 
 
+def linked_meshes() -> set:
+    """The meshes that two objects use, there or away, recorded or not. What is held of a deleted one isn't played on then
+    (#1060): the copy that stayed can have strokes of its own on it. Asked of the record, then of the file for
+    the objects it has no mesh of: the slider takes none of those away, so it's the same at every place."""
+    seen: set = set()       # asked once for a whole commit or jump: it goes over every object
+    uses = {u: s.values.get(("rna", "data")) for u, s in list(_rt()._STATES.items())}
+    rest = [idmap.uid_of(o.data) for o in bpy.data.objects if o.type == "MESH" and not uses.get(idmap.uid_of(o))]
+    return {mu for mu in [*uses.values(), *rest] if mu and (mu in seen or seen.add(mu))}
+
+
 def mesh_owner_name(ob) -> str | None:
     me = getattr(ob, "data", None)
     owner = _MESH_OWNER.get(me.as_pointer()) if me is not None else None
@@ -625,10 +648,18 @@ def on_update(depsgraph) -> None:
     now = _now()
     scenes = _scene_uids_in(uids)
     mats = (bpy.types.Material, bpy.types.NodeTree, bpy.types.World)
+    users = None
     for u in depsgraph.updates:
         idv = u.id
         orig = getattr(idv, "original", idv)
         adapters.value_changed(orig)          # D117: its kept settings are read again
+        if isinstance(orig, bpy.types.Action):      # a key changed without an operator: Blender doesn't say who plays it
+            users = users or bpy.data.user_map()    # once: every call reads the whole file
+            who, new = set(), {orig}
+            while new:                              # up to the objects and scenes, by way of a light, a material, shape keys
+                who |= new
+                new = {y for x in new if not isinstance(x, (bpy.types.Object, bpy.types.Scene)) for y in users.get(x, ())} - who
+            _DIRTY.update((ou, now) for ou in map(idmap.uid_of, who) if ou in uids)
         if isinstance(orig, mats):
             ou = adapters.material_changed(orig)   # D112: its object records it
             if ou in uids:
@@ -883,10 +914,12 @@ def tick(flush: bool = False) -> None:
     the object an update); otherwise only those that changed, once changes settle. flush (before a
     jump, which runs suspended): changes are recorded without waiting for them to settle."""
     rt = _rt()
+    keyed.look()
     if not flush and (rt._SUSPEND[0] or _operation_running()):
         return
     idle = not any_tracked()
     if not idle:
+        adapters.objects.note_unheld(_rt()._GEN[0])
         check_exclusion()
     marker = _ops_marker()
     # an operator ending adds itself to the list; a list that only got emptied is the undo step a UI
@@ -1137,17 +1170,19 @@ def _mesh_step(ob, uid: str, label: str):
     if st is None or not st.counts or rt.is_excluded(ob) or rt._blocking(ob):
         rt.ensure_state(ob, refresh=True)                 # Multires and Dyntopo pause recording
         return None
-    deep = "corners" if len(me.vertices) <= OBJECT_DEEP_MAX else False
+    deep = uid in _SHOWN or ("corners" if len(me.vertices) <= OBJECT_DEEP_MAX else False)      # (as _on_undo compared it)
     return rt._observe(ob, st, True, label, "OBJECT", me=me, deep=deep)
 
 
 _SHOWN: dict = {}     # #1018: uid -> (values, mesh step) as Blender's undo left it, where no step beside the slider is
 
 
-def as_shown(uid: str, vals: dict, step) -> bool:
-    """Is it still as Blender's undo left it? Then no step: its next change, or a move of the slider, holds what differs."""
+def as_shown(uid: str, vals: dict, step, seen: bool = True) -> bool:
+    """Is it still as Blender's undo left it? Then no step: its next change, or a move of the slider, holds what differs.
+    seen: its mesh was compared, so no step means it is as the history holds it, which an act brought back."""
     was, rt = _SHOWN.pop(uid, None), _rt()
-    if was and not _data_diff(was[0], vals) and (step is None or was[1] and rt._inverse_matches(step, was[1], _state(uid), False)):
+    if was and not _data_diff(was[0], vals) and (
+            not seen or step is was[1] or step and was[1] and rt._inverse_matches(step, was[1], _state(uid), False)):
         _SHOWN[uid] = was
         return True
     if was and was[1] and step is None:
@@ -1292,8 +1327,10 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
         rt._journal("STEP", {"hist": h.uid, "at": at}, rt.step_payload(h.entries[-1]))
         rt._enforce(h)
 
+    back = []
+
     def one(uid):
-        nonlocal op_first, tracked
+        nonlocal op_first, tracked, label
         if uid not in tracked:
             return
         idb = idmap.find(uid)
@@ -1303,7 +1340,7 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
         if isinstance(idb, bpy.types.Object) and rt.is_excluded(idb):
             _EXCLUDED.add(uid)       # D54: nothing is recorded for it (caught up when it's back)
             return
-        mesh_step = None
+        mesh_step, seen = None, getattr(idb, "type", "") != "MESH"
         if uid in _SHOWN:
             _MESH_DIRTY.add(uid)
         if mesh and uid in _MESH_DIRTY and not (isinstance(idb, bpy.types.Object) and idb.type == "MESH"
@@ -1313,6 +1350,7 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
                 if adapter_ok("object_mesh"):
                     try:
                         mesh_step = _mesh_step(idb, uid, label)
+                        seen = True
                     except Exception as e:
                         _adapter_failed("object_mesh", e, "capture")
         st = _state(uid)
@@ -1333,9 +1371,21 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
             new = {}
         else:
             new = capture(idb)
+            if label == rt.OUTSIDE_LABEL:
+                st.values = rt.turned(st.values, new)
             changes = {} if fast and _same_values(st.values, new) else _diff(st.values, new, hidden)
-        if as_shown(uid, new, mesh_step):
+            if (changes or keyed._NOTED) and keyed.take_curves(idb, uid, st.values, new):
+                hidden.clear()
+                changes = _diff(st.values, new, hidden)
+        was = _SHOWN.get(uid)
+        if as_shown(uid, new, mesh_step, seen):
             return
+        if was and not changes and mesh_step is None:   # an act brought back what is held: what the undo showed is a step first
+            back.append(label)
+            (new, mesh_step), label = was, "Undo in Blender"
+            changes = _diff(st.values, new, hidden)
+            if mesh_step is not None:
+                mesh_step.label = label
         if (is_scene and (changes or hidden) and settled and not made and uid not in late
                 and (_RECENT.keys() - {uid}) & set(targets) and not _brings(changes)):
             late.add(uid)            # #731: nothing another step points at: after the drag it joins,
@@ -1347,6 +1397,7 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
             changes = {k: (a, b if a is MISSING else adapters.drivers.with_current(b, a)) for k, (a, b) in changes.items()}
         if changes and not (made or gone):
             _owner_moves(st, changes, uid)         # (made or deleted: everything comes or goes with it)
+        keyed.own_numbers(uid, st.values, changes, new)      # (after it: an action that only came with its owner is no change)
         if changes:
             adapters.drop_changed_refs(uid, changes)
         if changes and uid in _BODIES and isinstance(idb, bpy.types.Object):
@@ -1398,7 +1449,7 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
             for ou in sorted(new_set - old_set):
                 _track_new(ou)
             tracked = tracked_uids()
-            snaps, read = {}, {}
+            snaps, read, linked = {}, {}, linked_meshes()
             with _through_object() as through:
                 for ou in sorted(old_set ^ new_set):
                     body = _body(ou)
@@ -1413,8 +1464,17 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
                         if read[mu] is not None:
                             snaps[ou], rest = read[mu]
                             body = dict(body, mesh=rest)    # #497: Blender doesn't save a mesh nothing uses
+                        own, has, s = rt.reg().history_for(ou), rt._STATES.get(ou), snaps.get(ou)
+                        from numpy import array_equal
+                        # #1060: the step of its own this mesh is of; none where the history stands at another mesh (Ctrl+Z, redo).
+                        # #503: a new object has no history yet: its mesh is the one from before all its steps
+                        if (own is not None or ou in new_set) and isinstance(body, dict) and (s is None or mu not in linked and (has is None or not has.counts or
+                                has.counts == s.counts and all(array_equal(has.arrays.get(k), v) for k, v in s.arrays.items()))):
+                            body = dict(body, at=own.entries[own.cursor - 1].seq if own is not None and own.cursor else 0)
                     if ou in new_set:
                         by_adapter["scene"][f"body:{ou}"] = (MISSING, body if body is not None else MISSING)
+                        if (o := idmap.find(ou)) is not None and o.session_uid in adapters.objects._UNHELD:
+                            extra.setdefault("unheld", []).append(ou)
                     else:
                         by_adapter["scene"][f"body:{ou}"] = (body if body is not None else MISSING, MISSING)
             if snaps:
@@ -1488,6 +1548,10 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
         n, kept = len(steps), ({uid} & _MESH_DIRTY, {uid} & _MADE, {k: v for k, v in _SWITCHES.items() if k == uid})
         try:
             one(uid)
+            if back:                 # then the act, at a place of its own
+                label, op_first = back.pop(), None
+                _MESH_DIRTY.add(uid)
+                one(uid)
         except Exception as e:       # #731: the others' changes are recorded; this one is read again at the next tick
             log.error_once(("commit", str(e)), f"could not record a change, it is tried again: {e}", e)
             rt.tell(guard.LOST_TEXT.format(guard.LABELS["datarec"]))
@@ -1667,7 +1731,7 @@ def _apply_continued(h, st, uid, step, records) -> None:
     at = len(h.entries) - 1
     for r in records:
         st.apply_record(r, True)
-    rt._journal("TRUNC", {"hist": h.uid, "keep": at})
+    rt._journal("TRUNC", {"hist": h.uid, "keep": at, **({} if step.records else {"alone": True})})
     if step.records:
         h.entries[-1] = Entry(step)
         entry = h.entries[-1]
@@ -1728,6 +1792,9 @@ def let_drivers_run() -> None:
                       for u in (uid, k[1].rpartition(":")[2])]      # (a material is recorded with the object)
     played = list(_PLAYED.items())
     _PLAYED.clear()
+    keyed.arrive()
+    trees = [(uid, st.values, k, nt, _rt().reg().history_for(uid)) for (uid, k), st in keyed._TOUCHED.items()
+             if k in st.values and (nt := keyed.tree_of(k[1])) is not None]
     ran = False
     with _rt().suspended():
         for x in again:
@@ -1735,6 +1802,9 @@ def let_drivers_run() -> None:
             for f in getattr(getattr(x, "animation_data", None), "drivers", ()):
                 if not f.driver.is_valid:       # (Blender tries it again only when it is set)
                     f.driver.expression = f.driver.expression
+        if trees:       # #912: the keyframes play now, not after the jump
+            with contextlib.suppress(Exception):
+                bpy.context.view_layer.update()
         for uid, (st, driver) in played:
             if driver and not ran:      # (only then: else 4.2 plays the keyframes over them)
                 ran = True
@@ -1757,6 +1827,14 @@ def let_drivers_run() -> None:
                     adapters.ADAPTERS[aid].write(idb, vals, lambda path, aid=aid: _recorded(st, aid, path))
                 except Exception as e:
                     _adapter_failed(aid, e, "apply")
+        for tree in trees:
+            try:
+                keyed.settle_curves(*tree)
+            except Exception as e:
+                log.error_once(("keyed", str(e)), f"could not put a keyed number back after a jump: {e}", e)
+    for d in (keyed._WHOLE, keyed._TOUCHED):
+        d.clear()
+    keyed._LEFT.pop(None, None)
 
 
 def write(idb, st: MeshState, data_keys: dict, shape: bool = False) -> None:
@@ -1769,6 +1847,10 @@ def write(idb, st: MeshState, data_keys: dict, shape: bool = False) -> None:
     whole = False       # did one fail as a whole?
     adapters.REFUSED.clear()
     drivers = adapters.core.DRIVERS_WRITTEN[0]
+    try:
+        adapters.keyed.touch(idb, idmap.uid_of(idb), st, data_keys)     # (keyed is another thing below)
+    except Exception as e:
+        log.error_once(("keyed", str(e)), f"could not note the keyed numbers before a jump: {e}", e)
     with rt.suspended():
         for aid, paths in items:
             a = adapters.ADAPTERS.get(aid)
@@ -1797,7 +1879,9 @@ def write(idb, st: MeshState, data_keys: dict, shape: bool = False) -> None:
     sync_taken_names()
     sync_missing_refs(idb, st, data_keys)
     if failed or any(type(st.values.get((aid, p))) is dict for aid, ps in data_keys.items() for p in ps):
-        differs = _diff(st.values, capture(idb))        # (it also takes in what an older version's record doesn't hold)
+        now = capture(idb)
+        st.values = rt.turned(st.values, now)       # (#901: only what changes was written: a path beside it stays as it is)
+        differs = _diff(st.values, now)     # (it also takes in what an older version's record doesn't hold)
     if failed:
         # what it really has is its baseline now: the next look at it doesn't record the difference as a step
         wrote = {(aid, p) for aid in failed for q in data_keys[aid] for p in (q, *adapters.DEPENDENTS.get(q, ()))}
@@ -2011,13 +2095,47 @@ def name_scenes() -> None:
         _sync_hidden_keys(resolve_taken_names())
 
 
+# shortcut: the modifiers of Blender 4.2 to 5.3 with a path in them, a new one goes in here (#901: reading every object again costs a jump 15 %)
+WITH_PATH = {"MESH_CACHE", "OCEAN", "FLUID", "NODES", "MULTIRES", "PARTICLE_SYSTEM", "CLOTH", "SOFT_BODY", "DYNAMIC_PAINT"}
+
+
+def unheld_before() -> set:
+    """Ids of the objects that were in the file, in no collection, before a step ahead of the position linked them."""
+    hs = [h for s in bpy.data.scenes if (h := _rt().reg().history_for(idmap.uid_of(s))) is not None]
+    return {u for h in hs for e in h.entries[h.cursor:] for u in (e.meta.get("extra") or {}).get("unheld", ())}
+
+
+def jump_written(own: bool = True) -> None:
+    """A jump has written every scene: objects no scene holds now go. own: one history moved alone, so an object
+    it made again gets the values of its own history's position, not those of the step that made it."""
+    sc = bpy.data.scenes if adapters.objects._OWN_PUT and len(bpy.data.scenes) > 1 else ()
+    adapters.objects.remove_left([(s, v) for s in sc if type(v := _state(idmap.uid_of(s)).values.get(("scene", "objects"))) in (list, tuple)],
+                                 unheld_before() if adapters.objects._LEFT else ())
+    made, adapters.objects._MADE = adapters.objects._MADE, set()
+    for u in made if own else ():
+        if not getattr(_rt().reg().history_for(u), "entries", None):
+            continue        # no step of its own: the step that made it is all there is
+        ob, st, keys = idmap.find(u), _state(u), {}
+        cap = capture(ob) if ob is not None and st.values else {}
+        for aid, p in (k for k, v in cap.items() if st.values.get(k, v) != v):
+            keys.setdefault(aid, set()).add(p)
+        if keys:
+            write(ob, st, keys)
+
+
 def resolve_missing_refs() -> None:
     """D37: an object a restore couldn't refer to is back (the global history brought it back): put
     the recorded references in now, so Blender matches the history again. D55: then collections
     Hindsight made again that the jump took out and left empty are removed."""
+    jump_written(False)
     let_drivers_run()
     resolve_taken_names()
     _sync_hidden_keys()
+    while adapters.objects.AGAIN:       # #901: made again with its paths as recorded, not as Blender turned them at the opening
+        u = adapters.objects.AGAIN.pop()
+        ob, st = idmap.find(u), _rt()._STATES.get(u)
+        if ob is not None and st is not None and st.values and any(m.type in WITH_PATH for m in ob.modifiers):
+            st.values = _rt().turned(st.values, {("object", k): v for k, v in adapters.modifier_values(ob).items()})
     if adapters.flush_loose_removals():       # D152: datablocks the jump went back over the making of
         # #116: one that stays (something unrecorded uses it) is the position's own, or the next operation
         # counts it as made there: a step at the jump's position that throws every later step away
@@ -2085,6 +2203,7 @@ def left_behind(moves, first=None, gone=()):
         return lambda: None
     only, mine = first or (reach(moved), None)
     mine is None and adapters.loose.forget_kept()
+    objs = ("scene", "objects")
     found, uid, invs, A = set(), idmap.uid_of, [("scene", i) for i in (adapters.INV_LOOSE, adapters.INV_GROUPS)], adapters.objects
     with idmap.frame():
         refs = {c: uid(c) or "" for c in bpy.data.collections} | {s.collection: f"scene:{uid(s)}" for s in bpy.data.scenes}
@@ -2098,7 +2217,10 @@ def left_behind(moves, first=None, gone=()):
             else:
                 now = {("scene", p): v for f in (adapters.scene_loose, adapters.scene_groups) for p, v in f(idb, uid).items() if p != adapters.keys.COMP_TREE}
                 keys = now.keys() ^ {k for k in was if k[1].startswith(_LOOSE)}
-                keys |= {(i, x) for i in invs if i in now and i in was for x in {*now[i]} ^ {*was[i]}}
+                # an object's own history, or another scene's, can take it in or out here: one out and one in too
+                if len(bpy.data.scenes) > 1 and A.holds_others(idb, was.get(objs, ())):
+                    now[objs] = [x for o in idb.objects if o.library is None and not rigmark.is_rig(o) and (x := uid(o))]
+                keys |= {(i, x) for i in (*invs, objs) if i in now and i in was for x in {*now[i]} ^ {*was[i]}}
             if mine is None and not thing:       # a held drag goes there and back before it settles
                 adapters.loose._KEPT.update({k[1][len(adapters.keys.META_PREFIX):]: True for k, v in was.items() if k[1].startswith(adapters.keys.META_PREFIX) and v[0] == "lm" and v[2]})
             keys = {k for k in keys if k[1].rpartition(":")[2] not in gone}
@@ -2109,9 +2231,9 @@ def left_behind(moves, first=None, gone=()):
                 adapters.loose._KEPT[x] = bool(m and m[2])
             for k in rest - now.keys():
                 was.pop(k, None)        # (an id of the inventory is no key)
-            for i, x in [k for k in rest if k[0] in invs]:
+            for i, x in [k for k in rest if k[0] in (*invs, objs)]:
                 was[i] = sorted({*was[i]} ^ {x})
-                (_UNUSED.add if x in now[i] else _UNUSED.discard)(x)
+                i == objs or (_UNUSED.add if x in now[i] else _UNUSED.discard)(x)
             was.update({k: now[k] for k in rest & now.keys()})
     adapters.forget_loose_data()        # what was read here is kept: a rename right after would be two steps, its name and its record
     return lambda only=only, gone=(): left_behind((), (only, found), gone)
@@ -2124,17 +2246,18 @@ def _recorded(st: MeshState, aid: str, path: str):
 
 
 PUSH_IN_BACKGROUND = [False]   # tests: act as if each jump went onto Blender's undo stack
+LOADING = [False]              # a load handler moves a mesh: with a file from the command line there is no undo stack yet, a push ends Blender
 JUMPS_MAX = 512                # jumps remembered (Blender keeps at most 256 undo steps)
 
 
 def can_push() -> bool:
-    return not bpy.app.background or PUSH_IN_BACKGROUND[0]
+    return not LOADING[0] and (not bpy.app.background or PUSH_IN_BACKGROUND[0])
 
 
 def push_undo(message: str = "Hindsight jump") -> bool:
     """Put the state after a jump on Blender's undo stack (Object Mode only)."""
-    if bpy.app.background:
-        return PUSH_IN_BACKGROUND[0]
+    if bpy.app.background or LOADING[0]:
+        return can_push()
     try:
         wm = bpy.context.window_manager
         win = wm.windows[0]
@@ -2237,6 +2360,8 @@ def _jump_matches(j, seen: dict) -> bool:
         return False
     for uid, (fb, fa, *written) in j["meshes"].items():
         ob = rt.find_object(uid)
+        if ob is None and uid not in want:
+            continue                    # #1061: the jump wrote its mesh and took it away
         if ob is None or ob.type != "MESH" or rt.mesh_fingerprint(ob, me=_written(ob, written)) != (fb if back else fa):
             return False
     return True
@@ -2550,13 +2675,15 @@ def remake_mesh(h, mu: str, back: bool):
     return None
 
 
-def make_mesh(name: str, mu, snap, rest):
-    """A mesh made again from its snapshot and _mesh_rest (a step from before a part was kept has less of it)."""
+def make_mesh(name: str, mu, snap, rest, me=None):
+    """A mesh made again from its snapshot and _mesh_rest (a step from before a part was kept has less of it).
+    me: this one, with the snapshot written to it already, gets the rest."""
     from . import meshio
-    me = bpy.data.meshes.new(name)
-    meshio.write_snapshot(me, snap)
+    if me is None:
+        me = bpy.data.meshes.new(name)
+        meshio.write_snapshot(me, snap)
     mats, props, keys, anim, keys_anim, keys_uid, lists = (list(rest or ()) + [None] * 7)[:7]
-    for ref in mats or ():
+    for ref in (mats or ())[len(me.materials):]:
         me.materials.append(idmap.find(ref) if ref else None)    # deleted since: an empty slot
     if props:
         adapters.write_id_props(me, props)
@@ -2600,6 +2727,8 @@ def forget() -> None:
     _RECENT.clear()
     _LEFT.clear()
     _KEPT.clear()
+    for d in (keyed._NOTED, keyed._WHOLE, keyed._TOUCHED, keyed._LEFT, keyed._END, keyed._OWN, keyed._SEEN, keyed._TYPED):
+        d.clear()
     _UNUSED.clear()
     adapters.loose._KEPT.clear()
     _CLOCK.update(last=None, gap=0.0, batch=None)

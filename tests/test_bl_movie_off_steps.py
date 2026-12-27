@@ -54,6 +54,15 @@ def world(s):
     s.world.color = (.1, .2, .3)
 
 
+def keyed_world(s):
+    s.world = w = bpy.data.worlds.new("W")
+    w.use_nodes = True
+    n = w.node_tree.nodes.new("ShaderNodeValue")
+    n.outputs[0].keyframe_insert("default_value", frame=1)
+    beat()
+    w.color = (.1, .2, .3)
+
+
 def layer(s):
     C.view_layer.use_pass_z = not C.view_layer.use_pass_z
 
@@ -150,7 +159,7 @@ def round_(name, change, at, way):
 
 
 def every_place_and_setting():
-    for change in (None, res, world, layer, engine, scene_unit):
+    for change in (None, res, world, keyed_world, layer, engine, scene_unit):
         for at in ("first", "middle", "last"):
             round_(f"{getattr(change, '__name__', 'nothing')} at the {at} frame", change, at, off)
     all_good()

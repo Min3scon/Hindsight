@@ -32,6 +32,7 @@ RTYPE_NAMES = {v: k for k, v in RTYPES.items()}
 
 _HEAD = struct.Struct("<4sBIQ")
 _CRC = struct.Struct("<I")
+_LAST = _HEAD.pack(MAGIC, RTYPES["META"], 27, 0) + b'{"last":"000000","end":"0"}'      # Journal.last writes here
 _MAX_HEADER = 64 * 2 ** 20          # sanity bound for header JSON length
 _CHUNK = 4 * 2 ** 20
 # R065: reading a journal goes through a 1 MB buffer: a record's parts (head, header, payload, checksum)
@@ -75,8 +76,12 @@ def _one(fh, pos: int, limit: int, want_payload: bool):
             crc = crc32(chunk, crc)
             left -= len(chunk)
     tail = fh.read(_CRC.size)
-    if len(tail) < _CRC.size or _CRC.unpack(tail)[0] != (crc & 0xFFFFFFFF):
+    if len(tail) < _CRC.size:
         return None
+    if _CRC.unpack(tail)[0] != (crc & 0xFFFFFFFF):
+        if raw != _LAST[:_HEAD.size] or hbytes[:9] + hbytes[15:24] + hbytes[25:] != b'{"last":"","end":""}':
+            return None
+        hbytes = b'{"last":null}'       # Journal.last was cut short: only its number is gone, the rest plays (#637)
     return pos, end, code, hbytes, payload
 
 
@@ -104,10 +109,11 @@ def _next_sound(fh, pos: int, limit: int, work: int):
 
 def damaged(raw: bytes) -> list:
     """The damaged records in raw, the bytes between two sound records, as ("DAMAGED", {"head": its header's bytes,
-    "raw": its first bytes}, its payload). head and payload are None where nobody can say that it is one record."""
+    "raw": its first bytes}, its payload). head and payload are None where nobody can say that it is one record.
+    "type" is there too where the checksum says that only its type or its lengths are damaged: the rest is whole."""
     out, p = [], 0
     while p < len(raw):
-        head = body = None
+        head = body = whole = None
         if p + _HEAD.size <= len(raw):
             _m, code, hlen, plen = _HEAD.unpack_from(raw, p)
             end = p + _HEAD.size + hlen + plen + _CRC.size
@@ -125,9 +131,9 @@ def damaged(raw: bytes) -> list:
                 for code in [code] if code in RTYPE_NAMES else RTYPE_NAMES:
                     first = _HEAD.pack(MAGIC, code, cut - p - _HEAD.size, end - _CRC.size - cut)
                     if crc32(rest, crc32(first)) & 0xFFFFFFFF == crc:
-                        head, body = raw[p + _HEAD.size:cut], raw[cut:end - _CRC.size]
+                        head, body, whole = raw[p + _HEAD.size:cut], raw[cut:end - _CRC.size], RTYPE_NAMES[code]
                         break
-        out.append(("DAMAGED", {"head": head, "raw": raw[p:min(end, p + 2 ** 16)]}, body))
+        out.append(("DAMAGED", {"head": head, "raw": raw[p:min(end, p + 2 ** 16)], **({"type": whole} if whole else {})}, body))
         p = end
     return out
 
@@ -274,6 +280,7 @@ class Journal:
         self._size = 0
         self._kept = None                # (size, records) from that scan, until read() takes them
         self._hurt = 0                   # checksum of its damaged bytes, 0 without any
+        self.cut = ""                    # type of the record at its end that was cut short ("?": nobody can say)
         if discard and not keep and os.path.exists(self.path):
             os.truncate(self.path, 0)
         elif os.path.exists(self.path):
@@ -287,11 +294,15 @@ class Journal:
                         self._hurt = crc32(p, self._hurt)
                     elif h.startswith(b'{"resync":') and b'"damaged":' in h:       # a step nobody can read: its opening said so
                         self._hurt = self._hurt or json.loads(h)["damaged"]
+                fh.seek(self._size)
+                rest = fh.read(5)
+                self.cut = RTYPE_NAMES.get(rest[-1], "?") if len(rest) == 5 else "?" if rest else ""
             if file_size > self._size:
                 os.truncate(self.path, self._size)
             if keep:
                 self._kept = (self._size, recs)
         self._good = self._size          # size up to which every record was written out whole
+        self._last = None                # (start, bytes) of the record last() writes in: see room_for_last()
         self._fh = open(self.path, "ab")
 
     def _cut_back(self, size: int) -> None:
@@ -328,11 +339,35 @@ class Journal:
             if len(payload):
                 self._fh.write(payload)
             self._fh.write(_CRC.pack(crc))
-        except OSError:
+        except Exception:
             self._cut_back(start)
             raise
         self._size = start + len(prefix) + len(payload) + _CRC.size
         return start
+
+    def room_for_last(self) -> None:
+        """A record of its own for last(), at the start of a session: cut short in the middle of it, a number costs no
+        other record. Without room for it, or memory, the session goes on without."""
+        with contextlib.suppress(Exception):
+            start = self.append("META", {"last": "000000", "end": "0"})
+            self.flush(fsync=False)
+            self._last = start, _LAST + _CRC.pack(crc32(_LAST) & 0xFFFFFFFF)
+
+    def last(self, no: int, end: int = 0) -> None:
+        """Put number `no` in the record of room_for_last, where it stands in the file: that needs no room on the disk,
+        so a full one can still say which record it had no room for. end: META "left" had none after number `no` (1; a
+        script's: 2)."""
+        if self._last is None or no > 999999:
+            return
+        start, was = self._last
+        new = _LAST[:_HEAD.size] + b'{"last":"%06d","end":"%d"}' % (no, end)
+        new += _CRC.pack(crc32(new) & 0xFFFFFFFF)
+        with open(self.path, "r+b") as fh:
+            fh.seek(start)
+            if fh.read(len(was)) == was:      # else the file isn't as this one wrote it
+                fh.seek(start)
+                fh.write(new)
+                self._last = start, new
 
     def flush(self, fsync: bool = True) -> None:
         """Write the appended records out. Raises OSError if they could not be written (the records

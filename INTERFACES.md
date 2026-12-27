@@ -192,6 +192,8 @@ RTYPES = {"STEP": 1, "CURSOR": 2, "TRUNC": 3, "DROP": 4, "RESET": 5, "META": 6, 
 # STEP   header {"hist": uid, "at": cursor_before_push}, payload = step_to_bytes(step)
 #        "op": the number of its operation (#646); with ties also "tied": [history uid (if any) and "object N" of all it leans on (parents, all that constraints, modifiers, drivers and node groups point at), "collection N" (one they point at), "data N" (a mesh with other users),
 #        "op N" (an operation that changed the scene too; ties only its own steps, not a later one)], "was": what a step that ends a tie (parent, mesh, pointer, collection, deletion) tied its objects to before it, without what "tied" says; what many steps of an operation would say only its first says, the others "op N"
+#        One wrong byte in it: replay builds it again from the records before it, so new fields and their order
+#        belong in core.persist.replay meant() too
 # CURSOR header {"hist": uid, "cursor": int}
 # TRUNC  header {"hist": uid, "keep": int}          (entries[keep:] removed)
 # DROP   header {"hist": uid, "n": int}             (n oldest removed)

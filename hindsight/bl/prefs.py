@@ -117,11 +117,11 @@ class HINDSIGHT_AP_prefs(bpy.types.AddonPreferences):
 
     # Memory
     memory_limit_mb: IntProperty(
-        name="Memory limit (MB)",
+        name="Limit (MB)",
         description="Total size of all histories. A warning shows when it is passed; no steps are dropped",
         default=4096, min=16, soft_max=65536, update=_update)
     raw_steps: IntProperty(
-        name="Uncompressed steps",
+        name="Unpacked steps",
         description="Most recent steps per object kept uncompressed, for instant scrubbing",
         default=64, min=0, soft_max=1024, update=_update)
     compression: EnumProperty(
@@ -157,7 +157,7 @@ class HINDSIGHT_AP_prefs(bpy.types.AddonPreferences):
     )
     record_kinds: EnumProperty(
         name="Data kinds",
-        description="What Record everything records on an object",
+        description="What is recorded besides sculpting, where it is switched on under Record",
         items=_KIND_ITEMS,
         options={'ENUM_FLAG'},
         default=_KIND_DEFAULT,

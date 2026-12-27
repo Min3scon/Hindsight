@@ -15,6 +15,7 @@ from ..core import step
 from ..core.registry import new_uid
 
 UID_PROP = "_hindsight_uid"
+HELD = ".hindsight-gone"      # name and id of a datablock set aside (adapters/core.py set_aside)
 
 # bpy.data collections searched by find(), in a fixed order (objects first: most lookups)
 COLLECTIONS = ("objects", "meshes", "materials", "node_groups", "worlds", "scenes", "collections",
@@ -35,6 +36,7 @@ _session: dict = {}
 _fresh: dict = {}        # the part of _session given() hasn't looked at yet
 _waits: dict = {}        # uid -> the session_uids given() couldn't hand it out for: more than one carries it
 _carry: Counter = Counter()      # uid -> how many carry it in _session
+_agreed: dict = {}       # a scene's session_uid -> objects.holds_others's last look that agreed, while no object changes its id
 _owns: dict = {}         # _owner with the session_uid in place of the pointer
 
 
@@ -58,6 +60,7 @@ def _let_go(s) -> None:
     """The datablock doesn't carry its id any more."""
     u = _session.pop(s, None)
     if u is not None:
+        _agreed.clear()
         _carry[u] -= 1
         if u in _waits:
             _waits[u].discard(s)
@@ -194,7 +197,7 @@ def restore_after_undo() -> int:
                 if idb.library is not None:
                     continue
                 u = _session.get(idb.session_uid)
-                if u is not None and idb.get(UID_PROP) != u:
+                if u is not None and idb.get(UID_PROP) != u and not idb.name.startswith(HELD) and not u.startswith(HELD):  # aside at the jump, back now
                     idb[UID_PROP] = u
                     n += 1
             except Exception:
@@ -415,5 +418,5 @@ def forget(session: bool = False) -> None:
     _cache.clear()
     _no_owners()
     if session:
-        for d in (_session, _fresh, _waits, _carry):
+        for d in (_session, _fresh, _waits, _carry, _agreed):
             d.clear()

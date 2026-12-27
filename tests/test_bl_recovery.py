@@ -63,6 +63,12 @@ def interrupt(path, name=NAME):
     return bpy.data.objects[name]
 
 
+def crash(path, name=NAME):
+    """The same without the mark of a session that ended by itself: it was killed (#670)."""
+    with mock.patch.object(persistence, "_left", lambda: None):
+        return interrupt(path, name)
+
+
 def seqs(ob):
     return [e.seq for e in runtime.history_of(ob).entries]
 
@@ -131,16 +137,44 @@ def test_delete_earlier_steps_past_the_saved_step():
     stroke(ob, 50, after)           # recorded at the state after step 3; step 4 goes
     live = seqs(ob)
     assert len(live) == 1
-    ob = interrupt(path)
+    ob = crash(path)
     h = runtime.history_of(ob)
     # the step before the saved state goes, the two that lead to where the session went on stay
     assert seqs(ob) == all4[1:3] + live and h.cursor == 0, (seqs(ob), h.cursor)
     check(ob, after, file_state)
 
 
-# D78: going back past the saved state and recording there removes the steps that lead to the file's
-# mesh; what was recorded from then on can't be reached from it and is left out, with a note
+def test_strokes_after_a_save_that_followed_delete_earlier_steps():
+    """#640: the file starts with its first step now, so the steps after that save count from there."""
+    for n in (2, 4):                    # some, all
+        setup()
+        ob, after, path = start(f"deleted_saved{n}", 4)
+        runtime.goto(C, n)
+        assert runtime.delete_past(C, ob) == n
+        runtime.goto(C, 4 - n)
+        file_state = save(ob, path)
+        stroke(ob, 50, after)
+        stroke(ob, 51, after)
+        live = seqs(ob)
+        assert len(live) == 6 - n
+        ob = interrupt(path)
+        assert seqs(ob) == live, (n, seqs(ob), live)
+        check(ob, after, file_state)
+
+
+def test_a_session_left_on_a_full_disk_was_left():
+    """#637: "left" had no room, so it stands in "last", with the number of the last record then: nothing came after it."""
+    last = ("META", {"last": "000001", "end": "1"}, b"")
+    for no, left in ((1, True), (2, False)):
+        assert persistence._was_left([last, ("STEP", {"no": no}, b"")]) == left, no
+
+
+# D78, #637: going back past the saved state and recording there replaces the steps that lead to the file's mesh. In a
+# window the mesh goes back through them and the new steps take their place; in the background they wait. Every session
+# here is killed: one that is closed without saving stays as saved (test_bl_crash_branch, closed_without_saving)
+@mock.patch.object(persistence, "_left", lambda: None)
 def test_new_branch_below_the_saved_step():
+    from tests.test_bl_crash_branch import opened
     setup()
     ob, after, path = start("branch", 5)
     saved = seqs(ob)
@@ -148,23 +182,26 @@ def test_new_branch_below_the_saved_step():
     runtime.goto(C, 2)
     stroke(ob, 50, after)
     stroke(ob, 51, after)
-    assert len(seqs(ob)) == 4
+    live = seqs(ob)
+    assert live[:2] == saved[:2] and len(live) == 4
     ob = interrupt(path)
     h = runtime.history_of(ob)
     assert seqs(ob) == saved and h.cursor == 5, (seqs(ob), h.cursor)
-    check(ob, after, file_state)
-    assert any("2 steps of 'Sculpty'" in t and "could not be brought back" in t for t in notes()), notes()
-    # the next session works on the recovered history; a second interruption brings its strokes back
-    H.enter(ob, "SCULPT")
-    runtime.goto(C, 5)
-    stroke(ob, 60, after)
-    live = seqs(ob)
-    assert live[:5] == saved and len(live) == 6
-    ob = interrupt(path)
-    h = runtime.history_of(ob)
-    assert seqs(ob) == live and h.cursor == 5, (seqs(ob), h.cursor)
-    check(ob, after, file_state)
-    assert not notes(), notes()                  # what the first recovery left out isn't reported again
+    check(ob, after, file_state)                 # a script that jumps sees the file's steps, and makes none
+    assert seqs(ob) == saved and not notes(), (seqs(ob), notes())
+    stroke(ob, 60, after)                        # what it changes goes after the steps that wait
+    live.append(seqs(ob)[-1])
+    assert seqs(ob) == live and live[-1] not in saved, (seqs(ob), live)
+    for _ in range(2):                           # and a second interruption brings all of them back, as often as it happens
+        interrupt(path)
+        opened(path)
+        ob = bpy.data.objects[NAME]
+        h = runtime.history_of(ob)
+        assert seqs(ob) == live and h.cursor == 2 and not notes(), (seqs(ob), h.cursor, notes())
+        H.enter(ob, "SCULPT")
+        for i in (5, 4, 3, 2, 1, 5):
+            runtime.goto(C, i)
+            H.assert_same(H.snapshot(ob), after[live[i - 1]], f"position {i}")
 
 
 def test_branch_at_or_after_the_saved_step_is_recovered():
@@ -192,7 +229,7 @@ def test_clear_at_the_saved_step_keeps_later_strokes():
     stroke(ob, 50, after)
     stroke(ob, 51, after)
     live = seqs(ob)
-    ob = interrupt(path)
+    ob = crash(path)
     h = runtime.history_of(ob)
     assert seqs(ob) == live and h.cursor == 0, (seqs(ob), h.cursor)
     check(ob, after, file_state)
@@ -206,11 +243,56 @@ def test_clear_somewhere_else_leaves_later_strokes_out():
     runtime.goto(C, 1)
     runtime.reset_history(C, ob)
     stroke(ob, 50, after)
-    ob = interrupt(path)
+    ob = crash(path)
     h = runtime.history_of(ob)
     assert h is None or (seqs(ob) == [] and h.cursor == 0), seqs(ob)
     H.assert_same(H.snapshot(ob), file_state, "mesh after recovery")
-    assert any("1 step of 'Sculpty'" in t for t in notes()), notes()
+    assert any("1 unsaved step of 'Sculpty'" in t for t in notes()), notes()
+
+
+def test_the_same_closed_without_saving_opens_as_saved():
+    """#670: the acts of the tests around this one, without a crash: every saved step at its place; what stood after the last one stays ahead."""
+    def past(ob, after):
+        runtime.goto(C, 3)
+        runtime.delete_past(C, ob)
+        stroke(ob, 50, after)
+
+    def clear(ob, after):
+        runtime.reset_history(C, ob)
+        stroke(ob, 50, after)
+        stroke(ob, 51, after)
+
+    def clear_else(ob, after):
+        runtime.goto(C, 1)
+        runtime.reset_history(C, ob)
+        stroke(ob, 50, after)
+
+    def twice(ob, after):
+        for s in range(6):
+            stroke(ob, 50 + s, after)
+        runtime.goto(C, 8)
+        runtime.delete_past(C, ob)
+
+    def again(ob, after):
+        twice(ob, after)
+        ob = interrupt(path)
+        H.enter(ob, "SCULPT")
+        runtime.goto(C, 8)
+        stroke(ob, 70, after)
+
+    wrong = []
+    for act, n, at, ahead in ((past, 4, 1, 0), (clear, 3, 3, 2), (clear_else, 3, 3, 0), (twice, 5, 5, 6), (again, 5, 5, 4)):
+        setup()
+        ob, after, path = start("closed_" + act.__name__, n)
+        runtime.goto(C, at)
+        file_state, own = save(ob, path), seqs(ob)
+        act(ob, after)
+        ob = interrupt(path)
+        now, h = seqs(ob), runtime.history_of(ob)
+        if now[:n] != own or len(now) != n + ahead or h.cursor != at:
+            wrong.append((act.__name__, now, h.cursor))
+        check(ob, after, file_state)
+    assert not wrong, wrong
 
 
 # D80: a second interruption after a recovery that kept steps the session had dropped
@@ -222,7 +304,7 @@ def test_second_interruption_starts_from_the_recovered_history():
         stroke(ob, 50 + s, after)
     runtime.goto(C, 8)
     runtime.delete_past(C, ob)      # drops more of the oldest steps than lay before the saved position (the step cap did)
-    ob = interrupt(path)
+    ob = crash(path)
     first = seqs(ob)
     assert len(first) == 6 and runtime.history_of(ob).cursor == 0
     H.enter(ob, "SCULPT")
@@ -230,7 +312,7 @@ def test_second_interruption_starts_from_the_recovered_history():
     stroke(ob, 70, after)           # replaces the last three recovered steps
     live = seqs(ob)
     assert live == first[:3] + [live[-1]], live
-    ob = interrupt(path)
+    ob = crash(path)
     h = runtime.history_of(ob)
     assert seqs(ob) == live and h.cursor == 0, (seqs(ob), h.cursor)
     check(ob, after, file_state)
@@ -271,7 +353,7 @@ def test_join_after_the_save():
     live = seqs(A)
     assert len(live) == 7 and runtime.history_of(A).entries[5].kind == JOIN
 
-    A = interrupt(path, "A")
+    A = crash(path, "A")
     B = bpy.data.objects["B"]
     h = runtime.history_of(A)
     assert seqs(A) == live, (seqs(A), live)
@@ -620,7 +702,7 @@ def test_a_crash_record_is_never_emptied_because_something_failed():
             if told != want and how != "no memory for the record":      # which can't be looked at then
                 gone.append(f"{how}: told {told}")
             now = persistence._J["journal"]
-            if (want or "memory" in how) and now and not now.closed and journal.headers(now.path)[1:]:
+            if (want or "memory" in how) and now and not now.closed and [r for r in journal.headers(now.path)[1:] if "last" not in r[1]]:
                 gone.append(f"{how}: the session goes on in that record")
             there = max(sum(t == "STEP" for t, _h, _b in journal.headers(p))
                         for p in glob.glob(glob.escape(own[:-4]) + "*.hsj") if not p.endswith("-1.hsj"))
@@ -774,7 +856,8 @@ def test_a_change_by_a_script_with_global_history_and_two_objects():
 def test_the_file_counts_as_changed_once_the_steps_are_played():
     setup()
     live, after, path = crashed("changed")
-    ob = interrupt(path)
+    with mock.patch.object(persistence, "_left", lambda: None):       # a crash: no mark that it was closed
+        ob = interrupt(path)
     H.enter(ob, "SCULPT")
     opened, edit, timers = bpy.data.is_dirty, bpy.context.preferences.edit, []      # the bpy module of 4.2: True already
     steps, prefs = edit.undo_steps, bpy.context.preferences.is_dirty
@@ -983,7 +1066,8 @@ def test_steps_that_cannot_be_shown_are_said_so_and_stay():
     """No memory while the steps after a crash are played: the message says so, and the next stroke doesn't cut them."""
     setup()
     live, after, path = crashed("stuck")
-    ob = interrupt(path)
+    with mock.patch.object(persistence, "_left", lambda: None):       # a crash: no mark that it was closed
+        ob = interrupt(path)
     H.enter(ob, "SCULPT")
     runtime.history_of(ob).waits = False        # as in a window: there the steps are played, nothing waits
     timers, full = [], mock.Mock(side_effect=MemoryError)
