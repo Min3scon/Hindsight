@@ -754,8 +754,9 @@ def _body(uid):
     return b
 
 
-def _mesh_snapshot(uid, body, through):
-    """(a snapshot of the mesh behind a body, _mesh_rest of it) while the mesh datablock still exists."""
+def _mesh_snapshot(uid, body, through, by_mesh):
+    """(a snapshot of the mesh behind a body, _mesh_rest of it) while the mesh datablock still exists. by_mesh: {} for
+    a whole look, filled here once: the uid of a mesh -> the objects that have it."""
     if not isinstance(body, dict) or body.get("type") != "MESH" or not body.get("data"):
         return None
     me = idmap.find(body["data"])
@@ -766,8 +767,11 @@ def _mesh_snapshot(uid, body, through):
             h = _rt().reg().history_for(u)
             return next((e.meta.get("seq") or 0 for e in reversed(h.entries[:h.cursor])
                          if e.target == u and e.meta.get("kind") != DATA), -1) if h is not None else -1
-        have = [(u in _MESH_OF, newest(u), u) for u, s in _rt()._STATES.items()
-                if s.counts and s.values.get(("rna", "data")) == body["data"]]
+        if not by_mesh:
+            for u, s in _rt()._STATES.items():
+                if s.counts:
+                    by_mesh.setdefault(s.values.get(("rna", "data")), []).append(u)
+        have = [(u in _MESH_OF, newest(u), u) for u in by_mesh.get(body["data"], ())]
         return (_state(max(have)[2]).to_snapshot(), None) if have else None      # the rest: finish_remade
     from . import meshio
     snap = meshio.read_snapshot(me)
@@ -1457,7 +1461,7 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
             for ou in sorted(new_set - old_set):
                 _track_new(ou)
             tracked = tracked_uids()
-            snaps, read, linked = {}, {}, linked_meshes()
+            snaps, read, by_mesh, linked = {}, {}, {}, linked_meshes()
             with _through_object() as through:
                 for ou in sorted(old_set ^ new_set):
                     body = _body(ou)
@@ -1468,7 +1472,7 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
                     else:
                         mu = body.get("data") if isinstance(body, dict) else None
                         if mu not in read:                  # once for all objects of one mesh
-                            read[mu] = _mesh_snapshot(ou, body, through)
+                            read[mu] = _mesh_snapshot(ou, body, through, by_mesh)
                         if read[mu] is not None:
                             snaps[ou], rest = read[mu]
                             body = dict(body, mesh=rest)    # #497: Blender doesn't save a mesh nothing uses

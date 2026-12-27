@@ -380,6 +380,42 @@ def test_shape_key_drivers_when_the_list_changes():
            ("Remove a key", lambda: ob("A").shape_key_remove(ob("A").data.shape_keys.key_blocks["Key 2"])), move("Z"))
 
 
+def test_rig_comes_back_whole():
+    """A bone's constraints with their targets and values, its own properties, colour and collection, and the drivers on them."""
+    def rig():
+        o = ob("X")
+        tip = o.pose.bones["Bone"]
+        return (tip.get("grip"), tip.color.palette, [c.name for c in o.data.bones["Bone"].collections],
+                [(c.type, getattr(c.target, "name", None), round(c.influence, 4)) for c in tip.constraints],
+                sorted((f.data_path, f.driver.expression, f.driver.variables[0].targets[0].id.name)
+                       for f in o.animation_data.drivers))
+
+    def setup():
+        bpy.ops.object.armature_add()
+        C.active_object.name = "X"
+        b = ob("X").pose.bones["Bone"]
+        b.constraints.new("COPY_LOCATION").target = ob("Z")
+        b.constraints.new("IK").target = ob("A")
+        b.constraints["IK"].influence = 0.25
+        b["grip"], b.color.palette = 0.0, "THEME03"
+        ob("X").data.collections.new("Face").assign(ob("X").data.bones["Bone"])
+        drive(ob("X"), 'pose.bones["Bone"].constraints["Copy Location"].influence')
+        drive(ob("X"), 'pose.bones["Bone"]["grip"]', "0.75")
+        C.view_layer.update()
+        want.append(rig())
+    want = []
+
+    def pose():
+        ob("X").pose.bones["Bone"].rotation_mode = "XYZ"
+        ob("X").pose.bones["Bone"].rotation_euler.x = 0.5
+    replay(setup, ("Pose", pose), remove_data("X"), move("Z"))
+    first = min(e.seq for h in L.runtime.reg().histories.values() for e in h.entries)
+    for at in (first, L.max_seq(), first - 1):
+        L.goto_after(at)
+        C.view_layer.update()
+        assert at == L.max_seq() or rig() == want[0], (at, rig(), want[0])
+
+
 def test_bone_constraint_driver():
     path = 'pose.bones["Bone"].constraints["Copy Location"]'
 
