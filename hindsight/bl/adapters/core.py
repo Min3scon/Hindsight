@@ -267,6 +267,12 @@ def take_again(uid: str, name: str, state: str = ""):
     return idb
 
 
+def mark_held() -> None:
+    """#1035: a set-aside action that something not set aside uses (picked all the same) is recorded and saved like any other."""
+    for a, users in bpy.data.user_map(subset=held).items() if (held := {a for a in bpy.data.actions if a.name.startswith(HELD)}) else ():
+        a.is_runtime_data = all(u.name.startswith(HELD) for u in users)
+
+
 def _note_ref(owner, path: str, ref, found, aid: str, apath: str) -> None:
     """Remember a recorded reference that couldn't be put back because the object it points to is
     deleted now (the sidebar says so, datarec.resolve_missing_refs puts it in when that object is

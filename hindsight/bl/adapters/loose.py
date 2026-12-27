@@ -11,7 +11,7 @@ from ...core import codec
 from ...core.types import MISSING
 from .. import idmap, log
 from . import core, materials
-from .core import HELD, SHOWN, keep_paint, note_name, refused, set_aside, take_again
+from .core import HELD, SHOWN, keep_paint, mark_held, note_name, refused, set_aside, take_again
 from .idprops import _ID_EMPTY4, _ID_EMPTY5, id_props, write_id_props
 from .keys import (
     COLL_NAMES, DNA_PREFIX, IDPROPS_KEY, INV_GROUPS, INV_LOOSE, LMAT_PREFIX, LOOSE_PREFIXES, LPROPS_PREFIX,
@@ -79,7 +79,7 @@ def _ids(name: str):
     coll.foreach_get("use_fake_user", fake)
     unused = users <= fake
     # D174: object data with no user at all is what deleting its object leaves (Blender drops it at save)
-    return [coll[int(i)] for i in np.flatnonzero(unused & fake if name in _DATA_COLLS else unused)]
+    return [x for i in np.flatnonzero(unused & fake if name in _DATA_COLLS else unused) if not (x := coll[int(i)]).name.startswith(HELD)]
 
 
 def _loose_mats():
@@ -131,6 +131,7 @@ def _file_snapshots(out: dict, inv: list, recorded=None, claim=idmap.claim) -> N
     shortcut: a change of one of those is found within len/SNAP_READ_MAX operations (as D151's materials;
     on 4.2 dozens, for its local default brushes), so deleting it right after a change makes the older
     state again; a cheap per-type check would find it at once."""
+    mark_held()
     seen, old, failed = {}, [], []
     # every id first: a snapshot holds the ids of what its datablock uses (a brush's paint curve made with it)
     todo = [(name, idb, u) for name in _SNAP_COLLS for idb in _ids(name)
