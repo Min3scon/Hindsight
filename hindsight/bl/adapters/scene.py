@@ -110,6 +110,17 @@ class SceneAdapter(Adapter):
                     ob.parent = par
                     ob.matrix_parent_inverse = to_rna(body["parent_inverse"])
         _snapshots_back(values, recorded, colls=True)     # D179: collections after the objects they hold
+        from .. import datarec, runtime as rt
+        for ob, body in made:       # #1060: back as its delete kept it (the mesh in the file is of where the slider took it), then on
+            uid, at = idmap.uid_of(ob), body.get("at") if isinstance(body, dict) else None
+            own, snap = rt.reg().history_for(uid), recorded(f"snapshot:{uid}")
+            if at is None or own is None or len(own.members) > 1 or at and all(e.seq != at for e in own.entries):
+                continue
+            if snap is not None and ob.type == "MESH" and ob.data.users == sum(o.data == ob.data for o, _ in made):
+                rt._STATES[uid] = datarec.MeshState((s := snap.copy()).counts, s.arrays, getattr(rt._STATES.get(uid), "values", None))
+                rt._write_state(ob, rt._STATES[uid], {"__TOPO__"})
+            to, own.cursor = own.cursor, sum(e.seq <= at for e in own.entries)
+            rt._goto_history(own, to, True, {"hists": {}, "vb": {}, "va": {}, "meshes": {}, "wrote": False, "object_mode": True})
 
 
 _SCENE_SKIP = frozenset(_UI_PROPS | {

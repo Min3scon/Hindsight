@@ -1437,6 +1437,9 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
                         if read[mu] is not None:
                             snaps[ou], rest = read[mu]
                             body = dict(body, mesh=rest)    # #497: Blender doesn't save a mesh nothing uses
+                        own = rt.reg().history_for(ou)
+                        if own is not None and isinstance(body, dict):      # #1060: the step of its own this mesh is of
+                            body = dict(body, at=own.entries[own.cursor - 1].seq if own.cursor else 0)
                     if ou in new_set:
                         by_adapter["scene"][f"body:{ou}"] = (MISSING, body if body is not None else MISSING)
                     else:

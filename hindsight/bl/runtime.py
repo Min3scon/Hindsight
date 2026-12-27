@@ -3487,7 +3487,7 @@ def _check_outside(ob, u, rec, left, changed, copy, back, same) -> bool:
             not isinstance(fp, str) or meshio.print_algo(fp) is None):
         if not _as_recorded(ob, u, h, left):
             raise ValueError("no note of its mesh that can be read")
-        rec, changed = {k: v for k, v in (rec or {}).items() if k != "mesh"} if isinstance(rec, dict) else {}, False
+        rec, changed = {k: v for k, v in (rec or {}).items() if k not in ("mesh", "at")} if isinstance(rec, dict) else {}, False
     old, outside = _saved_or_dropped(rec, u, left), False
     if fp is not None and h is not None:
         if changed and _mesh_steps_elsewhere(ob):
