@@ -120,14 +120,29 @@ def depth_set_shared(read): return depth_set(read, True)
 
 
 def in_use(read):
-    """Another object uses the copy's curve and its depth is set after the copy was deleted: the copy that comes back leaves it."""
+    """Another object uses the copy's curve and its bevel object is taken off after the copy was deleted: the copy that comes back leaves it."""
     def kill(): D.objects.remove(D.objects["Copy"])
-    def deeper(): D.objects["Third"].data.bevel_depth = 0.4
-    for f in (third, kill, deeper): E.act(f)
+    def off(): D.objects["Third"].data.bevel_object = None
+    for f in (third, kill, off): E.act(f)
     h = runtime.reg().history_for(idmap.uid_of(bpy.context.scene))
     runtime._goto_history(h, len(h.entries) - 1, True); E.look()
     d = D.objects["Third"].data
-    return [] if (round(d.bevel_depth, 2), "Copy" in D.objects, d.users) == (0.4, True, 2) else [f"depth {d.bevel_depth:.2f}, {sorted(D.objects.keys())}, users {d.users}"]
+    return [] if (d.bevel_object, "Copy" in D.objects, d.users) == (None, True, 2) else [f"bevel object {d.bevel_object}, {sorted(D.objects.keys())}, users {d.users}"]
+
+
+def set_later(read):
+    """Depth and bevel object set through another object after the copy was deleted, then that one deleted too: the scene's own slider keeps them."""
+    def kill(): D.objects.remove(D.objects["Copy"])
+    def deeper(): d = D.objects["Third"].data; d.bevel_depth = 0.6; d.bevel_object = D.objects["Source"]
+    def kill_third(): D.objects.remove(D.objects["Third"])
+    for f in (third, kill, deeper, kill_third): E.act(f)
+    h, bad = runtime.reg().history_for(idmap.uid_of(bpy.context.scene)), []
+    top = len(h.entries)
+    for k in (*range(top - 1, top - 5, -1), *range(top - 3, top)):       # to before the copy: Source stays
+        runtime._goto_history(h, k, True); E.look()
+        d = D.objects["Third"].data if "Third" in D.objects else None
+        if d and (round(d.bevel_depth, 2), d.bevel_object) != (0.6, D.objects["Source"]): bad.append(f"place {k} of {top}: depth {d.bevel_depth:.2f}, bevel object {d.bevel_object}")
+    return bad
 
 
 def who(read):
@@ -150,7 +165,7 @@ def test_a_copy_points_at_what_it_did():
 
 def test_what_points_comes_back_before_its_target():
     red = []
-    for kind, walks in {"bevel object": (together, own, depth_set, depth_set_shared, in_use), "camera's focus": (together, own)}.items():
+    for kind, walks in {"bevel object": (together, own, depth_set, depth_set_shared, in_use, set_later), "camera's focus": (together, own)}.items():
         for walk in walks:
             for first in (False, True):
                 bad = lost(kind, first, walk)
