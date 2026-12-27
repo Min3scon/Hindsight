@@ -174,6 +174,14 @@ def test_old_file():
     print("RESULT ok  old file", flush=True)
 
 
+def test_a_line_cut_short():
+    """A crash can cut the last line of the private file: half a path is no path, the file's own name is shown."""
+    with open(paths._pc(), "a", encoding="utf-8") as fh:
+        fh.write("\nhs:00/a.png\tC:\\x\\so\n")
+    assert paths.show("hs:00/a.png") == "a.png", paths.show("hs:00/a.png")
+    print("RESULT ok  a line cut short", flush=True)
+
+
 def test_image(): all_of("image")
 def test_sound(): all_of("sound")
 def test_clip(): all_of("clip")
@@ -183,6 +191,6 @@ def test_library(): all_of("library")
 
 if __name__ == "__main__":
     print("RESULT product", runtime.__file__)
-    for t in (test_old_file, test_image, test_sound, test_clip, test_volume, test_library):
+    for t in (test_old_file, test_a_line_cut_short, test_image, test_sound, test_clip, test_volume, test_library):
         H.run(t)
     H.finish()

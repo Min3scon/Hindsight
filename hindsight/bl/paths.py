@@ -24,7 +24,8 @@ def _pc() -> str:
     with contextlib.suppress(OSError):
         if (n := os.path.getsize(f)) != _READ[0]:
             with open(f, encoding="utf-8", errors="surrogateescape") as fh:
-                _PC.update(x.rstrip("\n").split("\t", 1) for x in fh if x.startswith(MARK) and "\t" in x)
+                _PC.update((t, w) for t, _, w in (x.rstrip("\n").partition("\t") for x in fh)
+                           if t.startswith(MARK) and t.rpartition("/")[2] == os.path.basename(w))      # (else cut short)
             _READ[0] = n
     return f
 
