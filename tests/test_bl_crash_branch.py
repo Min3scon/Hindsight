@@ -81,6 +81,18 @@ def child(path, ops):
             assert runtime.delete_past(bpy.context, bpy.data.objects["A"]), "nothing deleted"
         elif op == "clearA":
             runtime.reset_history(bpy.context, bpy.data.objects["A"])
+        elif op == "pickA":
+            bpy.ops.object.mode_set(mode="OBJECT")
+            bpy.context.view_layer.objects.active = bpy.data.objects["A"]
+        elif op == "joinA":               # B into A
+            for o in bpy.data.objects:
+                o.select_set(o.name in "AB")
+            bpy.context.view_layer.objects.active = bpy.data.objects["A"]
+            bpy.context.view_layer.update()
+            runtime._tick_once()
+            bpy.ops.object.join()
+            bpy.context.view_layer.update()
+            runtime._tick_once()
         elif op == "clear":
             runtime.reset_history(bpy.context, bpy.data.objects["B"])
         elif op == "undo":
@@ -464,6 +476,24 @@ def test_closed_without_saving_opens_as_saved_with_the_slider_in_the_middle():
                 if e.seq in known:
                     H.assert_same(H.snapshot(bpy.data.objects["A"]), known[e.seq], f"{tag} {how}: place {i}")
     print("RESULT closed: wrong", len(wrong), "of 51", wrong)
+    assert not wrong, wrong
+
+
+def test_closed_without_saving_two_objects_the_slider_at_0_and_a_join():
+    """#670: what the file was saved with, of every object; after a kill the deletion counts."""
+    wrong = []
+    for tag, want, at, ops in (
+            ("two", {"A": [1, 2, 3], "B": [4, 5]}, 1, "sA sA sA sB sB pickA 1 save sA past clear close"),
+            ("zero", {"A": [1, 2, 3]}, 0, "sA sA sA 0 save sA close"), ("zero_del", {"A": [1, 2, 3]}, 0, "sA sA sA 0 save later sA sA close"),
+            ("join", {"A": [1, 2], "B": [3, 4]}, 1, "sA sA sB sB pickA 1 save joinA close"),
+            ("join_clear", {"A": [1, 2], "B": [3, 4]}, 1, "sA sA sB sB pickA 1 save joinA clearA close"), ("join_script", {"A": [1, 2], "B": [3, 4]}, 1, "sA sA sB sB pickA 1 save joinA clearA leave"),
+            ("killed", {"A": [2, 3, 5]}, 0, "sA sA sA sA 1 save 3 past sA")):
+        path = crashes("asfile_" + tag, ops)
+        opened(path)
+        h, now = runtime.history_of(bpy.data.objects["A"]), state()
+        if any(now[n] != w for n, w in want.items()) or h.cursor != at:
+            wrong.append((tag, now, h.cursor))
+    print("RESULT as in the file: wrong", len(wrong), "of 7", wrong)
     assert not wrong, wrong
 
 

@@ -63,6 +63,12 @@ def interrupt(path, name=NAME):
     return bpy.data.objects[name]
 
 
+def crash(path, name=NAME):
+    """The same without the mark of a session that ended by itself: it was killed (#670)."""
+    with mock.patch.object(persistence, "_left", lambda: None):
+        return interrupt(path, name)
+
+
 def seqs(ob):
     return [e.seq for e in runtime.history_of(ob).entries]
 
@@ -131,10 +137,10 @@ def test_delete_earlier_steps_past_the_saved_step():
     stroke(ob, 50, after)           # recorded at the state after step 3; step 4 goes
     live = seqs(ob)
     assert len(live) == 1
-    ob = interrupt(path)
+    ob = crash(path)
     h = runtime.history_of(ob)
-    # closed without saving (#670): as it was saved. A crash keeps the deletion: test_bl_crash_branch, "crash_past"
-    assert seqs(ob) == all4 and h.cursor == 1, (seqs(ob), h.cursor)
+    # the step before the saved state goes, the two that lead to where the session went on stay
+    assert seqs(ob) == all4[1:3] + live and h.cursor == 0, (seqs(ob), h.cursor)
     check(ob, after, file_state)
 
 
@@ -223,7 +229,7 @@ def test_clear_at_the_saved_step_keeps_later_strokes():
     stroke(ob, 50, after)
     stroke(ob, 51, after)
     live = seqs(ob)
-    ob = interrupt(path)
+    ob = crash(path)
     h = runtime.history_of(ob)
     assert seqs(ob) == live and h.cursor == 0, (seqs(ob), h.cursor)
     check(ob, after, file_state)
@@ -237,11 +243,56 @@ def test_clear_somewhere_else_leaves_later_strokes_out():
     runtime.goto(C, 1)
     runtime.reset_history(C, ob)
     stroke(ob, 50, after)
-    ob = interrupt(path)
+    ob = crash(path)
     h = runtime.history_of(ob)
     assert h is None or (seqs(ob) == [] and h.cursor == 0), seqs(ob)
     H.assert_same(H.snapshot(ob), file_state, "mesh after recovery")
     assert any("1 unsaved step of 'Sculpty'" in t for t in notes()), notes()
+
+
+def test_the_same_closed_without_saving_opens_as_saved():
+    """#670: the acts of the tests around this one, without a crash: every saved step at its place; what stood after the last one stays ahead."""
+    def past(ob, after):
+        runtime.goto(C, 3)
+        runtime.delete_past(C, ob)
+        stroke(ob, 50, after)
+
+    def clear(ob, after):
+        runtime.reset_history(C, ob)
+        stroke(ob, 50, after)
+        stroke(ob, 51, after)
+
+    def clear_else(ob, after):
+        runtime.goto(C, 1)
+        runtime.reset_history(C, ob)
+        stroke(ob, 50, after)
+
+    def twice(ob, after):
+        for s in range(6):
+            stroke(ob, 50 + s, after)
+        runtime.goto(C, 8)
+        runtime.delete_past(C, ob)
+
+    def again(ob, after):
+        twice(ob, after)
+        ob = interrupt(path)
+        H.enter(ob, "SCULPT")
+        runtime.goto(C, 8)
+        stroke(ob, 70, after)
+
+    wrong = []
+    for act, n, at, ahead in ((past, 4, 1, 0), (clear, 3, 3, 2), (clear_else, 3, 3, 0), (twice, 5, 5, 6), (again, 5, 5, 4)):
+        setup()
+        ob, after, path = start("closed_" + act.__name__, n)
+        runtime.goto(C, at)
+        file_state, own = save(ob, path), seqs(ob)
+        act(ob, after)
+        ob = interrupt(path)
+        now, h = seqs(ob), runtime.history_of(ob)
+        if now[:n] != own or len(now) != n + ahead or h.cursor != at:
+            wrong.append((act.__name__, now, h.cursor))
+        check(ob, after, file_state)
+    assert not wrong, wrong
 
 
 # D80: a second interruption after a recovery that kept steps the session had dropped
@@ -253,7 +304,7 @@ def test_second_interruption_starts_from_the_recovered_history():
         stroke(ob, 50 + s, after)
     runtime.goto(C, 8)
     runtime.delete_past(C, ob)      # drops more of the oldest steps than lay before the saved position (the step cap did)
-    ob = interrupt(path)
+    ob = crash(path)
     first = seqs(ob)
     assert len(first) == 6 and runtime.history_of(ob).cursor == 0
     H.enter(ob, "SCULPT")
@@ -261,7 +312,7 @@ def test_second_interruption_starts_from_the_recovered_history():
     stroke(ob, 70, after)           # replaces the last three recovered steps
     live = seqs(ob)
     assert live == first[:3] + [live[-1]], live
-    ob = interrupt(path)
+    ob = crash(path)
     h = runtime.history_of(ob)
     assert seqs(ob) == live and h.cursor == 0, (seqs(ob), h.cursor)
     check(ob, after, file_state)
@@ -302,7 +353,7 @@ def test_join_after_the_save():
     live = seqs(A)
     assert len(live) == 7 and runtime.history_of(A).entries[5].kind == JOIN
 
-    A = interrupt(path, "A")
+    A = crash(path, "A")
     B = bpy.data.objects["B"]
     h = runtime.history_of(A)
     assert seqs(A) == live, (seqs(A), live)
