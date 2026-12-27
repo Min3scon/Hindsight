@@ -163,7 +163,61 @@ def test_a_linked_copy_shows_the_same_at_every_visit():
     assert notes == [None], notes
 
 
+def _lists_at_every_visit(act):
+    """X with two UV layers, the second one active; act(mesh) is a step; deleted with the slider before it"""
+    L.fresh_scene()
+    bpy.context.scene.hindsight.use_global = True
+    L.track_all(); look()
+    bpy.ops.mesh.primitive_uv_sphere_add(segments=8, ring_count=5)
+    ob = bpy.context.object
+    ob.name = "X"
+    ob.data.uv_layers.new(name="second")
+    ob.data.uv_layers.active_index = 1
+    ob.data.uv_layers[1].active_render = True
+    L.tick_like("new"); look()
+    act(ob.data)
+    ob.data.update(); ob.update_tag()
+    L.tick_like("act"); look()
+
+    def shown():
+        ob = bpy.data.objects.get("X")
+        return ob and ((len(ob.data.materials), ob.data.get("p")), ob.data.uv_layers.active_index, [u.active_render for u in ob.data.uv_layers],
+                       [round(v.co.y, 3) for v in ob.data.vertices])
+
+    def go(g):
+        runtime.global_goto(bpy.context, g, True); look()
+        return shown()
+
+    n = len(runtime._groups(frozenset(runtime._visible_uids())))
+    after, before = shown(), go(n - 1)
+    assert before != after and before[1] == 1, (before[:3], after[:3])
+    bpy.ops.object.delete(); L.tick_like("delete"); look()
+    seen = [go(g) for g in (n + 1, n, n - 1, n, n + 1, n - 1, n)]
+    assert seen == [None, after, before, after, None, before, after], [s and (s[:3], s == before, s == after) for s in seen]
+
+
+def test_its_materials_are_those_of_each_step():
+    _lists_at_every_visit(lambda me: me.materials.append(bpy.data.materials.new("M")))
+
+
+def test_its_active_layer_and_property_are_those_of_each_step():
+    def act(me):
+        me.uv_layers.active_index = 0
+        me["p"] = 5
+    _lists_at_every_visit(act)
+
+
+def test_its_active_layers_stay_with_another_shape():
+    def act(me):
+        for v in list(me.vertices)[:9]:
+            v.co.y = 4
+    _lists_at_every_visit(act)
+
+
 if __name__ == "__main__":
+    H.run(test_its_materials_are_those_of_each_step)
+    H.run(test_its_active_layer_and_property_are_those_of_each_step)
+    H.run(test_its_active_layers_stay_with_another_shape)
     H.run(test_deleted_while_the_slider_stands_back)
     H.run(test_only_a_true_pair_is_noted)
     H.run(test_redo_of_a_slider_move_that_took_it_away)
