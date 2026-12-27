@@ -293,6 +293,28 @@ def test_blenders_undo_of_a_frame_goes_to_the_step_the_scene_says():
     _undo_of_frames(move, lambda: bpy.data.objects["Filmed"].location.x)
 
 
+def test_create_time_lapse_in_a_new_file_shows_the_step_of_its_frame():
+    """What Movie Mode noted of the last file was taken for this one's when its registry stood at the same address: the
+    slider stayed at the end, and Blender's undo and redo of a frame brought it back there."""
+    from hindsight.bl import movie
+    movie.id = lambda _r: 1         # every registry at the same address: else it is up to Python's memory
+    try:
+        for n in (3, 5):
+            shows = _lapse_of(lambda i: setattr(bpy.data.objects["Filmed"].location, "x", i + 1.0), lambda: bpy.data.objects["Filmed"].location.x, n)
+            seen = [runtime.scrub_info(bpy.context)["pos"]]
+            bpy.context.scene.frame_set(3)
+            bpy.ops.ed.undo_push(message="Change Frame")
+            for go in (None, bpy.ops.ed.undo, bpy.ops.ed.redo, bpy.ops.ed.undo):
+                go and go()
+                bpy.context.view_layer.update()
+                L.tick_like("look")
+                seen += [runtime.scrub_info(bpy.context)["pos"], bpy.data.objects["Filmed"].location.x]
+            assert seen == [0, 2, shows[2], 0, shows[0], 2, shows[2], 0, shows[0]], seen
+            bpy.context.scene.frame_set(1)      # the first step: what the next file's film starts with
+    finally:
+        del movie.id
+
+
 def test_a_step_made_in_movie_mode_stays_after_an_undo_of_a_later_frame():
     """Blender keeps its undo before the timer moves the Step value onto the new step: the slider went one step short,
     and the next change cut the new one."""
@@ -716,6 +738,7 @@ if __name__ == "__main__":
     H.run(test_blenders_undo_of_a_frame_takes_slider_and_strokes_together)
     H.run(test_blenders_undo_of_a_frame_over_several_steps_takes_the_slider_along)
     H.run(test_blenders_undo_of_a_frame_goes_to_the_step_the_scene_says)
+    H.run(test_create_time_lapse_in_a_new_file_shows_the_step_of_its_frame)
     H.run(test_a_step_made_in_movie_mode_stays_after_an_undo_of_a_later_frame)
     H.run(test_the_first_scene_deleted)
     H.run(test_a_deleted_scene_comes_back_after_save_and_reload)

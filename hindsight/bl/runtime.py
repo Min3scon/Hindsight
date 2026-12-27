@@ -213,6 +213,8 @@ def set_registry(r: Registry) -> None:
     multires._BASE.clear()
     datarec._SHOWN.clear()
     multires._PLAIN.clear()
+    from . import movie
+    movie._SHOWN.clear()            # it names the registry by id(): this one can stand where the last one stood
     _DIRTY.clear()
     _STROKE_SEEN.clear()
     _WROTE.clear()
