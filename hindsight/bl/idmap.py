@@ -11,6 +11,7 @@ from collections import Counter
 
 import bpy
 
+from ..core import step
 from ..core.registry import new_uid
 
 UID_PROP = "_hindsight_uid"
@@ -314,6 +315,15 @@ def lib_path(lib) -> str:
         return lib.filepath
 
 
+def _read_ref(ref: str) -> str:
+    from . import paths
+    coll, *rest = ref.split(_LIB_SEP, 2)
+    return _LIB_SEP.join((coll, paths.hide(rest[0]), rest[1])) if len(rest) == 2 else ref
+
+
+step.read_ref = _read_ref
+
+
 def _find_linked(ref: str):
     try:
         coll, path, name = ref[len(LIB_PREFIX):].split(_LIB_SEP, 2)
@@ -323,8 +333,6 @@ def _find_linked(ref: str):
         hit = col.get((name, path))              # recorded as Blender wrote the path (before D109)
         if hit is not None:
             return hit
-        from . import paths
-        path = paths.hide(path)                  # (one recorded whole)
         for lib in bpy.data.libraries:
             if lib_path(lib) == path and (hit := col.get((name, lib.filepath))) is not None:
                 return hit

@@ -8,7 +8,7 @@ import tests.harness as H
 from tests import t1_gate_lib as L
 from tests.test_bl_evening_rest import look
 from tests.test_bl_open_path import KINDS, ents, files
-from hindsight.bl import datarec, prefs, runtime
+from hindsight.bl import datarec, paths, prefs, runtime
 from hindsight.core import codec, globaltl
 
 D, C = bpy.data, bpy.context
@@ -23,8 +23,9 @@ def library(p):
     D.libraries.write(p, {ob})
     D.objects.remove(ob)
     D.meshes.remove(me)
-    with D.libraries.load(p, link=True) as (src, dst):
+    with D.libraries.load(p, link=True, relative=bool(D.filepath)) as (src, dst):
         dst.objects = ["Far"]
+    C.scene.collection.objects.link(dst.objects[0])
     D.objects["O"].modifiers.new("Shrink", "SHRINKWRAP").target = dst.objects[0]
 
 
@@ -135,6 +136,44 @@ def all_of(kind):
     assert all([case(kind, w, r, s) for w in ("below", "outside") for r in (False, True) for s in (False, True)])
 
 
+def test_old_file():
+    """A file from before #1067: its steps and notes hold whole paths. Opening it makes no step, and its places are right."""
+    H.fresh()
+    prefs.FORCE["record_scope"] = "EVERYTHING"
+    t = os.path.realpath(tempfile.mkdtemp(prefix=WHO.decode())).replace("\\", "/")
+    files(t)
+    f, hide = f"{t}/p/f.blend", paths.hide
+    paths.hide = lambda p: p            # as builds before #1067 recorded
+    try:
+        H.make_mesh(8, name="O")
+        L.track_all()
+        datarec.finish_operation("start")
+        bpy.ops.wm.save_as_mainfile(filepath=f)
+        for g in (lambda: add("library", f"{t}/up/a.png"), lambda: add("image", f"{t}/up/a.png")):
+            g()
+            C.view_layer.update()
+            bpy.ops.ed.undo_push(message="act")
+            datarec.finish_operation("act")
+            look()
+        assert held(), "the test's file isn't an old one"
+        bpy.ops.wm.save_as_mainfile(filepath=f)
+    finally:
+        paths.hide = hide
+    was = ents()
+    for turn in (1, 2):
+        bpy.ops.wm.open_mainfile(filepath=f)
+        look()
+        assert ents() == was, (turn, len(was - ents()), "lost", len(ents() - was), "made")
+        runtime.global_goto(C, 0)
+        look()
+        assert not there("library")
+        runtime.global_goto(C, globaltl.global_length(runtime.reg(), runtime._visible_uids()))
+        look()
+        assert there("library") and there("image") and ents() == was, turn
+        bpy.ops.wm.save_as_mainfile(filepath=f)
+    print("RESULT ok  old file", flush=True)
+
+
 def test_image(): all_of("image")
 def test_sound(): all_of("sound")
 def test_clip(): all_of("clip")
@@ -144,6 +183,6 @@ def test_library(): all_of("library")
 
 if __name__ == "__main__":
     print("RESULT product", runtime.__file__)
-    for t in (test_image, test_sound, test_clip, test_volume, test_library):
+    for t in (test_old_file, test_image, test_sound, test_clip, test_volume, test_library):
         H.run(t)
     H.finish()

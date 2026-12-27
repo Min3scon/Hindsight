@@ -402,10 +402,11 @@ NEWER_STEP_LABEL = "Saved by a newer Hindsight"     # an unknown step whose meta
 def index_doc(index, index_copy):
     """The index part's JSON as a dict (`index_copy`'s when `index` is damaged), None when neither can be read."""
     from .native import ENGINE
+    from .step import text_of
     for b in (index, index_copy):
         js = ENGINE.index_read(b) if b is not None else None
         if js is not None:
-            return json.loads(bytes(js).decode("utf-8"))
+            return json.loads(text_of(js))
     return None
 
 
@@ -527,7 +528,8 @@ def registry_from_bytes(b):
     if pos > len(mv):
         raise ValueError("truncated Hindsight registry blob (header)")
     try:
-        doc = json.loads(bytes(mv[8:pos]).decode("utf-8"))
+        from .step import text_of
+        doc = json.loads(text_of(mv[8:pos]))
     except (UnicodeDecodeError, json.JSONDecodeError) as exc:
         raise ValueError(f"damaged Hindsight registry header: {exc}") from exc
     found = int(doc.get("format", doc.get("version", 1)) or 1)

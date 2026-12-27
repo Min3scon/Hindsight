@@ -3006,13 +3006,14 @@ def restamp_overrides(saved) -> int:
     """D109: Blender builds library overrides again from their library when a file is opened, and the
     id Hindsight gave one is gone. Each override saved with an id gets it back, found by its type,
     library file and the name of the datablock it overrides. Returns how many."""
+    from . import paths
     m = (saved or {}).get(OVERRIDES_KEY)
     if not isinstance(m, dict) or not m:
         return 0
     want = {}
     for u, k in m.items():
         if isinstance(k, list) and len(k) == 3 and idmap.find(u) is None:
-            want.setdefault(tuple(k), []).append(u)
+            want.setdefault((k[0], paths.hide(k[1]), k[2]), []).append(u)
     n = 0
     for col in (bpy.data.objects, bpy.data.collections):
         for idb in col:
