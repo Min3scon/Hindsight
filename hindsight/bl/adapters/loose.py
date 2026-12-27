@@ -11,7 +11,7 @@ from ...core import codec
 from ...core.types import MISSING
 from .. import idmap, log
 from . import core, materials
-from .core import HELD, SHOWN, note_name, refused, set_aside
+from .core import HELD, SHOWN, note_name, refused, set_aside, take_again
 from .idprops import _ID_EMPTY4, _ID_EMPTY5, id_props, write_id_props
 from .keys import (
     COLL_NAMES, DNA_PREFIX, IDPROPS_KEY, INV_GROUPS, INV_LOOSE, LMAT_PREFIX, LOOSE_PREFIXES, LPROPS_PREFIX,
@@ -299,18 +299,23 @@ def _snapshots_back(values: dict, recorded=None, replace: bool = False, colls: b
     colls: collections only, both ways, after the scene's objects (D179: a snapshot brought along an object
     not made again yet as a copy); without it, no collection."""
     from .. import multires
-    for path, rec in values.items():
+    for path, rec in sorted(values.items(), key=lambda x: not (isinstance(x[1], list) and x[1][:1] == ["images"])):     # (a texture needs its image)
         if (not path.startswith(SNAP_PREFIX) or not isinstance(rec, list) or len(rec) < 5
                 or (rec[0] == "collections") != colls):
             continue
         uid = path[len(SNAP_PREFIX):]
         old = idmap.find(uid)
         c = _SNAPS.get(uid)
-        if (not colls and (old is not None) != replace) or (old is not None and c is not None and c[1] == rec):
+        back = old is not None and old.name.startswith(HELD)
+        here = old is not None and not back
+        if (not colls and here != replace) or (here and c is not None and c[1] == rec):
             continue
         _LOOSE_GONE.pop(uid, None)
         try:
             if old is not None:
+                if back:                # the same one, if it is as recorded then; else made anew
+                    take_again(old, rec[3], rec[4])
+                    idmap.note(old, uid)
                 now = _take(rec[0], old, None, bool(c is not None and c[3]))
                 raw = _unb64(rec[2])
                 if now[2] == _digest(raw, multires.blend_blocks(raw), _DINFO.get(rec[1], ((), {}))):
@@ -324,6 +329,7 @@ def _snapshots_back(values: dict, recorded=None, replace: bool = False, colls: b
                 _keep_paint(old, new)
                 old.user_remap(new)
                 idmap.unnote(old)
+                old.pop(idmap.UID_PROP, None)
                 _remove(rec[0], old, True)
             new[idmap.UID_PROP] = uid
             idmap.note(new, uid)
@@ -554,7 +560,7 @@ def flush_loose_removals() -> bool:
     stays = False
     if not _LOOSE_GONE:
         return stays
-    todo = dict(_LOOSE_GONE)
+    todo = dict(sorted(_LOOSE_GONE.items(), key=lambda x: x[1] == "images"))     # (after the textures that use them)
     _LOOSE_GONE.clear()
     for uid, kind in todo.items():
         idb = idmap.find(uid)

@@ -223,19 +223,29 @@ def set_aside(coll: str, idb) -> bool:
     if coll not in SHOWN or not idb.preview:
         return False
     if not idb.name.startswith(HELD):
-        if coll not in ("materials", "worlds"):
-            idb.pop(idmap.UID_PROP, None)       # (these are always made again from their snapshot)
         tree = getattr(idb, "node_tree", None)
         for x in (idb, tree):               # what it uses may go too
             getattr(x, "animation_data_clear", bool)()
         if tree is not None:
             tree.nodes.clear()
         if getattr(idb, "image", None):
+            idb[HELD] = idmap.uid_of(idb.image) or ""       # (take_again puts it back)
             idb.image = None
         idb.asset_clear()
         idb.use_fake_user = False
         idb.name = HELD
     return True
+
+
+def take_again(idb, name: str, fake: bool) -> None:
+    """#1035: an image, texture or light set aside, as it was. An image painted on without a save: the picture its snapshot
+    makes, as one made anew has it (the strokes' own records follow)."""
+    idb.name, idb.use_fake_user = name, fake
+    note_name(idb, name)
+    if (u := idb.pop(HELD, None)) is not None:
+        idb.image = idmap.find(u)
+    if getattr(idb, "is_dirty", False):
+        idb.reload()
 
 
 def _note_ref(owner, path: str, ref, found, aid: str, apath: str) -> None:

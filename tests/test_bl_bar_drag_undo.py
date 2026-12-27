@@ -229,7 +229,72 @@ def test_what_blender_makes_a_picture_of_is_set_aside_not_removed():
     assert idmap.find(u) == m and any(n.type == "TEX_IMAGE" for n in m.node_tree.nodes), "the way forward takes the same one"
 
 
+def test_an_image_a_texture_and_a_light_are_taken_again_as_they_were():
+    """#1035: made anew from its snapshot an image could differ from the recorded one: a step nobody made. The same ones come
+    back, and a picture painted on has at each place the pixels it had there."""
+    H.fresh()
+    prefs.FORCE["record_scope"], prefs.FORCE["record_texture_painting"] = "EVERYTHING", True
+    ob = H.make_mesh(8, name="O")
+    H.enter(ob, "TEXTURE_PAINT")        # (4.2 makes its brush now, not in between)
+    H.enter(ob, "OBJECT")
+    C.view_layer.update()
+    L.track_all()
+    datarec.finish_operation("set up")
+    look()
+    C.scene.hindsight.use_global = True
+
+    def make():
+        im, t, li = bpy.data.images.new("Pic", 4, 4), bpy.data.textures.new("Tex", "IMAGE"), bpy.data.lights.new("Li", "SPOT")
+        m = bpy.data.materials.new("Mat")
+        m.use_nodes = True
+        m.node_tree.nodes.new("ShaderNodeTexImage").image = t.image = im
+        ob.data.materials.append(m)
+        t.use_fake_user = li.use_fake_user = True
+        for x in (im, t, li, m):
+            x.preview_ensure()
+
+    def them():
+        return [(x.name, x.session_uid, x.users, x.use_fake_user) for x in (
+            bpy.data.images["Pic"], bpy.data.textures["Tex"], bpy.data.lights["Li"], bpy.data.materials["Mat"])]
+    u = RealUndo()
+    try:
+        u.op("make", make)
+        made, one = them(), runtime.scrub_info(C)["len"]
+        assert bpy.data.textures["Tex"].image == bpy.data.images["Pic"]
+        u.op("move", lambda: T.translate("O", (0, 0, 1)).run())
+        before, n = ids(), runtime.scrub_info(C)["len"]
+        bar([0, n])
+        assert ids() == before and them() == made, f"{them()}, not {made}"
+        assert bpy.data.textures["Tex"].image == bpy.data.images["Pic"]
+        for way in ("undo", "redo"):
+            label, problems = u.move(way)
+            assert not problems and ids() == before, f"{way} to '{label}': {problems}"
+        u.op("move", lambda: T.translate("O", (0, 0, 1)).run())
+        assert sum(map(len, ids().values())) == sum(map(len, before.values())) + 1, "one move, one step"
+    finally:
+        u.close()
+    im, ob = bpy.data.images["Pic"], bpy.data.objects["O"]      # (new after an undo)
+    H.enter(ob, "TEXTURE_PAINT")
+    look()
+    n, seen = runtime.scrub_info(C)["len"], {}
+    seen[n] = seen[one] = list(im.pixels)
+    for k in (1, 2):
+        im.pixels = [k / 4] * 64
+        im.update()
+        assert H.commit(ob) is not None, "the stroke made no step"
+        look()
+        seen[runtime.scrub_info(C)["len"]] = list(im.pixels)
+    H.enter(ob, "OBJECT")
+    look()
+    before = ids()
+    for path in ([0, one], [n + 1], [0, n + 2], [0, n], [n + 2], [0, n + 1]):
+        bar(path)
+        assert runtime.scrub_info(C)["pos"] == path[-1] and ids() == before, f"{path}: at {runtime.scrub_info(C)['pos']}, {ids()}, not {before}"
+        assert list(bpy.data.images["Pic"].pixels) == seen[path[-1]], f"{path}: other pixels"
+    assert len(seen) == 4 and len({str(v) for v in seen.values()}) == 3
+
+
 if __name__ == "__main__":
-    for t in (test_what_blender_makes_a_picture_of_is_set_aside_not_removed, test_an_undo_that_ends_in_a_mode_loses_no_step, test_undo_history_to_a_place_no_step_shows, test_a_mode_seen_inside_an_undo_makes_no_step, test_there_and_back, test_to_the_start, test_one_step_back, test_there_and_back_over_moves_is_no_entry):
+    for t in (test_an_image_a_texture_and_a_light_are_taken_again_as_they_were, test_what_blender_makes_a_picture_of_is_set_aside_not_removed, test_an_undo_that_ends_in_a_mode_loses_no_step, test_undo_history_to_a_place_no_step_shows, test_a_mode_seen_inside_an_undo_makes_no_step, test_there_and_back, test_to_the_start, test_one_step_back, test_there_and_back_over_moves_is_no_entry):
         H.run(t)
     H.finish()
