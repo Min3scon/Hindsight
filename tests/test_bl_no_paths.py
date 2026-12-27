@@ -1,13 +1,13 @@
 import os, sys; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 """#1067: people give their .blend files away. A saved file names no folder of the person (but where Blender itself does), and
 the slider still finds each file: in the session, after a save, reopened, saved elsewhere, moved, and without the PC's private file."""
-import base64, json, shutil, tempfile
+import base64, json, shutil, subprocess, tempfile
 
 import bpy
 import tests.harness as H
 from tests import t1_gate_lib as L
 from tests.test_bl_evening_rest import look
-from tests.test_bl_open_path import KINDS, ents, files
+from tests.test_bl_open_path import KINDS, OTHER, ents, files
 from hindsight.bl import datarec, multires, paths, persistence, prefs, runtime
 from hindsight.core import codec, globaltl, persist, step
 
@@ -525,6 +525,158 @@ def test_a_damaged_table():
         print("RESULT ok  damaged table:", what, flush=True)
 
 
+def start():
+    """A new file with one object, everything recorded; gives the folder."""
+    H.fresh()
+    prefs.FORCE["record_scope"] = "EVERYTHING"
+    H.make_mesh(8, name="O")
+    L.track_all()
+    datarec.finish_operation("start")
+    C.scene.hindsight.use_global = True
+    t = os.path.realpath(tempfile.mkdtemp(prefix=WHO.decode())).replace("\\", "/")
+    files(t)
+    return t
+
+
+def act(g):
+    g()
+    C.view_layer.update()
+    bpy.ops.ed.undo_push(message="act")
+    datarec.finish_operation("act")
+    look()
+
+
+def back(k, kind):
+    """The slider before the file's first step and at place k: is the file there?"""
+    for x in (1, k):
+        runtime.global_goto(C, x)
+        look()
+    return there(kind)
+
+
+def length():
+    return globaltl.global_length(runtime.reg(), runtime._visible_uids())
+
+
+def test_save_as_elsewhere():
+    """Save As into another folder, with Blender's Remap Relative on and off: no path in our table but the very one Blender
+    writes, no step made or lost, and the slider finds the file: in the session, reopened, and moved to another PC as far as Blender does."""
+    bad = []
+    for kind in COLL:
+        for to in ("other/g.blend", "g.blend"):             # beside the person's folder, and above it
+            for remap in (True, False):
+                t, me = start(), WHO.decode() + "sub"
+                shutil.copytree(f"{t}/p", f"{t}/{me}")
+                f, g = f"{t}/{me}/f.blend", f"{t}/{to}"
+                os.makedirs(os.path.dirname(g), exist_ok=True)
+                bpy.ops.wm.save_as_mainfile(filepath=f, compress=False)
+
+                def named_rel():
+                    add(kind, f"{t}/{me}/tex/a.png")
+                    for d in getattr(D, COLL[kind]):
+                        if d.filepath and kind != "library":
+                            d.filepath = bpy.path.relpath(bpy.path.abspath(d.filepath))
+                act(named_rel)
+                act(lambda: setattr(D.objects["O"], "location", (0, 0, 2)))
+                bpy.ops.wm.save_as_mainfile(filepath=f, compress=False)
+                was, n = ents(), length()
+                what = (kind, to, "remap" if remap else "no remap")
+                bpy.ops.wm.save_as_mainfile(filepath=g, compress=False, relative_remap=remap)
+                bad += [(*what, "ours", q) for q in runtime.reg().files_out.values() if me in q]
+                bad += [(*what, "session not found")] * (not back(n, kind))
+                bpy.ops.wm.open_mainfile(filepath=g)
+                look()
+                bad += [(*what, "reopened not found")] * (not back(n, kind)) + [(*what, "steps changed")] * (ents() != was)
+                shutil.move(paths._pc(), f"{t}/files.txt")          # another PC: only the .blend and its files
+                paths._PC.clear()
+                paths._READ[0] = -1
+                bpy.ops.wm.open_mainfile(filepath=g)
+                look()
+                bad += [(*what, "another PC not found")] * (remap and not back(n, kind)) + [(*what, "steps changed there")] * (ents() != was)
+                shutil.move(f"{t}/files.txt", paths._pc())
+    print("RESULT", "BAD" if bad else "ok ", "save as elsewhere", bad, flush=True)
+    assert not bad
+
+
+def test_named_whole_in_the_next_file():
+    """A picture named "//" in one file and whole in the next one of the session comes back whole there."""
+    t = start()
+    bpy.ops.wm.save_as_mainfile(filepath=f"{t}/p/f.blend")
+    act(lambda: add("image", "//../up/a.png"))
+    start()
+    bpy.ops.wm.save_as_mainfile(filepath=f"{t}/p/h.blend")
+    w = os.path.normpath(f"{t}/up/a.png")
+    act(lambda: add("image", w))
+    n = length()
+    act(lambda: gone("image"))
+    assert back(n, "image")
+    got = [i.filepath for i in D.images if i.filepath]
+    print("RESULT", "ok " if got == [w] else "BAD", "next file", got == [w], flush=True)
+    assert got == [w], got
+
+
+def test_another_systems_path():
+    """A path as another system writes it: our step names no folder of it, and the slider brings it back as it was."""
+    for p in ("/Users/" + WHO.decode() + "/pic.png",):
+        t = start()
+        bpy.ops.wm.save_as_mainfile(filepath=f"{t}/f.blend", compress=False)
+
+        def typed():
+            i = D.images.new("pic.png", 4, 4)
+            i.source, i.filepath_raw, i.use_fake_user = "FILE", p, True
+        act(typed)
+        n = length()
+        act(lambda: D.images.remove(D.images["pic.png"]))
+        assert not held(), "a whole path in a step"
+        bpy.ops.wm.save_as_mainfile(filepath=f"{t}/f.blend", compress=False)
+        assert not stored(f"{t}/f.blend", True), "a whole path in the file"
+        runtime.global_goto(C, n)
+        look()
+        assert D.images["pic.png"].filepath == p, D.images["pic.png"].filepath
+        print("RESULT ok  another system's path", p[:3], flush=True)
+
+
+def test_no_private_folder():
+    """Where the PC's private folder can't be made the slider still finds the file in this session."""
+    was = persistence.journal_dir
+
+    def none():
+        raise FileExistsError("a file stands there")
+    persistence.journal_dir = none
+    try:
+        t = start()
+        n = length() + 1
+        act(lambda: add("image", f"{t}/up/a.png"))
+        act(lambda: gone("image"))
+        assert length() == n + 1 and not held(), (length(), n)
+        assert back(n, "image")
+        print("RESULT ok  no private folder", flush=True)
+    finally:
+        persistence.journal_dir = was
+
+
+def test_two_blenders():
+    """Two Blenders note new files at the same moment: every line is whole in the private file."""
+    d = tempfile.mkdtemp().replace("\\", "/")
+    code = """if 1:
+        import sys, os, time
+        sys.path.insert(0, %r)
+        import bpy, tests.harness as H
+        from hindsight.bl import paths, persistence
+        persistence.journal_dir = lambda: %r
+        H.fresh()
+        open(%r + str(os.getpid()), "w").close()
+        while len([x for x in os.listdir(%r) if x.startswith("ready")]) < 2: time.sleep(.001)
+        for r in range(400): paths.hide(%r + "/two/%%d/%%d.png" %% (os.getpid(), r))
+        sys.stdout.flush(); os._exit(0)""" % (os.path.dirname(os.path.dirname(os.path.abspath(__file__))), d, d + "/ready", d, d)
+    ps = [subprocess.Popen([*OTHER, code], stdout=subprocess.DEVNULL) for _ in range(2)]
+    assert [p.wait(120) for p in ps] == [0, 0]
+    ls = [x.partition("\t") for x in open(d + "/files.txt", encoding="utf-8").read().split("\n") if x]
+    whole = {w for t, _, w in ls if t.startswith("hs:") and t.endswith("/" + os.path.basename(w)) and "two" in w}
+    print("RESULT", "ok " if len(whole) == len(ls) == 800 else "BAD", "two Blenders", len(whole), "of 800 whole, lines", len(ls), flush=True)
+    assert len(whole) == len(ls) == 800
+
+
 def test_image(): all_of("image")
 def test_sound(): all_of("sound")
 def test_clip(): all_of("clip")
@@ -535,6 +687,7 @@ def test_library(): all_of("library")
 if __name__ == "__main__":
     print("RESULT product", runtime.__file__)
     for t in (test_old_file, test_old_file_worked_on_and_undone, test_a_line_cut_short, test_only_what_blender_writes, test_a_library_no_longer_used,
-              test_a_modifiers_file, test_a_damaged_table, test_image, test_sound, test_clip, test_volume, test_library):
+              test_a_modifiers_file, test_a_damaged_table, test_save_as_elsewhere, test_named_whole_in_the_next_file,
+              test_another_systems_path, test_no_private_folder, test_two_blenders, test_image, test_sound, test_clip, test_volume, test_library):
         H.run(t)
     H.finish()

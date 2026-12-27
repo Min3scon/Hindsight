@@ -4,11 +4,13 @@ the file's name. The whole path stays on this PC, in a private file beside the c
 import contextlib
 import functools
 import os
+import time
 import uuid
+from ntpath import basename, isabs         # (a path can come from the other system: both separators)
 
 import bpy
 
-from ..core import step
+from ..core import journal, step
 from . import log, multires, persistence, runtime
 from .adapters.keys import DNA_PREFIX, SNAP_PREFIX
 from .adapters.snapdigest import _DINFO, _dna_of, _heads
@@ -23,12 +25,13 @@ _REL: set = set()       # tokens of files named from the .blend's folder ("//")
 def _pc() -> str:
     """The private file, read again when it grew (each open Blender writes it). shortcut: a line for every file ever
     used, never dropped; a limit when it is slow to read."""
-    f = os.path.join(persistence.journal_dir(), "files.txt")
-    with contextlib.suppress(OSError):
+    f = ""
+    with contextlib.suppress(OSError):              # (no folder to be had: this session's names are in _PC)
+        f = os.path.join(persistence.journal_dir(), "files.txt")
         if (n := os.path.getsize(f)) != _READ[0]:
             with open(f, encoding="utf-8", errors="surrogateescape") as fh:
                 _PC.update((t, w) for t, _, w in (x.rstrip("\n").partition("\t") for x in fh)
-                           if t.startswith(MARK) and t.rpartition("/")[2] == os.path.basename(w))      # (else cut short)
+                           if t.startswith(MARK) and t.rpartition("/")[2] == basename(w))      # (else cut short)
             _READ[0] = n
     return f
 
@@ -36,27 +39,27 @@ def _pc() -> str:
 def show(p: str) -> str:
     if not p.startswith(MARK):
         return p
-    q = runtime.reg().files.get(p, "")
-    if q:
-        return os.path.normpath(bpy.path.abspath(q))
+    if q := runtime.reg().files.get(p):
+        return q
     if p not in _PC:
         _pc()
     return _PC.get(p) or p.rpartition("/")[2]
 
 
 def hide(p: str) -> str:
-    if p.startswith(MARK) or not (bpy.data.filepath if p.startswith("//") else os.path.isabs(p)):
+    if p.startswith(MARK) or not (bpy.data.filepath if p.startswith("//") else isabs(p) or p[:1] in ("/", "\\")):
         return p
-    files, w = runtime.reg().files, os.path.normpath(bpy.path.abspath(p))
+    other = os.name == "nt" and p[0] in "/\\" and p[1:2] not in ("/", "\\")       # another system's: kept as it is
+    files, w = runtime.reg().files, p if other else os.path.normpath(bpy.path.abspath(p))
     if _BY[0] is not files or _BY[1] != (len(files), len(_PC), bpy.data.filepath):
         _pc()
         _BY[2] = {os.path.normcase(show(t)): t for t in (*_PC, *files)}
     t = _BY[2].get(os.path.normcase(w))
     if t is None:
-        t = _BY[2][os.path.normcase(w)] = f"{MARK}{uuid.uuid4().hex[:16]}/{os.path.basename(w)}"
+        t = _BY[2][os.path.normcase(w)] = f"{MARK}{uuid.uuid4().hex[:16]}/{basename(w)}"
         with contextlib.suppress(OSError), open(_pc(), "ab") as fh:
-            fh.write(f"\n{t}\t{w}\n".encode("utf-8", "surrogateescape"))        # (a line a crash cut short ends here)
-            _READ[0] = fh.tell()
+            any(journal._lock(fh.fileno()) is not False or time.sleep(.001) for _ in range(100))   # another Blender's line first
+            _READ[0] += fh.write(f"\n{t}\t{w}\n".encode("utf-8", "surrogateescape"))     # (a line a crash cut short ends here)
         _PC[t] = w
     files.setdefault(t, w)
     if p.startswith("//"):
@@ -144,24 +147,37 @@ def named_again(idb) -> None:
             setattr(idb, key, r)
 
 
-def for_file(reg, path: str) -> dict:
-    """The table as the .blend at path gets it; the session's names every file whole from now on ("//" may change)."""
+def _blenders() -> list:
+    """Every file's path Blender writes, as it has it, and the id it writes it for."""
     # What Blender writes: the files of ids with a user (their modifiers' and nodes' too; the map leaves packed ones out), a
     # library only if a local one of them uses something in it. Blender keeps more in memory.
     of = bpy.data.file_path_map() if hasattr(bpy.data, "file_path_map") else {}
-    kept = {os.path.normcase(os.path.normpath(bpy.path.abspath(q))): q for x, us in bpy.data.user_map().items()
+    return [(q, repr(x.library or x)) for x, us in bpy.data.user_map().items()
             if x.users and not isinstance(x, bpy.types.Library) and (not x.library or any(u.users and not u.library for u in us))
-            for q in (getattr(x.library or x, "filepath", ""), *(() if x.library else of.get(x, ()))) if q}
+            for q in (getattr(x.library or x, "filepath", ""), *(() if x.library else of.get(x, ()))) if q]
+
+
+def opened(reg) -> None:
+    """The table of the .blend just opened: every file whole from now on ("//" may change), this PC's if it isn't there."""
+    _pc()
+    had = {(x, basename(q)): q for q, x in _blenders()}
+    for t, q in list(reg.files.items()):
+        if (q := had.get((q, basename(t)), q)).startswith("//"):
+            _REL.add(t)
+        w = os.path.normpath(bpy.path.abspath(q.replace("\\", "/"))) if q.startswith("//") else q
+        reg.files[t] = w if os.path.exists(w) else _PC.get(t, "" if q.startswith("bpy.data.") else w)
+
+
+def for_file(reg, path: str) -> dict:
+    """The table as the .blend at path gets it. What Blender writes stands there word for word; saved into another folder
+    Blender may still change it, and doesn't say so: then the id stands there, and its path is read as the file is opened."""
+    kept = {os.path.normcase(os.path.normpath(bpy.path.abspath(q))): (q, x) for q, x in _blenders()}
     base = os.path.dirname(os.path.abspath(path))
     out, below = {}, os.path.normcase(os.path.join(base, ""))
-    for t, q in reg.files.items():
-        if q.startswith("//"):
-            _REL.add(t)
-            reg.files[t] = show(t)
-        w = reg.files[t]
+    for t, w in reg.files.items():
         k = os.path.normcase(w)
-        if k.startswith(below):
+        if k in kept:
+            out[t] = kept[k][base != os.path.dirname(bpy.data.filepath)]
+        elif k.startswith(below):
             out[t] = "//" + w[len(below):].replace("\\", "/")
-        elif k in kept:
-            out[t] = _rel(w, base) if kept[k].startswith("//") or not bpy.data.filepath else w
     return out

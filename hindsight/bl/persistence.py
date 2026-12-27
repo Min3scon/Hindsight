@@ -1638,8 +1638,9 @@ def on_load_post(*args) -> None:
                 if hasattr(p, "preserve_modes"):
                     reg.preserve_modes = bool(p.preserve_modes)
         runtime.set_registry(reg)
+        from . import paths
+        paths.opened(reg)
         if reg.whole_paths or back:         # (a crash journal can be an older Hindsight's)
-            from . import paths
             paths.clean_old(reg)
         try:
             runtime.restamp_overrides(getattr(reg, "saved", None))        # D109
