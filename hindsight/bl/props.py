@@ -57,6 +57,7 @@ class HINDSIGHT_PG_scene(bpy.types.PropertyGroup):
     movie_step: bpy.props.IntProperty(
         name="Step", default=0, min=0, update=_upd_movie_step, options={'ANIMATABLE'},
         description="The global history step Movie Mode shows, keyed by Create time lapse")
+    movie_shown: bpy.props.IntProperty(name="Step shown", default=-1, options={'HIDDEN'})     # movie._apply
     frames_per_step: bpy.props.IntProperty(
         name="Frames per step", default=2, min=1, max=1000,
         description="How many frames each step lasts in the time lapse")

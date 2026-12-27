@@ -115,6 +115,8 @@ def _apply(context, value) -> bool:
             sh.id_data.hindsight.movie_step = pos      # sh is a read-only proxy in the frame handler
         finally:
             _BUSY[0] = False
+    if sh.movie_shown != want:
+        sh.id_data.hindsight.movie_shown = want     # #1026: in the file, so Blender's undo says which step its scene is
     if target == pos:
         _SHOWN.update(want=want, histories=_histories_key(vis), seq=_seq())
         return False
@@ -164,7 +166,7 @@ def follow_new_steps() -> None:
     """#107: the timer moves the Step value onto steps recorded while Movie Mode is on, so it says what
     the scene shows (a frame change that comes first does the same)."""
     sh = _props(bpy.context.scene)
-    if _active(sh) and _recorded_since(sh.movie_step) and not bpy.app.is_job_running('RENDER'):
+    if _active(sh) and not bpy.app.is_job_running('RENDER') and (_SHOWN.pop("back", False) or _recorded_since(sh.movie_step)):
         _apply(bpy.context, sh.movie_step)      # not while a render reads the scene: after it
     runtime.datarec.name_scenes()
 
@@ -272,9 +274,9 @@ def lapse_mark(scene) -> tuple:
 
 
 def undone_frame(scene) -> bool:
-    """Blender's undo or redo that just ended went to another frame than the one last shown"""
+    """Blender's undo or redo that just ended went to another frame or step than the one last shown"""
     was, _SHOWN["frame"] = _SHOWN.get("frame"), scene.frame_current
-    return was not in (None, scene.frame_current)
+    return was not in (None, scene.frame_current) or _SHOWN.get("want", -1) != scene.hindsight.movie_shown != -1
 
 
 def _movie_frames(n: int, sh) -> int:

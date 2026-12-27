@@ -2309,12 +2309,13 @@ def _on_undo(direction: str):
         j["undone"] = not j["undone"]
     from . import movie
     sh, walked = bpy.context.scene.hindsight, set()
+    place = sh.movie_shown if sh.movie_shown >= 0 else sh.movie_step
     framed = movie.undone_frame(sh.id_data) and sh.movie_mode and sh.use_global and not moved
     if framed:
         # the scene says which step the frame shows (two steps can look the same). The states walk there, so the compare
         # below finds a step made just after the scene's word: Blender keeps its undo before the timer moves the Step value
         vis = frozenset(rt._visible_uids())
-        for hid, cur in globaltl.plan_global_goto(rt.reg(), sh.movie_step, vis, rt._groups(vis)).items():
+        for hid, cur in globaltl.plan_global_goto(rt.reg(), place, vis, rt._groups(vis)).items():
             h = rt.reg().histories[hid]
             cur = min(cur, h.reach()[1])
             if any(is_switch(e.meta) for e in h.entries[min(cur, h.cursor):max(cur, h.cursor)]):
@@ -2389,6 +2390,8 @@ def _on_undo(direction: str):
         h = rt.reg().history_for(uid)
         if h is not None and h.uid in moved and not _of_another_mesh(h):
             del _SWITCHES[uid]      # D207: queued from its cursor before the undo moved it (back before its change of mesh)
+    if framed or sh.movie_mode and sh.movie_shown not in (-1, sh.movie_step):      # the timer shows the Step value's step if the scene is another one's, else takes the value to the slider
+        movie._SHOWN.update(want=place, seq=movie._seq(), back=sh.movie_step != place)
     if moved:
         rt.UNDO_MOVES[0] += 1
     _DIRTY.clear()
