@@ -103,6 +103,8 @@ def test_a_node_and_the_modifiers_own_input():
 
     def in_modifier():
         put("mat", D.materials["Ma"])
+        if bpy.app.version < (5, 2):
+            D.objects["O"].modifiers["N"]["mine"] = 3       # a number beside the inputs
 
     def both():
         in_node()
@@ -132,6 +134,8 @@ def test_a_node_and_the_modifiers_own_input():
             keep = ("Far", 2.5, "hello")
             assert seen[n] == seen[n - 2] == ("Ma", "Ma", *keep), (acts, seen)
             assert seen[first] == (None, None, *keep), (acts, seen)
+            goto("global", first)
+            assert bpy.app.version >= (5, 2) or D.objects["O"].modifiers["N"]["mine"] == 3
 
 
 if __name__ == "__main__":
