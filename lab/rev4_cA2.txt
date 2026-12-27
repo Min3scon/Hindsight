@@ -1,26 +1,22 @@
 hindsight/bl/adapters/keyed.py
 ====
 import contextlib
-
 ====
 import bisect
 import contextlib
 import struct
-
 ####
 hindsight/bl/adapters/keyed.py
 ====
         a = vals.get(k)
         if a is b or not isinstance(b, dict) or (nt := tree_of(k[1])) is None:
             continue
-
 ====
         if not k[1].startswith(_TREES) or (a := vals.get(k)) is b or _SEEN.get(k) is b or not isinstance(b, dict):
             continue            # (a record looked at is made again only when its tree changed)
         _SEEN[k] = b
         if (nt := tree_of(k[1])) is None:
             continue
-
 ####
 hindsight/bl/adapters/keyed.py
 ====
