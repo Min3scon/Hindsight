@@ -1,0 +1,7 @@
+hindsight/bl/adapters/keyed.py
+====
+        if any(v != _number(b, n) for n, v in _live_numbers(nt, curves).items()) or not _note(nt, curves):
+====
+        act = idmap.uid_of(nt.animation_data.action)
+        if any(v != _number(b, n) for n, v in _live_numbers(nt, curves).items()) or not _note(nt, curves) or any(
+                x[1].startswith(ACT_PREFIX) and act in x[1] and vals.get(x) != v for x, v in new.items()):
