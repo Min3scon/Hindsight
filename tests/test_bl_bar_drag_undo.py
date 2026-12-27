@@ -354,108 +354,84 @@ def test_there_and_back_over_a_change_sets_one_copy_aside():
         u.close()
 
 
-def test_animated_ones_are_found_again_too():
-    """#1035: a light or texture with keyframes or a driver was never the state it was set aside in: two more copies a trip."""
+def test_a_persons_action_is_left_alone():
+    """#1035: a light with a preview is set aside, its action isn't: it keeps its name, keys and fake user, and is in the saved file."""
     import os
     import tempfile
     D = bpy.data
-    for how in ("keys", "driver"):
-        two_objects(True)
+    KEYS = [(1, 10), (50, 500)]
 
-        def make():
-            for x, p in ((D.lights.new("Li", "SPOT"), "energy"), (D.textures.new("Te", "CLOUDS"), "noise_scale")):
-                x.use_fake_user = True
-                x.preview_ensure()
-                for f in (1, 50) if how == "keys" else ():
-                    setattr(x, p, 1 + f / 100)
-                    x.keyframe_insert(p, frame=f)
-                if how == "driver":
-                    x.driver_add(p).driver.expression = "1.25"
-
-        def change():
-            D.lights["Li"].color, D.textures["Te"].intensity = (1, .5, .25), 1.5
-
-        def them():
-            out = [D.lights["Li"].color[1], D.textures["Te"].intensity]
-            for x in (D.lights["Li"], D.textures["Te"]):
-                a = x.animation_data
-                curves = (a.action.layers[0].strips[0].channelbags[0].fcurves if hasattr(a.action, "layers") else a.action.fcurves) if a.action else ()
-                out += [x.use_fake_user, x.users, [(c.data_path, [tuple(k.co) for k in c.keyframe_points]) for c in curves],
-                        [(d.data_path, d.driver.expression) for d in a.drivers], a.action and (a.action.name, a.action.is_runtime_data)]
-            return out
-        u, seen = RealUndo(), {}
-        try:
-            for name, fn in (("make", make), ("change", change)):
-                u.op(name, fn)
-                seen[runtime.scrub_info(C)["len"]] = them()
-            before, (one, n) = ids(), seen
-            for k in range(20):
-                for path in ([n, one], [one, n]):
-                    bar(path)
-                    assert ids() == before and them() == seen[path[-1]], f"{how} {path}: {them()}, not {seen[path[-1]]}"
-            assert len(aside()) <= 4 and len(D.actions) <= 4, f"{how}: 20 trips: {aside()} {list(D.actions)}"
-            bar([n, 0, n])
-            assert ids() == before and them() == seen[n], f"{how}: {them()}"
-            path = os.path.join(tempfile.mkdtemp(), "saved.blend")
-            bpy.ops.wm.save_as_mainfile(filepath=path, copy=True)
-            with D.libraries.load(path) as (there, _):
-                assert len(there.actions) == (2 if how == "keys" else 0), f"in the saved file: {list(there.actions)}"
-            u.op("move", lambda: T.translate("A", (0, 0, 1)).run())
-            assert sum(map(len, ids().values())) == sum(map(len, before.values())) + 1, "one move, one step"
-        finally:
-            u.close()
-
-
-def test_an_action_set_aside_is_in_nobodys_way():
-    """#1035: while a light's action is set aside: orphans purged make no step, and an action picked for another light is saved."""
-    import os
-    import tempfile
-    from hindsight.bl.adapters.core import HELD
-    two_objects(True)
-    D = bpy.data
-
-    def make():
-        li = D.lights.new("Li", "SPOT")
-        li.use_fake_user = True
-        li.preview_ensure()
-        for f in (1, 50):
-            li.energy = f
-            li.keyframe_insert("energy", frame=f)
-
-    def hidden():
-        return [a for a in D.actions if a.name.startswith(HELD)]
-
-    def saved_with(name, a):
+    def light(name="Li"):
         li = D.lights.new(name, "SPOT")
         li.use_fake_user = True
-        li.animation_data_create().action = a
+        li.preview_ensure()
+
+    def keys(shield):
+        li = D.lights["Li"]
+        for f, v in KEYS:
+            li.energy = v
+            li.keyframe_insert("energy", frame=f)
+        li.animation_data.action.use_fake_user = shield
+
+    def colour():
+        D.lights["Li"].color = (1, .5, .25)
+
+    def of(a):
+        curves = a.layers[0].strips[0].channelbags[0].fcurves if hasattr(a, "layers") else a.fcurves
+        return [tuple(k.co) for c in curves for k in c.keyframe_points]
+
+    def pick():
+        light("Li2")
+        a = D.actions["LiAction"]
+        ad = D.lights["Li2"].animation_data_create()
+        ad.action = a
         if hasattr(a, "slots"):
-            li.animation_data.action_slot = a.slots[0]
+            ad.action_slot = a.slots[0]
+
+    def saved():
+        """the actions in the saved file: name -> keys"""
         path = os.path.join(tempfile.mkdtemp(), "saved.blend")
         bpy.ops.wm.save_as_mainfile(filepath=path, copy=True)
-        with D.libraries.load(path) as (there, _):
-            return list(there.actions)
-    u = RealUndo()
-    try:
-        u.op("make", make)
-        one = runtime.scrub_info(C)["len"]
-        u.op("change", lambda: setattr(D.lights["Li"], "color", (1, .5, .25)))
-        before, n = ids(), runtime.scrub_info(C)["len"]
-        bar([n, one])
-        D.orphans_purge(do_local_ids=True, do_linked_ids=True, do_recursive=False)
-        look()
-        assert [a.users for a in hidden()] == [0], "the light set aside is gone, its action is left"
-        for path in ([one, n], [n, 0], [0, one]):
-            bar(path)
-            assert ids() == before, f"purged, {path}: {ids()}, not {before}"
-        bar([one, n, one])
-        there = saved_with("Li2", D.actions["LiAction"])
-        assert there == ["LiAction"], f"the visible one picked, in the file: {there}"
-        a = next(a for a in hidden() if a.users)
-        there = saved_with("Li3", a)
-        assert a.name in there and "LiAction" in there, f"{a.name} picked, in the file: {there}"
-    finally:
-        u.close()
+        with D.libraries.load(path) as (there, here):
+            names = list(there.actions)
+            here.actions = list(names)
+        got = {n: of(a) for n, a in zip(names, here.actions)}
+        for a in here.actions:
+            D.actions.remove(a)
+        return got
+    for shield in (True, False):
+        two_objects(True)
+        u = RealUndo()
+        try:
+            u.op("make", light)
+            none = runtime.scrub_info(C)["len"]
+            u.op("keys", lambda: keys(shield))
+            one = runtime.scrub_info(C)["len"]
+            if shield:                              # back before the keys, something else done there
+                bar([one, none])
+                a = D.actions["LiAction"]
+                assert a.use_fake_user and of(a) == KEYS, f"{a} {a.use_fake_user} {of(a)}"
+                u.op("colour", colour)
+                assert D.actions["LiAction"].use_fake_user and saved() == {"LiAction": KEYS}, f"in the file: {saved()}"
+                continue
+            u.op("colour", colour)
+            before, n = ids(), runtime.scrub_info(C)["len"]
+            for path in ([n, one], [one, n], [n, none], [none, n], [n, one]):
+                bar(path)
+                li = D.lights["Li"]
+                a = li.animation_data and li.animation_data.action
+                assert ids() == before and (of(a) if a else []) == (KEYS if path[-1] != none else []), f"{path}: {ids()} {a}"
+            D.orphans_purge(do_local_ids=True, do_linked_ids=True, do_recursive=False)
+            look()
+            for path in ([one, n], [n, none], [none, one]):
+                bar(path)
+                assert ids() == before, f"purged, {path}: {ids()}, not {before}"
+            u.op("pick", pick)
+            assert of(D.lights["Li2"].animation_data.action) == KEYS
+            there = saved()
+            assert D.lights["Li2"].animation_data.action.name in there and all(k == KEYS for k in there.values()), f"in the file: {there}"
+        finally:
+            u.close()
 
 
 def test_a_material_set_aside_is_in_no_other_objects_slot():
@@ -498,6 +474,6 @@ def test_a_material_set_aside_is_in_no_other_objects_slot():
 
 
 if __name__ == "__main__":
-    for t in (test_an_action_set_aside_is_in_nobodys_way, test_there_and_back_over_a_change_sets_one_copy_aside, test_animated_ones_are_found_again_too, test_a_material_set_aside_is_in_no_other_objects_slot, test_an_image_a_texture_and_a_light_are_taken_again_as_they_were, test_what_blender_makes_a_picture_of_is_set_aside_not_removed, test_an_undo_that_ends_in_a_mode_loses_no_step, test_undo_history_to_a_place_no_step_shows, test_a_mode_seen_inside_an_undo_makes_no_step, test_there_and_back, test_to_the_start, test_one_step_back, test_there_and_back_over_moves_is_no_entry):
+    for t in (test_a_persons_action_is_left_alone, test_there_and_back_over_a_change_sets_one_copy_aside, test_a_material_set_aside_is_in_no_other_objects_slot, test_an_image_a_texture_and_a_light_are_taken_again_as_they_were, test_what_blender_makes_a_picture_of_is_set_aside_not_removed, test_an_undo_that_ends_in_a_mode_loses_no_step, test_undo_history_to_a_place_no_step_shows, test_a_mode_seen_inside_an_undo_makes_no_step, test_there_and_back, test_to_the_start, test_one_step_back, test_there_and_back_over_moves_is_no_entry):
         H.run(t)
     H.finish()

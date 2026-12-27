@@ -36,7 +36,6 @@ from ..core.registry import Registry
 from ..core.step import ids_in
 from ..core.types import SETTINGS
 from . import guard, idmap, log, runtime
-from .adapters.core import mark_held
 
 TEXT_NAME = ".hindsight_history"
 DATA_PROP = "hindsight_data"            # base64 text: earlier builds (read; never written since R061)
@@ -805,7 +804,6 @@ def on_save_pre(*args, turning_off=False) -> None:
         except Exception as e:
             guard.fail("saving", e, "could not record the last change before saving")
     runtime.drop_unused_uids()
-    mark_held()
     drop_default_settings()
     _FALLBACK["kept"] = False
     _MOVED_IN["folder"] = False

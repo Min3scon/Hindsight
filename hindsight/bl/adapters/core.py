@@ -225,12 +225,7 @@ def set_aside(coll: str, idb, state: str = "") -> bool:
         return False
     if not idb.name.startswith(HELD):
         tree = getattr(idb, "node_tree", None)
-        act = getattr(ad := getattr(idb, "animation_data", None), "action", None)
-        # (an action only it uses and no record knows is part of its state: it goes aside with it, a save leaves it out)
-        own = state and ad and not ad.nla_tracks and (not act or act.users - act.use_fake_user == 1 and not idmap.uid_of(act))
-        if own and act:
-            act.name, act.is_runtime_data = HELD + act.name, True       # (hidden: nobody picks it, its name is free)
-        for x in (None if own else idb, tree):      # what else it uses may go too
+        for x in (idb, tree):               # what it uses may go too
             getattr(x, "animation_data_clear", bool)()
         # (5.x gives every light nodes: kept, or it isn't the same one, unless they use something)
         if tree is not None and (coll != "lights" or any(getattr(n, p, None) for n in tree.nodes for p in ("image", "node_tree", "ies"))):
@@ -258,19 +253,11 @@ def take_again(uid: str, name: str, state: str = ""):
     its snapshot makes, as one made anew has it (the strokes' own records follow)."""
     if (idb := idmap.find(HELD + uid + state)) is not None:
         idb[idmap.UID_PROP], idb.name = uid, name
-        if act := getattr(getattr(idb, "animation_data", None), "action", None):
-            act.name, act.is_runtime_data = act.name.removeprefix(HELD), False
         if (u := idb.pop(HELD, None)) is not None:
             idb.image = idmap.find(u)
         if getattr(idb, "is_dirty", False):
             idb.reload()
     return idb
-
-
-def mark_held() -> None:
-    """#1035: a set-aside action that something not set aside uses (a script picked it) is saved like any other."""
-    for a, users in bpy.data.user_map(subset=held).items() if (held := {a for a in bpy.data.actions if a.name.startswith(HELD)}) else ():
-        a.is_runtime_data = all(u.name.startswith(HELD) for u in users)
 
 
 def _note_ref(owner, path: str, ref, found, aid: str, apath: str) -> None:

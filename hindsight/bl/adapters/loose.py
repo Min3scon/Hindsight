@@ -17,7 +17,7 @@ from .keys import (
     COLL_NAMES, DNA_PREFIX, IDPROPS_KEY, INV_GROUPS, INV_LOOSE, LMAT_PREFIX, LOOSE_PREFIXES, LPROPS_PREFIX,
     LWORLD_PREFIX, META_PREFIX, NG_PREFIX, SNAP_PREFIX, SYSPROPS_KEY, TEXT_PREFIX, _MAT_CACHE)
 from .materials import group_owner_map, material_owner_map, write_material
-from .snapdigest import ACTION_NAMES, state_of, take_state, _DINFO, _digest, _dna_digest, _dna_info, _heads  # noqa: F401 (tests)
+from .snapdigest import state_of, take_state, _DINFO, _digest, _dna_digest, _dna_info, _heads  # noqa: F401 (tests)
 
 
 LOOSE_READ_MAX = 32        # unused materials and worlds read again per operation, in turn (see forget_loose_data)
@@ -79,7 +79,7 @@ def _ids(name: str):
     coll.foreach_get("use_fake_user", fake)
     unused = users <= fake
     # D174: object data with no user at all is what deleting its object leaves (Blender drops it at save)
-    return [x for i in np.flatnonzero(unused & fake if name in _DATA_COLLS else unused) if not (x := coll[int(i)]).name.startswith(HELD)]
+    return [coll[int(i)] for i in np.flatnonzero(unused & fake if name in _DATA_COLLS else unused)]
 
 
 def _loose_mats():
@@ -310,8 +310,7 @@ def _snapshots_back(values: dict, recorded=None, replace: bool = False, colls: b
                     now[1] = rec
                     _SNAPS[uid] = now
                     continue
-            like = lambda r: _digest(r, multires.blend_blocks(r), _DINFO.get(rec[1], ((), {})), False)     # (a loaded action may be .001)
-            new = (take_state(uid, rec, old, lambda x: like(multires.snapshot_bytes(x)) == like(raw))
+            new = (take_state(uid, rec, old, lambda x: _take(rec[0], x, None, False)[2] == want)
                    or _load_snapshot(uid, rec, values, recorded))
             if new is None:
                 continue
@@ -325,10 +324,6 @@ def _snapshots_back(values: dict, recorded=None, replace: bool = False, colls: b
             if new.name != rec[3]:
                 new.name = rec[3]
             note_name(new, rec[3])
-            act = getattr(getattr(new, "animation_data", None), "action", None)
-            if act and rec[0] in SHOWN and act.users - act.use_fake_user == 1 and not idmap.uid_of(act):    # (.001 beside old's until now)
-                names = [n.decode() for n in ACTION_NAMES.findall(raw)]
-                act.name = next((n for n in names if len(names) == 1 or n in (act.name, act.name[:-4])), act.name)
             if new.use_fake_user != rec[4]:          # loading clears it
                 new.use_fake_user = rec[4]
             # the record it was read with, so the next read finds no change; its digest as it is now

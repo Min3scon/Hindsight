@@ -16,7 +16,6 @@ _ID_RUNTIME = (b"recalc", b"recalc_up_to_undo_push", b"recalc_after_undo_push", 
 # a char array of at least this many is a name or path: Blender reads it up to its end (5.0 writes a brush
 # asset's catalog name with what is after its end as it was in memory); shorter ones can be small numbers
 _TEXT_MIN = 32
-ACTION_NAMES = re.compile(rb"AC\0\0.{60}(?:.{8})?AC([^\0]+)", re.S)        # in a snapshot (5.x: a longer block head)
 # structs left out whole: custom properties (the D151 writer puts them back), and #496: the file a datablock was
 # appended from, which nobody can edit and 4.2 writes for one a jump makes again (a temporary file, new each time)
 _LEFT_OUT = (b"IDProperty", b"LibraryWeakReference")
@@ -99,7 +98,7 @@ def _ptr_words(n: int, info: tuple, sdna: int):
     return b[(b % 8 == 0) & (b < n - n % 8)] // 8
 
 
-def _digest(raw: bytes, blocks: list, info: tuple = ((), {}), names: bool = True) -> bytes:
+def _digest(raw: bytes, blocks: list, info: tuple = ((), {})) -> bytes:
     """The hash of a snapshot's own blocks (not the file's: GLOB holds the .blend's path), with every
     block address (memory addresses, which change when Blender allocates the data again) and every
     pointer to one replaced by the block's number, and every pointer to nothing written by 0 (Blender reads
@@ -141,7 +140,7 @@ def _digest(raw: bytes, blocks: list, info: tuple = ((), {}), names: bool = True
             r = (a + size * np.arange((n - hs) // size))[:, None] + np.arange(m)
             r = r[r[:, -1] < 8 * k]
             u8 = words.view(np.uint8)
-            u8[r[np.cumsum(u8[r] == 0, axis=1) > 0] if names or code != b"AC\0\0" else r] = 0     # (names: False: not an action's)
+            u8[r[np.cumsum(u8[r] == 0, axis=1) > 0]] = 0
         body = words.tobytes() + raw[pos + hs + 8 * k:pos + n]
         z = raw.find(b"\0", pos + hs, pos + n) if code == b"DATA" and s == 0 else -1
         if z >= pos + n - 4:    # a string: 4.2 rounds its block up to 4 bytes, the rest as it was in memory
