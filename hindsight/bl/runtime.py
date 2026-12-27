@@ -248,6 +248,11 @@ class suspended:
 # A Python thread beside operators under temp_override crashes Blender up to 5.0 (#448): a step holding meshes (#497)
 # is written on the main thread there.
 MESH_STEPS_ON_MAIN = bpy.app.version < (5, 1, 0)
+# #481: any Python thread of ours can crash it there (its PyC_IsInterpreterActive takes that thread's Python for its
+# own), so there is none: the engine's threads, which hold no Python, make the blobs (persistence.write_ready,
+# Packer.pack_ready).
+NO_THREADS = bpy.app.version < (5, 1, 0)
+persist.PYTHON_THREADS[0] = not NO_THREADS
 
 
 def step_payload(entry):
@@ -256,11 +261,11 @@ def step_payload(entry):
     thread), and `.on_main` where that thread isn't safe. The step is taken now: the packer may pack the entry meanwhile."""
     st, blob = entry.step, entry.blob
 
-    def fn():
+    def fn(**later):
+        from ..core.step import Made, step_to_bytes  # local: tests patch core.step.step_to_bytes
         if blob is not None:
-            return blob
-        from ..core.step import step_to_bytes  # local: tests patch core.step.step_to_bytes
-        return step_to_bytes(st, JOURNAL_CODEC, 0)
+            return Made(blob) if later else blob
+        return step_to_bytes(st, JOURNAL_CODEC, 0, **later)
     fn.size = entry.nbytes()
     fn.op, fn.step = persist._group(entry), st
     fn.on_main = MESH_STEPS_ON_MAIN and st is not None and bool((st.extra or {}).get("_snapshots"))
@@ -1604,7 +1609,7 @@ def pack_idle_states(wait: bool = False) -> int:
             if job is not None and st.finish_pack(job, topopack.pack_all(job)):
                 done += 1
         return done
-    if not _PACKING:
+    if not _PACKING and not NO_THREADS:        # up to 5.0 (#481) it stays unpacked in memory: 1 to 3 %
         for uid, st in _STATES.items():
             job = _pack_job(st)
             if job is not None:
@@ -1619,6 +1624,8 @@ def pack_idle_states(wait: bool = False) -> int:
 
 def _maybe_pack() -> None:
     p = packer
+    if p is not None:
+        p.pack_ready()
     idle = p._user_idle_for() if p is not None else TOPO_PACK_IDLE_S
     if _PACKING or (idle >= TOPO_PACK_IDLE_S and not _DIRTY and not stroke_running()):
         pack_idle_states()
@@ -1626,7 +1633,12 @@ def _maybe_pack() -> None:
 
 def tick() -> float:
     """Commits each stroke as it ends (or once updates settle). Never raises."""
+    from . import persistence
     busy = False
+    try:
+        persistence.write_ready()       # #481; not in _tick_once: what waits is written with the recorder off too
+    except Exception as e:
+        log.error_once(("write_ready", str(e)), f"crash-recovery journal error: {e}", e)
     try:
         if UNWRITTEN["why"] is not None:
             why, UNWRITTEN["why"] = UNWRITTEN["why"], None
@@ -1650,7 +1662,7 @@ def tick() -> float:
         movie.follow_new_steps()        # #107; the camera check has its own timer now (#113, camrig.start)
     except Exception as e:
         log.error_once(("movie_follow", str(e)), f"Movie Mode error: {e}", e)
-    return 0.02 if (_DIRTY or busy) else 0.1
+    return 0.02 if (_DIRTY or busy or persistence._JW["jobs"]) else 0.1
 
 
 OP_GROUP = [None]             # [first step number] while one operator's changes are recorded (D52)
@@ -4017,7 +4029,7 @@ def register() -> None:
         bpy.app.timers.register(tick, first_interval=0.5, persistent=True)
     global packer
     try:
-        packer = Packer()
+        packer = Packer(threaded=not NO_THREADS)
     except Exception as e:
         log.warn(f"background packing unavailable, packing inline: {e}")
         packer = None

@@ -27,6 +27,7 @@ MAIN = threading.get_ident()
 def setup(big=0):
     H.fresh()
     SETTINGS.crash_recovery = "INTERRUPTED"
+    runtime.NO_THREADS = False          # the helper itself is what is tested, on every version (#481)
     persistence.BIG_RECORD[0] = big
 
 

@@ -13,6 +13,7 @@ Crash Recovery (``SETTINGS.crash_recovery``):
 """
 from __future__ import annotations
 
+import collections
 import contextlib
 import binascii
 import errno
@@ -33,7 +34,7 @@ import bpy
 from ..core import journal, persist
 from ..core.journal import Journal
 from ..core.registry import Registry
-from ..core.step import ids_in
+from ..core.step import Made, ids_in
 from ..core.types import SETTINGS
 from . import guard, idmap, log, runtime
 
@@ -277,7 +278,8 @@ def current_journal():
 # newest records still waiting, so the journal recovery reads is always a prefix of what was written.
 BIG_RECORD_DEFAULT = 4 << 20     # a step held with this many bytes or more is journaled by the helper
 BIG_RECORD = [BIG_RECORD_DEFAULT]
-_JW = {"q": None, "thread": None, "error": None}
+# Up to Blender 5.0 (#481) no helper thread: the engine makes the bytes, the next tick writes them (write_ready).
+_JW = {"q": None, "thread": None, "error": None, "jobs": collections.deque()}
 _JLOCK = threading.Lock()        # one writer at a time into the journal file
 
 
@@ -305,8 +307,26 @@ def _writer_queue():
     return q
 
 
+def write_ready(wait: bool = False) -> None:
+    """Up to Blender 5.0: write the waiting records whose bytes are ready, in order (all of them with wait)."""
+    jobs = _JW["jobs"]
+    while jobs and (wait or jobs[0][3].done()):
+        j, rtype, header, job, fn = jobs.popleft()
+        def bytes_of(job=job, fn=fn):
+            try:
+                return job.result()
+            except Exception:
+                return fn()
+        try:
+            _write(j, rtype, header, bytes_of)      # notes one that is lost, like any other record (#644)
+        except Exception as e:
+            _JW["error"] = e
+            runtime.unwritten(e)
+
+
 def drain_journal_writer() -> None:
     """Wait until every record handed to the helper is in the journal (main thread)."""
+    write_ready(wait=True)
     q = _JW["q"]
     if q is not None:
         q.join()
@@ -316,9 +336,9 @@ def drain_journal_writer() -> None:
 
 
 def _stop_journal_writer() -> None:
+    drain_journal_writer()
     q, t = _JW["q"], _JW["thread"]
     if q is not None and t is not None and t.is_alive():
-        drain_journal_writer()
         q.put(None)
         t.join(timeout=10.0)
     _JW["q"] = _JW["thread"] = None
@@ -674,6 +694,10 @@ def _on_journal(rtype, header, payload_fn=None) -> None:
     q = _JW["q"]
     if getattr(payload_fn, "on_main", False):
         drain_journal_writer()                 # the records stay in order
+    elif runtime.NO_THREADS and (_JW["jobs"] or getattr(payload_fn, "size", 0) >= BIG_RECORD[0]):
+        job = payload_fn(later=True) if hasattr(payload_fn, "size") else Made(payload_fn() if payload_fn else b"")
+        _JW["jobs"].append((j, rtype, header, job, payload_fn))
+        return
     elif (q is not None and q.unfinished_tasks) or getattr(payload_fn, "size", 0) >= BIG_RECORD[0]:
         _writer_queue().put((j, rtype, header, payload_fn))       # R079: encoded and written by the helper
         return

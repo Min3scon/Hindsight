@@ -15,6 +15,9 @@ With Global history, going back with the slider past an added shape key no longe
 Going back with the slider in a file saved by an earlier version no longer cuts steps at the place where a mesh got its first UV map (#984).
 Opening a file with unused data kept by a fake user (a mesh, a brush, a material) no longer makes Blender crash, at once or a while later (#868).
 In Blender 5, moving the slider back and forward over Shade Auto Smooth no longer loses its node group and the steps after it. Such a group is also still there after saving and opening with the slider at a place that doesn't use it.
+
+Blender 5.0 and older could close by itself while Hindsight was on (#481). Hindsight's background work there no longer runs in Python, so it can't happen that way any more.
+
 Deleting a material whose nodes have keyframes no longer crashes Blender 4.4 and newer a moment later (#899).
 The first change of a material, an action or particle settings that several objects use is recorded: before, in a file just opened or just switched on, only the second change became a step, and the first was lost. What changed on a shared material while recording was off is one step once the whole file is switched on again, in the history of an object that recorded it before.
 A colour ramp, a curve (in nodes, modifiers and the view's colour management), a bevel's custom profile, the Normal node's direction and a light's nodes are recorded (#727). A file from an older version opens without a step for them. Still not recorded: a new keyframe in a light's nodes, and Video Editor strips (the notes in the panel say so when the scene has one, #732).
