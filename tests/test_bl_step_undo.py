@@ -60,12 +60,14 @@ def edit():
 
 
 def last_frame():
-    """Shift+Right Arrow: Blender keeps its undo entry (the new Step, the old objects) before it calls the handlers"""
+    """Shift+Right Arrow: Blender keeps its undo entry (the new frame, the old Step and objects) before the frame is evaluated"""
+    was = C.scene.hindsight.movie_step
     movie._BUSY[0] = True
     C.scene.frame_set(C.scene.frame_end)
+    C.scene.hindsight.movie_step = was
     O.ed.undo_push(message="Jump to Endpoint")
     movie._BUSY[0] = False
-    movie.on_frame_change(C.scene)
+    C.scene.frame_set(C.scene.frame_end)
 
 
 def typed(value, edits=0, lapse=True, again=False):
@@ -110,6 +112,10 @@ def typed(value, edits=0, lapse=True, again=False):
     check("typed", value)
     for what, g in (("undo", n), ("redo", value), ("undo", n), ("redo", value), ("undo", n)):
         getattr(O.ed, what)()
+        if lapse and what == "undo":        # the window evaluates the entry's frame now, and calls no frame handler
+            movie._BUSY[0] = True
+            C.scene.hindsight.movie_step = n
+            movie._BUSY[0] = False
         check(what, g)
     ob = bpy.data.objects["Cube"]
     do("Move", lambda: setattr(ob.location, "z", 3.0))
