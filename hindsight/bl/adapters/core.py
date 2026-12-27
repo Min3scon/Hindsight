@@ -217,9 +217,9 @@ SHOWN = ("materials", "worlds", "lights", "textures", "images")      # Blender m
 HELD = ".hindsight-gone"
 
 
-def set_aside(coll: str, idb) -> bool:
+def set_aside(coll: str, idb, state: str = "") -> bool:
     """#1035: Blender's preview thread reads on in a removed datablock and crashes. So one with a preview stays, empty, without
-    a user and under a hidden name (HELD): the way forward takes it again, a save leaves it out. False: remove it.
+    a user and under a hidden name and id (HELD): only take_again finds it, a save leaves it out. False: remove it.
     shortcut: an image keeps its pixels until the file is opened again; free them if that gets big."""
     if coll not in SHOWN or not idb.preview:
         return False
@@ -235,6 +235,7 @@ def set_aside(coll: str, idb) -> bool:
             idb.image = None
         idb.asset_clear()
         idb.use_fake_user = False
+        idb[idmap.UID_PROP] = f"{HELD}{idb.get(idmap.UID_PROP)}{state}"
         idb.name = HELD
     return True
 
@@ -247,15 +248,16 @@ def keep_paint(old, new) -> None:
         new.pixels.foreach_set(px)
 
 
-def take_again(idb, name: str, fake: bool) -> None:
-    """#1035: an image, texture or light set aside, as it was. An image painted on without a save: the picture its snapshot
-    makes, as one made anew has it (the strokes' own records follow)."""
-    idb.name, idb.use_fake_user = name, fake
-    note_name(idb, name)
-    if (u := idb.pop(HELD, None)) is not None:
-        idb.image = idmap.find(u)
-    if getattr(idb, "is_dirty", False):
-        idb.reload()
+def take_again(uid: str, name: str, state: str = ""):
+    """#1035: the datablock set aside for this id (in this state), or None. An image painted on without a save: the picture
+    its snapshot makes, as one made anew has it (the strokes' own records follow)."""
+    if (idb := idmap.find(HELD + uid + state)) is not None:
+        idb[idmap.UID_PROP], idb.name = uid, name
+        if (u := idb.pop(HELD, None)) is not None:
+            idb.image = idmap.find(u)
+        if getattr(idb, "is_dirty", False):
+            idb.reload()
+    return idb
 
 
 def _note_ref(owner, path: str, ref, found, aid: str, apath: str) -> None:

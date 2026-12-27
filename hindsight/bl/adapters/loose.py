@@ -53,10 +53,14 @@ def _unused(idb) -> bool:
     return idb.library is None and idb.users - int(bool(idb.use_fake_user)) <= 0
 
 
+# which recorded state a datablock is set aside in (a material's or world's: "", its record is written into it)
+_state = lambda rec: str(hash(rec[2])) if rec else ""
+
+
 def _remove(coll: str, idb, aside: bool = False) -> None:
     """Remove a datablock from the file (cache files and paint curves have no remove(): batch_remove), or set it aside."""
     c = getattr(bpy.data, coll)
-    if not (aside and set_aside(coll, idb)):
+    if not (aside and set_aside(coll, idb, _state(_SNAPS.get(idb.get(idmap.UID_PROP), (0, None))[1]))):
         c.remove(idb) if hasattr(c, "remove") else bpy.data.batch_remove([idb])
 
 
@@ -298,30 +302,36 @@ def _snapshots_back(values: dict, recorded=None, replace: bool = False, colls: b
         uid = path[len(SNAP_PREFIX):]
         old = idmap.find(uid)
         c = _SNAPS.get(uid)
-        back = old is not None and old.name.startswith(HELD)
-        here = old is not None and not back
-        if (not colls and here != replace) or (here and c is not None and c[1] == rec):
+        if (not colls and (old is not None) != replace) or (old is not None and c is not None and c[1] == rec):
             continue
         _LOOSE_GONE.pop(uid, None)
         try:
+            raw = _unb64(rec[2])
+            want = _digest(raw, multires.blend_blocks(raw), _DINFO.get(rec[1], ((), {})))
             if old is not None:
-                if back:                # the same one, if it is as recorded then; else made anew
-                    take_again(old, rec[3], rec[4])
-                    idmap.note(old, uid)
                 now = _take(rec[0], old, None, bool(c is not None and c[3]))
-                raw = _unb64(rec[2])
-                if now[2] == _digest(raw, multires.blend_blocks(raw), _DINFO.get(rec[1], ((), {}))):
+                if now[2] == want:
                     now[1] = rec
                     _SNAPS[uid] = now
                     continue
-            new = _load_snapshot(uid, rec, values, recorded)
+            new = take_again(uid, rec[3], _state(rec))
+            if new is not None:
+                was, new.use_fake_user = old and old.name, rec[4]
+                if old is not None:
+                    old.name = "?"          # (the name counts in the digest)
+                new.name = rec[3]
+                if _take(rec[0], new, None, False)[2] != want:      # not as recorded then: made anew
+                    set_aside(rec[0], new, "?")
+                    new = None
+                    if old is not None:
+                        old.name = was
+            new = new or _load_snapshot(uid, rec, values, recorded)
             if new is None:
                 continue
             if old is not None:
                 keep_paint(old, new)
                 old.user_remap(new)
                 idmap.unnote(old)
-                old.pop(idmap.UID_PROP, None)
                 _remove(rec[0], old, True)
             new[idmap.UID_PROP] = uid
             idmap.note(new, uid)
@@ -435,17 +445,16 @@ def _make_loose_again(values: dict, recorded=None) -> None:
             if not path.startswith(pre) or not isinstance(v, dict):
                 continue
             uid = path[len(pre):]
-            meta = _loose_meta(uid, values, recorded)
-            if (idb := idmap.find(uid)) is not None:
+            if idmap.find(uid) is not None:
                 _LOOSE_GONE.pop(uid, None)
-                idb.use_fake_user |= bool(meta and meta[2] and idb.name.startswith(HELD))
                 continue
+            meta = _loose_meta(uid, values, recorded)
             if meta is None or meta[0] != kind:
                 log.warn(f"a {kind} datablock can't be made again: its details weren't recorded")
                 continue
             try:
                 coll = getattr(bpy.data, _LOOSE_COLL[kind])
-                idb = coll.new(meta[1], meta[3]) if kind == "ng" else coll.new(meta[1])
+                idb = take_again(uid, meta[1]) or (coll.new(meta[1], meta[3]) if kind == "ng" else coll.new(meta[1]))
                 idb[idmap.UID_PROP] = uid
                 idmap.note(idb, uid)
                 note_name(idb, meta[1])
@@ -479,7 +488,7 @@ def _queue_loose_removals(sc, values: dict) -> None:
         want = set(want)
         for kind in kinds:
             for idb in list(getattr(bpy.data, _LOOSE_COLL.get(kind, kind), ())):   # (4.2: no annotations)
-                if idb.library is not None or (kind == "tx" and idb.name == TEXT_NAME):
+                if idb.library is not None or idb.name.startswith(HELD) or (kind == "tx" and idb.name == TEXT_NAME):
                     continue
                 u = idmap.uid_of(idb)
                 if u and u not in want:
