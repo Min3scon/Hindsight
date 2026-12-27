@@ -1437,8 +1437,11 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
                         if read[mu] is not None:
                             snaps[ou], rest = read[mu]
                             body = dict(body, mesh=rest)    # #497: Blender doesn't save a mesh nothing uses
-                        own = rt.reg().history_for(ou)
-                        if own is not None and isinstance(body, dict):      # #1060: the step of its own this mesh is of
+                        own, has, s = rt.reg().history_for(ou), rt._STATES.get(ou), snaps.get(ou)
+                        from numpy import array_equal
+                        # #1060: the step of its own this mesh is of; none where the history stands at another mesh (Ctrl+Z, redo)
+                        if own is not None and isinstance(body, dict) and (s is None or has is None or not has.counts or (
+                                has.counts == s.counts and all(array_equal(has.arrays.get(k), v) for k, v in s.arrays.items()))):
                             body = dict(body, at=own.entries[own.cursor - 1].seq if own.cursor else 0)
                     if ou in new_set:
                         by_adapter["scene"][f"body:{ou}"] = (MISSING, body if body is not None else MISSING)
