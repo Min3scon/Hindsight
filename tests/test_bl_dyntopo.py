@@ -8,6 +8,7 @@ changes here are turning Dyntopo on (it triangulates the mesh) and edits made in
 visits with Dyntopo on (a subdivision and a move). Real strokes: tests_ui/scenarios/s_dyntopo.py."""
 import os, sys; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import hashlib
+import tempfile
 from types import SimpleNamespace
 
 import bpy
@@ -1052,6 +1053,82 @@ def test_once_hindsight_wrote_the_mesh_the_keys_are_its_own():
     assert not runtime.undo_is_blenders(C.active_object)
 
 
+class Window:
+    """bpy as in Blender's window for runtime: what it hands to a timer waits in `later`."""
+    def __init__(self):
+        self.later = []
+        self.app = SimpleNamespace(background=False, timers=SimpleNamespace(register=lambda f, **k: self.later.append(f)))
+
+    def __getattr__(self, name):
+        return getattr(bpy, name)
+
+
+def put_back_after(act):
+    """#619: Blender's undo of a jump leaves the sphere with its last shape at the slider's first place, and a timer
+    puts the right one back. The add-on's tick comes before it, then `act`. Gives how many steps act made."""
+    H.fresh()
+    prefs.FORCE["record_dyntopo"], prefs.FORCE["record_scope"] = False, "EVERYTHING"
+    datarec.set_file_tracked(True)
+    bpy.ops.ed.undo_push(message="Start")
+    bpy.ops.mesh.primitive_uv_sphere_add("EXEC_DEFAULT", True, segments=16, ring_count=8)
+    shape = lambda: meshio.read_channel(C.active_object.data, meshio.POSITION_KEY).copy()
+    steps = lambda: {id(e): e.load().label for h in runtime.reg().histories.values() for e in h.entries}
+
+    def blenders_undo():
+        with runtime.suspended():
+            C.active_object.data.vertices.foreach_set("co", last.ravel())
+            C.active_object.data.update()
+        runtime._after_native_undo()
+        runtime._TRACK.update(name=None, uid=None, mode=None)      # the sphere was gone: the tick meets it anew
+
+    for c in "Sxx":
+        click(c)
+    last = shape()
+    while click("z")[0]:
+        pass
+    first, old, window, app = shape(), steps(), Window(), runtime.bpy
+    assert len(old) >= 2 and not np.array_equal(first, last)
+    runtime.bpy = window
+    try:
+        blenders_undo()
+        assert window.later and np.array_equal(shape(), last)
+        runtime._tick_once()
+        assert steps() == old, ("the undo's own difference is no step", steps())
+        if act == "undo":
+            blenders_undo()
+            runtime._tick_once()
+        elif act == "save":
+            with tempfile.TemporaryDirectory() as d:
+                bpy.ops.wm.save_as_mainfile(filepath=os.path.join(d, "a.blend"), copy=True)
+        elif act == "operator":
+            bpy.ops.object.mode_set(mode="OBJECT")
+            bpy.ops.object.modifier_add(type="DISPLACE")
+            bpy.ops.object.modifier_apply(modifier=C.active_object.modifiers[0].name)
+            click("S")
+        elif act:
+            click(act)
+        after, made = shape(), len(steps().keys() - old.keys())
+        for f in window.later:
+            f()
+        assert np.array_equal(shape(), after if made else last if runtime.history_of(C.active_object).cursor else first), (act, made, "the mesh has the shape of its place")
+        click("S")
+        assert len(steps().keys() - old.keys()) == made, ("made after the timer", steps())
+        assert made or steps() == old
+        return made
+    finally:
+        runtime.bpy = app
+
+
+def test_a_mesh_waiting_to_be_put_back_cuts_no_step():
+    for act in ("", "undo", "save"):
+        assert put_back_after(act) == 0, act
+
+
+def test_a_change_before_the_mesh_is_put_back_is_a_step():
+    for act in ("x", "operator"):
+        assert put_back_after(act) == 1, act
+
+
 def test_a_visit_that_changes_nothing_leaves_nothing():
     """#579: who only looks (a mesh of triangles, Dyntopo on and off, or everything taken back with Ctrl+Z) gets no
     step, with or without earlier ones, and an undone step stays. Blender 4.2 gives the vertices back in another
@@ -1183,6 +1260,7 @@ if __name__ == "__main__":
               test_the_keys_at_the_edges_of_a_visit,
               test_a_visit_that_changes_nothing_leaves_nothing, test_a_stroke_in_a_visit_is_known_without_reading_the_mesh,
               test_once_hindsight_wrote_the_mesh_the_keys_are_its_own,
+              test_a_mesh_waiting_to_be_put_back_cuts_no_step, test_a_change_before_the_mesh_is_put_back_is_a_step,
               test_changed_with_dyntopo_while_recording_is_off):
         H.run(t)
     prefs.FORCE["record_dyntopo"] = None
