@@ -176,9 +176,9 @@ def moved_on_unrecorded(read): return moved_on(read, False)
 
 
 def other_and_back(read):
-    """The copy itself gets other data and then its own again before it is deleted: nobody else used it, so it points again when it comes back."""
+    """The copy itself gets other data and then its own again before it is deleted together with Target: nobody else used it, so it points again when it comes back."""
     copy, mine = D.objects["Copy"], D.objects["Copy"].data
-    def kill(): D.objects.remove(D.objects["Copy"])
+    def kill(): D.batch_remove([D.objects[n] for n in ("Target", "Copy")])
     for f in (lambda: setattr(copy, "data", D.objects["Source"].data), lambda: setattr(copy, "data", mine), kill): E.act(f)
     h, was = runtime.reg().history_for(idmap.uid_of(bpy.context.scene)), steps()
     runtime._goto_history(h, len(h.entries) - 1, True); E.look()
