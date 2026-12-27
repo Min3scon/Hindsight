@@ -2135,9 +2135,15 @@ def note_jump(hists: dict, values_before: dict, values_after: dict, meshes: dict
     not redone are dropped: a new jump starts a new line of redo. movie: of Create time lapse, whose frames move the
     cursors on without a jump of their own (they needn't be where it left them): movie.lapse_mark before and after."""
     drop_undone_jumps()
-    _JUMPS.append({"hists": {k: list(v) for k, v in hists.items()}, "vb": values_before,
+    of = _rt().reg().histories
+    _JUMPS.append({"hists": {k: [*v[:2], _steps(of.get(k))] for k, v in hists.items()}, "vb": values_before,
                    "va": values_after, "meshes": dict(meshes or {}), "undone": False, "movie": movie})
     del _JUMPS[:-_jumps_max()]
+
+
+def _steps(h):
+    """Which steps h has: one cut and another made leave their number as it was (#1018)."""
+    return h and (len(h.entries), h.entries[-1].seq if h.entries else 0)
 
 
 def _jumps_max() -> int:
@@ -2179,7 +2185,7 @@ def _jump_matches(j, seen: dict) -> bool:
     back = not j["undone"]
     for hid, (cb, ca, n) in j["hists"].items():
         h = rt.reg().histories.get(hid)
-        if h is None or len(h.entries) != n or h.cursor != (ca if back else cb) and not j.get("movie"):
+        if h is None or _steps(h) != n or h.cursor != (ca if back else cb) and not j.get("movie"):
             return False
     if j.get("movie"):
         from . import movie
