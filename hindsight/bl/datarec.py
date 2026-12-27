@@ -1102,6 +1102,8 @@ def _diff(old: dict, new: dict, hidden: dict | None = None) -> dict:
             failed.add(aid)
             continue
         (out if changed else hidden)[k] = (a, b)
+        if not changed and k[1].startswith(adapters.keys.SNAP_PREFIX):
+            old[k] = b          # #426: known from now on (a itself stays: a step may hold it)
     if any(_plays(k[1]) for k in out.keys() - _moves_only(out)):       # (another object records the action now: no change)
         # #681, #682: a value that a driver or a keyframe takes over or gives back goes with the step that does it
         out.update((k, ch) for k, ch in hidden.items() if not adapters.same(*ch, k[1]))

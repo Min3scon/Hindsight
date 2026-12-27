@@ -326,8 +326,7 @@ class Adapter:
         (a step from before #715 holds the number a driver had set)."""
         if path.startswith(SNAP_PREFIX) and isinstance(old, list) and isinstance(new, list) \
                 and len(old) == len(new) == 6 and old[5] == new[5]:
-            old[3:5] = new[3:5]     # #426: a node group's name and fake user are no step of their own
-            return False
+            return False            # #426: a node group's name and fake user are no step of their own (datarec._diff keeps them)
         return _without_animated(old, new, path)
 
 
