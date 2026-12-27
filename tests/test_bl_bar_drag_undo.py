@@ -406,6 +406,58 @@ def test_animated_ones_are_found_again_too():
             u.close()
 
 
+def test_an_action_set_aside_is_in_nobodys_way():
+    """#1035: while a light's action is set aside: orphans purged make no step, and an action picked for another light is saved."""
+    import os
+    import tempfile
+    from hindsight.bl.adapters.core import HELD
+    two_objects(True)
+    D = bpy.data
+
+    def make():
+        li = D.lights.new("Li", "SPOT")
+        li.use_fake_user = True
+        li.preview_ensure()
+        for f in (1, 50):
+            li.energy = f
+            li.keyframe_insert("energy", frame=f)
+
+    def hidden():
+        return [a for a in D.actions if a.name.startswith(HELD)]
+
+    def saved_with(name, a):
+        li = D.lights.new(name, "SPOT")
+        li.use_fake_user = True
+        li.animation_data_create().action = a
+        if hasattr(a, "slots"):
+            li.animation_data.action_slot = a.slots[0]
+        path = os.path.join(tempfile.mkdtemp(), "saved.blend")
+        bpy.ops.wm.save_as_mainfile(filepath=path, copy=True)
+        with D.libraries.load(path) as (there, _):
+            return list(there.actions)
+    u = RealUndo()
+    try:
+        u.op("make", make)
+        one = runtime.scrub_info(C)["len"]
+        u.op("change", lambda: setattr(D.lights["Li"], "color", (1, .5, .25)))
+        before, n = ids(), runtime.scrub_info(C)["len"]
+        bar([n, one])
+        D.orphans_purge(do_local_ids=True, do_linked_ids=True, do_recursive=False)
+        look()
+        assert [a.users for a in hidden()] == [0], "the light set aside is gone, its action is left"
+        for path in ([one, n], [n, 0], [0, one]):
+            bar(path)
+            assert ids() == before, f"purged, {path}: {ids()}, not {before}"
+        bar([one, n, one])
+        there = saved_with("Li2", D.actions["LiAction"])
+        assert there == ["LiAction"], f"the visible one picked, in the file: {there}"
+        a = next(a for a in hidden() if a.users)
+        there = saved_with("Li3", a)
+        assert a.name in there and "LiAction" in there, f"{a.name} picked, in the file: {there}"
+    finally:
+        u.close()
+
+
 def test_a_material_set_aside_is_in_no_other_objects_slot():
     """#1035: A's slider back over the making of a material B used too: B's slot got the empty one set aside."""
     two_objects(False)
@@ -446,6 +498,6 @@ def test_a_material_set_aside_is_in_no_other_objects_slot():
 
 
 if __name__ == "__main__":
-    for t in (test_there_and_back_over_a_change_sets_one_copy_aside, test_animated_ones_are_found_again_too, test_a_material_set_aside_is_in_no_other_objects_slot, test_an_image_a_texture_and_a_light_are_taken_again_as_they_were, test_what_blender_makes_a_picture_of_is_set_aside_not_removed, test_an_undo_that_ends_in_a_mode_loses_no_step, test_undo_history_to_a_place_no_step_shows, test_a_mode_seen_inside_an_undo_makes_no_step, test_there_and_back, test_to_the_start, test_one_step_back, test_there_and_back_over_moves_is_no_entry):
+    for t in (test_an_action_set_aside_is_in_nobodys_way, test_there_and_back_over_a_change_sets_one_copy_aside, test_animated_ones_are_found_again_too, test_a_material_set_aside_is_in_no_other_objects_slot, test_an_image_a_texture_and_a_light_are_taken_again_as_they_were, test_what_blender_makes_a_picture_of_is_set_aside_not_removed, test_an_undo_that_ends_in_a_mode_loses_no_step, test_undo_history_to_a_place_no_step_shows, test_a_mode_seen_inside_an_undo_makes_no_step, test_there_and_back, test_to_the_start, test_one_step_back, test_there_and_back_over_moves_is_no_entry):
         H.run(t)
     H.finish()
