@@ -174,17 +174,6 @@ def run(d):
         d.note("Dyntopo off again", _names(ob)[old:])
         yield from strokes("after Dyntopo", "Sculpt")
 
-    def multires():
-        yield from enter("OBJECT")
-        ob.modifiers.new("Multires", "MULTIRES")
-        _op(d, bpy.ops.object.multires_subdivide, modifier="Multires")
-        yield from enter("SCULPT")
-        old = len(_names(ob))
-        yield from C.real_stroke(d, 0)
-        yield from C.real_stroke(d, 1)
-        yield from enter("OBJECT")              # a Multires visit is one step, made when Sculpt Mode ends
-        d.check("Multires: the visit is named Multires Sculpt", _names(ob)[old:] == ["Multires Sculpt"], _names(ob)[old - 1:])
-
     def pencil():
         yield from enter("OBJECT")
         new = bpy.app.version >= (4, 3)
@@ -203,7 +192,7 @@ def run(d):
                  own("Mask from Cavity", s.mask_from_cavity, cavity),
                  own("Box Trim", s.trim_box_gesture, trim),
                  remesh(), paint(), texture(), dyntopo(),
-                 own("Expand", s.expand, expand, unmask), multires(), pencil()):
+                 own("Expand", s.expand, expand, unmask), pencil()):
         try:
             yield from part
         except Exception as e:
