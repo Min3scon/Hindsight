@@ -940,6 +940,59 @@ def test_the_first_keys_in_one_go_and_then_a_key():
         ends_of_a_key([tree], [[0.0]])
 
 
+@both
+def test_the_action_taken_away_after_a_slider_move_at_another_frame():
+    """The step that takes the action away holds the number typed at frame 1, not what the curve played at frame 10."""
+    assert typed(0.7) == 1
+    to_frame_10()
+    there_and_back()
+    before = steps()
+    tree().animation_data_clear()
+    done("Clear")
+    done()
+    assert before < steps(), before - steps()
+    before = steps()
+    go(-1)
+    done()
+    shows(0.7)
+    assert steps() == before, (before - steps(), steps() - before)
+
+
+@both
+def test_the_place_before_a_key_at_another_frame_shows_the_curve():
+    C.scene.frame_set(5)
+    done()
+    played = out().default_value
+    to_frame_10()
+    assert abs(out().default_value - played) > 0.1
+    key_in_one_go(0.9)
+    done("Value")
+    done()
+    C.scene.frame_set(5)
+    done()
+    before = steps()
+    go(-1)
+    done()
+    shows(played)
+    assert steps() == before, (before - steps(), steps() - before)
+
+
+def test_a_colour_with_one_keyed_channel_typed_and_keyed_whole_in_one_go():
+    """The channels no curve plays come back as they were typed."""
+    def sock():
+        return tree().nodes["RGB"].outputs[0]
+    path = PATH.replace("Value", "RGB")
+    def one_channel():
+        tree().nodes.new("ShaderNodeRGB").name = "RGB"
+        for frame, v in ((1, 0.0), (20, 1.0)):
+            sock().default_value = (0.25, v, 0.75, 1.0)
+            tree().keyframe_insert(path, index=1, frame=frame)
+    for own in (False, True):
+        start(own, more=one_channel)
+        to_frame_10()
+        places_of_a_key((0.9, 0.8, 0.3, 1.0), sock, path, below=False)
+
+
 if __name__ == "__main__":
     for test in (test_a_drag_and_then_its_key_stay, test_the_curves_number_typed_after_a_slider_move_is_a_step,
                  test_the_number_shown_typed_on_a_hidden_object_makes_no_step, test_a_key_on_the_number_shown_keeps_it,
@@ -965,6 +1018,9 @@ if __name__ == "__main__":
                  test_a_colour_typed_and_keyed_in_one_go,
                  test_a_file_saved_and_opened_between_a_number_and_its_key,
                  test_an_error_in_what_a_step_holds_costs_no_step,
-                 test_an_error_while_an_old_curve_is_worked_out_costs_no_step):
+                 test_an_error_while_an_old_curve_is_worked_out_costs_no_step,
+                 test_the_action_taken_away_after_a_slider_move_at_another_frame,
+                 test_the_place_before_a_key_at_another_frame_shows_the_curve,
+                 test_a_colour_with_one_keyed_channel_typed_and_keyed_whole_in_one_go):
         H.run(test)
     H.finish()
