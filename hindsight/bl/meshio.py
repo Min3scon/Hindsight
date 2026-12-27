@@ -178,7 +178,47 @@ def _face_offsets(me, n_faces: int, n_corners: int) -> np.ndarray:
         return out
 
 
+class DamagedMesh(RuntimeError):
+    """The mesh's own numbers point outside it (a damaged file). It is not read."""
+
+
+_SOUND = {}         # {session_uid: element counts} of the meshes found sound
+
+
+def is_sound(me) -> bool:
+    """Every edge, corner and face number points inside the mesh. Reads only what is stored: Blender follows these
+    numbers without a check in all it derives from them (triangles, normals, BMesh)."""
+    c = counts(me)
+    fo = np.zeros(c["FACE"] + 1, np.int64)
+    if c["FACE"]:
+        starts = np.empty(c["FACE"], np.int32)
+        me.polygons.foreach_get("loop_start", starts)
+        fo[:-1], fo[-1] = starts, int(starts[-1]) + me.polygons[c["FACE"] - 1].loop_total
+        if int(np.diff(fo).min()) < 3:
+            return False
+    return adds_up(c, {POSITION_KEY: np.broadcast_to(np.float32(0), c["POINT"] * 3), FACE_OFFSETS_KEY: fo,
+                       EDGE_VERTS_KEY: _edge_verts(me, c["EDGE"]),
+                       CORNER_VERT_KEY: _corner_ints(me, ".corner_vert", "vertex_index", c["CORNER"]),
+                       CORNER_EDGE_KEY: _corner_ints(me, ".corner_edge", "edge_index", c["CORNER"])})
+
+
+def trust(me) -> None:
+    """A mesh Blender itself just wrote from Edit Mode: its numbers are sound."""
+    _SOUND[me.session_uid] = counts(me)
+
+
+def check_sound(me) -> None:
+    """DamagedMesh if the mesh can't be read safely. Looked at once per open and after a change of its element
+    counts, never per stroke. Nothing is repaired here: that can remove faces, so it is the user's to do."""
+    if _SOUND.get(me.session_uid) != counts(me):
+        if not is_sound(me):
+            raise DamagedMesh(f"the mesh '{me.name}' is damaged")
+        trust(me)
+
+
 def _topology_readers(me, c: dict) -> dict:
+    check_sound(me)         # every reading of a whole mesh comes through here
+
     def ev():
         return _edge_verts(me, c["EDGE"])
 
