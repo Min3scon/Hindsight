@@ -151,6 +151,7 @@ _BACK_IN: set = set()     # uids in _PAUSED whose visit Blender's undo went back
 # top of the jumped-to mesh. For these objects Ctrl+Z never falls back to Blender's undo, and a
 # Blender undo that lands outside the history is put back (see commit()).
 _WROTE: set = set()
+_PUT_BACK: set = set()   # uids whose mesh a timer puts back after Blender's undo (#619): till then the difference is no change
 NATIVE_UNDO_TEXT = ("Blender's own undo can't go back past a history jump in Sculpt or Vertex Paint "
                     "Mode, so it was reversed. Use Ctrl+Z or the slider")
 NATIVE_UNDO_EDIT_TEXT = ("Blender's own undo went to an Edit Mode state that isn't next to this object's "
@@ -215,6 +216,7 @@ def set_registry(r: Registry) -> None:
     _DIRTY.clear()
     _STROKE_SEEN.clear()
     _WROTE.clear()
+    _PUT_BACK.clear()
     _UID_CACHE.clear()
     _NATIVE_PENDING.clear()
     _BACK_IN.clear()
@@ -1035,7 +1037,7 @@ def commit(obj, label: str | None = None, mode: str | None = None, full: bool = 
         return None  # Edit Mode changes are grouped and recorded when leaving Edit Mode
     if (mode or obj.mode) == "TEXTURE_PAINT" and not texture_on():
         return None
-    if uid in _REG.disabled or is_excluded(obj):
+    if uid in _REG.disabled or is_excluded(obj) or uid in _PUT_BACK and _undo != "now":
         return None
     mode = _shared(mode or obj.mode)
     st = _STATES.get(uid)
@@ -1262,9 +1264,10 @@ def _put_back_after_native_undo(obj, st: MeshState, step: Step, text: str = NATI
     keys = {d.key for d in step.deltas} | set(st.removed) if step.kind == DELTA else {"__TOPO__"}
     if obj.mode == "EDIT":
         keys = {"__TOPO__"}       # in Edit Mode the edit mesh is written by leaving and entering it
-    name = obj.name
+    name, uid = obj.name, obj_uid(obj)
 
     def _later():
+        _PUT_BACK.discard(uid)
         ob = bpy.data.objects.get(name)
         if ob is not None:
             _write_state(ob, st, keys)
@@ -1274,6 +1277,7 @@ def _put_back_after_native_undo(obj, st: MeshState, step: Step, text: str = NATI
     if bpy.app.background:
         _later()                  # tests call the handler themselves, outside Blender's undo
     else:
+        _PUT_BACK.add(uid)
         bpy.app.timers.register(_later, first_interval=0.0)
     if not text:
         return
