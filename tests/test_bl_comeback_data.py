@@ -241,6 +241,8 @@ def test_shared_mesh_of_two_scenes_deleted():
         away = ob("BA"[first])
         D.scenes.new("Two").collection.objects.link(away)
         C.scene.collection.objects.unlink(away)
+        L.track_all()                       # the shown scene; the other one and its object too, as "Everything" does
+        L.datarec.set_tracked(away, True), L.datarec.set_tracked(D.scenes["Two"], True)
     try:
         for first in 0, 1:
             replay(lambda: setup(first), remove_data("A"), move("Z"))
