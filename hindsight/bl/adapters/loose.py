@@ -55,6 +55,7 @@ def _unused(idb) -> bool:
 
 def _remove(coll: str, idb) -> None:
     """Remove a datablock from the file (cache files and paint curves have no remove(): batch_remove)."""
+    materials.end_picture(idb)
     c = getattr(bpy.data, coll)
     c.remove(idb) if hasattr(c, "remove") else bpy.data.batch_remove([idb])
 

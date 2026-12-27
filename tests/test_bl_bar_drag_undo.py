@@ -198,7 +198,27 @@ def test_an_undo_that_ends_in_a_mode_loses_no_step():
     in_a_mode("EDIT", False)
 
 
+def test_a_picture_being_made_ends_before_its_datablock_goes():
+    """#1035: the module makes no pictures: a stand-in says one is being made. The engine set again is what ends it."""
+    from types import SimpleNamespace as N
+    from hindsight.bl.adapters import loose, materials
+    sets = []
+
+    class Render:
+        engine = property(lambda self: "X", lambda self, v: sets.append((v, "Seen" in bpy.data.materials)))
+    bpy.data.materials.new("Seen").preview_ensure()
+    bpy.data.materials.new("Unseen")
+    materials.bpy = N(context=N(scene=N(render=Render())))
+    try:
+        loose._remove("materials", bpy.data.materials["Unseen"])
+        assert not sets, "no picture of this one"
+        loose._remove("materials", bpy.data.materials["Seen"])
+    finally:
+        materials.bpy = bpy
+    assert sets == [("X", True)] and "Seen" not in bpy.data.materials, sets
+
+
 if __name__ == "__main__":
-    for t in (test_an_undo_that_ends_in_a_mode_loses_no_step, test_undo_history_to_a_place_no_step_shows, test_a_mode_seen_inside_an_undo_makes_no_step, test_there_and_back, test_to_the_start, test_one_step_back, test_there_and_back_over_moves_is_no_entry):
+    for t in (test_a_picture_being_made_ends_before_its_datablock_goes, test_an_undo_that_ends_in_a_mode_loses_no_step, test_undo_history_to_a_place_no_step_shows, test_a_mode_seen_inside_an_undo_makes_no_step, test_there_and_back, test_to_the_start, test_one_step_back, test_there_and_back_over_moves_is_no_entry):
         H.run(t)
     H.finish()
