@@ -625,15 +625,17 @@ def on_update(depsgraph) -> None:
     now = _now()
     scenes = _scene_uids_in(uids)
     mats = (bpy.types.Material, bpy.types.NodeTree, bpy.types.World)
+    users = None
     for u in depsgraph.updates:
         idv = u.id
         orig = getattr(idv, "original", idv)
         adapters.value_changed(orig)          # D117: its kept settings are read again
         if isinstance(orig, bpy.types.Action):      # a key changed without an operator: Blender doesn't say who plays it
-            who = [orig]
-            for x in who:                           # grows: up to the objects and scenes, by way of a light, a material, shape keys
-                if not isinstance(x, (bpy.types.Object, bpy.types.Scene)):
-                    who += bpy.data.user_map(subset=(x,)).get(x, set()) - {*who}
+            users = users or bpy.data.user_map()    # once: every call reads the whole file
+            who, new = set(), {orig}
+            while new:                              # up to the objects and scenes, by way of a light, a material, shape keys
+                who |= new
+                new = {y for x in new if not isinstance(x, (bpy.types.Object, bpy.types.Scene)) for y in users.get(x, ())} - who
             _DIRTY.update((ou, now) for ou in map(idmap.uid_of, who) if ou in uids)
         if isinstance(orig, mats):
             ou = adapters.material_changed(orig)   # D112: its object records it

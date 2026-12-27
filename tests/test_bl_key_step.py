@@ -1,6 +1,6 @@
 """A keyframe changed without an operator (a field in the Graph Editor's sidebar, an add-on, a script): Blender names only the
 action then, not the object that plays it. Each such change is one step and comes back; frame changes make none."""
-import os, sys, time; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+import faulthandler, os, sys, time; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import bpy
 import hindsight
 import tests.harness as H
@@ -134,7 +134,38 @@ def test_only_what_plays_the_action_is_compared():
     assert cube in datarec._DIRTY and p not in datarec._DIRTY, (cube, p, list(datarec._DIRTY))
 
 
+def test_two_lights_that_read_each_other():
+    """Their drivers make each a user of the other: the way up to the objects must end."""
+    H.fresh()
+    prefs.FORCE["record_scope"] = "EVERYTHING"
+    lights = [D.lights.new(n, "POINT") for n in ("La", "Lb")]
+    for li in lights:
+        C.collection.objects.link(D.objects.new(li.name, li))
+    for li, other in (lights, lights[::-1]):
+        d = li.driver_add("specular_factor").driver
+        v = d.variables.new()
+        d.expression = v.name
+        v.targets[0].id_type = "LIGHT"
+        v.targets[0].id = other
+        v.targets[0].data_path = "energy"
+    for frame in (1, 20):
+        C.scene.frame_set(frame)
+        lights[0].keyframe_insert("energy")
+    datarec.set_file_tracked(True)
+    timer()
+    datarec.finish_operation("Start")
+    before = steps()
+    faulthandler.dump_traceback_later(60, exit=True)      # without an end: red after a minute, not never
+    move_key(D.lights["La"], 1, 8)
+    C.view_layer.update()
+    faulthandler.cancel_dump_traceback_later()
+    assert {idmap.uid_of(D.objects[n]) for n in ("La", "Lb")} <= set(datarec._DIRTY)
+    timer()
+    assert steps()[:len(before)] == before and len(steps()) == len(before) + 1, (before, steps())
+
+
 if __name__ == "__main__":
     H.run(test_a_changed_key_is_one_step)
     H.run(test_only_what_plays_the_action_is_compared)
+    H.run(test_two_lights_that_read_each_other)
     H.finish()
