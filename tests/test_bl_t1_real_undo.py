@@ -13,13 +13,14 @@ Run: blender -b --factory-startup --python tests/test_bl_t1_real_undo.py (or tes
 import os, sys; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 import bpy
+import bmesh
 
 import tests.harness as H
 from tests import t1_gate_lib as L
 from tests import t1_ops as T
 from tests.t1_real_undo import RealUndo
 from hindsight.core import globaltl
-from hindsight.bl import datarec, idmap, runtime
+from hindsight.bl import datarec, idmap, movie, runtime
 from hindsight.bl import prefs
 
 C = bpy.context
@@ -163,7 +164,100 @@ def test_real_undo_and_redo_for_every_row():
             u.close()
 
 
+def _frame_undone(acts, undos, want, places):
+    """Movie Mode on, the Step value at the end, acts (each pushed the way the interface does it), another frame, then
+    Ctrl+Z: the slider and the vertex Edit Mode moves (or x) are where want says, and the next change cuts none of the steps."""
+    L.fresh_scene()
+    L.track_all()
+    bpy.ops.mesh.primitive_cube_add()
+    cube = lambda: bpy.data.objects["Filmed"]
+    C.object.name = "Filmed"
+    sh = C.scene.hindsight
+    sh.use_global = True
+
+    def look():
+        C.view_layer.update()
+        runtime._tick_once()
+        datarec.tick(flush=True)
+        movie.follow_new_steps()
+        runtime._tick_once()
+
+
+    def do(label, fn):
+        fn()
+        bpy.ops.ed.undo_push(message=label)
+        C.view_layer.update()
+        if cube().mode == "EDIT" and label == "Edit":
+            runtime.commit_edit(cube(), label)
+        if label == "Move":
+            L.tick_like(label)
+        look()
+
+    def edit():
+        bm = bmesh.from_edit_mesh(cube().data)
+        bm.verts.ensure_lookup_table()
+        bm.verts[0].co.z += 0.5
+        bmesh.update_edit_mesh(cube().data)
+
+    def two():
+        """two steps of one object before the timer moves the Step value"""
+        cube().location.x += 1.0
+        C.view_layer.update()
+        bpy.ops.ed.undo_push(message="Move")
+        datarec.finish_operation("Move")
+        cube().location.y += 1.0
+
+    def tab():
+        bpy.ops.object.mode_set(mode="EDIT" if cube().mode == "OBJECT" else "OBJECT")
+
+    def shape():
+        bm = bmesh.from_edit_mesh(cube().data) if cube().mode == "EDIT" else None
+        z = next(iter(bm.verts)).co.z if bm else cube().data.vertices[0].co.z
+        return round(z, 3), cube().location.x, cube().location.y
+
+    def ids():
+        return {(h.uid, e.seq) for h in runtime.reg().histories.values() for e in h.entries}
+
+    look()
+    do("Add Cube", lambda: None)
+    for _ in range(3):
+        do("Move", lambda: setattr(cube().location, "x", cube().location.x + 1.0))
+    do("Movie Mode", lambda: (setattr(sh, "movie_mode", True), setattr(sh, "movie_step", glen())))
+    do("Change Frame", lambda: C.scene.frame_set(5))
+    first = glen()
+    for a in acts:
+        do(*{"tab": ("Toggle Edit Mode", tab), "edit": ("Edit", edit), "two": ("Move", two)}[a])
+    assert (glen() - first, shape()) == (places, want), (acts, glen() - first, shape())
+    do("Change Frame", lambda: C.scene.frame_set(30))
+    if undos > 1:
+        do("Toggle Edit Mode", tab)
+    for _ in range(undos):
+        bpy.ops.ed.undo()
+        look()
+    assert (gpos(), glen(), shape()) == (first + places, first + places, want), (acts, first, gpos(), glen(), shape())
+    before = ids()
+    do("Edit", edit) if cube().mode == "EDIT" else do("Move", lambda: setattr(cube().location, "z", 5.0))
+    assert before < ids(), (acts, "a step is gone, or the change made none")
+    if cube().mode == "EDIT":
+        bpy.ops.object.mode_set(mode="OBJECT")
+
+
+def test_an_edit_stays_after_the_undo_of_a_frame_in_edit_mode():
+    """Edit Mode's undo brings the scene from before the last edit: the slider went one step short, and the next edit cut that step"""
+    _frame_undone(("tab", "edit"), 1, (-0.5, 3.0, 0.0), 1)
+
+
+def test_edits_stay_after_the_undo_of_tab_and_a_frame():
+    _frame_undone(("tab", "edit", "edit", "edit"), 2, (0.5, 3.0, 0.0), 3)
+
+
+def test_two_steps_the_step_value_did_not_reach_stay_after_the_undo_of_a_frame():
+    _frame_undone(("two",), 1, (-1.0, 4.0, 1.0), 2)
+
+
 for fn in (test_an_added_object_keeps_its_id, test_an_object_switched_on_keeps_its_id, test_a_jump_made_in_edit_mode_is_undone,
-           test_new_collection_and_duplicate_keep_their_ids, test_real_undo_and_redo_for_every_row):
+           test_new_collection_and_duplicate_keep_their_ids, test_real_undo_and_redo_for_every_row,
+           test_an_edit_stays_after_the_undo_of_a_frame_in_edit_mode, test_edits_stay_after_the_undo_of_tab_and_a_frame,
+           test_two_steps_the_step_value_did_not_reach_stay_after_the_undo_of_a_frame):
     H.run(fn)
 H.finish()

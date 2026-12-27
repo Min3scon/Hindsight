@@ -91,6 +91,17 @@ jobs:
         run: |
           python tools/ci/run_suite.py --blender "${{ steps.blender.outputs.exe }}" \
             --log ci-out/suite.log "$FILTER"
+      # HINDSIGHT_VERIFY makes every blob in the call, so with it the engine's threads never run (#481)
+      - name: The engine's threads, without HINDSIGHT_VERIFY
+        if: ${{ !cancelled() && steps.blender.outcome == 'success' && matrix.version == '4.2' }}
+        env:
+          HINDSIGHT_VERIFY: ""
+        run: |
+          red=0
+          for t in test_core_saveload_storage test_core_native_steps test_bl_no_helper_thread test_bl_journal_writer; do
+            "${{ steps.blender.outputs.exe }}" -b --factory-startup --python-exit-code 1 --python "tests/$t.py" || { echo "RED $t"; red=1; }
+          done
+          exit $red
       - name: Collect per-file results
         if: always()
         run: |
@@ -757,7 +768,7 @@ jobs:
             f=.tmp/two_blenders_$g
             one() {
               xvfb-run -a -s "-screen 0 1600x900x24 +extension GLX" \
-                python tests_ui/hs_ui.py run two_blenders --blender "${{ matrix.version }}" \
+                python tests_ui/hs_ui.py run two_blenders --blender "${{ matrix.version }}" --out-tag "${{ matrix.version }}_$g$1" \
                 $2 --geometry 0,0,1600,900 --timeout 300 --arg phase=$1 --arg glob=$g --arg dir=$f
             }
             one first --fresh & first=$!

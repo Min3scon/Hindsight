@@ -1,7 +1,8 @@
 """D116: with Record everything, the scene's settings are recorded in the scene's history: render and
 output settings, frame range, units, colour management, EEVEE and Workbench settings, the active camera,
 and the world (its settings and node tree). The current frame, the 3D cursor and tool settings are not
-part of it (no step), and nothing is recorded while Movie Mode is on."""
+part of it (no step). While Movie Mode is on nothing is recorded; what a person changed meanwhile is one step when it
+goes off (#989), what Movie Mode set itself is none."""
 import os, sys; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import bpy
 import tests.harness as H
@@ -94,21 +95,58 @@ def test_frame_cursor_and_tools_are_not_steps():
     assert _len(sc) == n, (_len(sc), n)
 
 
-def test_nothing_recorded_in_movie_mode():
-    setup()
-    sc = C.scene
-    n = _len(sc)
-    sc.hindsight.use_global = True
-    sc.hindsight.movie_mode = True
-    L.tick_like("movie on")
-    sc.render.resolution_y = 600
-    L.tick_like("while on")
-    sc.hindsight.movie_mode = False
-    L.tick_like("movie off")
-    assert _len(sc) == n, (_len(sc), n)
-    sc.render.resolution_y = 700
-    L.tick_like("after")
-    assert _len(sc) == n + 1
+def _changed(a, b, at=""):
+    """The settings two recorded values differ in: {path: (old, new)}."""
+    if isinstance(a, dict) and isinstance(b, dict):
+        return {p: v for k in {**a, **b} for p, v in _changed(a.get(k), b.get(k), f"{at}/{k}").items()}
+    return {} if a == b else {at: (a, b)}
+
+
+def test_movie_mode_records_only_what_a_person_changed():
+    """#989: nothing is recorded while Movie Mode is on; a setting the person changed meanwhile is one step when it goes off.
+    What Movie Mode sets itself (camera, frame range, Lock Interface, the action for its keys) is none."""
+    for lapse in (False, True):
+        for change in (False, True):
+            setup()
+            sc = C.scene
+            sc.hindsight.use_global = True
+            bpy.data.objects["Cam2"].location.x += 1
+            L.tick_like("move")
+            ids = lambda: {(h.uid, e.seq): e for h in runtime.reg().histories.values() for e in h.entries}
+            what, old, was, y = (lapse, change), ids(), sc.camera, sc.render.resolution_y
+            if lapse:
+                bpy.ops.hindsight.create_time_lapse()
+            else:
+                sc.hindsight.movie_mode = True
+            L.tick_like("movie on")
+            assert sc.camera != was, "Movie Mode's own camera"
+            if change:
+                sc.render.resolution_y = 600
+            L.tick_like("while on")
+            for f in (sc.frame_start, sc.frame_end) if lapse else ():
+                sc.frame_set(f)
+                L.tick_like("frame")
+            assert ids().keys() == old.keys(), (what, "a step while Movie Mode is on")
+            sc.hindsight.movie_mode = False
+            L.tick_like("movie off")
+            now = ids()
+            made = [e for k, e in now.items() if k not in old]
+            assert not old.keys() - now.keys(), (what, "a step is gone")
+            assert [e.meta["label"] for e in made] == ["Change"] * change, (what, [e.meta["label"] for e in made])
+            assert sc.camera == was and sc.render.resolution_y == (600 if change else y), what
+            if not change:
+                continue
+            diff = {p: v for r in made[0].step.records for k, (a, b) in r.changes.items() for p, v in _changed(a, b, k).items()}
+            assert diff == {"settings/render/resolution_y": (y, 600)}, (what, diff)
+            h = runtime.history_of(sc)
+            n = len(h.entries)
+            for pos, value in ((n - 1, y), (n, 600), (0, y), (n, 600)):
+                runtime._goto_history(h, pos, True)
+                assert sc.render.resolution_y == value, (what, pos, sc.render.resolution_y)
+            assert ids().keys() == now.keys(), (what, "the slider made or cut a step")
+            sc.render.resolution_y = 700
+            L.tick_like("after")
+            assert _len(sc) == n + 1, (what, _len(sc), n)
 
 
 def test_view_layer_settings():
@@ -165,7 +203,7 @@ def test_scene_and_world_animation():
 if __name__ == "__main__":
     H.run(test_scene_settings_come_back)
     H.run(test_frame_cursor_and_tools_are_not_steps)
-    H.run(test_nothing_recorded_in_movie_mode)
+    H.run(test_movie_mode_records_only_what_a_person_changed)
     H.run(test_scene_and_world_animation)
     H.run(test_view_layer_settings)
     H.finish()

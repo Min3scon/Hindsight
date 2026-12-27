@@ -5,10 +5,11 @@ Record layout (little endian):
     MAGIC(4s) | type(u8) | header_len(u32) | payload_len(u64)
     | header JSON (utf-8) | payload | crc32(u32 over everything before it)
 
-Reading stops silently at the first truncated or corrupt record, so a crash
-in the middle of an append never loses the records written before it. On
-open, a trailing partial/corrupt record is cut off so new appends follow the
-last valid record.
+The header of a record with a payload names the payload's length a second time ("len"; read()
+leaves it out). A record the crash cut short at the end of the file is dropped: reading stops there,
+and opening cuts it off so new appends follow the last whole record. Any other bytes that are no
+sound record are damage: _scan gives them with type None, from where the last sound record ends
+to where the next one starts (or the file ends), and goes on after them (#646).
 """
 from __future__ import annotations
 
@@ -28,51 +29,65 @@ RTYPE_NAMES = {v: k for k, v in RTYPES.items()}
 _HEAD = struct.Struct("<4sBIQ")
 _CRC = struct.Struct("<I")
 _MAX_HEADER = 64 * 2 ** 20          # sanity bound for header JSON length
-_CHUNK = 4 * 2 ** 20
 # fsync errors that mean "this file system has nothing to sync" (some network and FUSE file
 # systems), not "the data didn't reach the disk"
 _NO_SYNC = {errno.EINVAL, getattr(errno, "ENOTSUP", errno.EINVAL), getattr(errno, "EOPNOTSUPP", errno.EINVAL)}
 
 
+def _sound(data: bytes, pos: int):
+    """(end, type_code, header_bytes, payload) of the whole, sound record at pos, or None."""
+    if data[pos:pos + 4] != MAGIC or pos + _HEAD.size > len(data):
+        return None
+    _magic, code, hlen, plen = _HEAD.unpack_from(data, pos)
+    h = pos + _HEAD.size
+    end = h + hlen + plen + _CRC.size
+    if code not in RTYPE_NAMES or hlen > _MAX_HEADER or end > len(data):
+        return None
+    if _CRC.unpack_from(data, end - _CRC.size)[0] != zlib.crc32(data[pos:end - _CRC.size]):
+        return None
+    return end, code, data[h:h + hlen], data[h + hlen:end - _CRC.size]
+
+
+def _is_json(text: bytes) -> bool:
+    try:
+        json.loads(text)
+    except ValueError:
+        return False
+    return True
+
+
+def _cut_short(raw: bytes) -> bool:
+    """Whether append() could have written a longer record that starts with raw."""
+    if not any((MAGIC + bytes([code])).startswith(raw[:5]) for code in RTYPE_NAMES):
+        return False
+    if len(raw) < _HEAD.size:
+        return True
+    _magic, _code, hlen, plen = _HEAD.unpack_from(raw)
+    if hlen > _MAX_HEADER or len(raw) >= _HEAD.size + hlen + plen + _CRC.size:
+        return False
+    text = raw[_HEAD.size:_HEAD.size + hlen]
+    if len(text) == hlen:
+        return _is_json(text) and json.loads(text).get("len", 0) == plen
+    # part of a header: json.dumps writes printable ASCII, and the object isn't closed yet
+    return all(32 <= c < 127 for c in text) and not any(_is_json(text[:n]) for n in range(1, len(text) + 1))
+
+
 def _scan(fh, limit: int, want_payload: bool):
-    """Yield (start, end, type_code, header_bytes, payload_or_None) for each
-    valid record in fh (positioned at 0), never reading past `limit` bytes."""
+    """Yield (start, end, type_code, header_bytes, payload_or_None) for each valid record in fh
+    (positioned at 0), never reading past `limit` bytes; damaged bytes as (start, end, None, b"", bytes)."""
+    data = fh.read(limit)
     pos = 0
-    while True:
-        if pos + _HEAD.size > limit:
-            return
-        fh.seek(pos)
-        raw = fh.read(_HEAD.size)
-        if len(raw) < _HEAD.size:
-            return
-        magic, code, hlen, plen = _HEAD.unpack(raw)
-        if magic != MAGIC or code not in RTYPE_NAMES or hlen > _MAX_HEADER:
-            return
-        end = pos + _HEAD.size + hlen + plen + _CRC.size
-        if end > limit:
-            return
-        hbytes = fh.read(hlen)
-        if len(hbytes) < hlen:
-            return
-        crc = zlib.crc32(hbytes, zlib.crc32(raw))
-        payload = None
-        if want_payload:
-            payload = fh.read(plen)
-            if len(payload) < plen:
-                return
-            crc = zlib.crc32(payload, crc)
+    while pos < len(data):
+        rec = _sound(data, pos)
+        if rec:
+            end, code, hbytes, payload = rec
+            yield pos, end, code, hbytes, payload if want_payload else None
         else:
-            left = plen
-            while left:
-                chunk = fh.read(min(left, _CHUNK))
-                if not chunk:
-                    return
-                crc = zlib.crc32(chunk, crc)
-                left -= len(chunk)
-        tail = fh.read(_CRC.size)
-        if len(tail) < _CRC.size or _CRC.unpack(tail)[0] != (crc & 0xFFFFFFFF):
-            return
-        yield pos, end, code, hbytes, payload
+            end = next((q for q in range(pos + 1, len(data)) if _sound(data, q)), None)
+            if end is None and _cut_short(data[pos:]):
+                return
+            end = end or len(data)
+            yield pos, end, None, b"", data[pos:end]
         pos = end
 
 
@@ -114,10 +129,12 @@ class Journal:
         if self._fh is None:
             raise ValueError("journal is closed")
         code = RTYPES[rtype]
-        hbytes = json.dumps(header if header is not None else {},
-                            separators=(",", ":")).encode("utf-8")
         if not isinstance(payload, (bytes, bytearray)):
             payload = bytes(payload)
+        header = dict(header or {})
+        if len(payload):
+            header["len"] = len(payload)
+        hbytes = json.dumps(header, separators=(",", ":")).encode("utf-8")
         prefix = _HEAD.pack(MAGIC, code, len(hbytes), len(payload)) + hbytes
         crc = zlib.crc32(payload, zlib.crc32(prefix)) & 0xFFFFFFFF
         start = self._size
@@ -167,6 +184,7 @@ class Journal:
                         header = json.loads(hbytes.decode("utf-8")) if hbytes else {}
                     except (ValueError, UnicodeDecodeError):
                         break
+                    header.pop("len", None)
                     out.append((RTYPE_NAMES[code], header, payload))
         return out
 

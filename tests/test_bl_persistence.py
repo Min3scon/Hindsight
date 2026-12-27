@@ -130,7 +130,7 @@ def interrupted_session(recovery, tag):
     states = sculpt_and_save(path, 2)
     j = persistence.current_journal()
     assert j is not None and j.path == os.path.abspath(persistence.journal_path(path))
-    assert [r[0] for r in j.read()] == ["SAVE"]
+    assert [r[0] for r in j.read()] == ["SAVE", "META"]
     ob = bpy.data.objects[NAME]
     H.enter(ob, "SCULPT")
     strokes(ob, [50, 51], states)            # unsaved work
@@ -160,7 +160,7 @@ def test_crash_recovery_last_saved():
     h = runtime.history_of(ob)
     assert len(h.entries) == 2 and h.cursor == 2, (len(h.entries), h.cursor)
     H.assert_same(H.snapshot(ob), states[2], "mesh is the saved state")
-    assert [r[0] for r in persistence.current_journal().read()] == ["SAVE"], "fresh session journal"
+    assert [r[0] for r in persistence.current_journal().read()] == ["SAVE", "META"], "fresh session journal"
     check_scrub(ob, states[:3], [0, 2, 1])
 
 
@@ -177,7 +177,8 @@ def test_opening_wakes_no_thread():
         assert runtime.history_of(ob).entries and pk._q.empty(), "the packer was woken while the file was opening"
         assert bpy.app.timers.is_registered(persistence._offer_idle_work)      # the re-packing comes after it
         persistence._offer_idle_work()
-        assert not pk._q.empty(), "nothing left to re-pack: this test proves nothing"
+        # up to 5.0 no thread is there and nothing is packed a second time (#481)
+        assert pk._q.empty() == runtime.NO_THREADS, "nothing left to re-pack: this test proves nothing"
         reopen(path)                          # a script opens many files in one turn: one timer, not one for each
         bpy.app.timers.unregister(persistence._offer_idle_work)
         assert not bpy.app.timers.is_registered(persistence._offer_idle_work), "a timer for every opening"

@@ -27,6 +27,7 @@ MAIN = threading.get_ident()
 def setup(big=0):
     H.fresh()
     SETTINGS.crash_recovery = "INTERRUPTED"
+    runtime.NO_THREADS = False          # the helper itself is what is tested, on every version (#481)
     persistence.BIG_RECORD[0] = big
 
 
@@ -178,7 +179,7 @@ def test_a_step_for_the_main_thread_waits_for_the_helper():
             time.sleep(wait)
             done.append((name, threading.get_ident() == MAIN))
             return b""
-        fn.size = 2
+        fn.size, fn.op = 2, None         # as runtime.step_payload gives them
         vars(fn).update(kw)
         persistence._on_journal("STEP", {"hist": "none", "at": 0}, fn)
     record("big", 0.3)

@@ -164,7 +164,7 @@ class both:
 
 def attack(role, ops, plant=T.failing, bad="A"):
     first = path = W.left(role)
-    error, on, out, touched = plant(bad), True, [], set(bad)
+    error, on, out, touched, unsaved = plant(bad), True, [], set(bad), set()     # unsaved: deleted since the last save
     error.start()
     try:
         T.opened(path)
@@ -192,6 +192,7 @@ def attack(role, ops, plant=T.failing, bad="A"):
                     out.append("'v' was not recorded")
             elif op == "s":
                 bpy.ops.wm.save_mainfile()
+                unsaved = set()
             elif op == "o":
                 T.opened(path)
             elif op in "xt":
@@ -247,7 +248,14 @@ def attack(role, ops, plant=T.failing, bad="A"):
                 here = {s for k, v in now.items() if set(m) & set(k) or op == "j" for s in v}
                 if gone := set(seqs) - here - cut:
                     out.append(f"'{op}' lost {len(gone)} of {[runtime.find_object(u).name for u in m if runtime.find_object(u)]}")
-            if op in "soxEgwzekm" and (new := {s for v in now.values() for s in v} - {s for v in before.values() for s in v}):
+            new = {s for v in now.values() for s in v} - {s for v in before.values() for s in v}
+            if op == "k":
+                unsaved = {s for v in before.values() for s in v} - {s for v in now.values() for s in v}
+            elif op == "o":              # closed without saving: as saved, with what was deleted since (#670)
+                if new != unsaved:
+                    out.append(f"'o' brought back {len(new & unsaved)} of {len(unsaved)} deleted since the save")
+                new, unsaved = new - unsaved, set()
+            if op in "soxEgwzekm" and new:
                 out.append(f"'{op}' made {len(new)}")
         if on:
             error.stop()
@@ -271,7 +279,7 @@ def attack(role, ops, plant=T.failing, bad="A"):
     return "; ".join(out)
 
 
-ATTACKS = [(T.failing, "A", c) for c in ("soEoa soEoEa soEoEsoa xExEa smoa smob sma wasoa wsoa kasoa skoa soka pso psoa sopsoa "
+ATTACKS = [(T.failing, "A", c) for c in ("soEoa soEoEa soEoEsoa xExEa smoa smob sma wasoa wsoa kasoa skxa skoa soka pso psoa sopsoa "
                                          "gasoa sogsoa sogzgsoa dsoa sodsoa vsoa sovxa shsoa sotoa "
                                          "soxbxsoa").split()] \
     + [(broken, "A", c) for c in ("a asoa soa sosoa sobxa vxa soEoa soEa sopsoa").split()] \

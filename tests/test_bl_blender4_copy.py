@@ -268,16 +268,18 @@ def _interrupted_in_blender_5() -> tuple:
     return path, steps()
 
 
-def _open_as(path, which):
+def _open_as(path, which, closed=False):
     """Open what Blender 4.5 ("older") or Blender 5 ("newer") reads at this path, or a save both read the same ("same").
-    The session before ends as in a crash."""
+    The session before ends as in a crash. closed: without saving, by a person (#670)."""
     shutil.copy(f"{path}.{which}", path)
-    real = persistence._may_be_older_copy
+    real, left = persistence._may_be_older_copy, persistence._left
     persistence._may_be_older_copy = lambda _t, blender, _s: which == "older" or which == "newer" and blender == (4,)
+    if not closed:
+        persistence._left = lambda: None
     try:
         bpy.ops.wm.open_mainfile(filepath=path)
     finally:
-        persistence._may_be_older_copy = real
+        persistence._may_be_older_copy, persistence._left = real, left
     prefs.FORCE["record_scope"] = "EVERYTHING"
 
 
@@ -654,6 +656,64 @@ def _off_and_on(meanwhile=lambda: None):
     prefs.FORCE["record_scope"] = "EVERYTHING"
 
 
+def _saved_after_off_and_on(path, damage=False, full=False) -> list:
+    """Blender 4.5 opens its older copy and makes two steps (one byte of the second is damaged), Hindsight is turned
+    off and on, and the file is saved before another step. -> the steps before the save"""
+    _open_as(path, "older")
+    _step(7.0)
+    _step(8.0)
+    made, real = steps(), persistence.persist.registry_to_format5
+    persistence.current_journal().flush()
+
+    def off():
+        if damage:
+            with open(_record(path, True), "r+b") as fh:
+                data = bytearray(fh.read())
+                data[data.rindex(b'{"hist":') + 200] ^= 0xFF
+                fh.seek(0)
+                fh.write(data)
+
+    def no_room(*_a, **_k):
+        raise MemoryError("planted")
+    _off_and_on(off)
+    persistence.persist.registry_to_format5 = no_room if full else real
+    try:
+        bpy.ops.wm.save_mainfile()
+    finally:
+        persistence.persist.registry_to_format5 = real
+    return made
+
+
+def _damaged(path) -> list:
+    return glob.glob(glob.escape(os.path.dirname(_record(path, True))) + "/*-damaged-*.hsj")
+
+
+def test_off_and_on_before_a_save_that_keeps_the_last_history_keeps_the_steps():
+    path, _made = _interrupted_in_blender_5()
+    _saved_after_off_and_on(path, full=True)
+    assert persistence.KEPT_LAST_SAVE_TEXT in _told(), _told()
+    _step(9.0)                                  # the session goes on after that save
+    made = steps()
+    shutil.copy(path, path + ".same")
+    _open_as(path, "same")
+    assert steps()[:len(made)] == made, f"{steps()} after a crash since that save, made {made}"
+
+
+def test_off_and_on_before_a_save_keeps_a_damaged_record():
+    path, _made = _interrupted_in_blender_5()
+    before = set(_damaged(path))
+    _saved_after_off_and_on(path, damage=True)
+    assert len(set(_damaged(path)) - before) == 1, "the damaged record is gone without a copy"
+
+
+def test_off_and_on_before_a_save_leaves_no_record_whose_steps_are_saved():
+    path, _made = _interrupted_in_blender_5()
+    before, kept = set(_damaged(path)), len(_kept(path))
+    _saved_after_off_and_on(path)
+    assert set(_damaged(path)) == before and len(_kept(path)) == kept + 1, "only the record of Blender 5 is kept"
+    assert not os.path.isfile(_record(path, True)), "a whole record whose steps are all saved stays"
+
+
 def _two_saves_changed_without_hindsight() -> str:
     """Two saves of a file ("older" and "newer", also as "first" and "second" of one Blender), each with a change made
     without Hindsight after it: opening one records that change."""
@@ -744,6 +804,7 @@ def test_a_record_that_holds_one_thing_done_is_used_and_stays():
             path, _made = _interrupted_in_blender_5()
         shutil.copy(path + ".older", path + ".same")
         _open_as(path, "older")
+        was = steps()
         act()
         made, held = steps(), None
         for which in ("", "older", "older", "same"):
@@ -756,6 +817,9 @@ def test_a_record_that_holds_one_thing_done_is_used_and_stays():
             there = [r[0] for r in persistence._read_record(_record(path, True))]
             held = held or there.count(kind)
             assert held and there.count(kind) == held, (kind, which, there)
+        _open_as(path, "older")
+        _open_as(path, "older", closed=True)           # #670: a cleared history nobody saved is there as saved
+        assert steps() == (made if kind == "STEP" else was), (kind, "closed", len(steps()), len(made), len(was))
 
 
 def test_two_records_of_one_save_lose_no_step_without_a_word():
@@ -857,6 +921,9 @@ for t in (test_only_steps_somebody_made_are_told_as_not_brought_back,
           test_blender_45_brings_back_its_own_steps_in_an_older_copy,
           test_second_copies_an_older_build_saved_go_from_every_datablock, test_append_into_an_opened_file_brings_no_second_id,
           test_a_save_that_keeps_the_last_history_keeps_the_steps_of_blender_45,
+          test_off_and_on_before_a_save_that_keeps_the_last_history_keeps_the_steps,
+          test_off_and_on_before_a_save_keeps_a_damaged_record,
+          test_off_and_on_before_a_save_leaves_no_record_whose_steps_are_saved,
           test_blender_45_keeps_out_of_the_files_own_record, test_a_history_not_all_there_leaves_both_records):
     H.run(t)
 H.finish()

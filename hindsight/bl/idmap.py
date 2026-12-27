@@ -14,6 +14,7 @@ import bpy
 from ..core.registry import new_uid
 
 UID_PROP = "_hindsight_uid"
+HELD = ".hindsight-gone"      # name and id of a datablock set aside (adapters/core.py set_aside)
 
 # bpy.data collections searched by find(), in a fixed order (objects first: most lookups)
 COLLECTIONS = ("objects", "meshes", "materials", "node_groups", "worlds", "scenes", "collections",
@@ -34,6 +35,7 @@ _session: dict = {}
 _fresh: dict = {}        # the part of _session given() hasn't looked at yet
 _waits: dict = {}        # uid -> the session_uids given() couldn't hand it out for: more than one carries it
 _carry: Counter = Counter()      # uid -> how many carry it in _session
+_agreed: dict = {}       # a scene's session_uid -> objects.holds_others's last look that agreed, while no object changes its id
 _owns: dict = {}         # _owner with the session_uid in place of the pointer
 
 
@@ -57,6 +59,7 @@ def _let_go(s) -> None:
     """The datablock doesn't carry its id any more."""
     u = _session.pop(s, None)
     if u is not None:
+        _agreed.clear()
         _carry[u] -= 1
         if u in _waits:
             _waits[u].discard(s)
@@ -193,7 +196,7 @@ def restore_after_undo() -> int:
                 if idb.library is not None:
                     continue
                 u = _session.get(idb.session_uid)
-                if u is not None and idb.get(UID_PROP) != u:
+                if u is not None and idb.get(UID_PROP) != u and not idb.name.startswith(HELD) and not u.startswith(HELD):  # aside at the jump, back now
                     idb[UID_PROP] = u
                     n += 1
             except Exception:
@@ -263,7 +266,8 @@ def _claim(idb, ptr):
     if owner is None or owner == ptr:
         _own(u, idb, ptr)
         return u
-    if any(x.as_pointer() == owner for x in _all_with(u)):
+    if any(x.as_pointer() == owner for x in _all_with(u)) or any(
+            t.as_pointer() == owner and t.get(UID_PROP) == u for t in _own_trees()):    # (Blender uses an address again)
         nu = new_uid()
         idb[UID_PROP] = nu
         _own(nu, idb, ptr)
@@ -322,9 +326,10 @@ def _find_linked(ref: str):
         if hit is not None:
             return hit
         for lib in bpy.data.libraries:
-            if lib_path(lib) == path:
-                return col.get((name, lib.filepath))
-        return None
+            if lib_path(lib) == path and (hit := col.get((name, lib.filepath))) is not None:
+                return hit
+        # Blender 5 packs what it takes from its assets into a second library with the same path (Shade Auto Smooth)
+        return next((x for x in col if x.name == name and x.library is not None and lib_path(x.library) == path), None)
     except Exception:
         return None
 
@@ -360,8 +365,11 @@ def find(uid: str):
                 idb = col.get(hit[1])
         else:
             idb = col.get(hit[1]) if col is not None else None
-        if idb is not None and idb.library is None and idb.get(UID_PROP) == uid:
-            return idb
+        try:
+            if idb is not None and idb.library is None and idb.get(UID_PROP) == uid:
+                return idb
+        except ReferenceError:
+            pass                    # removed since the frame's index was made
     for c in COLLECTIONS:
         col = getattr(bpy.data, c, None)
         if col is None:
@@ -384,7 +392,13 @@ def find(uid: str):
                     return idb
             except Exception:
                 continue
-    return None
+    return next((t for t in _own_trees() if t.library is None and t.get(UID_PROP) == uid), None)
+
+
+def _own_trees():
+    """The node trees inside a material, world, light or scene, which bpy.data doesn't list: a driver can read one."""
+    return [t for c in ("materials", "worlds", "lights", "scenes") for x in getattr(bpy.data, c)
+            if (t := getattr(x, "node_tree", None)) is not None]
 
 
 def forget(session: bool = False) -> None:
@@ -393,5 +407,5 @@ def forget(session: bool = False) -> None:
     _cache.clear()
     _no_owners()
     if session:
-        for d in (_session, _fresh, _waits, _carry):
+        for d in (_session, _fresh, _waits, _carry, _agreed):
             d.clear()

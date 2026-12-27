@@ -5,6 +5,7 @@ Movie Mode only plays history back, it never changes it: no step is ever recorde
 import contextlib
 import inspect
 import math
+import threading
 
 import bpy
 
@@ -165,13 +166,66 @@ def follow_new_steps() -> None:
     sh = _props(bpy.context.scene)
     if _active(sh) and _recorded_since(sh.movie_step) and not bpy.app.is_job_running('RENDER'):
         _apply(bpy.context, sh.movie_step)      # not while a render reads the scene: after it
+    runtime.datarec.name_scenes()
 
 
 @guard.guarded("movie")      # #113: not persistent, so loading a file takes it away (start() puts it back)
 def on_frame_change(scene, depsgraph=None) -> None:
-    sh = _props(scene)
-    if not _active(sh):
+    if not _active(_props(scene)):
         return  # off (or no global history): playback paused, keyframes stay
+    if threading.current_thread() is threading.main_thread():
+        return _show_frame(scene, depsgraph)
+    shown = _PICTURE[0]
+    if shown is not None:
+        if scene.name in shown:
+            return      # motion blur looks around the picture's frame; the window then waits for EEVEE, not for us
+        shown.add(scene.name)
+    # a render's own thread: Blender's lists (objects, notices, timers) have no lock, so the main thread does it
+    done = threading.Event()
+    _ASKED.append((scene, depsgraph, done))
+    if not done.wait(WAIT):
+        try:
+            _ASKED.pop()
+        except IndexError:
+            done.wait()             # the main thread is at it
+        else:                       # it may be waiting for this render to end (Blender closes): go on
+            _LATE.append(str(scene.frame_current))
+            runtime.tell(LATE_TEXT.format(_LATE[-1]))
+
+
+def on_render_pre(*_args) -> None:
+    _PICTURE[0] = set()
+
+
+def render_ended() -> None:
+    """camrig's timer, when no render runs."""
+    _PICTURE[0] = None
+    if _LATE:
+        runtime.tell(LATE_TEXT.format(", ".join(_LATE)))    # again: nobody may have looked while it rendered
+        _LATE.clear()
+
+
+_PICTURE = [None]       # the scenes that show their step in the picture being rendered; None: no render
+_LATE = []      # the frames given up in this render
+_ASKED = []     # the frame a render waits for, until the main thread takes it
+WAIT = 2.0      # seconds without a sign of life from the main thread
+LATE_TEXT = "Blender's window was busy while frame {} rendered: that picture can show the step before it. Render it again"
+
+
+def answer() -> None:
+    """camrig's timer, in the main thread: show the frame a render waits for."""
+    while _ASKED:
+        with contextlib.suppress(IndexError):       # given up just now
+            scene, depsgraph, done = _ASKED.pop()
+            try:
+                _show_frame(scene, depsgraph)
+            finally:
+                done.set()
+
+
+@guard.guarded("movie", where="on_frame_change")
+def _show_frame(scene, depsgraph) -> None:
+    sh = _props(scene)
     frame = scene.frame_current
     if scene.frame_subframe and _SHOWN.get("frame") in (frame, frame + 1) and \
             _SHOWN.get("histories") == _histories_now():
@@ -197,19 +251,30 @@ def _step_fcurve(scene):
 
 
 def action_fcurves(ad):
-    """F-Curves of an AnimData's action: legacy Action.fcurves (<= 4.x) or the slot's channel bag (5.x)."""
+    """F-Curves of an AnimData's action: Action.fcurves (<= 4.3) or the slot's channel bag (4.4+)."""
     act = ad.action if ad is not None else None
     if act is None:
         return None
-    fcs = getattr(act, "fcurves", None)
-    if fcs is not None:
-        return fcs
+    if not hasattr(act, "slots"):       # 4.4 and 4.5 still have Action.fcurves: the first slot's only (#804)
+        return act.fcurves
     try:
         from bpy_extras.anim_utils import action_get_channelbag_for_slot
         cb = action_get_channelbag_for_slot(act, ad.action_slot)
         return cb.fcurves if cb is not None else None
     except Exception:
         return None
+
+
+def lapse_mark(scene) -> tuple:
+    """What Create time lapse changes in the file and a frame doesn't: Blender's undo of it is known by this"""
+    fc = _step_fcurve(scene)
+    return scene.hindsight.movie_mode, [tuple(kp.co) for kp in fc.keyframe_points] if fc is not None else None
+
+
+def undone_frame(scene) -> bool:
+    """Blender's undo or redo that just ended went to another frame than the one last shown"""
+    was, _SHOWN["frame"] = _SHOWN.get("frame"), scene.frame_current
+    return was not in (None, scene.frame_current)
 
 
 def _movie_frames(n: int, sh) -> int:
@@ -261,6 +326,7 @@ class HINDSIGHT_OT_create_time_lapse(bpy.types.Operator):
             return {'CANCELLED'}
         f0 = scene.frame_start
         f1 = f0 + _movie_frames(n, sh)
+        was = lapse_mark(scene)
         from . import camrig
         if not sh.movie_mode:     # #113: on now; the camera and lights come after the keys, below
             camrig._HOLD[0] = True
@@ -292,7 +358,13 @@ class HINDSIGHT_OT_create_time_lapse(bpy.types.Operator):
             _BUSY[0] = False
         camrig.on_settings_changed(context)     # placed for the whole history, before the jump (whose
                                                 # lamps check then finds them made)
+        old, pre = {u: h.cursor for u, h in runtime.reg().histories.items()}, runtime._recorded_values()
         _apply(context, sh.movie_step)
+        # Blender's undo of this operator goes back over that jump: the cursors too, or the next change cuts every step
+        runtime.datarec.drop_undone_jumps()
+        if (mark := lapse_mark(scene)) != was:      # else its undo is as a frame's
+            runtime.datarec.note_jump({u: [old[u], h.cursor, len(h.entries)] for u, h in runtime.reg().histories.items() if u in old},
+                                      pre, runtime._recorded_values(), movie=(was, mark))
         runtime.tag_redraw_all()
         self.report({'INFO'}, f"Keyed steps 0-{n} on frames {f0}-{f1}")
         return {'FINISHED'}
@@ -307,6 +379,7 @@ def start() -> None:
     nothing while Movie Mode is off, and undo can switch it back on without telling anyone."""
     if on_frame_change not in bpy.app.handlers.frame_change_post:
         bpy.app.handlers.frame_change_post.append(on_frame_change)
+        bpy.app.handlers.render_pre.append(on_render_pre)
     with contextlib.suppress(ImportError):
         from . import camrig
         camrig.start()
@@ -341,4 +414,6 @@ def unregister():
         if fn is on_frame_change or getattr(fn, "__name__", "") == "on_frame_change" and \
                 getattr(fn, "__module__", "") == __name__:
             hl.remove(fn)
+    while on_render_pre in bpy.app.handlers.render_pre:
+        bpy.app.handlers.render_pre.remove(on_render_pre)
     reg.unregister_classes(classes)

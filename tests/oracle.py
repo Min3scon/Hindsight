@@ -194,7 +194,7 @@ def rna_dump(st, depth: int = 2, skip=SKIP_PROPS) -> dict:
         elif prop.type == "COLLECTION":
             if depth > 0:
                 out[ident] = tuple(_norm(x) if isinstance(x, bpy.types.ID) else
-                                   tuple(sorted(rna_dump(x, depth - 1, skip).items())) for x in v)
+                                   tuple(sorted(rna_dump(x, depth - 1, skip).items())) for x in v if x is not None)
         elif not prop.is_readonly or ident in DERIVED:
             out[ident] = _norm(v)
     return out
