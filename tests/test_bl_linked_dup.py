@@ -151,9 +151,141 @@ def test_the_copy_takes_its_owners_mesh_and_keeps_its_own_values():
     assert S[ub].values[("rna", "name")] == "B", "the copy is recorded under its owner's name"
 
 
+def timer():
+    for _ in range(2):
+        C.view_layer.update()
+        runtime._tick_once()
+        datarec.tick()
+
+
+def delete(ob, then):
+    H.enter(ob, "OBJECT")
+    for o in C.view_layer.objects:
+        o.select_set(o == ob)
+    C.view_layer.objects.active = ob
+    bpy.ops.object.delete()
+    C.view_layer.objects.active = then
+    timer()
+
+
+def steps_of(h):
+    return [(e.seq, e.target, [(d.key, d.idx.tobytes(), d.vals.tobytes()) for d in getattr(h.step(i), "deltas", None) or ()])
+            for i, e in enumerate(h.entries)]
+
+
+def check_places(ob, places):
+    """places: how many steps -> the shape then. The timer runs after every jump, and no step comes, goes or changes."""
+    h = runtime.history_of(ob)
+    was = steps_of(h)
+    for i in sorted(places) + sorted(places, reverse=True) + sorted(places)[-1:]:
+        runtime.goto(C, i)
+        timer()
+        assert h.cursor == i and steps_of(h) == was, (ob.name, i, h.cursor, [x[0] for x in was], [x[0] for x in steps_of(h)])
+        H.assert_same(H.snapshot(ob), places[i], f"{ob.name} at {i}")
+
+
+def copies(names, everything):
+    H.fresh()
+    a = H.make_mesh(1500, name="A")
+    obs = [a]
+    for n in ("",) + tuple(names):
+        if n:
+            obs.append(linked_dup(a, n))
+        if everything:
+            datarec.set_tracked(obs[-1], True)
+        timer()
+        stroke(obs[-1], len(obs), [])
+        H.enter(obs[-1], "OBJECT")
+        timer()
+    stroke(a, 5, [])             # the deleted one made the last: a copy's own state is older than the mesh
+    H.enter(a, "OBJECT")
+    timer()
+    return obs
+
+
+def count_steps():
+    return sum(e.meta.get("kind") != datarec.DATA for h in runtime.reg().all() for e in h.entries)
+
+
+def test_strokes_on_the_copies_of_a_deleted_object():
+    """#1099: two copies of a deleted object named each other as the mesh's recorder: no stroke was a step."""
+    for everything in (False, True):
+        a, b, c = copies("BC", everything)
+        old = [x[0] for x in steps_of(runtime.history_of(b))]
+        delete(a, b)
+        places = {len(runtime.history_of(b).entries): H.snapshot(b)}
+        for i, ob in enumerate((c, b, c, b)):
+            n = count_steps()
+            H.enter(ob, "SCULPT")
+            timer()
+            H.fake_stroke(ob, 10 + i, n=60)
+            assert runtime.commit(ob) is not None, f"no step for {ob.name}, Record everything {everything}"
+            timer()
+            H.enter(ob, "OBJECT")
+            timer()
+            assert count_steps() == n + 1, (count_steps(), n, everything)
+            places[len(runtime.history_of(b).entries)] = H.snapshot(ob)
+        assert runtime.history_of(b) is runtime.history_of(c)
+        assert [x[0] for x in steps_of(runtime.history_of(b))][:len(old)] == old, "the steps made before are gone"
+        for ob in (b, c):
+            C.view_layer.objects.active = ob
+            check_places(ob, places)
+        # Edit Mode: one step too
+        if everything:
+            continue             # there no copy's Edit Mode is a step, nor with the first object alive
+        n = count_steps()
+        C.view_layer.objects.active = c
+        H.enter(c, "EDIT")
+        timer()
+        bpy.ops.mesh.select_all(action="SELECT")
+        bpy.ops.transform.translate(value=(0, 0, 1))
+        H.enter(c, "OBJECT")
+        timer()
+        assert count_steps() == n + 1, (count_steps(), n, everything)
+
+
+def test_the_stand_in_is_deleted_too():
+    """#1099: the next copy goes on from the mesh as the deleted one recorded it: its step holds its own stroke only."""
+    for everything in (False, True):
+        a, b, c, d = copies("BCD", everything)
+        delete(a, b)
+        for i, ob in enumerate((c, b)):
+            stroke(ob, 10 + i, [])
+            H.enter(ob, "OBJECT")
+            timer()
+        delete(b, c)
+        places = {len(runtime.history_of(c).entries): H.snapshot(c)}
+        for i, ob in enumerate((d, c)):
+            stroke(ob, 20 + i, [])
+            H.enter(ob, "OBJECT")
+            timer()
+            places[len(runtime.history_of(c).entries)] = H.snapshot(ob)
+        C.view_layer.objects.active = c
+        check_places(c, places)
+
+
+def test_first_stroke_after_the_delete_is_a_step():
+    """#1100: with Record everything the copy left alone read the mesh again after its first stroke: no step."""
+    for everything in (False, True):
+        a, b = copies("B", everything)
+        delete(a, b)
+        n, states = count_steps(), [H.snapshot(b)]
+        for seed in (10, 11):
+            H.enter(b, "SCULPT")
+            timer()
+            stroke(b, seed, states)
+            timer()
+        H.enter(b, "OBJECT")
+        timer()
+        assert count_steps() == n + 2, (count_steps(), n, everything)
+        end = len(runtime.history_of(b).entries)
+        check_places(b, {end - 2 + i: s for i, s in enumerate(states)})
+
+
 if __name__ == "__main__":
     for t in (test_strokes_on_both_are_one_history, test_b_sculpted_first,
               test_make_single_user_leaves_the_shared_history, test_each_object_keeps_its_own_values, test_a_jump_leaves_another_mesh_alone,
-              test_the_copy_takes_its_owners_mesh_and_keeps_its_own_values):
+              test_the_copy_takes_its_owners_mesh_and_keeps_its_own_values, test_strokes_on_the_copies_of_a_deleted_object,
+              test_the_stand_in_is_deleted_too, test_first_stroke_after_the_delete_is_a_step):
         H.run(t)
     H.finish()

@@ -993,6 +993,8 @@ def _shared_owner(obj, uid):
         o = find_object(h.members[0])
         if o is not None and o.data == me:
             return o, h.members[0]
+        if o is None and (heir := _heir(h, me)) is not None:
+            return None if heir == uid else (find_object(heir), heir)
     if h is not None and any(e.target == uid for e in h.entries):
         return None                       # obj records this mesh itself
     best = None
@@ -1007,6 +1009,38 @@ def _shared_owner(obj, uid):
         if best is None or key < best[0]:
             best = (key, o, ou)
     return (best[1], best[2]) if best else None
+
+
+def _heir(h, me):
+    """#1099: the object whose mesh h records is deleted: the one member that records it from now on, the same whichever
+    copy asks (two that named each other recorded nothing): Record everything's owner of the mesh, the one that made
+    the last step, else the first by name (as D189)."""
+    us = {m: o.name for m in h.members if m not in _REG.disabled and (o := find_object(m)) is not None and o.data == me}
+    last = (_mesh_targets(h) or [None])[-1]
+    return next((m for m in (datarec._MESH_OWNER.get(me.as_pointer()), last) if m in us), min(us, key=us.get, default=None))
+
+
+def _mesh_targets(h) -> list:
+    return [e.target for e in h.entries[:h.cursor] if e.meta.get("kind") != datarec.DATA]
+
+
+def _inherit(obj, uid) -> None:
+    """#1099: the first step of a mesh's heir starts from the mesh as the deleted object recorded it, not from the one
+    this copy last saw: a copy of that state, which stays the deleted object's own."""
+    h = _REG.history_for(uid)
+    if h is None or h.members[0] == uid or obj.data.users < 2 or find_object(h.members[0]) is not None:
+        return
+    done = _mesh_targets(h)
+    if done and uid not in done and find_object(done[-1]) is None:
+        _state_of(obj, uid, done[-1])
+
+
+def _state_of(obj, uid, gone) -> None:
+    if getattr(st := _STATES.get(gone), "counts", None):
+        snap, mine = st.to_snapshot(), _STATES.get(uid)
+        _STATES[uid] = MeshState(snap.counts, snap.arrays, mine.values if mine is not None else None)
+        if gone in datarec._MESH_OF:         # D189 has nothing left to do: done again after a jump, it made a step
+            datarec._MESH_OF[uid] = obj.data.as_pointer()
 
 
 def _take_mesh(uid, owner) -> None:
@@ -1028,6 +1062,11 @@ def _leave_shared(obj, uid) -> None:
     _REG.remove_object(uid)
     _journal("META", {"hist": h.uid, "members": list(h.members), "enabled": h.enabled,
                       "morph_target": h.morph_target})
+    # #1100: with Record everything the first to ask is the stroke: read now, it would be no step. Its state is of this
+    # mesh already, or the deleted object's is (D189)
+    me = obj.data.as_pointer()
+    if (known := datarec._MESH_OF.get(uid) == me) or find_object(h.members[0]) is None and datarec._MESH_OF.get(h.members[0]) == me:
+        return None if known else _state_of(obj, uid, h.members[0])
     ensure_state(obj, refresh=obj.mode != "EDIT")
 
 
@@ -1064,6 +1103,7 @@ def commit(obj, label: str | None = None, mode: str | None = None, full: bool = 
             step = commit(o, label=label, mode=mode or obj.mode, full=full)
             _take_mesh(uid, ou)
             return step
+        _inherit(obj, uid)
     if obj.mode == "EDIT" and not _edit:
         return None  # Edit Mode changes are grouped and recorded when leaving Edit Mode
     if (mode or obj.mode) == "TEXTURE_PAINT" and not texture_on():
