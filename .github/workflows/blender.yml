@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include: [{"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 0, "args": "diag test_group_of_modifiers test_group_of_modifiers test_group_of_modifiers test_group_of_modifiers"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 1, "args": "diag test_saved_and_reopened_before_every_jump"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 2, "args": "diag test_group_in_a_group"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 0, "args": "diag test_group_of_modifiers test_group_of_modifiers test_group_of_modifiers test_group_of_modifiers"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 1, "args": "diag test_saved_and_reopened_before_every_jump"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 2, "args": "diag test_group_in_a_group"}]
+        include: [{"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 0, "args": "five W test_bl_comeback_groups"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 1, "args": "diag test_saved_and_reopened_before_every_jump"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 2, "args": "diag test_group_in_a_group"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 3, "args": "once test_bl_comeback_data test_bl_adapters_package test_bl_steps_stay"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 4, "args": "att fakenla deloriginal copyofcopy singletwice"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 0, "args": "five W test_bl_comeback_groups"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 1, "args": "diag test_saved_and_reopened_before_every_jump"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 2, "args": "diag test_group_in_a_group"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 3, "args": "once test_bl_comeback_data test_bl_adapters_package test_bl_steps_stay"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 4, "args": "att fakenla deloriginal copyofcopy singletwice"}]
     env:
       PIP_DISABLE_PIP_VERSION_CHECK: "1"
       PYTHONHASHSEED: "0"
@@ -26,9 +26,9 @@ jobs:
       - uses: actions/checkout@v4
         with: {sparse-checkout: lab, persist-credentials: false}
       - uses: actions/checkout@v4
-        with: {ref: "5ebb60af304667ee4ea3a37a77744c74ffb037a0", path: product, persist-credentials: false}
+        with: {ref: "36ab2355060f76b346da9cb63a7163c95577a0b8", path: product, persist-credentials: false}
       - uses: actions/checkout@v4
-        with: {ref: "5ebb60af304667ee4ea3a37a77744c74ffb037a0", path: base, persist-credentials: false}
+        with: {ref: "36ab2355060f76b346da9cb63a7163c95577a0b8", path: base, persist-credentials: false}
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.py }}

@@ -2415,7 +2415,9 @@ def global_goto(context, g: int, final: bool = True, compared: bool = False, fai
     moves = list(globaltl.transition(_REG, g, vis, groups, _plan_index(groups)))
     settle = _left([(_REG.histories[x], cur) for x, cur in moves if x in _REG.histories], final, compared)
     adapters.keyed.whole(groups, old, g)
-    adapters.groups_first([(h, cur) for x, cur in moves if (h := _REG.histories.get(x)) is not None and _scene_history(h)])
+    scenes = {idmap.uid_of(s) for s in bpy.data.scenes}
+    adapters.groups_first([(h, cur) for x, cur in moves if (h := _REG.histories.get(x)) is not None
+                           and (not scenes.isdisjoint(h.members) or _scene_history(h))])
     for hid, cur in moves:
         h = _REG.histories.get(hid)
         if h is not None and h.cursor != cur and h not in (failed or ()):
