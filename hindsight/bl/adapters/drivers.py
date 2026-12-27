@@ -114,3 +114,20 @@ def animated_paths(idb) -> dict:
     """RNA paths an animation, an NLA strip or a driver sets on this datablock -> which items of them.
     Their values change with the frame, not with the user (Tier 4 records the animation itself)."""
     return animated_slots(idb)
+
+
+def lost_sockets(a: dict, b: dict) -> tuple:
+    """Two records of a node tree, or of a modifier, both without what goes by the sockets of a group that is gone, where
+    one of them has none of it: Blender 4.2 drops that on opening the file, nobody changed it (#426)."""
+    if ("custom" in a) != ("custom" in b) and all((r.get("values") or {}).get("node_group") == {"ref": None} for r in (a, b)):
+        return tuple({k: v for k, v in r.items() if k != "custom"} for r in (a, b))
+    if "links" not in a or "links" not in b:
+        return a, b
+    na, nb = a.get("node") or {}, b.get("node") or {}
+    gone = {n for n in na.keys() & nb.keys() if not ("in" in na[n] and "in" in nb[n])
+            and all((r.get("props") or {}).get("node_tree") == {"ref": None} for r in (na[n], nb[n]))}
+    if not gone:
+        return a, b
+    return tuple({**t, "node": {n: {k: v for k, v in r.items() if n not in gone or k not in ("in", "out")}
+                                for n, r in t["node"].items()},
+                  "links": [x for x in t["links"] if x[0] not in gone and x[2] not in gone]} for t in (a, b))
