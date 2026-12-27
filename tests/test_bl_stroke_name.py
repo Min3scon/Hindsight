@@ -76,7 +76,66 @@ def test_remesh_keeps_its_name():
     assert names(ob)[-4:] == ["Sculpt", "Voxel Remesh", "Sculpt", "Sculpt"], names(ob)
 
 
+def test_a_filter_ran_as_a_stroke_keeps_its_name():
+    ob = start()
+    H.enter(ob, "SCULPT")
+    tick()
+    keep = runtime._STROKE_OPS
+    runtime._STROKE_OPS = keep | {"OBJECT_OT_voxel_remesh"}      # stands for the Mesh Filter: seen running, then listed
+    try:
+        listed(bpy.ops.object.voxel_remesh, "Voxel Remesh")
+        change(ob)
+        change(ob)
+    finally:
+        runtime._STROKE_OPS = keep
+    assert names(ob)[-2:] == ["Voxel Remesh", "Sculpt"], names(ob)
+
+
+def test_after_undo_and_slider():
+    ob = start()
+    listed(bpy.ops.object.mode_set, "Set Object Mode", mode="SCULPT")
+    tick()
+    for _ in range(3):
+        change(ob)
+    h = runtime.history_of(ob)
+    ids = [e.meta["label"] for e in h.entries]
+    runtime.goto(C, h.cursor - 1)
+    tick()
+    runtime.goto(C, h.cursor + 1)
+    tick()
+    assert names(ob) == ids, names(ob)
+    change(ob, False)
+    change(ob)
+    assert names(ob) == ids + ["Sculpt"] * 2, names(ob)
+
+
+def test_paint_modes():
+    ob = start()
+    me = ob.data
+    me.color_attributes.active_color = me.color_attributes.new("Col", "FLOAT_COLOR", "POINT")
+    group = ob.vertex_groups.new(name="Group")
+    tick()
+    for k, (mode, want) in enumerate((("VERTEX_PAINT", "Vertex Paint"), ("WEIGHT_PAINT", "Weight Paint"))):
+        listed(bpy.ops.object.mode_set, "Set Object Mode", mode=mode)
+        tick()
+        old = len(names(ob))
+        for seen in (True, False):
+            if k:
+                group.add(list(range(20 + 9 * seen)), 0.4 + 0.2 * seen, "REPLACE")
+            else:
+                me.color_attributes["Col"].data[seen].color = (0.2, 0.4, 0.6, 1.0)
+            uid = runtime.obj_uid(ob, create=True)
+            runtime._DIRTY[uid] = 0.0
+            if seen:
+                runtime._STROKE_SEEN.add(uid)
+            tick()
+        assert names(ob)[old:] == [want] * 2, names(ob)
+        listed(bpy.ops.object.mode_set, "Set Object Mode", mode="OBJECT")
+        tick()
+
+
 if __name__ == "__main__":
-    for t in (test_after_other_operators, test_remesh_keeps_its_name):
+    for t in (test_after_other_operators, test_remesh_keeps_its_name, test_a_filter_ran_as_a_stroke_keeps_its_name,
+              test_after_undo_and_slider, test_paint_modes):
         H.run(t)
     H.finish()
