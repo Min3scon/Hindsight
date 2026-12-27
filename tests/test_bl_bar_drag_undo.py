@@ -473,7 +473,70 @@ def test_a_material_set_aside_is_in_no_other_objects_slot():
         u.close()
 
 
+def _data(coll, *args):
+    ob = bpy.data.objects.new("Gone", getattr(bpy.data, coll).new("Gone", *args))
+    C.collection.objects.link(ob)
+
+
+# every kind of thing that is added and deleted again: how it is made (None: the collection or the scene itself)
+KINDS = {"mesh": lambda: _data("meshes"), "curve": lambda: _data("curves", "CURVE"), "text": lambda: _data("curves", "FONT"),
+         "light": lambda: _data("lights", "POINT"), "camera": lambda: _data("cameras"), "armature": lambda: _data("armatures"),
+         "empty": lambda: C.collection.objects.link(bpy.data.objects.new("Gone", None)), "volume": lambda: _data("volumes"),
+         "hair": lambda: _data("hair_curves"), "cloud": lambda: _data("pointclouds"),
+         "pencil": lambda: _data("grease_pencils_v3" if hasattr(bpy.data, "grease_pencils_v3") else "grease_pencils"),
+         "collection": lambda: C.scene.collection.children.link(bpy.data.collections.new("Gone")),
+         "scene": lambda: bpy.data.scenes.new("Gone")}
+
+
+def _delete(kind):
+    coll = getattr(bpy.data, {"collection": "collections", "scene": "scenes"}.get(kind, "objects"))
+    coll.remove(coll["Gone"])
+
+
+def _painted():
+    """a material Blender has made a picture of, as every material shown in a window (in the background nothing makes one)"""
+    m = bpy.data.materials.new("Shown")
+    m.use_nodes = True
+    m.preview_ensure()
+    bpy.data.objects["O"].data.materials.append(m)
+
+
+def test_ctrl_z_after_a_drag_over_a_material_and_a_deletion():
+    """The material the drag set aside is itself again after Ctrl+Z, not under its set-aside id: the drag's own entry was not
+    known again then, and the marker stood before the step that deleted a thing, whatever its kind; the next move made a step."""
+    wrong = []
+    for kind, make in KINDS.items():
+        if kind == "cloud" and not hasattr(bpy.data.pointclouds, "new") or kind == "pencil" and bpy.app.version < (4, 3):
+            continue        # (4.2 has no way to make them here)
+        H.fresh()
+        prefs.FORCE["record_scope"] = "EVERYTHING"
+        H.make_mesh(8, name="O")
+        C.view_layer.update()
+        L.track_all()
+        datarec.finish_operation("set up")
+        look()
+        C.scene.hindsight.use_global = True
+        u = RealUndo()
+        try:
+            u.op("add", make)
+            u.op("delete", lambda: _delete(kind))
+            u.op("material", _painted)
+            u.op("move", lambda: T.translate("O", (0, 0, 1)).run())
+            n, before, scene, seen = runtime.scrub_info(C)["len"], ids(), L.snap(), []
+            bar([0])
+            for do, pos in (("undo", n), ("redo", 0), ("undo", n), (None, 1), (None, n)):
+                u.move(do) if do else bar([pos])
+                at = runtime.scrub_info(C)["pos"]
+                seen.append((do or "bar", at, n, ids() == before, pos != n or L.snap() == scene))
+                if at != pos or not all(seen[-1][3:]):
+                    wrong.append(kind)
+            print("RESULT", kind, "wrong" if kind in wrong else "right", seen)
+        finally:
+            u.close()
+    assert not wrong, f"marker, steps or scene wrong after {sorted(set(wrong))}"
+
+
 if __name__ == "__main__":
-    for t in (test_a_persons_action_is_left_alone, test_there_and_back_over_a_change_sets_one_copy_aside, test_a_material_set_aside_is_in_no_other_objects_slot, test_an_image_a_texture_and_a_light_are_taken_again_as_they_were, test_what_blender_makes_a_picture_of_is_set_aside_not_removed, test_an_undo_that_ends_in_a_mode_loses_no_step, test_undo_history_to_a_place_no_step_shows, test_a_mode_seen_inside_an_undo_makes_no_step, test_there_and_back, test_to_the_start, test_one_step_back, test_there_and_back_over_moves_is_no_entry):
+    for t in (test_ctrl_z_after_a_drag_over_a_material_and_a_deletion, test_a_persons_action_is_left_alone, test_there_and_back_over_a_change_sets_one_copy_aside, test_a_material_set_aside_is_in_no_other_objects_slot, test_an_image_a_texture_and_a_light_are_taken_again_as_they_were, test_what_blender_makes_a_picture_of_is_set_aside_not_removed, test_an_undo_that_ends_in_a_mode_loses_no_step, test_undo_history_to_a_place_no_step_shows, test_a_mode_seen_inside_an_undo_makes_no_step, test_there_and_back, test_to_the_start, test_one_step_back, test_there_and_back_over_moves_is_no_entry):
         H.run(t)
     H.finish()

@@ -196,7 +196,7 @@ def restore_after_undo() -> int:
                 if idb.library is not None:
                     continue
                 u = _session.get(idb.session_uid)
-                if u is not None and idb.get(UID_PROP) != u and not idb.name.startswith(HELD):
+                if u is not None and idb.get(UID_PROP) != u and not idb.name.startswith(HELD) and not u.startswith(HELD):  # aside at the jump, back now
                     idb[UID_PROP] = u
                     n += 1
             except Exception:
