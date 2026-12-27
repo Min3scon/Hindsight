@@ -1047,6 +1047,8 @@ def _at_every_step(measure) -> bool:
     ctx = bpy.context
     if getattr(ctx, "mode", "OBJECT").startswith("EDIT") or runtime.IN_HANDLER[0] or _render_running() or _playing():
         return False
+    if runtime.commit_waiting():        # what waits is a step before the timeline is walked
+        return False
     vis = runtime._visible_uids()
     groups = runtime._groups(vis)
     if not groups:

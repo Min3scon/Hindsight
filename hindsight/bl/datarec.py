@@ -1370,7 +1370,7 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
             changes = {k: (v, MISSING) for k, v in st.values.items() if not k[1].startswith("body:")}
             new = {}
         else:
-            new = capture(idb)
+            new = by_hand(uid, capture(idb))
             if label == rt.OUTSIDE_LABEL:
                 st.values = rt.turned(st.values, new)
             changes = {} if fast and _same_values(st.values, new) else _diff(st.values, new, hidden)
@@ -2203,6 +2203,8 @@ def left_behind(moves, first=None, gone=()):
     and hiding of the objects moved (of all if a scene's history moves), that differ from the record only then are the state now: the jump left them,
     no step cuts what is ahead. gone: ids somebody else took away since. No id is given (uid_of): a jump takes away what has one and no step."""
     moved = crossed(moves)
+    if first is None:
+        _TOLD.clear()           # (a jump begins)
     if not moved and first is None:
         return lambda: None
     only, mine = first or (reach(moved), None)
@@ -2241,6 +2243,78 @@ def left_behind(moves, first=None, gone=()):
             was.update({k: now[k] for k in rest & now.keys()})
     adapters.forget_loose_data()        # what was read here is kept: a rename right after would be two steps, its name and its record
     return lambda only=only, gone=(): left_behind((), (only, found), gone)
+
+
+_JUMPED: dict = {}     # uid -> {key: as the jump or Blender's replay left it}, where that is not what is recorded
+_TOLD: set = set()     # what Blender told of while a jump ran
+
+
+def _by_hand(rec, left, now):
+    """now, but what is still as the jump left it is as recorded.
+    shortcut: a list that got longer or shorter counts as a whole, match its items by name if that ever matters."""
+    if type(now) is type(left) and now == left:
+        return rec
+    if type(rec) is type(left) is type(now):
+        if isinstance(now, dict):
+            return {k: v for k in {**rec, **now} if (v := _by_hand(*(d.get(k, MISSING) for d in (rec, left, now)))) is not MISSING}
+        if isinstance(now, (list, tuple)) and len(rec) == len(left) == len(now):
+            return type(now)(map(_by_hand, rec, left, now))
+    return now
+
+
+def by_hand(uid: str, now: dict) -> dict:
+    """What a person did to it: now, without what the last jump left otherwise than recorded (it stays wrong to see, and in _JUMPED)."""
+    if left := _JUMPED.pop(uid, None):
+        rec, real = _state(uid).values, now
+        now = now | {k: _by_hand(rec.get(k, MISSING), v, now.get(k, MISSING)) for k, v in left.items()}
+        now = {k: v for k, v in now.items() if v is not MISSING}
+        if left := {k: v for k in left if (v := real.get(k, MISSING)) != now.get(k, MISSING)}:
+            _JUMPED[uid] = left
+    return now
+
+
+def jump_told(depsgraph) -> None:
+    """depsgraph_update_post while a jump runs: what it touched is looked at when it has ended."""
+    for u in depsgraph.updates:
+        x = getattr(u.id, "original", u.id)
+        adapters.value_changed(x)
+        if isinstance(x, (bpy.types.Material, bpy.types.NodeTree, bpy.types.World)):
+            _TOLD.add(adapters.material_changed(x))
+        _TOLD.update((idmap.uid_of(x), adapters._MAT_OWNER_OF.get(x.session_uid)))
+        if isinstance(x, bpy.types.Mesh):
+            _TOLD.update(_MESH_USERS.get(x.as_pointer(), ()))
+
+
+def _touched(hists) -> set:
+    """The ids a jump of these histories can have changed: theirs, the scenes, what Blender told of, and what uses a node
+    group or a keyed material: of these it tells nobody."""
+    out = _TOLD | _local_scene_ids() | {m for x in hists if (h := _rt().reg().histories.get(x)) for m in h.members}
+    seen, new = set(), {*bpy.data.node_groups, *(m for m in (*bpy.data.materials, *bpy.data.worlds) if m.animation_data or m.node_tree and m.node_tree.animation_data)}
+    while new:
+        seen |= new
+        for x in new:
+            adapters.value_changed(x)
+            out.update((idmap.uid_of(x), adapters.material_changed(x), adapters.material_changed(getattr(x, "node_tree", None))))
+        new = {y for s in bpy.data.user_map(subset=new).values() for y in s if not isinstance(y, (bpy.types.Scene, bpy.types.Collection))} - seen
+    return out
+
+
+def jump_ended(hists=None) -> None:
+    """The one rule: before a jump all a person did is recorded, so what differs from the record when it has ended is the jump's
+    or Blender's replay, never a person's. hists: the ids of the histories it moved; None: every datablock is read."""
+    _JUMPED.clear()
+    with contextlib.suppress(Exception):
+        bpy.context.view_layer.update()
+    with idmap.frame():
+        if hists is None:
+            adapters.forget_materials()
+        for u in tracked_uids() if hists is None else tracked_uids() & _touched(hists):
+            idb, was = idmap.find(u), _state(u).values
+            if idb is not None and was and not is_linked(idb):
+                adapters.value_changed(idb)
+                if not _same_values(was, new := capture(idb)) and (d := _diff(was, new, {})):
+                    _JUMPED[u] = {k: new.get(k, MISSING) for k in d}
+    _TOLD.clear()
 
 
 def _recorded(st: MeshState, aid: str, path: str):
@@ -2385,6 +2459,7 @@ def on_undo(direction: str = "undo") -> None:
     the cursor moves one step; anything else becomes the new baseline (nothing is recorded)."""
     idmap.forget()
     adapters.forget_materials()
+    _JUMPED.clear()             # what is there now becomes the record: the same value set by hand later is a change
     with idmap.frame():
         return _on_undo(direction)
 
@@ -2730,6 +2805,8 @@ def forget() -> None:
     _SWITCHES.clear()
     _RECENT.clear()
     _LEFT.clear()
+    _JUMPED.clear()
+    _TOLD.clear()
     _KEPT.clear()
     for d in (keyed._NOTED, keyed._WHOLE, keyed._TOUCHED, keyed._LEFT, keyed._END, keyed._OWN, keyed._SEEN, keyed._TYPED):
         d.clear()

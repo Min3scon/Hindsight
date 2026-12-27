@@ -1511,6 +1511,8 @@ def on_depsgraph(scene, depsgraph=None) -> None:
 
 @guard.guarded("recorder", where="on_depsgraph")
 def _on_depsgraph(scene, depsgraph=None) -> None:
+    if _SUSPEND[0] and depsgraph is not None:
+        datarec.jump_told(depsgraph)
     if _SUSPEND[0] or depsgraph is None:
         return
     guard.mark_ok("recorder")
@@ -2129,6 +2131,9 @@ def stroke_running() -> bool:
 def commit_waiting() -> bool | None:
     """#107: a change the timer hasn't recorded yet becomes a step now, before a jump or a save. True when one
     still waits for memory (datarec.flush_pending)."""
+    if not IN_HANDLER[0]:
+        with contextlib.suppress(Exception):
+            bpy.context.view_layer.update()      # what a script set a moment ago is told now, not inside the jump
     _commit_dirty(0.0)
     return datarec.flush_pending()
 
@@ -2214,11 +2219,12 @@ def goto(context, pos: int, final: bool = True, compared: bool | list = False, f
                 return
         held = _leave_edit_for_push(context, final)
         settle = _left(() if final and not drag else [(h, pos)], final, compared)      # (a jump on its own: _goto_history reads)
+        more = datarec.crossed([(h, pos)])
         _goto_history(h, pos, final, acc)
         if drag:
             datarec.let_drivers_run()
             datarec.resolve_missing_refs()
-        settle()
+        (settle() or more) and final and datarec.jump_ended({h.uid, *(acc or {}).get("hists", ())})
         _reenter_edit(context, held)
     if drag and not final:
         context.view_layer.update()
@@ -2401,6 +2407,8 @@ def global_goto(context, g: int, final: bool = True, compared: bool = False, fai
         end_paused(now=True)                 # D153
     if not compared:
         datarec.keep_shown()                 # Movie Mode's frames too, as goto does
+        if final and not _SUSPEND[0] and commit_waiting():      # a caller that didn't come through goto
+            return
     vis = _visible_uids()
     if not compared:
         bridge_paused([h for h in list(_REG.histories.values()) if not vis.isdisjoint(h.members)])
@@ -2426,7 +2434,7 @@ def global_goto(context, g: int, final: bool = True, compared: bool = False, fai
                 failed.add(h)
                 _not_shown(h, e)
     datarec.resolve_missing_refs()          # D37: objects brought back get their references back
-    settle()
+    settle() and final and datarec.jump_ended({*acc["hists"]})
     p = _scene_props(context)
     preserve = bool(p.preserve_modes) if p is not None else _REG.preserve_modes
     new_g = _gpos(vis, groups) if preserve and final else old
