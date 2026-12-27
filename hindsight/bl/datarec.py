@@ -1167,6 +1167,9 @@ def _mesh_step(ob, uid: str, label: str):
                     or h is not None and _left_since_mesh_step(h, uid):
                 return None     # D203: also when its state is of a mesh an earlier change of mesh left
             me = left
+        elif (own := rt._STATES.get(_MESH_OWNER[me.as_pointer()])) is not None and own.counts and st.counts:
+            # what its owner's state holds is no step of this copy: after a crash one stroke became two (#500)
+            st.counts, st._arrays, st._topo = own.counts, own._arrays, own._topo
     if st is None or not st.counts or rt.is_excluded(ob) or rt._blocking(ob):
         rt.ensure_state(ob, refresh=True)                 # Multires and Dyntopo pause recording
         return None

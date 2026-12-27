@@ -129,8 +129,26 @@ def test_a_jump_leaves_another_mesh_alone():
         assert [e.seq for e in h.entries] == seqs, f"at {pos}: a step was made or cut"
 
 
+def test_the_copy_records_no_stroke_of_its_owner_again():
+    """#500: after a crash the copy has a state of its own, older than its owner's last stroke. Going over every object of
+    the history, that one stroke became a second step, and every place before it showed a shape the mesh never had."""
+    H.fresh()
+    a = H.make_mesh(1500, name="A")
+    stroke(a, 1, [])
+    b = linked_dup(a)
+    for ob in (a, b):
+        datarec.baseline(ob, refresh=True)
+    datarec._MESH_OWNER[a.data.as_pointer()] = runtime.obj_uid(a)
+    runtime.ensure_state(b, refresh=True)
+    stroke(a, 2, [])
+    ub = runtime.obj_uid(b)
+    assert datarec.mesh_owned_elsewhere(b) and runtime._STATES[ub].counts, "the test's own start"
+    assert datarec._mesh_step(b, ub, "Change") is None, "the owner's stroke is a second step, of the copy"
+
+
 if __name__ == "__main__":
     for t in (test_strokes_on_both_are_one_history, test_b_sculpted_first,
-              test_make_single_user_leaves_the_shared_history, test_each_object_keeps_its_own_values, test_a_jump_leaves_another_mesh_alone):
+              test_make_single_user_leaves_the_shared_history, test_each_object_keeps_its_own_values, test_a_jump_leaves_another_mesh_alone,
+              test_the_copy_records_no_stroke_of_its_owner_again):
         H.run(t)
     H.finish()
