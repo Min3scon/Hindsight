@@ -43,6 +43,7 @@ def go(k):
 
 BASE = [lambda: put(mat(), cp("Grp", "Copy")), lambda: own("Copy"), lambda: key("Copy", .2)]
 ATTACKS = {
+    "a number": [lambda: setattr(mat().nodes["Principled BSDF"].inputs["Roughness"], "default_value", .7), move, move],
     "copy of a copy": BASE + [lambda: use("Paint", "Copy", cp("Copy", "Copy2").name), lambda: own("Copy2"), lambda: key("Copy2", .7), move],
     "in an unused group": [lambda: put(tree("Outer"), cp("Grp", "Copy")), lambda: own("Copy"), lambda: key("Copy", .4), lambda: put(mat(), D.node_groups["Outer"]), move],
     "made single twice": [lambda: put(mat("Second"), D.node_groups["Grp"]), lambda: use("Paint", "Grp", cp("Grp", "S1").name), lambda: own("S1"), lambda: key("S1", .3),
@@ -239,7 +240,7 @@ def beside_a_missing_group(change, before):
     """a change in a material whose node waits for its group, before or right after every jump: its own step, and its value comes back with it"""
     rough = lambda: mat().nodes["Principled BSDF"].inputs["Roughness"]
     shown = 0
-    for name in ("copy of a copy", "original deleted"):
+    for name in ("a number", "copy of a copy", "original deleted"):
         played(name)
         for k in range(1, count()):
             if before and (name, k) == ("original deleted", 2):
@@ -277,8 +278,16 @@ def by_hand(sock, v):
     C.view_layer.update()
 
 
+def test_silent_before_a_jump_to_a_missing_group():
+    beside_a_missing_group(silent, True)
+
+
 def test_silent_after_a_jump_to_a_missing_group():
     beside_a_missing_group(silent, False)
+
+
+def test_typed_before_a_jump_to_a_missing_group():
+    beside_a_missing_group(by_hand, True)
 
 
 def test_typed_after_a_jump_to_a_missing_group():
