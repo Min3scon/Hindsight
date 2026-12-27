@@ -15,10 +15,8 @@ Preference "Record Multires" (off by default until a real-window check). Off: re
 Multires object as before.
 """
 import contextlib
-import functools
 import hashlib
 import os
-import posixpath
 import tempfile
 
 import bpy
@@ -84,67 +82,29 @@ def snapshot_bytes(me) -> bytes:
     try:
         bpy.data.libraries.write(path, {me}, fake_user=False)
         with open(path, "rb") as fh:
-            return fh.read()
+            raw = fh.read()
+        from . import paths
+        return paths.each(raw, paths.hide)
     finally:
         with contextlib.suppress(OSError):
             os.remove(path)
 
 
-def _whole(p: str) -> str:
-    return os.path.normcase(os.path.normpath(bpy.path.abspath(p.replace("\\", "/")))).replace("\\", "/")
-
-
-@functools.lru_cache(256)
-def _digest_of(folder: str, salt: str) -> str:
-    """A folder can't be read from it. Slow and short, as names of folders could be tried out one after another."""
-    return salt + hashlib.pbkdf2_hmac("sha256", folder.encode("utf-8", "surrogateescape"), salt.encode(), 100_000, 4).hex()
-
-
-def file_mark(idb) -> list:
-    """[the digest of a folder / the file's path from there] of a file named relative to the .blend: a save into
-    another folder writes that path anew (#1064). Never the folder itself: people give their .blend files away."""
-    p = getattr(idb, "filepath", "")
-    if not (p.startswith("//") and bpy.data.filepath):
-        return []
-    tail = posixpath.normpath(p[2:].replace("\\", "/"))
-    while tail.startswith("../"):
-        tail = tail[3:]
-    tail = "/" + os.path.normcase(tail).replace("\\", "/")
-    return [_digest_of(_whole(p).removesuffix(tail), idmap.uid_of(bpy.data.scenes[0]) or "") + tail]
-
-
-def same_file(rec, path: str, idb) -> bool:
-    """Is idb's file the recorded one? path: how the record names it; its file_mark is rec's 6th value, if it has one."""
-    now = _whole(idb.filepath)
-    if len(rec) < 6:
-        return path != "" and _whole(path) == now
-    mark, _, tail = rec[5].partition("/")
-    return now.endswith("/" + tail) and _digest_of(now[:-len(tail) - 1], mark[:-8]) == mark
-
-
-def read_again(rec, raw: bytes) -> tuple:
-    """(the digest of rec's datablock in the snapshot raw once this Blender has read it, but its file's path; that path)."""
+def read_again(rec, raw: bytes) -> bytes:
+    """The digest of rec's datablock in the snapshot raw once this Blender has read it."""
     from .adapters.snapdigest import _dna_digest
     path = _tmp_path()
     try:
         with open(path, "wb") as fh:
-            fh.write(raw)
+            fh.write(shown(raw))
         with guests():
-            had = set(bpy.data.images)
             with bpy.data.libraries.load(path, link=False) as (_src, dst):
                 setattr(dst, rec[0], [rec[3]])
-            got = getattr(dst, rec[0])[0]
-            key = "filepath_raw" if hasattr(got, "filepath_raw") else "filepath"
-            p = getattr(got, key, "")
-            if p:
-                setattr(got, key, "")
-            for i in set(bpy.data.images) - had - {got}:
-                i.filepath_raw = ""     # a texture's image: compared by its own record
-            w = snapshot_bytes(got)
+            w = snapshot_bytes(getattr(dst, rec[0])[0])
     finally:
         with contextlib.suppress(OSError):
             os.remove(path)
-    return _dna_digest(w, blend_blocks(w))[2], p
+    return _dna_digest(w, blend_blocks(w))[2]
 
 
 def _mesh_bytes(obj) -> bytes:
@@ -152,6 +112,12 @@ def _mesh_bytes(obj) -> bytes:
     Blender's next evaluation sets it again, so a mesh nobody changed looked changed: reading the value sets it now."""
     tuple(obj.data.texspace_location)
     return snapshot_bytes(obj.data)
+
+
+def shown(raw: bytes) -> bytes:
+    """A snapshot as this PC reads it: with whole paths in it."""
+    from . import paths
+    return paths.each(raw, lambda p: paths.show(paths.hide(p)))
 
 
 def pack(raw: bytes) -> np.ndarray:
@@ -183,7 +149,7 @@ def restore(obj, arr) -> None:
     path = _tmp_path()
     try:
         with open(path, "wb") as fh:
-            fh.write(raw)
+            fh.write(shown(raw))
         with bpy.data.libraries.load(path) as (src, dst):
             dst.meshes = list(src.meshes)
     finally:

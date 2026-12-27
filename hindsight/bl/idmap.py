@@ -308,7 +308,8 @@ def lib_path(lib) -> str:
     file is saved and relative ("//lib.blend") after, which made the same reference look changed."""
     try:
         import os
-        return os.path.normcase(os.path.abspath(bpy.path.abspath(lib.filepath, library=lib.library)))
+        from . import paths     # (#1067: its token)
+        return paths.hide(os.path.normcase(os.path.abspath(bpy.path.abspath(lib.filepath, library=lib.library))))
     except Exception:
         return lib.filepath
 
@@ -322,6 +323,8 @@ def _find_linked(ref: str):
         hit = col.get((name, path))              # recorded as Blender wrote the path (before D109)
         if hit is not None:
             return hit
+        from . import paths
+        path = paths.hide(path)                  # (one recorded whole)
         for lib in bpy.data.libraries:
             if lib_path(lib) == path and (hit := col.get((name, lib.filepath))) is not None:
                 return hit

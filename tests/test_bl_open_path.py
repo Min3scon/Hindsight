@@ -115,8 +115,8 @@ def test_the_file_names_no_folder_of_the_person():
     recs = [v for h in runtime.reg().histories.values() for e in h.entries for r in e.load().records for k, pair in r.changes.items()
             if k.startswith("@ls:") for v in pair if isinstance(v, list) and v[0] == "images"]
     print("RESULT marks", [r[5:] for r in recs])
-    assert recs and all(len(r) == 6 and r[5].endswith("/a.png") for r in recs)
-    for held in [r[5].encode() for r in recs] + [loose._unb64(r[2]) for r in recs] + [open(D.filepath, "rb").read()]:
+    assert recs and all(len(r) == 5 for r in recs)
+    for held in [loose._unb64(r[2]) for r in recs] + [open(D.filepath, "rb").read()]:
         assert b"hindsight_path_" not in held
 
 

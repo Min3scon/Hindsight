@@ -121,7 +121,7 @@ def _take(name, idb, prev, new) -> list:
         if did not in _DNA:
             _DNA[did] = _b64(dna)
         raw = raw[:blocks[0][0]] + b"".join(mv[p:p + n] for p, c, n in blocks if c not in (b"DNA1", b"REND", b"TEST"))
-    return [idb.session_uid, [name, did, _b64(raw), idb.name, bool(idb.use_fake_user)] + multires.file_mark(idb), digest, new]
+    return [idb.session_uid, [name, did, _b64(raw), idb.name, bool(idb.use_fake_user)], digest, new]
 
 
 def _file_snapshots(out: dict, inv: list, recorded=None, claim=idmap.claim) -> None:
@@ -218,8 +218,7 @@ def _same_as_recorded(idb, c, rec, recorded) -> bool:
     if raw is None or rec[3:5] != [idb.name, bool(idb.use_fake_user)]:
         return False
     try:
-        (a, p), (b, q) = (multires.read_again(rec, r) for r in (raw, multires.snapshot_bytes(idb)))
-        return a == b and (p == q or multires.same_file(rec, p, idb))
+        return multires.read_again(rec, raw) == multires.read_again(rec, multires.snapshot_bytes(idb))
     except Exception as e:      # then it reads as changed: a step, never a lost change
         log.error_once(("snap_reread", str(e)), f"could not compare {rec[3]} with its snapshot: {e}", e)
         return False
@@ -242,7 +241,7 @@ def _load_snapshot(uid, rec, values, recorded):
     path = multires._tmp_path()
     try:
         with open(path, "wb") as fh:
-            fh.write(raw)
+            fh.write(multires.shown(raw))
         with bpy.data.libraries.load(path, link=False) as (src, dst):
             setattr(dst, name, list(getattr(src, name)))
     finally:
@@ -274,7 +273,7 @@ def _snapshots_back(values: dict, recorded=None, replace: bool = False, colls: b
     uses it uses the loaded one); a change the other writers put back (custom properties) keeps it.
     colls: collections only, both ways, after the scene's objects (D179: a snapshot brought along an object
     not made again yet as a copy); without it, no collection."""
-    from .. import multires
+    from .. import multires, paths
     for path, rec in sorted(values.items(), key=lambda x: not (isinstance(x[1], list) and x[1][:1] == ["images"])):     # (a texture needs its image)
         if (not path.startswith(SNAP_PREFIX) or not isinstance(rec, list) or len(rec) < 5
                 or (rec[0] == "collections") != colls):
@@ -307,6 +306,7 @@ def _snapshots_back(values: dict, recorded=None, replace: bool = False, colls: b
                 idmap.unnote(old)
                 old.pop(idmap.UID_PROP, None)
                 _remove(rec[0], old, True)
+            paths.named_again(new)
             new[idmap.UID_PROP] = uid
             idmap.note(new, uid)
             if new.name != rec[3]:

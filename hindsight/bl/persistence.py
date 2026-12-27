@@ -837,6 +837,8 @@ def on_save_pre(*args, turning_off=False) -> None:
         if not _PROTECT["embed"]:          # else: history from a newer Hindsight, kept exactly as it was
             # Format 5 (dev/FORMAT5_LAYOUT.md): the stub, and the parts, which on_save_post takes back. Anything
             # that can go wrong in building them happens here, before the stored copy is touched.
+            from . import paths
+            reg.files_out = paths.for_file(reg, _handler_path(args))
             index, parts = persist.registry_to_format5(reg, _codec())
             group = {"index": index, "index_copy": index}
             group.update({uid: {} for uid in parts})

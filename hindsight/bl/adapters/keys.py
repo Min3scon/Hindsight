@@ -115,7 +115,7 @@ META_PREFIX = "@lx:"       # [kind "tx" | "lm" | "lw" | "ng", name, fake user, n
 INV_LOOSE = "@inv:loose"   # the ids of the texts, unused materials and worlds there are (sorted); [] when none
 INV_GROUPS = "@inv:groups"  # the same for the node groups no object uses (D133)
 # D154: file-level datablocks (images, palettes, actions nothing uses...) as .blend snapshots, made again from them
-SNAP_PREFIX = "@ls:"       # [collection, DNA id, the snapshot's blocks but its DNA (zstd, base64), name, fake user(, multires.file_mark)]
+SNAP_PREFIX = "@ls:"       # [collection, DNA id, the snapshot's blocks but its DNA (zstd, base64), name, fake user]
 DNA_PREFIX = "@dna:"       # DNA id -> the DNA block those snapshots were written with (zstd, base64): kept once
 
 

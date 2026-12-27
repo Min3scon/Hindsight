@@ -197,6 +197,7 @@ def _registry_doc(reg, fmt: int, hjson: list) -> bytes:
         "disabled": sorted(getattr(reg, "disabled", ()) or ()),
         "everything": sorted(getattr(reg, "everything", ()) or ()),
         "saved": getattr(reg, "saved", None) or {},
+        "files": getattr(reg, "files_out", {}),
         "histories": hjson,
     }
     if getattr(reg, "everything_chosen", False):
@@ -583,6 +584,7 @@ def _settings_from_doc(reg, doc, found) -> dict:
     reg.preserve_modes = bool(doc.get("preserve_modes", True))
     reg.by_object = dict(doc.get("by_object", {}))
     saved = doc.get("saved")
+    reg.files = dict(doc.get("files") or {})
     # notes that can't be read: one that can't be read for every object, so none counts as unchanged
     reg.saved = dict(saved) if isinstance(saved, dict) else {} if saved is None else dict.fromkeys(reg.by_object)
     reg.unnoted = {u: "saved" not in doc for u in reg.by_object if u not in reg.saved}

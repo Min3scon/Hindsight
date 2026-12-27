@@ -1,0 +1,149 @@
+import os, sys; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+"""#1067: people give their .blend files away. A saved file names no folder of the person (but where Blender itself does), and
+the slider still finds each file: in the session, after a save, reopened, saved elsewhere, moved, and without the PC's private file."""
+import base64, shutil, tempfile
+
+import bpy
+import tests.harness as H
+from tests import t1_gate_lib as L
+from tests.test_bl_evening_rest import look
+from tests.test_bl_open_path import KINDS, ents, files
+from hindsight.bl import datarec, prefs, runtime
+from hindsight.core import codec, globaltl
+
+D, C = bpy.data, bpy.context
+WHO = b"hindsight_person_"
+COLL = {"image": "images", "sound": "sounds", "clip": "movieclips", "volume": "volumes", "library": "libraries"}
+
+
+def library(p):
+    p = p[:-3] + "blend"
+    me = D.meshes.new("Far")
+    ob = D.objects.new("Far", me)
+    D.libraries.write(p, {ob})
+    D.objects.remove(ob)
+    D.meshes.remove(me)
+    with D.libraries.load(p, link=True) as (src, dst):
+        dst.objects = ["Far"]
+    D.objects["O"].modifiers.new("Shrink", "SHRINKWRAP").target = dst.objects[0]
+
+
+def add(kind, p):
+    library(p) if kind == "library" else setattr(D.images.load(p), "use_fake_user", True) if kind == "image" else KINDS[kind](p)
+
+
+def named(x) -> int:
+    """How often the person's folder is in x, also in the packed snapshots in it."""
+    if isinstance(x, dict):
+        return sum(named(k) + named(v) for k, v in x.items())
+    if isinstance(x, (list, tuple, set)):
+        return sum(map(named, x))
+    if isinstance(x, str):
+        n = x.lower().count(WHO.decode())
+        try:
+            return n + codec.decompress(base64.b64decode(x)).lower().count(WHO)
+        except Exception:
+            return n
+    return 0
+
+
+def held() -> int:
+    hs = runtime.reg().histories.values()
+    return named([r.changes for h in hs for e in h.entries for r in e.load().records]) + named(runtime.reg().saved)
+
+
+def there(kind) -> bool:
+    if kind == "library":
+        m = D.objects["O"].modifiers.get("Shrink")
+        return m is not None and m.target is not None and m.target.library is not None
+    return any(d.filepath and os.path.isfile(bpy.path.abspath(d.filepath)) for d in getattr(D, COLL[kind]))
+
+
+def case(kind, where, removed, first):
+    """where: below or outside the .blend's folder; removed: before the save; first: the .blend was saved before, so Blender names it "//"."""
+    H.fresh()
+    prefs.FORCE["record_scope"] = "EVERYTHING"
+    t = os.path.realpath(tempfile.mkdtemp(prefix=WHO.decode())).replace("\\", "/")
+    files(t)
+    f, p = f"{t}/p/f.blend", f"{t}/p/tex/a.png" if where == "below" else f"{t}/up/a.png"
+    H.make_mesh(8, name="O")
+    L.track_all()
+    datarec.finish_operation("start")
+    C.scene.hindsight.use_global = True
+
+    def act(g):
+        g()
+        C.view_layer.update()
+        bpy.ops.ed.undo_push(message="act")
+        datarec.finish_operation("act")
+        look()
+
+    def move(z):
+        act(lambda: setattr(D.objects["O"], "location", (0, 0, z)))
+
+    def gone():
+        if kind == "library":
+            D.objects["O"].modifiers.remove(D.objects["O"].modifiers["Shrink"])
+        else:
+            for d in [d for d in getattr(D, COLL[kind]) if d.filepath]:
+                getattr(D, COLL[kind]).remove(d)
+
+    if first:
+        bpy.ops.wm.save_as_mainfile(filepath=f)
+    move(1)
+    act(lambda: add(kind, bpy.path.relpath(p) if first and kind not in ("library", "volume") else p))
+    move(2)
+    if removed:
+        act(gone)
+    bad = []
+
+    def back(what):
+        n, was = globaltl.global_length(runtime.reg(), runtime._visible_uids()), ents()
+        for k in (n - 1,) if removed else (1, n):
+            runtime.global_goto(C, k)
+            look()
+        found = there(kind)
+        runtime.global_goto(C, n)
+        look()
+        bad.extend([what + " not found"] * (not found) + [what + " steps changed"] * (ents() != was))
+
+    def opened(what, g):
+        was = ents()
+        bpy.ops.wm.open_mainfile(filepath=g)
+        look()
+        bad.extend([what + " made or lost a step"] * (ents() != was) + [f"{what} named {held()}"] * bool(held()))
+        back(what)
+
+    back("session")
+    bpy.ops.wm.save_as_mainfile(filepath=f)
+    if where == "below" or removed:
+        raw = open(f, "rb").read()
+        bad += ["raw bytes named"] * (WHO in raw.lower())
+    back("saved")
+    bpy.ops.wm.save_as_mainfile(filepath=f)
+    opened("reopened", f)
+    bpy.ops.wm.save_as_mainfile(filepath=f"{t}/q/g.blend")
+    back("elsewhere")
+    if where == "below":
+        shutil.move(f"{t}/p", f"{t}/moved")
+        opened("moved", f"{t}/moved/f.blend")
+    print("RESULT", "BAD" if bad else "ok ", kind, where, "removed" if removed else "kept", "saved first" if first else "unsaved", bad or "", flush=True)
+    return not bad
+
+
+def all_of(kind):
+    assert all([case(kind, w, r, s) for w in ("below", "outside") for r in (False, True) for s in (False, True)])
+
+
+def test_image(): all_of("image")
+def test_sound(): all_of("sound")
+def test_clip(): all_of("clip")
+def test_volume(): all_of("volume")
+def test_library(): all_of("library")
+
+
+if __name__ == "__main__":
+    print("RESULT product", runtime.__file__)
+    for t in (test_image, test_sound, test_clip, test_volume, test_library):
+        H.run(t)
+    H.finish()

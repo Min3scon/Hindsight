@@ -1,0 +1,108 @@
+"""#1067: people give their .blend files away. A step never holds a file's path but a token; reg.files says which path
+it stands for. Only that table is cleaned at a save: "//" as Blender itself writes it, else nothing: the token ends in
+the file's name. The whole path stays on this PC, in a private file beside the crash records."""
+import contextlib
+import os
+import uuid
+
+import bpy
+
+from . import multires, persistence, runtime
+from .adapters.snapdigest import _dna_of, _heads
+
+MARK = "hs:"
+_PC: dict = {}          # token -> whole path, from that private file
+_READ = [-1]            # that file's size when it was read
+_BY: list = [None, None, {}]        # whole path -> token, and what that was built from
+_REL: set = set()       # tokens of files named from the .blend's folder ("//")
+
+
+def _pc() -> str:
+    """The private file, read again when it grew (each open Blender writes it). shortcut: a line for every file ever
+    used, never dropped; a limit when it is slow to read."""
+    f = os.path.join(persistence.journal_dir(), "files.txt")
+    with contextlib.suppress(OSError):
+        if (n := os.path.getsize(f)) != _READ[0]:
+            with open(f, encoding="utf-8", errors="surrogateescape") as fh:
+                _PC.update(x.rstrip("\n").split("\t", 1) for x in fh if x.startswith(MARK) and "\t" in x)
+            _READ[0] = n
+    return f
+
+
+def show(p: str) -> str:
+    if not p.startswith(MARK):
+        return p
+    q = runtime.reg().files.get(p, "")
+    if q:
+        return os.path.normpath(bpy.path.abspath(q))
+    if p not in _PC:
+        _pc()
+    return _PC.get(p) or p.rpartition("/")[2]
+
+
+def hide(p: str) -> str:
+    if p.startswith(MARK) or not (bpy.data.filepath if p.startswith("//") else os.path.isabs(p)):
+        return p
+    files, w = runtime.reg().files, os.path.normpath(bpy.path.abspath(p))
+    if _BY[0] is not files or _BY[1] != (len(files), len(_PC), bpy.data.filepath):
+        _pc()
+        _BY[2] = {os.path.normcase(show(t)): t for t in (*_PC, *files)}
+    t = _BY[2].get(os.path.normcase(w))
+    if t is None:
+        t = _BY[2][os.path.normcase(w)] = f"{MARK}{uuid.uuid4().hex[:16]}/{os.path.basename(w)}"
+        with contextlib.suppress(OSError), open(_pc(), "ab") as fh:
+            fh.write(f"\n{t}\t{w}\n".encode("utf-8", "surrogateescape"))        # (a line a crash cut short ends here)
+            _READ[0] = fh.tell()
+        _PC[t] = w
+    files.setdefault(t, w)
+    if p.startswith("//"):
+        _REL.add(t)
+    _BY[:2] = files, (len(files), len(_PC), bpy.data.filepath)
+    return t
+
+
+def each(raw: bytes, f) -> bytes:
+    """raw with every path in it (the char[1024] fields of its structs) put through f."""
+    blocks = multires.blend_blocks(raw)
+    info = _dna_of(raw, blocks)[2]
+    out = bytearray(raw)
+    hs, so = _heads(raw)
+    for p, c, n in blocks:
+        size, _p, _r, txt = info[1].get(int.from_bytes(raw[p + so:p + so + 4], "little"), (0, (), (), ()))
+        for at in (x for a, m in txt if m == 1024 and size for x in range(p + hs + int(a), p + n - 1023, size)):
+            s = raw[at:raw.index(b"\0", at)].decode("utf-8", "surrogateescape")
+            if s:
+                out[at:at + 1024] = (f(s) if c != b"GLOB" else "").encode("utf-8", "surrogateescape")[:1023].ljust(1024, b"\0")
+    return bytes(out)
+
+
+def _rel(w: str, folder: str) -> str:
+    near = os.path.splitdrive(w)[0].lower() == os.path.splitdrive(folder)[0].lower()
+    return "//" + os.path.relpath(w, folder).replace("\\", "/") if near else w
+
+
+def named_again(idb) -> None:
+    """What the slider loaded has its file's whole path: "//" again below the .blend's folder, or if it was that before."""
+    q = getattr(idb, "filepath", "")
+    if bpy.data.filepath and os.path.isabs(q) and not q.startswith("//"):
+        r = _rel(q, os.path.dirname(bpy.data.filepath))
+        if not r.startswith("//../") or hide(q) in _REL:
+            setattr(idb, "filepath_raw" if hasattr(idb, "filepath_raw") else "filepath", r)
+
+
+def for_file(reg, path: str) -> dict:
+    """The table as the .blend at path gets it; the session's names every file whole from now on ("//" may change)."""
+    kept = {os.path.normcase(os.path.normpath(bpy.path.abspath(p))): p for p in bpy.utils.blend_paths(packed=True)}
+    folder = os.path.dirname(os.path.abspath(path))
+    out, below = {}, os.path.normcase(os.path.join(folder, ""))
+    for t, q in reg.files.items():
+        if q.startswith("//"):
+            _REL.add(t)
+            reg.files[t] = show(t)
+        w = reg.files[t]
+        k = os.path.normcase(w)
+        if k.startswith(below):
+            out[t] = "//" + w[len(below):].replace("\\", "/")
+        elif k in kept:
+            out[t] = _rel(w, folder) if kept[k].startswith("//") or not bpy.data.filepath else w
+    return out
