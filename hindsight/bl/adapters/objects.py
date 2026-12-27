@@ -26,7 +26,7 @@ from .materials import (
     write_material_slots)
 from .membership import _coll_from_ref, _coll_ref, _write_constraints, users_collection
 from .loose import _recorded_loose, queue_left
-from .meshlists import mesh_lists, write_mesh_lists
+from .meshlists import after_mesh_write, mesh_lists, write_mesh_lists
 from .modifiers import modifier_values, write_modifiers
 from .particles import _particles, _physics, _set_physics, _set_physics_modifier
 from .settings import DATA_STRUCTS, _BODY_SKIP, _DATA_SKIP, _id_props, write_settings
@@ -403,6 +403,7 @@ def finish_remade(obs) -> None:
                                      idmap.find(path.partition(":")[2].partition("|")[0]) is not None):
                 paths.setdefault(aid, set()).add(path)
         datarec.write(ob, st, paths)
+        after_mesh_write(ob)        # which UV map is active: nothing else of this object may be left to write
 
 
 def _recreate_object(scene, uid, body, snap, others=None):

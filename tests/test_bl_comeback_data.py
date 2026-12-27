@@ -489,6 +489,53 @@ def test_rig_comes_back_whole():
         assert at == L.max_seq() or rig() == want[0], (at, rig(), want[0])
 
 
+def test_lists_come_back_in_their_order():
+    """Names in no order of their own, and enough of them: a set or a sorted list of them is another one."""
+    names = ["Zeta", "Beta", "Mid", "Alpha", "Omega", "Chi"]
+
+    def lists():
+        a, x, m = ob("A"), ob("X"), ob("A").data
+        return {"bones": [(b.name, b.parent and b.parent.name) for b in x.data.bones],
+                "bone collections": [c.name for c in x.data.collections_all],
+                "a bone's collections": [[c.name for c in b.collections] for b in x.data.bones],
+                "constraints": [[c.name for c in o.constraints] for o in (a, x, x.pose.bones["Bone"])],
+                "groups": [g.name for g in a.vertex_groups], "UV maps": [u.name for u in m.uv_layers],
+                "UV map in use": (m.uv_layers.active.name, [u.name for u in m.uv_layers if u.active_render]),
+                "colours": [c.name for c in m.color_attributes], "slots": [s.name for s in a.material_slots],
+                "keys": [k.name for k in m.shape_keys.key_blocks], "modifiers": [d.name for d in a.modifiers]}
+
+    def setup():
+        bpy.ops.object.armature_add()
+        C.active_object.name = "X"
+        a, x, m = ob("A"), ob("X"), ob("A").data
+        bpy.ops.object.mode_set(mode="EDIT")
+        for i, n in enumerate(names):
+            b = x.data.edit_bones.new(n)
+            b.head, b.tail = (i, 0, 0), (i, 0, 1)
+            b.parent = x.data.edit_bones["Zeta"] if n in ("Mid", "Chi") else None
+        bpy.ops.object.mode_set(mode="OBJECT")
+        for n in names:
+            x.data.collections.new(n).assign(x.data.bones["Bone"])
+            for o in (a, x, x.pose.bones["Bone"]):
+                o.constraints.new("COPY_LOCATION").name = n
+            a.vertex_groups.new(name=n)
+            m.uv_layers.new(name="UV " + n)
+            m.color_attributes.new("Colour " + n, "FLOAT_COLOR", "POINT")
+            m.materials.append(D.materials.new(n))
+            a.modifiers.new(n, "WELD")
+            a.shape_key_add(name=n, from_mix=False)
+        m.uv_layers.active_index = 2
+        m.uv_layers[3].active_render = True
+        want.append(lists())
+    want = []
+    seen = replay(setup, move("Z"), remove_data("A"), remove_data("X"), move("Z"))
+    for i in (1, 4, 0):
+        L.goto_after(seen[i][0])
+        C.view_layer.update()
+        bad = i < 2 and _diff({"at": want[0]}, {"at": lists()})
+        assert not bad, (i, bad)
+
+
 def test_bone_constraint_driver():
     path = 'pose.bones["Bone"].constraints["Copy Location"]'
 
