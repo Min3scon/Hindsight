@@ -629,8 +629,12 @@ def on_update(depsgraph) -> None:
         idv = u.id
         orig = getattr(idv, "original", idv)
         adapters.value_changed(orig)          # D117: its kept settings are read again
-        if isinstance(orig, bpy.types.Action):
-            _DIRTY.update(dict.fromkeys(uids, now))     # a key changed without an operator: Blender doesn't say who plays it
+        if isinstance(orig, bpy.types.Action):      # a key changed without an operator: Blender doesn't say who plays it
+            who = [orig]
+            for x in who:                           # grows: up to the objects and scenes, by way of a light, a material, shape keys
+                if not isinstance(x, (bpy.types.Object, bpy.types.Scene)):
+                    who += bpy.data.user_map(subset=(x,)).get(x, set()) - {*who}
+            _DIRTY.update((ou, now) for ou in map(idmap.uid_of, who) if ou in uids)
         if isinstance(orig, mats):
             ou = adapters.material_changed(orig)   # D112: its object records it
             if ou in uids:

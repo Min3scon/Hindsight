@@ -60,6 +60,18 @@ def scene(kind):
     elif kind == "camera":
         bpy.ops.object.camera_add()
         get, path = lambda: D.objects["Camera"].data, "lens"
+    elif kind == "material":
+        bpy.ops.mesh.primitive_cube_add()
+        m = D.materials.new("M")
+        m.use_nodes = True
+        m.node_tree.nodes.new("ShaderNodeMath").name = "X"
+        C.object.data.materials.append(m)
+        get, path = lambda: D.materials["M"].node_tree, 'nodes["X"].inputs[0].default_value'
+    elif kind == "shape key":
+        bpy.ops.mesh.primitive_cube_add()
+        C.object.shape_key_add(name="Basis")
+        C.object.shape_key_add(name="A").slider_max = 10
+        get, path = lambda: D.objects["Cube"].data.shape_keys, 'key_blocks["A"].value'
     else:
         bpy.ops.mesh.primitive_cube_add()
         C.object["p"] = 1.0
@@ -75,7 +87,7 @@ def scene(kind):
 
 def test_a_changed_key_is_one_step():
     bad = []
-    for kind in ("location", "property", "light", "camera"):
+    for kind in ("location", "property", "light", "camera", "material", "shape key"):
         for name, act in ACTS.items():
             get, path = scene(kind)
             before, old = steps(), keys(get())
