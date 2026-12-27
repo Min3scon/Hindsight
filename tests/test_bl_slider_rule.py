@@ -171,6 +171,12 @@ def test_what_the_jump_left_wrong_and_a_person_puts_right():
     assert u in datarec._JUMPED
     act(lambda: None)
     assert which() == was and u in datarec._JUMPED and ob.location[0] == 55.0
+    act(lambda: ob.location.__setitem__(0, 77.0))
+    assert was < which() and count() == n + 1 and u not in datarec._JUMPED      # neither recorded nor what the jump left: a person's
+    was, n = which(), count()
+    with runtime.suspended():
+        good, ob.location[0] = 77.0, 55.0
+        datarec.jump_ended()
     act(lambda: ob.location.__setitem__(0, good))
     assert which() == was and u not in datarec._JUMPED
     act(lambda: ob.location.__setitem__(0, 55.0))
