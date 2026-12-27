@@ -562,6 +562,16 @@ def _all():
     return out
 
 
+def _link(o, second_scene):
+    """o in this scene or in a second one, recorded too, as "Everything" does."""
+    for sc in D.scenes[1:]:
+        D.scenes.remove(sc)
+    (D.scenes.new("Two") if second_scene else C.scene).collection.objects.link(o)
+    L.track_all()
+    if second_scene:
+        L.datarec.set_tracked(o, True), L.datarec.set_tracked(D.scenes["Two"], True)
+
+
 def _full():
     """A mesh with all that can hang on it, a driver on a key that reads the rig X among it."""
     dressed()
@@ -587,7 +597,7 @@ def test_full_mesh_and_its_rig_deleted_then_reopened():
 def test_shared_mesh_of_two_scenes_deleted_then_reopened():
     def setup():
         _full()
-        D.scenes.new("Second").collection.objects.link(D.objects.new("B", ob("A").data))
+        _link(D.objects.new("B", ob("A").data), True)
     _reopened(setup, move("A"), remove_data("A"), move("Z"))
 
 
@@ -599,10 +609,11 @@ def _two_rigs(first, second_scene=False):
         bpy.ops.object.armature_add()
         C.active_object.name = "X"
         y = D.objects.new("Y", ob("X").data)
-        (D.scenes.new("Second") if second_scene else C.scene).collection.objects.link(y)
+        y.data = y.data                     # builds its pose: a scene not shown is not evaluated
         for n in "XY":
-            ob(n)[idmap.UID_PROP] = ("0" if n == first else "f") * 16
+            ob(n)[idmap.UID_PROP] = ("0" if n == first else "f") + os.urandom(8).hex()[1:]
             idmap.note(ob(n), ob(n)[idmap.UID_PROP])
+        _link(y, second_scene)
     return setup
 
 
