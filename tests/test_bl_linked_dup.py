@@ -8,7 +8,8 @@ history, every position is a real state of the shared mesh, and both objects sho
 import os, sys; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import bpy
 import tests.harness as H
-from hindsight.bl import runtime
+from hindsight.bl import datarec, runtime
+from hindsight.core import topopack
 
 C = bpy.context
 
@@ -96,8 +97,63 @@ def test_make_single_user_leaves_the_shared_history():
     check_every_position(a, states)
 
 
+def test_each_object_keeps_its_own_values():
+    """#500: after a stroke through the copy both objects had one table of values, so the next step of each took the
+    other's name, and the slider renamed them: the first object looked deleted."""
+    H.fresh()
+    a = H.make_mesh(1500, name="A")
+    stroke(a, 1, [])
+    b = linked_dup(a)
+    for ob in (a, b):
+        datarec.baseline(ob, refresh=True)
+    for k, ob in enumerate((b, a, b)):
+        stroke(ob, 2 + k, [])
+        for o in (a, b):
+            got = runtime._STATES[runtime.obj_uid(o)].values[("rna", "name")]
+            assert got == o.name, f"after a stroke on {ob.name}, {o.name} is recorded as {got}"
+
+
+def test_a_jump_leaves_another_mesh_alone():
+    """#753: an undo gave the object a mesh with another number of points: a slider move raised. It goes on, that mesh
+    keeps its shape and every step stays."""
+    H.fresh()
+    a, other = H.make_mesh(1500, name="A"), H.make_mesh(300, name="Other").data
+    stroke(a, 1, [])
+    stroke(a, 2, [])
+    h, was = runtime.history_of(a), [tuple(v.co) for v in other.vertices]
+    seqs = [e.seq for e in h.entries]
+    with runtime.suspended():
+        a.data = other
+    for pos in (0, 1, len(seqs)):
+        runtime.goto(bpy.context, pos, True)
+        assert a.data == other and [tuple(v.co) for v in other.vertices] == was, f"at {pos}: the other mesh was written"
+        assert [e.seq for e in h.entries] == seqs, f"at {pos}: a step was made or cut"
+
+
+def test_the_copy_takes_its_owners_mesh_and_keeps_its_own_values():
+    """#500: also while the owner's topology is packed, and when the owner has no state yet (the first look after a
+    file load)."""
+    H.fresh()
+    a = H.make_mesh(1500, name="A")
+    stroke(a, 1, [])
+    b = linked_dup(a)
+    for ob in (a, b):
+        datarec.baseline(ob, refresh=True)
+    ua, ub, S = runtime.obj_uid(a), runtime.obj_uid(b), runtime._STATES
+    job = S[ua].pack_job()
+    assert S[ua].finish_pack(job, {k: topopack.pack_array(v) for k, v in job.items()})
+    stroke(b, 2, [])
+    assert S[ua].is_packed(), "the owner's topology was unpacked: this proves nothing"
+    assert S[ub].all_keys() == S[ua].all_keys(), f"the copy's state has no {S[ua].all_keys() - S[ub].all_keys()}"
+    del S[ua]
+    H.fake_stroke(b, 3, n=60)
+    runtime.commit(b)
+    assert S[ub].values[("rna", "name")] == "B", "the copy is recorded under its owner's name"
+
+
 if __name__ == "__main__":
     for t in (test_strokes_on_both_are_one_history, test_b_sculpted_first,
-              test_make_single_user_leaves_the_shared_history):
+              test_make_single_user_leaves_the_shared_history, test_each_object_keeps_its_own_values, test_a_jump_leaves_another_mesh_alone,
+              test_the_copy_takes_its_owners_mesh_and_keeps_its_own_values):
         H.run(t)
     H.finish()

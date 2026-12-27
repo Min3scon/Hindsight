@@ -925,6 +925,9 @@ def _write_state(obj, st: MeshState, keys, final: bool = True) -> None:
                 multires.hold(obj)         # added while paused, and this is the mesh from before it
             if obj.mode == "SCULPT" and multires.active(obj):
                 multires.begin_visit(obj)
+        elif st.counts and me.vertices and not any(k in meshio.TOPO_KEYS for k in keys) and len(me.vertices) != st.counts.get("POINT"):
+            # #753: an undo gave the object another mesh: it never gets this one's shape, and the jump goes on
+            log.warn(OTHER_MESH_TEXT.format(obj=obj.name, mesh=me.name))
         else:
             meshio.write_changes(me, st.arrays if any(k in meshio.TOPO_KEYS for k in keys) else st.light, keys, st.removed, ob=obj)
             if obj.mode == "SCULPT" and final and _refresh_toggle():
@@ -1006,6 +1009,14 @@ def _shared_owner(obj, uid):
     return (best[1], best[2]) if best else None
 
 
+def _take_mesh(uid, owner) -> None:
+    """D104: uid's recorded mesh is its owner's. Its values stay its own: with one table for both, the next step of
+    each object took the other's name (#500)."""
+    mine, st = _STATES.get(uid), _STATES[owner]
+    new = _STATES[uid] = MeshState(st.counts, st._arrays, mine.values if mine is not None else None)
+    new._topo = st._topo
+
+
 def _leave_shared(obj, uid) -> None:
     """D104: obj was in another object's history only through a shared mesh, and has its own mesh now
     (Make Single User, the owner's mesh replaced): it leaves that history and starts its own."""
@@ -1046,12 +1057,13 @@ def commit(obj, label: str | None = None, mode: str | None = None, full: bool = 
                                   "morph_target": ho.morph_target})
             if ou not in _STATES or not _STATES[ou].counts:
                 ensure_state(o, refresh=True)
-                _STATES[uid] = _STATES[ou]
+                _take_mesh(uid, ou)
                 if stroked:
                     _tell_no_step(obj)
                 return None
-            _STATES[uid] = _STATES[ou]
-            return commit(o, label=label, mode=mode or obj.mode, full=full)
+            step = commit(o, label=label, mode=mode or obj.mode, full=full)
+            _take_mesh(uid, ou)
+            return step
     if obj.mode == "EDIT" and not _edit:
         return None  # Edit Mode changes are grouped and recorded when leaving Edit Mode
     if (mode or obj.mode) == "TEXTURE_PAINT" and not texture_on():
@@ -1866,6 +1878,7 @@ def _put_right(h, at: dict) -> None:
             st.values = datarec.capture(idb)
 
 
+OTHER_MESH_TEXT = "{obj}: the mesh \"{mesh}\" isn't the one these steps were recorded on, so its shape stays as it is."
 OWNER_EDITED_TEXT = ("'{obj}' crossed steps that change the topology of the mesh '{owner}' records now: they weren't "
                      "written, so '{owner}' keeps its changes of it")
 
