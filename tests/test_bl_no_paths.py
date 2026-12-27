@@ -336,6 +336,13 @@ def everything(up) -> list:
             d = load(p)
             d.filepath = p
             d.use_fake_user = k == "with"
+    p = shutil.copy(f"{up}/a.png", new("packed_i.png"))
+    D.images.load(p).pack()
+    D.images["packed_i.png"].use_fake_user = True
+    for n in ("without", "with"):                               # (named by a modifier only)
+        ob = D.objects.new(n, D.meshes.new(n))
+        ob.modifiers.new("Cache", "MESH_CACHE").filepath = new(n + "_m.mdd")
+        ob.use_fake_user = n == "with"
     m = D.materials.new("NoUser")
     m.use_nodes = True
     m.node_tree.nodes.new("ShaderNodeTexImage").image = D.images.load(shutil.copy(f"{up}/a.png", new("nousers_i.png")))
@@ -352,7 +359,8 @@ def everything(up) -> list:
 
 
 def test_only_what_blender_writes():
-    """Blender keeps files in memory that it doesn't write: our table names whole exactly those it does write."""
+    """Blender keeps files in memory that it doesn't write: our table names whole exactly those it does write.
+    In the .blend itself texts are left out: a step holds a text's own path as it was typed (#1075; before #1067 too)."""
     got = []
     for ours in (False, True):
         H.fresh(register=ours)
@@ -371,10 +379,61 @@ def test_only_what_blender_writes():
         got.append({n for n in names if any(b"\\up\\" + n.encode() in x for x in there_)})
         codes = {n: {c for c, _a, x in raw_names(f) if b"\\up\\" + n.encode() in x.replace(b"\\\\", b"\\")} for n in names}
     table = {os.path.basename(q.replace("\\", "/")) for q in runtime.reg().files_out.values()}
+    got[1] = {n for n in got[1] if not n.endswith(".txt")} | {n for n in got[0] if n.endswith(".txt")}
     print("RESULT", "ok " if got[0] == got[1] == table else "BAD", "Blender writes", sorted(got[0]), "with us more", sorted(got[1] - got[0]),
           [codes[n] for n in sorted(got[1] - got[0])],
           "table more", sorted(table - got[0]), "less", sorted(got[0] - table), flush=True)
-    assert got[0] == got[1] == table and {"used.blend", "with_i.png"} <= got[0] and not {"gone.blend", "without_i.png"} & got[0]
+    assert got[0] == got[1] == table and {"used.blend", "with_i.png", "with_m.mdd", "packed_i.png"} <= got[0] and not {"gone.blend", "without_i.png", "without_m.mdd"} & got[0]
+
+
+def test_a_modifiers_file():
+    """An outside file only a modifier of kept data names (its step holds a token). In use: found here and on another PC, no
+    step made. No longer in use: Blender doesn't write it and we name none, so this PC finds it and another shows its name."""
+    for used in (True, False):
+        H.fresh()
+        prefs.FORCE["record_scope"] = "EVERYTHING"
+        t = os.path.realpath(tempfile.mkdtemp(prefix=WHO.decode())).replace("\\", "/")
+        files(t)
+        f, p = f"{t}/p/f.blend", f"{t}/up/a.mdd"
+        open(p, "wb").close()
+        H.make_mesh(8, name="O")
+        L.track_all()
+        datarec.finish_operation("start")
+
+        def keep():
+            c, ob = D.collections.new("Kept"), D.objects.new("InKept", D.meshes.new("InKept"))
+            c.use_fake_user = True
+            c.objects.link(ob)
+            ob.modifiers.new("Cache", "MESH_CACHE").filepath = p
+
+        def drop():
+            D.objects.remove(D.objects["InKept"])
+            D.collections.remove(D.collections["Kept"])
+
+        for g in (keep, lambda: setattr(D.objects["O"], "location", (0, 0, 4)), *(() if used else (drop,))):
+            g()
+            C.view_layer.update()
+            bpy.ops.ed.undo_push(message="act")
+            datarec.finish_operation("act")
+            look()
+        was = ents()
+        assert any(x.endswith("/a.mdd") for x in runtime.reg().files), "no step holds a token of it"
+        bpy.ops.wm.save_as_mainfile(filepath=f, compress=False, relative_remap=False)
+        assert used or not raw_names(f), sorted(raw_names(f))[:2]
+        for pc in (True, False):
+            if not pc:
+                os.remove(paths._pc())
+                paths._PC.clear()
+                paths._READ[0] = -1
+            bpy.ops.wm.open_mainfile(filepath=f)
+            look()
+            for k in (0, 1):
+                runtime.global_goto(C, k)
+                look()
+            q = D.collections["Kept"].objects[0].modifiers["Cache"].filepath
+            assert os.path.normcase(os.path.normpath(q)) == os.path.normcase(os.path.normpath(p)) if used or pc else q == "a.mdd", (used, pc, q)
+            assert ents() == was, (used, pc, len(was - ents()), "lost", len(ents() - was), "made")
+    print("RESULT ok  a modifier's file", flush=True)
 
 
 def test_a_library_no_longer_used():
@@ -408,7 +467,8 @@ def test_a_library_no_longer_used():
 
 
 def test_a_damaged_table():
-    """The table of files damaged in any way costs at most the names: the file opens, its steps play, none is made or lost."""
+    """The table of files damaged in any way costs at most the names: the file opens, its steps play, none is lost and none made.
+    Only where the PC's private file is gone too (another PC) nobody knows which library a step meant: one "outside" step."""
     H.fresh()
     prefs.FORCE["record_scope"] = "EVERYTHING"
     t = os.path.realpath(tempfile.mkdtemp(prefix=WHO.decode())).replace("\\", "/")
@@ -416,7 +476,8 @@ def test_a_damaged_table():
     H.make_mesh(8, name="O")
     L.track_all()
     datarec.finish_operation("start")
-    for g in (lambda: add("library", f"{t}/up/a.png"), lambda: add("image", f"{t}/up/a.png"), lambda: gone("library")):
+    for g in (lambda: add("library", f"{t}/up/a.png"), lambda: add("image", f"{t}/up/a.png"), lambda: gone("library"),
+              lambda: setattr(D.objects["O"], "location", (0, 0, 4))):
         g()
         C.view_layer.update()
         bpy.ops.ed.undo_push(message="act")
@@ -425,9 +486,14 @@ def test_a_damaged_table():
     want, was, for_file, doc_of = places(), ents(), paths.for_file, persist._registry_doc
     assert any(x[0] for x in want) and any(x[1] for x in want), want
     w = f"{t}/up/a.png"
+    bpy.ops.wm.save_as_mainfile(filepath=f"{t}/p/good.blend", compress=False)
+    shutil.copy(paths._pc(), f"{t}/files.txt")
     bad = {"list": [["hs:1", w]], "flat list": [1, 2], "string": "hs:", "number": 7, "null": None, "true": True, "wrong keys": {"": w, w: w, "hs:": w},
            "wrong values": lambda d: dict(zip(d, (5, None, [w], {}))), "zero bytes": lambda d: dict.fromkeys(d, "C:/\0x"), "missing": ...}
     for what, x in bad.items():
+        bpy.ops.wm.open_mainfile(filepath=f"{t}/p/good.blend")
+        look()
+        assert ents() == was, (what, "the good file made or lost a step")
         paths.for_file = lambda *a: x(for_file(*a) or runtime.reg().files) if callable(x) else x
         if x is ...:
             paths.for_file = for_file
@@ -444,11 +510,14 @@ def test_a_damaged_table():
             bpy.ops.wm.open_mainfile(filepath=f"{t}/p/f.blend")
             look()
             got = places()
-            assert ents() == was, (what, pc, len(was - ents()), "lost", len(ents() - was), "made")
-            assert len(got) == len(want) and (got == want if pc else [g[2] for g in got] == [g[2] for g in want]), (what, pc, got, want)
+            new = [e.meta["label"] for h in runtime.reg().histories.values() for e in h.entries if (h.uid, e.seq) not in was]
+            assert was <= ents() and new in ([], [runtime.OUTSIDE_LABEL][:not pc]), (what, pc, len(was - ents()), "lost", new, "made")
+            z = [g[2] for g in want]
+            assert got == want if pc else [g[2] for g in got] == z + z[-1:] * len(new), (what, pc, got, want)
             assert not held(), (what, pc, "a whole path in a step")
-        for n in ("a.png", "a.blend"):          # (the PC knows them again)
-            paths.hide(f"{t}/up/{n}")
+        shutil.copy(f"{t}/files.txt", paths._pc())          # (this PC again, with the tokens the steps hold)
+        paths._PC.clear()
+        paths._READ[0] = -1
         print("RESULT ok  damaged table:", what, flush=True)
 
 
@@ -462,6 +531,6 @@ def test_library(): all_of("library")
 if __name__ == "__main__":
     print("RESULT product", runtime.__file__)
     for t in (test_old_file, test_old_file_worked_on_and_undone, test_a_line_cut_short, test_only_what_blender_writes, test_a_library_no_longer_used,
-              test_a_damaged_table, test_image, test_sound, test_clip, test_volume, test_library):
+              test_a_modifiers_file, test_a_damaged_table, test_image, test_sound, test_clip, test_volume, test_library):
         H.run(t)
     H.finish()

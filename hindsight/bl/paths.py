@@ -146,11 +146,12 @@ def named_again(idb) -> None:
 
 def for_file(reg, path: str) -> dict:
     """The table as the .blend at path gets it; the session's names every file whole from now on ("//" may change)."""
-    # What Blender writes: ids with a user, a library only if a local one of them uses something in it (Blender keeps more
-    # in memory). shortcut: not the files only a modifier or node names; when people miss those on another PC.
+    # What Blender writes: the files of ids with a user (their modifiers' and nodes' too; the map leaves packed ones out), a
+    # library only if a local one of them uses something in it. Blender keeps more in memory.
+    of = bpy.data.file_path_map() if hasattr(bpy.data, "file_path_map") else {}
     kept = {os.path.normcase(os.path.normpath(bpy.path.abspath(q))): q for x, us in bpy.data.user_map().items()
             if x.users and not isinstance(x, bpy.types.Library) and (not x.library or any(u.users and not u.library for u in us))
-            and (q := getattr(x.library or x, "filepath", ""))}
+            for q in (getattr(x.library or x, "filepath", ""), *(() if x.library else of.get(x, ()))) if q}
     base = os.path.dirname(os.path.abspath(path))
     out, below = {}, os.path.normcase(os.path.join(base, ""))
     for t, q in reg.files.items():
