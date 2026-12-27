@@ -28,7 +28,7 @@ def state():
 def child(path, ops):
     """ops, one word each: sA a stroke on A, 0 or 12 the slider, save, global, cut (killed before the step after it), full (no room
     on the disk for the next cut), nostep (none for the next step), norec (none for
-    anything) until room, later (Delete later steps), undo (Ctrl+Z), track (every object is recorded), made ("Undo in Blender" is the last step), leave (closed without saving)."""
+    anything) until room, later (Delete later steps), undo (Ctrl+Z), track (every object is recorded), made ("Undo in Blender" is the last step), leave (closed without saving; a script), close (the same by a person), new (File > New by a person)."""
     R.setup()
     known = {}
     if os.path.exists(path):
@@ -102,6 +102,10 @@ def child(path, ops):
             known[last.seq] = shown
         elif op == "leave":
             persistence._left()
+        elif op in ("close", "new"):
+            was, persistence.bpy = state(), Window()
+            persistence._left() if op == "close" else bpy.ops.wm.read_homefile(use_empty=True)
+            persistence.bpy = bpy
         elif op.isdigit():
             runtime.goto(bpy.context, int(op))
         else:
@@ -118,8 +122,9 @@ def child(path, ops):
         if "undo" in ops and op != "undo":
             bpy.ops.ed.undo_push(message=op)
     with open(path + ".state", "wb") as fh:
-        pickle.dump((state(), known), fh)
-    persistence.current_journal().flush()
+        pickle.dump((was if ops.endswith("new") else state(), known), fh)
+    if not ops.endswith("new"):
+        persistence.current_journal().flush()
     say(path + ".ready")
     F.time.sleep(100)                  # killed long before; never left behind
 
@@ -431,6 +436,39 @@ def test_closed_without_saving_stays_that_after_a_script_read_the_file():
         F.time.sleep(1)                                     # Windows lets go of a killed process's record a moment later
         bpy.ops.wm.open_mainfile(filepath=path)             # in the background: a render
         assert not opened(path), f"{ops}: steps the person didn't save were played as after a crash"
+
+
+def test_closed_without_saving_opens_as_saved_with_the_slider_in_the_middle():
+    """#670: the saved steps ahead of the slider went for a stroke, or a deletion, that nobody saved."""
+    wrong, saved = [], "sA sA sA 1 save "
+    for tag, want, *ops in (
+            ("plain", [1, 2, 3], ""), ("del", [1, 2, 3], "later"), ("stroke", [1, 2, 3], "sA"), ("two", [1, 2, 3], "2 sA 1 sA sA"),
+            ("below", [1, 2, 3], "2 sA 0 sA"), ("del_stroke", [1, 2, 3], "later sA"), ("at_the_end", [1, 2, 3, 4], "3 sA"),
+            ("both", [1, 2, 3], "global sB sA"), ("again", [1, 2, 3], "sA", "sA"), ("again_del", [1, 2, 3], "sA", "later")):
+        for how in ("leave", "close", "new"):
+            path = crashes(f"mid_{tag}_{how}", *(f"{saved if not n else ''}{o} {how}" for n, o in enumerate(ops)))
+            shown = opened(path)
+            h = runtime.history_of(bpy.data.objects["A"])
+            if state()["A"] != want or h.cursor != 1 or shown:
+                wrong.append((tag, how, state(), h.cursor, shown))
+    print("RESULT closed: wrong", len(wrong), "of 30", wrong)
+    assert not wrong, wrong
+
+
+def test_a_crash_after_closing_without_saving_with_the_slider_in_the_middle():
+    wrong = []
+    for tag, want, *ops in (
+            ("crash", [1, 4], "sA"), ("crash_del", [1], "later"), ("then_b", [1, 2, 3], "sA close", "sB"),
+            ("then_a", [1, 2, 3, 5], "sA close", "3 sA"), ("then_mid", [1, 5], "sA close", "sA"),
+            ("script_after", [1, 4, 5], "sA", "sA leave")):       # the last: a script ends only what it went on with itself
+        path = crashes(f"mid_{tag}", "sA sA sA 1 save " + ops[0], *ops[1:])
+        with open(path + ".state", "rb") as fh:
+            was = pickle.load(fh)[0]["A"]
+        opened(path)
+        if state()["A"] != want:
+            wrong.append((tag, state(), was))
+    print("RESULT crash after: wrong", len(wrong), "of 6", wrong)
+    assert not wrong, wrong
 
 
 def test_a_branch_closed_without_saving_stays_away_after_a_later_crash():
