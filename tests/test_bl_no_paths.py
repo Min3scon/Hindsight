@@ -495,7 +495,7 @@ def test_a_damaged_table():
     bpy.ops.wm.save_as_mainfile(filepath=f"{t}/p/good.blend", compress=False)
     shutil.copy(paths._pc(), f"{t}/files.txt")
     bad = {"list": [["hs:1", w]], "flat list": [1, 2], "string": "hs:", "number": 7, "null": None, "true": True, "wrong keys": {"": w, w: w, "hs:": w}, "paths as keys": lambda d: {paths.show(k): paths.show(k) for k in d},
-           "wrong values": lambda d: dict(zip(d, (5, None, [w], {}))), "zero bytes": lambda d: dict.fromkeys(d, "C:/\0x"), "missing": ...}
+           "wrong values": lambda d: dict(zip(d, (5, None, [w], {}))), "a list and an id": lambda d: dict(zip(d, ([w], "bpy.data.images['a.png']"))), "zero bytes": lambda d: dict.fromkeys(d, "C:/\0x"), "missing": ...}
     for what, x in bad.items():
         bpy.ops.wm.open_mainfile(filepath=f"{t}/p/good.blend")
         look()
@@ -768,7 +768,7 @@ def test_library(): all_of("library")
 if __name__ == "__main__":
     print("RESULT product", runtime.__file__)
     for t in (test_old_file, test_old_file_worked_on_and_undone, test_a_line_cut_short, test_only_what_blender_writes, test_a_library_no_longer_used,
-              test_a_modifiers_file, test_a_damaged_table, test_save_as_elsewhere, test_named_whole_in_the_next_file,
+              test_a_modifiers_file, test_a_damaged_table, test_save_as_elsewhere, test_changed_after_a_save_elsewhere, test_named_whole_in_the_next_file,
               test_another_systems_path, test_no_private_folder, test_two_blenders, test_image, test_sound, test_clip, test_volume, test_library):
         H.run(t)
     H.finish()

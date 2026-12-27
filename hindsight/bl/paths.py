@@ -169,7 +169,7 @@ def note(reg, path: str) -> None:
         had = {(x, basename(q.lstrip("/"))): q for q, x in _blenders()} if any(str(x).startswith("bpy.data.") for x in ids.values()) else {}
         # (a copy: Blender doesn't say what it wrote: remapped to that folder, or as it is here)
         texts = {t: [q] if here else [_rel(os.path.normpath(bpy.path.abspath(q)), base), q]
-                 for t, x in ids.items() if (q := had.get((x, basename(t))))}
+                 for t, x in ids.items() if isinstance(x, str) and (q := had.get((x, basename(t))))}
         if texts:
             of = persistence.journal_path(path, False)[:-4]
             with open(new := f"{of}-{reg.save_id}.files", "w", encoding="utf-8") as fh:
