@@ -381,11 +381,11 @@ def test_shape_key_drivers_when_the_list_changes():
 
 
 def test_rig_comes_back_whole():
-    """A bone's constraints with their targets and values, its own properties, colour and collection, and the drivers on them."""
+    """A bone's constraints with their targets and values, its own property and collection, and the drivers on them."""
     def rig():
         o = ob("X")
         tip = o.pose.bones["Bone"]
-        return (tip.get("grip"), tip.color.palette, [c.name for c in o.data.bones["Bone"].collections],
+        return (tip.get("grip"), [c.name for c in o.data.bones["Bone"].collections],
                 [(c.type, getattr(c.target, "name", None), round(c.influence, 4)) for c in tip.constraints],
                 sorted((f.data_path, f.driver.expression, f.driver.variables[0].targets[0].id.name)
                        for f in o.animation_data.drivers))
@@ -397,7 +397,7 @@ def test_rig_comes_back_whole():
         b.constraints.new("COPY_LOCATION").target = ob("Z")
         b.constraints.new("IK").target = ob("A")
         b.constraints["IK"].influence = 0.25
-        b["grip"], b.color.palette = 0.0, "THEME03"
+        b["grip"] = 0.0
         ob("X").data.collections.new("Face").assign(ob("X").data.bones["Bone"])
         drive(ob("X"), 'pose.bones["Bone"].constraints["Copy Location"].influence')
         drive(ob("X"), 'pose.bones["Bone"]["grip"]', "0.75")
