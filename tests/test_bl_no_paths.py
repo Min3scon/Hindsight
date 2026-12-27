@@ -8,7 +8,7 @@ import tests.harness as H
 from tests import t1_gate_lib as L
 from tests.test_bl_evening_rest import look
 from tests.test_bl_open_path import KINDS, ents, files
-from hindsight.bl import datarec, paths, persistence, prefs, runtime
+from hindsight.bl import datarec, multires, paths, persistence, prefs, runtime
 from hindsight.core import codec, globaltl, persist
 
 D, C = bpy.data, bpy.context
@@ -31,6 +31,46 @@ def library(p):
 
 def add(kind, p):
     library(p) if kind == "library" else setattr(D.images.load(p), "use_fake_user", True) if kind == "image" else KINDS[kind](p)
+
+
+def gone(kind):
+    if kind == "library":
+        D.objects["O"].modifiers.remove(D.objects["O"].modifiers["Shrink"])
+    else:
+        for d in [d for d in getattr(D, COLL[kind]) if d.filepath]:
+            getattr(D, COLL[kind]).remove(d)
+
+
+def raw_names(f) -> set:
+    """Every text in the .blend at f that holds the person's folder: (its block's code, where in the block, the text)."""
+    raw, got = open(f, "rb").read(), set()
+    blocks = multires.blend_blocks(raw)
+    assert blocks, "a .blend this test can't read"
+    for p, c, n in blocks:
+        b = raw[p:p + n]
+        i = b.lower().find(WHO)
+        while i >= 0:
+            a, z = b.rfind(b"\0", 0, i) + 1, (b + b"\0").index(b"\0", i)
+            got.add((c, a, b[a:z].replace(b"/", b"\\").lower()))
+            i = b.lower().find(WHO, z)
+    return got
+
+
+def blenders_own(kind, p, f, removed, first) -> set:
+    """What this Blender leaves in the same file without Hindsight (the rest of a path behind the shorter one
+    written over it, and a library's whole path)."""
+    H.fresh(register=False)
+    H.make_mesh(8, name="O")
+    if first:
+        bpy.ops.wm.save_as_mainfile(filepath=f, compress=False)
+    add(kind, bpy.path.relpath(p) if first and kind not in ("library", "volume") else p)
+    if removed:
+        gone(kind)
+    bpy.ops.wm.save_as_mainfile(filepath=f, compress=False)
+    assert persistence.TEXT_NAME not in D.texts
+    got = raw_names(f)
+    os.remove(f)
+    return got
 
 
 def named(x) -> int:
@@ -84,11 +124,12 @@ def there(kind) -> bool:
 
 def case(kind, where, removed, first):
     """where: below or outside the .blend's folder; removed: before the save; first: the .blend was saved before, so Blender names it "//"."""
-    H.fresh()
-    prefs.FORCE["record_scope"] = "EVERYTHING"
     t = os.path.realpath(tempfile.mkdtemp(prefix=WHO.decode())).replace("\\", "/")
     files(t)
     f, p = f"{t}/p/f.blend", f"{t}/p/tex/a.png" if where == "below" else f"{t}/up/a.png"
+    own = blenders_own(kind, p, f, removed, first)
+    H.fresh()
+    prefs.FORCE["record_scope"] = "EVERYTHING"
     H.make_mesh(8, name="O")
     L.track_all()
     datarec.finish_operation("start")
@@ -104,20 +145,13 @@ def case(kind, where, removed, first):
     def move(z):
         act(lambda: setattr(D.objects["O"], "location", (0, 0, z)))
 
-    def gone():
-        if kind == "library":
-            D.objects["O"].modifiers.remove(D.objects["O"].modifiers["Shrink"])
-        else:
-            for d in [d for d in getattr(D, COLL[kind]) if d.filepath]:
-                getattr(D, COLL[kind]).remove(d)
-
     if first:
-        bpy.ops.wm.save_as_mainfile(filepath=f)
+        bpy.ops.wm.save_as_mainfile(filepath=f, compress=False)
     move(1)
     act(lambda: add(kind, bpy.path.relpath(p) if first and kind not in ("library", "volume") else p))
     move(2)
     if removed:
-        act(gone)
+        act(lambda: gone(kind))
     bad = []
 
     def back(what):
@@ -138,16 +172,16 @@ def case(kind, where, removed, first):
         back(what)
 
     back("session")
-    bpy.ops.wm.save_as_mainfile(filepath=f)
-    if where == "below" or removed:
-        raw = open(f, "rb").read()
-        bad += ["raw bytes named"] * (WHO in raw.lower())
-    if n := stored(f, where == "below" or removed):
+    bpy.ops.wm.save_as_mainfile(filepath=f, compress=False)
+    table = where == "below" or removed         # (else our table of files names it, as the .blend itself does)
+    if ours := {x for x in raw_names(f) - own if table or x[0] != b"DATA"}:
+        bad.append(f"raw bytes named {sorted(ours)[:3]}")
+    if n := stored(f, table):
         bad.append(f"the file's steps or index named {n}")
     back("saved")
-    bpy.ops.wm.save_as_mainfile(filepath=f)
+    bpy.ops.wm.save_as_mainfile(filepath=f, compress=False)
     opened("reopened", f)
-    bpy.ops.wm.save_as_mainfile(filepath=f"{t}/q/g.blend")
+    bpy.ops.wm.save_as_mainfile(filepath=f"{t}/q/g.blend", compress=False)
     back("elsewhere")
     if where == "below":
         shutil.move(f"{t}/p", f"{t}/moved")
@@ -184,7 +218,7 @@ def test_old_file():
         H.make_mesh(8, name="O")
         L.track_all()
         datarec.finish_operation("start")
-        bpy.ops.wm.save_as_mainfile(filepath=f)
+        bpy.ops.wm.save_as_mainfile(filepath=f, compress=False)
         for g in (lambda: add("library", f"{t}/up/a.png"), lambda: add("image", f"{t}/up/a.png")):
             g()
             C.view_layer.update()
@@ -193,7 +227,7 @@ def test_old_file():
             look()
         assert held(), "the test's file isn't an old one"
         want = places()
-        bpy.ops.wm.save_as_mainfile(filepath=f)
+        bpy.ops.wm.save_as_mainfile(filepath=f, compress=False)
     finally:
         paths.hide, persist._registry_doc = hide, doc
     was = ents()
@@ -204,7 +238,7 @@ def test_old_file():
         assert not held(), (turn, held(), "whole paths left")
         got = places()
         assert got == want and got[-1][:2] == (True, True) and ents() == was, (turn, got, want)
-        bpy.ops.wm.save_as_mainfile(filepath=f)
+        bpy.ops.wm.save_as_mainfile(filepath=f, compress=False)
         assert not stored(f, False), (turn, "whole paths in the saved file")
     print("RESULT ok  old file", flush=True)
 

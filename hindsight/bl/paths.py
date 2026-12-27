@@ -139,7 +139,9 @@ def named_again(idb) -> None:
     if bpy.data.filepath and os.path.isabs(q) and not q.startswith("//"):
         r = _rel(q, os.path.dirname(bpy.data.filepath))
         if not r.startswith("//../") or hide(q) in _REL:
-            setattr(idb, "filepath_raw" if hasattr(idb, "filepath_raw") else "filepath", r)
+            key = "filepath_raw" if hasattr(idb, "filepath_raw") else "filepath"
+            setattr(idb, key, "_" * len(os.fsencode(q)))      # (else a shorter text leaves the rest of the old one behind it)
+            setattr(idb, key, r)
 
 
 def for_file(reg, path: str) -> dict:
