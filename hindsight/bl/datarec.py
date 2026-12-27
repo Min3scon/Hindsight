@@ -586,10 +586,11 @@ def mesh_owned_elsewhere(ob) -> bool:
     return owner is not None and owner != idmap.uid_of(ob)
 
 
-def linked_mesh(mu) -> bool:
-    """Do two objects of the record, there or away, use the mesh mu? What is held of a deleted one isn't played on then
+def linked_meshes() -> set:
+    """The meshes that two objects of the record, there or away, use. What is held of a deleted one isn't played on then
     (#1060): the copy that stayed can have strokes of its own on it. Asked of the record: the same at every place."""
-    return sum(s.values.get(("rna", "data")) == mu for s in list(_rt()._STATES.values())) > 1
+    seen: set = set()       # asked once for a whole commit or jump: it goes over every object
+    return {mu for s in list(_rt()._STATES.values()) if (mu := s.values.get(("rna", "data"))) and (mu in seen or seen.add(mu))}
 
 
 def mesh_owner_name(ob) -> str | None:
@@ -1428,7 +1429,7 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
             for ou in sorted(new_set - old_set):
                 _track_new(ou)
             tracked = tracked_uids()
-            snaps, read = {}, {}
+            snaps, read, linked = {}, {}, linked_meshes()
             with _through_object() as through:
                 for ou in sorted(old_set ^ new_set):
                     body = _body(ou)
@@ -1447,7 +1448,7 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
                         from numpy import array_equal
                         # #1060: the step of its own this mesh is of; none where the history stands at another mesh (Ctrl+Z, redo).
                         # #503: a new object has no history yet: its mesh is the one from before all its steps
-                        if (own is not None or ou in new_set) and isinstance(body, dict) and (s is None or not linked_mesh(mu) and (has is None or not has.counts or
+                        if (own is not None or ou in new_set) and isinstance(body, dict) and (s is None or mu not in linked and (has is None or not has.counts or
                                 has.counts == s.counts and all(array_equal(has.arrays.get(k), v) for k, v in s.arrays.items()))):
                             body = dict(body, at=own.entries[own.cursor - 1].seq if own is not None and own.cursor else 0)
                     if ou in new_set:
