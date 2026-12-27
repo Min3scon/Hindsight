@@ -291,12 +291,7 @@ namespace Hindsight.Editor
                 snapshot = null;
                 defaultWriter = new EngineStepWriter(EngineJournalPath, OnStepWritten, OldJournalPath);
 
-                // Play Mode's scenes are no edits: adopted as before, with no step.
-                catchUpName = PlayModeChanging || EditorApplication.isPlayingOrWillChangePlaymode ? null
-                    : SessionState.GetBool(RecordOffKey, false) ? ChangesWhileOff : ChangesOutside;
-                try { SeedLoadedScenes(); }
-                finally { catchUpName = ChangesOutside; }
-                SessionState.EraseBool(RecordOffKey);
+                AdoptLoadedScenes();
                 initialized = true;
                 ObjectChangeEvents.changesPublished += OnChangesPublished;
                 Undo.postprocessModifications += OnPostprocessModifications;
@@ -511,6 +506,16 @@ namespace Hindsight.Editor
             => scene.IsValid() && scene.isLoaded && !EditorSceneManager.IsPreviewScene(scene);
 
         // ---- Baselines: a scene is adopted, without steps, when it is created, opened or saved under a new ID.
+
+        /// <summary>Not while it plays: Play Mode's values are no edits, so the scenes are adopted after Stop (#553).</summary>
+        private static void AdoptLoadedScenes()
+        {
+            if (EditorApplication.isPlayingOrWillChangePlaymode || EditorApplication.isPlaying) return;
+            catchUpName = SessionState.GetBool(RecordOffKey, false) ? ChangesWhileOff : ChangesOutside;
+            try { SeedLoadedScenes(); }
+            finally { catchUpName = ChangesOutside; }
+            SessionState.EraseBool(RecordOffKey);
+        }
 
         private static void SeedLoadedScenes()
         {
@@ -842,6 +847,7 @@ namespace Hindsight.Editor
             // Unity loads the scene again after Play Mode with the same instance IDs: no other objects, so they keep their IDs (#553).
             if (change == PlayModeStateChange.ExitingPlayMode) ephemeralIdentities.Clear();
             if (change == PlayModeStateChange.ExitingEditMode && initialized && LastError == null) Timed(CommitPending);
+            if (change == PlayModeStateChange.EnteredEditMode && knownSceneIds.Count == 0) Timed(AdoptLoadedScenes);
         }
         private const string PlayModeChangeKey = "Hindsight.PlayModeChange";
         private const string RecordOffKey = "Hindsight.RecordOff";
