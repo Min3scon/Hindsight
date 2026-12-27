@@ -29,7 +29,7 @@ def wrap(rt, dr):
         uid = rt.obj_uid(obj) if obj else None
         pre = (uid in rt._STROKE_SEEN, mark(rt._OPS_THEN[0]), ops())
         r = commit(obj, *a, **k)
-        note("COMMIT stroked/marker/last", pre, "->", type(r).__name__, r.meta.get("label") if hasattr(r, "meta") else r, sorted(k))
+        note("COMMIT stroked/marker/last", pre, "->", type(r).__name__, getattr(r, "label", None), sorted(k))
         return r
 
     def w_dirty(wait):
