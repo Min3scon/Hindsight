@@ -37,7 +37,7 @@ if P == "acts":
     for a in "keys armature camera path three sharedone sharedflip purge undo onescene scenes scenesflip library samename".split():
         pair(a, ("do", "reopen"), {"new": OUT + "/n", "base": OUT + "/b"})
 elif P == "old":                                    # files the base wrote, opened by both
-    for a in "keys armature camera purge".split():
+    for a in "onescene undo sharedone".split():
         for k in "xy": rc, o = go(B, ACT, B, a, "do", f"{OUT}/{k}") if os.makedirs(f"{OUT}/{k}", exist_ok=True) is None else 0
         pair(a, ("reopen",), {"new": OUT + "/x", "base": OUT + "/y"})
 elif P == "price":
