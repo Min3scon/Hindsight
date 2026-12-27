@@ -1503,6 +1503,25 @@ def test_a_branch_an_older_version_left_out_stays_out():
         assert reg.replay_report == {"stopped": told}, (what, reg.replay_report)
 
 
+def test_closed_without_saving_after_a_join_or_earlier_steps_deleted_is_as_saved():
+    """#670: every object has its own history again, without the join or a stroke of the other one, and names the file's places."""
+    from hindsight.core.persist import replay
+    left = ("META", {"left": True}, b"")
+    reg, ha = _saved_history(2, 2, "HA", "objA")
+    other, hb = _saved_history(1, 1, "HB", "objB", first=3)
+    reg.histories["HB"], reg.by_object["objB"], reg.next_seq = hb, "HB", other.next_seq
+    replay(reg, [_step_rec(5, 1, "HB", "objB"), ("RESET", {"hist": "HB"}, b""), ("META", {"hist": "HB", "members": []}, b""),
+                 ("META", {"hist": "HA", "members": ["objA", "objB"], "enabled": True, "morph_target": None}, b""), ("RESET", {"hist": "HA"}, b""),
+                 *(_step_rec(q, i, "HA", "objB" if q in (3, 5) else "objA") for i, q in enumerate((1, 2, 3, 5, 6))), left])
+    assert (_seqs(ha), ha.cursor, _seqs(hb), hb.cursor) == ([1, 2], 2, [3], 1), (_seqs(ha), ha.cursor, _seqs(hb), hb.cursor)
+    assert reg.by_object == {"objA": "HA", "objB": "HB"}, reg.by_object
+    assert (ha.members, hb.members) == (["objA"], ["objB"]), (ha.members, hb.members)
+
+    reg, h = _saved_history(3, 3)
+    replay(reg, [("DROP", {"hist": "H1", "n": 2}, b""), left])
+    assert (_seqs(h), h.cursor, h.gone, h.below) == ([1, 2, 3], 3, 0, 0), (_seqs(h), h.cursor, h.gone, h.below)
+
+
 def test_replay_join_rewrite_and_resync():
     """D80, D81: a join writes RESET and then every step of the merged history again; the cursor goes
     after the steps that are part of the file. A "resync" record starts the bookkeeping again."""

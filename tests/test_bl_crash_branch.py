@@ -486,6 +486,7 @@ def test_closed_without_saving_two_objects_the_slider_at_0_and_a_join():
     for tag, want, at, ops in (
             ("two", {"A": [1, 2, 3], "B": [4, 5]}, 1, "sA sA sA sB sB pickA 1 save sA past clear close"),
             ("zero", {"A": [1, 2, 3]}, 0, "sA sA sA 0 save sA close"), ("zero_del", {"A": [1, 2, 3]}, 0, "sA sA sA 0 save later sA sA close"),
+            ("join_end", {"A": [1, 2], "B": [3, 4]}, 2, "sA sA sB sB pickA save joinA close"),
             ("join", {"A": [1, 2], "B": [3, 4]}, 1, "sA sA sB sB pickA 1 save joinA close"),
             ("join_clear", {"A": [1, 2], "B": [3, 4]}, 1, "sA sA sB sB pickA 1 save joinA clearA close"), ("join_script", {"A": [1, 2], "B": [3, 4]}, 1, "sA sA sB sB pickA 1 save joinA clearA leave"),
             ("killed", {"A": [2, 3, 5]}, 0, "sA sA sA sA 1 save 3 past sA")):
@@ -494,7 +495,7 @@ def test_closed_without_saving_two_objects_the_slider_at_0_and_a_join():
         h, now = runtime.history_of(bpy.data.objects["A"]), state()
         if any(now[n] != w for n, w in want.items()) or h.cursor != at:
             wrong.append((tag, now, h.cursor))
-    print("RESULT as in the file: wrong", len(wrong), "of 7", wrong)
+    print("RESULT as in the file: wrong", len(wrong), "of 8", wrong)
     assert not wrong, wrong
 
 
@@ -504,6 +505,7 @@ def test_a_crash_after_closing_without_saving_with_the_slider_in_the_middle():
             ("crash", [1, 4], "sA"), ("crash_del", [1], "later"), ("then_b", [1, 2, 3], "sA close", "sB"),
             ("then_a", [1, 2, 3, 5], "sA close", "3 sA"), ("then_mid", [1, 5], "sA close", "sA"),
             ("script_after", [1, 4, 5], "sA", "sA leave"),
+            ("past_then_0", [4], "3 past close", "0 sA"),
             ("past_then_a", [1, 2, 3, 5], "past sA close", "3 sA"), ("crash_past", [2, 3], "past")):       # the last: a script ends only what it went on with itself
         path = crashes(f"mid_{tag}", "sA sA sA 1 save " + ops[0], *ops[1:])
         with open(path + ".state", "rb") as fh:
@@ -511,7 +513,7 @@ def test_a_crash_after_closing_without_saving_with_the_slider_in_the_middle():
         opened(path)
         if state()["A"] != want:
             wrong.append((tag, state(), was))
-    print("RESULT crash after: wrong", len(wrong), "of 8", wrong)
+    print("RESULT crash after: wrong", len(wrong), "of 9", wrong)
     assert not wrong, wrong
 
 
