@@ -587,6 +587,7 @@ def _settings_from_doc(reg, doc, found) -> dict:
     reg.by_object = dict(doc.get("by_object", {}))
     saved = doc.get("saved")
     reg.files = dict(doc.get("files") or {})
+    reg.whole_paths = "files" not in doc
     # notes that can't be read: one that can't be read for every object, so none counts as unchanged
     reg.saved = dict(saved) if isinstance(saved, dict) else {} if saved is None else dict.fromkeys(reg.by_object)
     reg.unnoted = {u: "saved" not in doc for u in reg.by_object if u not in reg.saved}

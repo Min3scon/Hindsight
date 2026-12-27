@@ -25,6 +25,7 @@ class Registry:
         self.named_off: set = set()     # #104, crash journal: ids it switched off last
         self.load_report = None        # set by persist.registry_from_bytes
         self.files: dict = {}          # token -> the path it stands for (bl/paths.py)
+        self.whole_paths = False       # read from a file from before #1067: its steps hold whole paths
         self.files_out: dict = {}      # the same, cleaned, as the .blend gets it
         self.saved: dict = {}          # uid -> {"mesh": fingerprint, "values": [[adapter, path, value]]}
                                        # as last saved (D46: changes made without Hindsight)

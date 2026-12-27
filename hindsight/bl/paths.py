@@ -2,13 +2,16 @@
 it stands for. Only that table is cleaned at a save: "//" as Blender itself writes it, else nothing: the token ends in
 the file's name. The whole path stays on this PC, in a private file beside the crash records."""
 import contextlib
+import functools
 import os
 import uuid
 
 import bpy
 
-from . import multires, persistence, runtime
-from .adapters.snapdigest import _dna_of, _heads
+from ..core import step
+from . import log, multires, persistence, runtime
+from .adapters.keys import DNA_PREFIX, SNAP_PREFIX
+from .adapters.snapdigest import _DINFO, _dna_of, _heads
 
 MARK = "hs:"
 _PC: dict = {}          # token -> whole path, from that private file
@@ -62,10 +65,10 @@ def hide(p: str) -> str:
     return t
 
 
-def each(raw: bytes, f) -> bytes:
-    """raw with every path in it (the char[1024] fields of its structs) put through f."""
+def each(raw: bytes, f, info=None) -> bytes:
+    """raw with every path in it (the char[1024] fields of its structs) put through f. info: its DNA's, if raw has none."""
     blocks = multires.blend_blocks(raw)
-    info = _dna_of(raw, blocks)[2]
+    info = info or _dna_of(raw, blocks)[2]
     out = bytearray(raw)
     hs, so = _heads(raw)
     for p, c, n in blocks:
@@ -75,6 +78,54 @@ def each(raw: bytes, f) -> bytes:
             if s:
                 out[at:at + 1024] = (f(s) if c != b"GLOB" else "").encode("utf-8", "surrogateescape")[:1023].ljust(1024, b"\0")
     return bytes(out)
+
+
+def clean_old(reg) -> None:
+    """The steps and notes of a history from before #1067 name whole paths: tokens instead, once, as it is opened and
+    before anything is read from them; the next save writes them so. One that can't be read stays as it is.
+    shortcut: not the packed mesh of a Multires step; when "Record Multires" is no longer off by default."""
+    from .adapters import loose
+    dna: dict = {}
+
+    @functools.lru_cache(16)        # a step's old value is the one before's new one
+    def clean(s: str, did: str) -> str:
+        raw = loose._unb64(s)
+        if did not in _DINFO:
+            whole = loose._with_dna(["", did, s], dna, None)
+            _dna_of(whole, multires.blend_blocks(whole))
+        new = each(raw, hide, _DINFO.get(did, ((), {})))
+        return s if new == raw else loose._b64(new)
+
+    def value(p, v):
+        ours = p.startswith(SNAP_PREFIX) and isinstance(v, list) and len(v) > 4
+        return [*v[:2], clean(v[2], v[1]), *v[3:5]] if ours else v
+
+    def learn(p, v):
+        if p.startswith(DNA_PREFIX) and isinstance(v, str):
+            dna[p] = v
+
+    notes = [n for m in reg.saved.values() if isinstance(m, dict) for n in m.get("values") or ()]
+    for _a, p, v in notes:
+        learn(p, v)
+    for h in reg.histories.values():
+        for e in h.entries:
+            try:
+                was = b"" if e.step is not None else step.packed_records(e.blob)
+                if e.step is None and (b'"@ls:' not in was and b'"lib:' not in was or step.is_wall(e.blob)):
+                    continue
+                s = e.load()
+                for p, (a, b) in ((p, v) for r in s.records or () for p, v in r.changes.items()):
+                    learn(p, a), learn(p, b)
+                new = [{p: (value(p, a), value(p, b)) for p, (a, b) in r.changes.items()} for r in s.records or ()]
+                for r, c in zip(s.records or (), new):
+                    r.changes.update(c)
+                if e.step is None and step.records_to_bytes(s.records) != was:
+                    e.blob = step.step_to_bytes(s)
+            except Exception as err:
+                log.error_once(("old_paths", str(err)), f"an older step keeps the paths in it: {err}", err)
+    for n in notes:
+        with contextlib.suppress(Exception):
+            n[2] = value(n[1], n[2])
 
 
 def _rel(w: str, folder: str) -> str:

@@ -1,15 +1,15 @@
 import os, sys; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 """#1067: people give their .blend files away. A saved file names no folder of the person (but where Blender itself does), and
 the slider still finds each file: in the session, after a save, reopened, saved elsewhere, moved, and without the PC's private file."""
-import base64, shutil, tempfile
+import base64, json, shutil, tempfile
 
 import bpy
 import tests.harness as H
 from tests import t1_gate_lib as L
 from tests.test_bl_evening_rest import look
 from tests.test_bl_open_path import KINDS, ents, files
-from hindsight.bl import datarec, paths, prefs, runtime
-from hindsight.core import codec, globaltl
+from hindsight.bl import datarec, paths, persistence, prefs, runtime
+from hindsight.core import codec, globaltl, persist
 
 D, C = bpy.data, bpy.context
 WHO = b"hindsight_person_"
@@ -51,6 +51,28 @@ def named(x) -> int:
 def held() -> int:
     hs = runtime.reg().histories.values()
     return named([r.changes for h in hs for e in h.entries for r in e.load().records]) + named(runtime.reg().saved)
+
+
+def stored(f, table) -> int:
+    """The same in the .blend at f: its index (labels, notes, and with table the table of files) and every step, unpacked."""
+    c = tempfile.mkdtemp() + "/c.blend"        # (Blender appends nothing from the open file)
+    shutil.copy(f, c)
+    with D.libraries.load(c) as (_src, dst):
+        dst.texts = [persistence.TEXT_NAME]
+    t = dst.texts[0]
+    g = t[persistence.PARTS_PROP]
+    index = bytes(g["index"])
+    doc = persist.index_doc(index, None)
+    if not table:
+        del doc["files"]
+    reg = persist.registry_from_format5(index, None, lambda uid, i: bytes(g[uid][str(i)]))
+    es = [e for h in reg.histories.values() for e in h.entries]
+    assert es, "no steps read from the file"
+    n = named(doc) + sum(named([e.meta, s.before, s.after, s.extra, [vars(r) if hasattr(r, "__dict__") else r.changes for r in s.records or ()]])
+                         for e in es for s in (e.load(),))
+    n += named([str(v.to_dict() if hasattr(v, "to_dict") else v) for k, v in t.items() if k != persistence.PARTS_PROP])
+    D.texts.remove(t)
+    return n
 
 
 def there(kind) -> bool:
@@ -120,6 +142,8 @@ def case(kind, where, removed, first):
     if where == "below" or removed:
         raw = open(f, "rb").read()
         bad += ["raw bytes named"] * (WHO in raw.lower())
+    if n := stored(f, where == "below" or removed):
+        bad.append(f"the file's steps or index named {n}")
     back("saved")
     bpy.ops.wm.save_as_mainfile(filepath=f)
     opened("reopened", f)
@@ -136,14 +160,26 @@ def all_of(kind):
     assert all([case(kind, w, r, s) for w in ("below", "outside") for r in (False, True) for s in (False, True)])
 
 
+def places():
+    """What is there at every place of the slider."""
+    n, got = globaltl.global_length(runtime.reg(), runtime._visible_uids()), []
+    for k in (*range(n + 1), n):
+        runtime.global_goto(C, k)
+        look()
+        got.append((there("library"), there("image"), round(D.objects["O"].location.z, 3)))
+    return got
+
+
 def test_old_file():
-    """A file from before #1067: its steps and notes hold whole paths. Opening it makes no step, and its places are right."""
+    """A file from before #1067: its steps and notes hold whole paths. Opening it makes no step, cleans them, and its
+    places are as before; so does the next save's file."""
     H.fresh()
     prefs.FORCE["record_scope"] = "EVERYTHING"
     t = os.path.realpath(tempfile.mkdtemp(prefix=WHO.decode())).replace("\\", "/")
     files(t)
-    f, hide = f"{t}/p/f.blend", paths.hide
-    paths.hide = lambda p: p            # as builds before #1067 recorded
+    f, hide, doc = f"{t}/p/f.blend", paths.hide, persist._registry_doc
+    paths.hide = lambda p: p            # as builds before #1067 recorded, and their files have no table
+    persist._registry_doc = lambda *a: json.dumps({k: v for k, v in json.loads(doc(*a)).items() if k != "files"}).encode()
     try:
         H.make_mesh(8, name="O")
         L.track_all()
@@ -156,21 +192,20 @@ def test_old_file():
             datarec.finish_operation("act")
             look()
         assert held(), "the test's file isn't an old one"
+        want = places()
         bpy.ops.wm.save_as_mainfile(filepath=f)
     finally:
-        paths.hide = hide
+        paths.hide, persist._registry_doc = hide, doc
     was = ents()
     for turn in (1, 2):
         bpy.ops.wm.open_mainfile(filepath=f)
         look()
         assert ents() == was, (turn, len(was - ents()), "lost", len(ents() - was), "made")
-        runtime.global_goto(C, 0)
-        look()
-        assert not there("library")
-        runtime.global_goto(C, globaltl.global_length(runtime.reg(), runtime._visible_uids()))
-        look()
-        assert there("library") and there("image") and ents() == was, turn
+        assert not held(), (turn, held(), "whole paths left")
+        got = places()
+        assert got == want and got[-1][:2] == (True, True) and ents() == was, (turn, got, want)
         bpy.ops.wm.save_as_mainfile(filepath=f)
+        assert not stored(f, False), (turn, "whole paths in the saved file")
     print("RESULT ok  old file", flush=True)
 
 

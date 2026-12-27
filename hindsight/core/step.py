@@ -269,13 +269,16 @@ def step_from_bytes(b) -> Step:
                 before=before, after=after, extra=extra, records=records)
 
 
+def packed_records(b) -> bytes:
+    """The records in a packed step as they stand in it (b"": none; a mesh step isn't unpacked for this)."""
+    b = _plain(b)
+    return (_N.step_decode(b)[13] or b"") if _N.step_info(b)[-1] else b""
+
+
 def ids_in(e) -> set:
     """The ids of data in the records of an entry's step, a packed one's not read: a save may ask it of all steps."""
     s = e.step                  # first: the packer sets the blob, then takes the step
-    if s is None and not _N.step_info(_plain(e.blob))[-1]:
-        return set()            # no records: a mesh step isn't unpacked for this
-    b = records_to_bytes(s.records or []) if s is not None else _N.step_decode(_plain(e.blob))[13] or b""
-    b = text_of(b)
+    b = text_of(records_to_bytes(s.records or []) if s is not None else packed_records(e.blob))
     ids = {x for x in set(b.split('"')) if len(x) == 16}      # (and other texts that long, harmless)
     return ids.union(map(json.loads, _LIB.findall(b)))        # data from another file
 
