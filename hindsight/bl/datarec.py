@@ -2203,8 +2203,6 @@ def left_behind(moves, first=None, gone=()):
     and hiding of the objects moved (of all if a scene's history moves), that differ from the record only then are the state now: the jump left them,
     no step cuts what is ahead. gone: ids somebody else took away since. No id is given (uid_of): a jump takes away what has one and no step."""
     moved = crossed(moves)
-    if first is None:
-        _TOLD.clear()           # (a jump begins)
     if not moved and first is None:
         return lambda: None
     only, mine = first or (reach(moved), None)
@@ -2246,6 +2244,7 @@ def left_behind(moves, first=None, gone=()):
 
 
 _JUMPED: dict = {}     # uid -> {key: as the jump or Blender's replay left it}, where that is not what is recorded
+_WAS: dict = {}        # uid -> {key: value}: what differed already when the jump began, and no jump left it
 _TOLD: set = set()     # what Blender told of while a jump ran
 
 
@@ -2301,23 +2300,35 @@ def _touched(hists) -> set:
     return out
 
 
-def jump_ended(hists=None) -> None:
-    """The one rule: before a jump all a person did is recorded, so what differs from the record when it has ended is the jump's
-    or Blender's replay, never a person's. hists: the ids of the histories it moved; None: every datablock is read."""
-    before = {*_JUMPED}     # (still wrong, maybe, where this jump touched nothing)
-    _JUMPED.clear()
-    with _rt().suspended(), contextlib.suppress(Exception):      # (what it tells of is the jump's: nothing waits after it)
+def _differs(hists, other) -> dict:
+    """uid -> {key: value now}: what is not as recorded, of what a jump of these histories can change; not what is in other too."""
+    with _rt().suspended(), contextlib.suppress(Exception):      # (told now: nothing waits after it)
         bpy.context.view_layer.update()
+    out = {}
     with idmap.frame():
-        if hists is None:
-            adapters.forget_materials()
-        for u in tracked_uids() if hists is None else tracked_uids() & (_touched(hists) | before):
-            idb, was = idmap.find(u), _state(u).values
+        for u in tracked_uids() & (_touched(hists) | _JUMPED.keys()):
+            idb, was, had = idmap.find(u), _state(u).values, other.get(u, {})
             if idb is not None and was and not is_linked(idb):
                 adapters.value_changed(idb)
-                if not _same_values(was, new := capture(idb)) and (d := _diff(was, new, {})):
-                    _JUMPED[u] = {k: new.get(k, MISSING) for k in d}
+                if not _same_values(was, new := capture(idb)):
+                    out[u] = {k: v for k in _diff(was, new, {}) if (v := new.get(k, MISSING)) != had.get(k, _differs)}
     _TOLD.clear()
+    return out
+
+
+def jump_begins(hists) -> None:
+    """What differs from the record now is a person's, and nobody told of it: it stays a difference, the next operator's step."""
+    was = _differs(hists, _JUMPED)
+    _WAS.clear()
+    _WAS.update(was)
+
+
+def jump_ended(hists) -> None:
+    """The one rule: what differs from the record when a jump has ended, and didn't before it, is the jump's or Blender's
+    replay, never a person's. hists: the ids of the histories it moved."""
+    left = _differs(hists, _WAS)
+    _JUMPED.clear()
+    _JUMPED.update({u: d for u, d in left.items() if d})
 
 
 def _recorded(st: MeshState, aid: str, path: str):

@@ -91,9 +91,16 @@ def attacked(name):
     for k in (*range(n, -1, -1), *range(n + 1)):        # (apart: reading everything also empties the caches a narrow look relies on)
         go(k)
         narrow = dict(datarec._JUMPED)
-        datarec.jump_ended()
+        all_read()
         missed = {(u[:8], x) for a, b in ((narrow, datarec._JUMPED), (datarec._JUMPED, narrow)) for u in a for x in a[u] if a[u][x] != b.get(u, {}).get(x)}
         assert not missed, (name, k, "the narrow look differs from reading everything", sorted(missed, key=str))
+
+
+def all_read():
+    """the look at a jump's end, at every datablock"""
+    datarec.adapters.forget_materials()
+    datarec._TOLD.update(datarec.tracked_uids())
+    datarec.jump_ended(())
 
 
 def ready():
@@ -332,7 +339,7 @@ def test_what_the_jump_left_wrong_and_a_person_puts_right():
     go(n)
     with runtime.suspended():
         ob.location[0] = 55.0               # a jump that left a wrong place
-        datarec.jump_ended()
+        all_read()
     assert u in datarec._JUMPED
     act(lambda: None)
     assert which() == was and u in datarec._JUMPED and ob.location[0] == 55.0
@@ -341,7 +348,7 @@ def test_what_the_jump_left_wrong_and_a_person_puts_right():
     was, n = which(), count()
     with runtime.suspended():
         good, ob.location[0] = 77.0, 55.0
-        datarec.jump_ended()
+        all_read()
     act(lambda: ob.location.__setitem__(0, good))
     assert which() == was and u not in datarec._JUMPED
     act(lambda: ob.location.__setitem__(0, 55.0))

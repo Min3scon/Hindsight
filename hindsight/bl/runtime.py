@@ -2131,9 +2131,6 @@ def stroke_running() -> bool:
 def commit_waiting() -> bool | None:
     """#107: a change the timer hasn't recorded yet becomes a step now, before a jump or a save. True when one
     still waits for memory (datarec.flush_pending)."""
-    if not IN_HANDLER[0]:
-        with contextlib.suppress(Exception):
-            bpy.context.view_layer.update()      # what a script set a moment ago is told now, not inside the jump
     _commit_dirty(0.0)
     return datarec.flush_pending()
 
@@ -2218,6 +2215,7 @@ def goto(context, pos: int, final: bool = True, compared: bool | list = False, f
             if commit_waiting():
                 return
         held = _leave_edit_for_push(context, final)
+        (compared or not (final or drag)) or datarec.jump_begins({*reg().histories} if drag else {h.uid})
         settle = _left(() if final and not drag else [(h, pos)], final, compared)      # (a jump on its own: _goto_history reads)
         more = datarec.crossed([(h, pos)])
         _goto_history(h, pos, final, acc)
@@ -2407,8 +2405,6 @@ def global_goto(context, g: int, final: bool = True, compared: bool = False, fai
         end_paused(now=True)                 # D153
     if not compared:
         datarec.keep_shown()                 # Movie Mode's frames too, as goto does
-        if final and not _SUSPEND[0] and commit_waiting():      # a caller that didn't come through goto
-            return
     vis = _visible_uids()
     if not compared:
         bridge_paused([h for h in list(_REG.histories.values()) if not vis.isdisjoint(h.members)])
@@ -2421,6 +2417,7 @@ def global_goto(context, g: int, final: bool = True, compared: bool = False, fai
     # side), for Blender's undo of a final jump only: R057, a drag doesn't read it at every event
     pre = _recorded_values() if final and not drag and not IN_HANDLER[0] else None      # (a drag: push_drag)
     moves = list(globaltl.transition(_REG, g, vis, groups, _plan_index(groups)))
+    (compared or not (final or drag)) or datarec.jump_begins({*_REG.histories} if drag else {x for x, _cur in moves})      # (a drag: once for all it may cross)
     settle = _left([(_REG.histories[x], cur) for x, cur in moves if x in _REG.histories], final, compared)
     adapters.keyed.whole(groups, old, g)
     for hid, cur in moves:
