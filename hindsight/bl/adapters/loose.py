@@ -249,6 +249,7 @@ def _groups_back(values: dict) -> None:
             g.use_fake_user = rec[4]
             _GROUPS[u] = rec
             _REMADE_GROUPS.add(u)
+            _CAME.append(u)
         except Exception as e:
             log.error_once(("snap_load", u, str(e)), f"could not make {rec[3]} again: {e}", e)
 
@@ -268,6 +269,8 @@ def forget_snapshots() -> None:
     _GROUPS.clear()
     _GROUPS_FIRST.clear()
     _REMADE_GROUPS.clear()
+    _CAME.clear()
+    _WRITTEN.clear()
     _SNAPS.clear()
     _LEFT.clear()
     _UNMATCHED.clear()
@@ -496,6 +499,8 @@ def write_loose(path: str, v) -> None:
 
 
 _REMADE_GROUPS: set = set()      # ids of node groups made again from their snapshot
+_CAME: list = []           # the same, since an object's write last looked
+_WRITTEN: list = []        # (uid, paths, recorded) of the objects this jump wrote
 _LOOSE_COLL = {"tx": "texts", "lm": "materials", "lw": "worlds", "ng": "node_groups"}
 _LOOSE_REC = {"tx": TEXT_PREFIX, "lm": LMAT_PREFIX, "lw": LWORLD_PREFIX, "ng": NG_PREFIX}
 _LOOSE_GONE: dict = {}      # uid -> kind: made after the position a jump went to; removed when the jump is done
@@ -638,6 +643,7 @@ def flush_loose_removals() -> bool:
     """D152: end of a jump: remove the datablocks it went back (or forward) over the making of, unless
     something uses them now (never a datablock an object or scene uses: it is said in a note).
     True when one stays that nothing Hindsight records uses (#116: the caller makes it the position's own)."""
+    _WRITTEN.clear()
     stays = False
     if not _LOOSE_GONE:
         return stays

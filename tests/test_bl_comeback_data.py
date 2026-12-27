@@ -54,7 +54,31 @@ def _anim(idb):
 
 
 def _group(g):
-    return g and (g.name, sorted((n.name, n.bl_idname) for n in g.nodes), _anim(g))
+    """A node group, or a material's tree: its nodes, the groups in them, input values, links, sockets and drivers."""
+    return g and (g.name, sorted((n.name, n.bl_idname, _group(getattr(n, "node_tree", None)),
+                                  [round(i.default_value, 4) for i in n.inputs if i.type == "VALUE"]) for n in g.nodes),
+                  sorted((x.from_node.name, x.from_socket.name, x.to_node.name, x.to_socket.name) for x in g.links),
+                  [(i.name, i.item_type, i.parent.name if i.parent else "", getattr(i, "identifier", None),
+                    getattr(i, "in_out", None), getattr(i, "default_closed", None)) for i in g.interface.items_tree],
+                  _anim(g))
+
+
+def group_input(m, name, *value):
+    """A Geometry Nodes modifier's value for the group's input of that name; with a value, sets it first."""
+    i = next(x.identifier for x in m.node_group.interface.items_tree
+             if x.item_type == "SOCKET" and x.in_out == "INPUT" and x.name == name)
+    inputs = getattr(getattr(m, "properties", None), "inputs", None)        # Blender 5.2 and later
+    if value and inputs is not None:
+        getattr(inputs, i).value = value[0]
+    elif value:
+        m[i] = value[0]
+    return round(getattr(inputs, i).value if inputs is not None else m[i], 4)
+
+
+def _inputs(m):
+    g = getattr(m, "node_group", None)
+    return g and [group_input(m, i.name) for i in g.interface.items_tree
+                  if i.item_type == "SOCKET" and i.in_out == "INPUT" and i.socket_type == "NodeSocketFloat"]
 
 
 def _r(v):
@@ -69,11 +93,14 @@ def state():
             "type": o.type, "data": d and d.name, "at": _r(o.matrix_basis.translation),
             "parent": o.parent and o.parent.name, "inverse": [_r(r) for r in o.matrix_parent_inverse],
             "collections": sorted(c.name for c in o.users_collection), "anim": _anim(o), "data anim": _anim(d),
-            "modifiers": [(m.name, m.type, getattr(m, "levels", None), _group(getattr(m, "node_group", None)))
+            "modifiers": [(m.name, m.type, getattr(m, "levels", None), _group(getattr(m, "node_group", None)), _inputs(m))
                           for m in o.modifiers],
+            "particles": [(p.name, p.settings and (p.settings.name, p.settings.type, p.settings.count,
+                                                   round(p.settings.frame_end, 4), _anim(p.settings)))
+                          for p in o.particle_systems],
             "constraints": [(c.name, c.type) for c in o.constraints],
             "slots": [(m.link, m.material and m.material.name) for m in o.material_slots],
-            "trees": [_anim(m.material.node_tree) for m in o.material_slots if m.material and m.material.node_tree]}
+            "trees": [_group(m.material.node_tree) for m in o.material_slots if m.material and m.material.node_tree]}
         if o.type == "MESH":
             s["points"] = [_r(v.co) for v in d.vertices]
             s["faces"] = [tuple(p.vertices) for p in d.polygons]
@@ -107,7 +134,11 @@ def _diff(want, got):
     for n in sorted(set(want) | set(got)):
         w, g = want.get(n), got.get(n)
         if isinstance(w, dict) and isinstance(g, dict):
-            out += [f"{n}.{k}: want {w[k]!r:.90}, got {g[k]!r:.90}" for k in w if w[k] != g.get(k)]
+            for k in w:
+                if w[k] != g.get(k):
+                    a, b = repr(w[k]), repr(g.get(k))
+                    i = max(0, len(os.path.commonprefix([a, b])) - 30)      # from where they differ
+                    out.append(f"{n}.{k}: want {a[i:i + 90]}, got {b[i:i + 90]}")
         elif w != g:
             out.append(f"{n}: want {w!r:.60}, got {g!r:.60}")
     return out
@@ -129,7 +160,7 @@ def steps():
     return {(u, e.seq): (e.target, repr(e.meta)) for u, h in L.runtime.reg().histories.items() for e in h.entries}
 
 
-def replay(setup, *ops):
+def replay(setup, *ops, between=lambda: None):
     L.fresh_scene()
     for o in list(D.objects):
         D.objects.remove(o)
@@ -148,6 +179,7 @@ def replay(setup, *ops):
     bad = []
     for i in order[::-1] + order[1:] + [0, len(seen) - 1]:
         seq, want = seen[i]
+        between()
         L.goto_after(seq)
         bad += [f"at {i} ({ops[i - 1][0] if i else 'start'}): {x}" for x in _diff(want, look())]
     for line in bad[:12]:

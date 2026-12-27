@@ -1136,12 +1136,23 @@ def _moves_only(changes: dict) -> list:
     old, new = ({m for row in v[:-1] for m in row[1:] if m} if v is not MISSING else set()
                 for v in changes.get(("object", "slots"), (MISSING, MISSING)))
     slotted = old ^ new
-    moves = adapters.first_group_snapshots(changes) + [
+    return adapters.first_group_snapshots(changes) + [
             k for k, (a, b) in changes.items()
             if (a is MISSING or b is MISSING) and adapters.owned_path(k[0], k[1])
             and not (assigned and k[1].startswith(adapters.ACT_PREFIX))
             and not (k[1].startswith(_MAT_PATHS) and k[1].split(":", 1)[1].split("|", 1)[0] in slotted)
             and not (b is MISSING and k[1].startswith(_GROUP_PATHS) and idmap.find(k[1].split(":", 1)[1]) is None)]
+
+
+_MAT_PATHS = (adapters.MAT_PREFIX, adapters.MATP_PREFIX, adapters.MATA_PREFIX)
+_GROUP_PATHS = (adapters.NG_PREFIX, adapters.NGA_PREFIX)
+
+
+def _owner_moves(st, changes: dict, uid: str) -> None:
+    """Values an object records for data it owns (its mesh's properties, the materials it records)
+    come and go with the ownership: another user deleted, a material put in a slot. That isn't a change
+    of the data, so it only becomes the new baseline (no step)."""
+    moves = _moves_only(changes)
     # #426: a group that a change of this step's own puts to use, and the groups in it, are in the step
     came: dict = {}
     for k in moves:
@@ -1154,18 +1165,7 @@ def _moves_only(changes: dict) -> list:
             for k in came.pop(u):
                 moves.remove(k)
                 own.append(changes[k])
-    return moves
-
-
-_MAT_PATHS = (adapters.MAT_PREFIX, adapters.MATP_PREFIX, adapters.MATA_PREFIX)
-_GROUP_PATHS = (adapters.NG_PREFIX, adapters.NGA_PREFIX)
-
-
-def _owner_moves(st, changes: dict, uid: str) -> None:
-    """Values an object records for data it owns (its mesh's properties, the materials it records)
-    come and go with the ownership: another user deleted, a material put in a slot. That isn't a change
-    of the data, so it only becomes the new baseline (no step)."""
-    for k in _moves_only(changes):
+    for k in moves:
         a, b = changes.pop(k)
         if b is MISSING:
             st.values.pop(k, None)

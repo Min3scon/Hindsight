@@ -25,7 +25,7 @@ from .materials import (
     _owned_refs, material_props, material_slots, owned_materials, write_group, write_material,
     write_material_slots)
 from .membership import _coll_from_ref, _coll_ref, _write_constraints, users_collection
-from .loose import _make_loose_again, _recorded_loose, queue_left, queue_left_group
+from .loose import _CAME, _WRITTEN, _make_loose_again, _recorded_loose, queue_left, queue_left_group
 from .meshlists import mesh_lists, write_mesh_lists
 from .modifiers import modifier_values, write_modifiers
 from .particles import _particles, _physics, _set_physics, _set_physics_modifier
@@ -97,6 +97,14 @@ class ObjectAdapter(Adapter):
         _EXT_CACHE.pop(idb.session_uid, None)
         if any(path.startswith(NG_PREFIX) for path in values):
             _make_loose_again(values, recorded)       # #360: all of them before one is written (a group in a group)
+            came = _CAME[:]
+            _CAME.clear()
+            for uid, paths, now in list(_WRITTEN) if came else ():     # objects this jump wrote before the group was there
+                late = {p: v for p in paths if any(u in str(v) for v in [now(p)] for u in came) for v in [now(p)]}
+                if late and (ob := idmap.find(uid)) is not None:
+                    self.write(ob, late, now)
+        if recorded is not None:
+            _WRITTEN.append((idmap.uid_of(idb), list(values), recorded))
         for path, v in values.items():          # D126: node groups before the modifiers using them
             if path.startswith(NG_PREFIX) and isinstance(v, dict):
                 write_group(path[len(NG_PREFIX):], v)
