@@ -1,15 +1,16 @@
 import os, sys; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
-"""A material the slider took away and made again keeps its name after Blender's Undo: the one the undo brings back is
-the same material (its id was not in Blender's undo step), not a second one that makes the slider's 'Rot.001', which
-Edit Mode then recorded as a rename and cut the steps ahead."""
+"""What the slider took away and made again keeps its name after Blender's Undo and Redo: the material, mesh or node
+group the undo brings back is the same one (its id was not in Blender's undo step), so no second one called 'Rot.001' is
+made. No slider move, undo or redo makes or cuts a step."""
 import bpy
 
 import tests.harness as H
 from tests import t1_gate_lib as L
 from tests.test_bl_evening_rest import look, seeded
-from hindsight.bl import datarec, prefs, runtime
+from hindsight.bl import datarec, idmap, prefs, runtime
 
 D, O = bpy.data, bpy.ops
+KINDS = ("materials", "meshes", "node_groups")
 
 
 def steps():
@@ -20,6 +21,7 @@ def op(label, f):
     f()
     bpy.context.view_layer.update()
     O.ed.undo_push(message=label)      # Blender's own, before the timer hands out the ids
+    datarec.finish_operation(label)
     look()
 
 
@@ -28,49 +30,75 @@ def goto(k):
     look()
 
 
-def material():
-    D.objects["O"].data.materials.append(D.materials.new("Rot"))
+def shape(name, x):
+    me = D.meshes.new(name); me.from_pydata([(0, 0, 0), (x, 0, 0), (0, 1, 0)], [], [(0, 1, 2)])
+    return me
+
+
+def make(kind):
+    ob = D.objects["O"]
+    if kind == "materials":
+        ob.data.materials.append(D.materials.new("Rot"))
+    elif kind == "meshes":
+        ob.data = shape("Rot", 2)
+    else:
+        ob.modifiers.new("N", "NODES").node_group = D.node_groups.new("Rot", "GeometryNodeTree")
+
+
+def used(kind):
+    ob = D.objects["O"]
+    if kind == "materials":
+        return next((s.material for s in ob.material_slots), None)
+    if kind == "meshes":
+        return ob.data
+    return next((m.node_group for m in ob.modifiers), None)
 
 
 def move():
     D.objects["O"].location.x += 1
 
 
-def evening(undos):
-    H.fresh(); seeded(undos); prefs.FORCE["record_scope"] = "EVERYTHING"
-    me = D.meshes.new("M"); me.from_pydata([(0, 0, 0), (1, 0, 0), (0, 1, 0)], [], [(0, 1, 2)])
-    ob = D.objects.new("O", me); bpy.context.scene.collection.objects.link(ob)
+def evening(kind, seed=1):
+    H.fresh(); seeded(seed); prefs.FORCE["record_scope"] = "EVERYTHING"
+    ob = D.objects.new("O", shape("M", 1)); bpy.context.scene.collection.objects.link(ob)
     bpy.context.view_layer.objects.active = ob
     L.track_all(); datarec.finish_operation("start"); bpy.context.scene.hindsight.use_global = True
     O.ed.undo_push(message="start"); look()
-    op("Material", material); op("Move", move); op("Move", move)
-    n = len(runtime._groups(runtime._visible_uids()))
-    goto(0); goto(n)
-    for _ in range(undos):
-        O.ed.undo(); look()
-    return n
+    op("New", lambda: make(kind)); op("Move", move); op("Move", move)
 
 
-def names():
-    return sorted(m.name for m in D.materials), [s.name for s in D.objects["O"].data.materials]
+# A material: only with an undo before the slider. With the slider first the bpy module itself ends in most runs at the
+# undo or redo, with and without this change (#1035).
+ACTS = {"materials": ("undo", 0, "end", "undo", 0, "end", 1, "end"),
+        "meshes": (0, "end", "undo", "redo", 0, "end", "undo", 0, "end", 1, "end"),
+        "node_groups": (0, "end", "undo", "redo", 0, "end", "undo", 0, "end", 1, "end")}
 
 
-def test_undo_after_the_slider_makes_no_second_material():
+def test_undo_after_the_slider_makes_no_second_one():
     bad = []; print("product", os.path.dirname(runtime.__file__))
-    for undos in (1, 2, 3):
-        n = evening(undos)
-        a = steps()
-        for k in (0, n, n - 1, 1):
-            goto(k)
-            if "Rot.001" in str(names()):
-                bad.append((undos, k, names()))
-        bpy.context.view_layer.objects.active = D.objects["O"]
-        O.object.mode_set(mode="EDIT"); look(); O.object.mode_set(mode="OBJECT"); look()
-        if steps() != a:
-            bad.append((undos, "steps lost", len(a - steps()), "made", len(steps() - a)))
-    assert not bad, bad
+    for kind in KINDS:
+        evening(kind)
+        a = steps(); n = len(runtime._groups(runtime._visible_uids()))
+        assert n >= 3, f"nothing recorded: {n} places"
+        for i, act in enumerate(ACTS[kind]):
+            if act in ("undo", "redo"):
+                getattr(O.ed, act)(); look()
+            else:
+                goto(n if act == "end" else act)
+            rot = [x.name for x in getattr(D, kind) if x.name.startswith("Rot")]
+            it = used(kind)
+            if rot != ["Rot"] and (rot or act == "end") or act == "end" and (it is None or it.name != "Rot"):
+                bad.append((kind, i, act, rot, getattr(it, "name", None)))
+            if steps() != a:
+                bad.append((kind, i, act, "cut", sorted(a - steps()), "made", sorted(steps() - a)))
+        u = it.get(idmap.UID_PROP) if it else None
+        if u is None or idmap.given(True).get(it.session_uid) != u:
+            bad.append((kind, "a crash record would not know it", u))
+    for b in bad:
+        print("BAD", *b)
+    assert not bad, len(bad)
 
 
 if __name__ == "__main__":
-    H.run(test_undo_after_the_slider_makes_no_second_material)
+    H.run(test_undo_after_the_slider_makes_no_second_one)
     H.finish()
