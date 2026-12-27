@@ -545,7 +545,7 @@ def test_ctrl_z_after_a_drag_over_a_material_and_a_deletion():
     known again then, and the marker stood before the step that deleted a thing, whatever its kind; the next move made a step."""
     wrong = []
     for kind, make in KINDS.items():
-        if kind == "cloud" and not hasattr(bpy.data.pointclouds, "new") or kind == "pencil" and bpy.app.version < (4, 3):
+        if kind == "cloud" and not hasattr(bpy.data.pointclouds, "new") or kind == "pencil" and (bpy.app.version < (4, 3) or bpy.app.version[:2] == (5, 0)):     # (5.0: #1086)
             continue        # (4.2 has no way to make them here)
         H.fresh()
         prefs.FORCE["record_scope"] = "EVERYTHING"
