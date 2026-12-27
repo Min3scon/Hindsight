@@ -76,50 +76,61 @@ def run(d):
         yield 0.6
         yield from strokes("after a slider move", "Sculpt")
 
-    def own(what, op, act):
+    def own(what, op, act, then=None):
         old = len(_names(ob))
         yield from act()
         yield 0.8
         want = op.get_rna_type().name
         d.check(f"{what} keeps its name {want}", _names(ob)[old:] == [want], _names(ob)[old - 1:])
+        if then:
+            yield from then()
         _brush(d, "Draw")
         yield 0.3
         yield from strokes(f"after {what}", "Sculpt")
 
-    def dragged(tool, pts):
-        def act():
-            _tool(d, tool)
-            yield 0.3
-            yield from d.drag(d.view3d()[2], pts(d.view3d()[2]), step_wait=0.03)
-        return act
+    def started(op, **kw):
+        reg = d.view3d()[2]
+        x, y = reg.x + reg.width // 2, reg.y + reg.height // 2
+        d.ev("MOUSEMOVE", x=x, y=y)
+        yield 0.2
+        _op(d, op, "INVOKE_DEFAULT", **kw)
+        return x, y
+
+    def mesh_filter():
+        x, y = yield from started(bpy.ops.sculpt.mesh_filter, type="RANDOM", strength=1.0)
+        for k in range(1, 9):
+            yield 0.03
+            d.ev("MOUSEMOVE", x=x + 20 * k, y=y)
+        d.ev("LEFTMOUSE", "RELEASE", x=x + 160, y=y)
+
+    def trim():
+        yield from started(bpy.ops.sculpt.trim_box_gesture)
+        yield 0.1
+        reg = d.view3d()[2]
+        yield from d.drag(reg, [(reg.width * (0.5 + 0.02 * i), reg.height * (0.6 + 0.02 * i)) for i in range(14)], step_wait=0.03)
 
     def cavity():
         _op(d, bpy.ops.sculpt.mask_from_cavity)
         yield 0.2
 
     def expand():
-        win, area, reg, ui, space = d.view3d()
-        x, y = reg.x + reg.width // 2, reg.y + reg.height // 2
-        d.ev("MOUSEMOVE", x=x, y=y)
-        yield 0.2
-        _op(d, bpy.ops.sculpt.expand, "INVOKE_DEFAULT")
+        x, y = yield from started(bpy.ops.sculpt.expand)
         for k in range(8):
             d.ev("MOUSEMOVE", x=x + 12 * k, y=y)
             yield 0.05
-        yield 0.5
         d.ev("LEFTMOUSE", "PRESS", x=x + 90, y=y)
         yield 0.05
         d.ev("LEFTMOUSE", "RELEASE", x=x + 90, y=y)
-        yield 0.5
+
+    def unmask():
         _op(d, bpy.ops.paint.mask_flood_fill, mode="VALUE", value=0.0)
+        yield 0.6
 
     def remesh():
         _op(d, bpy.ops.object.voxel_remesh)
         yield 0.8
         d.check("the remesh keeps its name", _names(ob)[-1] == "Voxel Remesh", _names(ob)[-3:])
         yield from strokes("after a remesh", "Sculpt", 2)
-        ob.data.remesh_voxel_size *= 1.2
-        yield 0.5
         old = len(_names(ob))
         _op(d, bpy.ops.object.voxel_remesh)
         yield 0.3
@@ -134,6 +145,8 @@ def run(d):
 
     def texture():
         img = bpy.data.images.new("Canvas", 128, 128, alpha=False)
+        img.pixels.foreach_set([0.5, 0.5, 0.5, 1.0] * (128 * 128))       # any brush colour changes grey
+        img.update()
         C.mod("prefs").get_prefs().record_texture_painting = True
         with d.override():
             bpy.ops.object.mode_set(mode="OBJECT")
@@ -146,18 +159,17 @@ def run(d):
         old = len(_names(ob))
         yield from C.real_stroke(d, 2)
         yield 0.6
-        d.check("texture paint: named Texture Paint", set(_names(ob)[old:]) <= {"Texture Paint"}, _names(ob)[old - 1:])
-        d.note("texture paint steps", len(_names(ob)) - old)
+        d.check("texture paint: one step named Texture Paint", _names(ob)[old:] == ["Texture Paint"], _names(ob)[old - 1:])
 
     def dyntopo():
         yield from enter("SCULPT")
         old = len(_names(ob))
-        _op(d, bpy.ops.sculpt.dynamic_topology_toggle, "INVOKE_DEFAULT")
+        _op(d, bpy.ops.sculpt.dynamic_topology_toggle)
         yield 0.6
         yield from C.real_stroke(d, 0)
         yield from C.real_stroke(d, 1)
         d.note("Dyntopo on, two strokes", _names(ob)[old:])
-        _op(d, bpy.ops.sculpt.dynamic_topology_toggle, "INVOKE_DEFAULT")
+        _op(d, bpy.ops.sculpt.dynamic_topology_toggle)
         yield 0.8
         d.note("Dyntopo off again", _names(ob)[old:])
         yield from strokes("after Dyntopo", "Sculpt")
@@ -167,7 +179,11 @@ def run(d):
         ob.modifiers.new("Multires", "MULTIRES")
         _op(d, bpy.ops.object.multires_subdivide, modifier="Multires")
         yield from enter("SCULPT")
-        yield from strokes("Multires", "Sculpt", 2)
+        old = len(_names(ob))
+        yield from C.real_stroke(d, 0)
+        yield from C.real_stroke(d, 1)
+        yield from enter("OBJECT")              # a Multires visit is one step, made when Sculpt Mode ends
+        d.check("Multires: the visit is named Multires Sculpt", _names(ob)[old:] == ["Multires Sculpt"], _names(ob)[old - 1:])
 
     def pencil():
         yield from enter("OBJECT")
@@ -179,34 +195,17 @@ def run(d):
         yield from C.real_stroke(d, 0)
         yield from C.real_stroke(d, 1)
         yield 0.5
-        d.note("Grease Pencil, two strokes", _names(gp))
-
-    def wide(reg):
-        return [(reg.width * (0.4 + 0.02 * i), reg.height * 0.5) for i in range(12)]
-
-    def corner(reg):
-        return [(reg.width * (0.5 + 0.02 * i), reg.height * (0.6 + 0.02 * i)) for i in range(14)]
+        d.check("Grease Pencil: 2 strokes named Grease Pencil Draw", _names(gp) == ["Grease Pencil Draw"] * 2, _names(gp))
 
     s = bpy.ops.sculpt
     for part in (sculpt(), brushes(), undone(), slider(),
-                 own("Mesh Filter", s.mesh_filter, dragged("builtin.mesh_filter", wide)),
+                 own("Mesh Filter", s.mesh_filter, mesh_filter),
                  own("Mask from Cavity", s.mask_from_cavity, cavity),
-                 own("Box Trim", s.trim_box_gesture, dragged("builtin.box_trim", corner)),
-                 remesh(), paint(), texture(), dyntopo(), multires(), pencil()):
+                 own("Box Trim", s.trim_box_gesture, trim),
+                 remesh(), paint(), texture(), dyntopo(),
+                 own("Expand", s.expand, expand, unmask), multires(), pencil()):
         try:
             yield from part
         except Exception as e:
             d.check(f"{part.__name__} ran", False, repr(e)[:300])
     d.note("all names", _names(ob))
-    # last, as it can leave a mask or an operator behind: what Expand's own steps are called, and the stroke after it
-    if ob.modifiers:
-        with d.override():
-            bpy.context.view_layer.objects.active = ob
-            if bpy.context.object.mode != "SCULPT":
-                bpy.ops.object.mode_set(mode="SCULPT")
-        yield 0.6
-    old = len(_names(ob))
-    yield from expand()
-    yield 0.6
-    d.note("Expand, then the mask cleared", _names(ob)[old:])
-    yield from strokes("after Expand", "Sculpt")

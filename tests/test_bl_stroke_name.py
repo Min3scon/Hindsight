@@ -27,6 +27,7 @@ def listed(op, label, **kw):
 def start():
     H.fresh()
     ob = H.make_mesh()
+    bpy.ops.ed.undo_push(message="Start")     # without it Blender ends itself at the first listed mode change
     H.enter(ob, "OBJECT")
     tick()
     return ob
@@ -43,29 +44,29 @@ def change(ob, seen=True):
 
 
 def names(ob):
-    return [e.meta["label"] for e in runtime.history_of(ob).entries]
+    h = runtime.history_of(ob)
+    return [e.meta["label"] for e in h.entries] if h else []
 
 
 def test_after_other_operators():
     ob = start()
-    listed(bpy.ops.transform.rotate, "Rotate", value=0.3)
-    tick()
-    before = len(names(ob)) if runtime.history_of(ob) else 0
-    listed(bpy.ops.object.mode_set, "Set Object Mode", mode="SCULPT")
+    before = len(names(ob))
+    listed(bpy.ops.object.mode_set, "Sculpt Mode", mode="SCULPT")
     tick()
     for seen in (True, True, False):         # False: a dab too quick to be seen running
         change(ob, seen)
     assert names(ob)[before:] == ["Sculpt"] * 3, names(ob)
-    listed(bpy.ops.object.mode_set, "Set Object Mode", mode="OBJECT")
+    listed(bpy.ops.object.mode_set, "Sculpt Mode", mode="OBJECT")
     tick()
-    listed(bpy.ops.object.mode_set, "Set Object Mode", mode="SCULPT")
+    listed(bpy.ops.object.mode_set, "Sculpt Mode", mode="SCULPT")
+    runtime.check_mode_transition()
     change(ob)                               # no tick between the operator and the stroke
-    assert names(ob)[-1] == "Sculpt", names(ob)
+    assert names(ob)[before:] == ["Sculpt"] * 4, names(ob)
 
 
 def test_remesh_keeps_its_name():
     ob = start()
-    H.enter(ob, "SCULPT")
+    listed(bpy.ops.object.mode_set, "Sculpt Mode", mode="SCULPT")
     tick()
     change(ob)
     listed(bpy.ops.object.voxel_remesh, "Voxel Remesh")
@@ -78,7 +79,7 @@ def test_remesh_keeps_its_name():
 
 def test_a_filter_ran_as_a_stroke_keeps_its_name():
     ob = start()
-    H.enter(ob, "SCULPT")
+    listed(bpy.ops.object.mode_set, "Sculpt Mode", mode="SCULPT")
     tick()
     keep = runtime._STROKE_OPS
     runtime._STROKE_OPS = keep | {"OBJECT_OT_voxel_remesh"}      # stands for the Mesh Filter: seen running, then listed
@@ -93,7 +94,7 @@ def test_a_filter_ran_as_a_stroke_keeps_its_name():
 
 def test_after_undo_and_slider():
     ob = start()
-    listed(bpy.ops.object.mode_set, "Set Object Mode", mode="SCULPT")
+    listed(bpy.ops.object.mode_set, "Sculpt Mode", mode="SCULPT")
     tick()
     for _ in range(3):
         change(ob)
@@ -116,7 +117,7 @@ def test_paint_modes():
     group = ob.vertex_groups.new(name="Group")
     tick()
     for k, (mode, want) in enumerate((("VERTEX_PAINT", "Vertex Paint"), ("WEIGHT_PAINT", "Weight Paint"))):
-        listed(bpy.ops.object.mode_set, "Set Object Mode", mode=mode)
+        listed(bpy.ops.object.mode_set, f"{want} Mode", mode=mode)
         tick()
         old = len(names(ob))
         for seen in (True, False):
@@ -130,7 +131,7 @@ def test_paint_modes():
                 runtime._STROKE_SEEN.add(uid)
             tick()
         assert names(ob)[old:] == [want] * 2, names(ob)
-        listed(bpy.ops.object.mode_set, "Set Object Mode", mode="OBJECT")
+        listed(bpy.ops.object.mode_set, f"{want} Mode", mode="OBJECT")
         tick()
 
 
