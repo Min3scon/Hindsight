@@ -215,8 +215,8 @@ def _take_group(g) -> list:
     """The snapshot of a copy with nothing in it that uses other data: they would be written along."""
     stub = g.copy()
     try:
+        stub.animation_data_clear()       # first: the copy shares the group's action, and nodes.clear() takes their keyframes out of it
         stub.nodes.clear()
-        stub.animation_data_clear()
         for k in [k for k in stub.keys() if k != idmap.UID_PROP]:
             del stub[k]
         for it in stub.interface.items_tree:
