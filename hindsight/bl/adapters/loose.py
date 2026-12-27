@@ -121,7 +121,7 @@ def _take(name, idb, prev, new) -> list:
         if did not in _DNA:
             _DNA[did] = _b64(dna)
         raw = raw[:blocks[0][0]] + b"".join(mv[p:p + n] for p, c, n in blocks if c not in (b"DNA1", b"REND", b"TEST"))
-    return [idb.session_uid, [name, did, _b64(raw), idb.name, bool(idb.use_fake_user)], digest, new]
+    return [idb.session_uid, [name, did, _b64(raw), idb.name, bool(idb.use_fake_user)] + multires.whole_path(idb), digest, new]
 
 
 def _file_snapshots(out: dict, inv: list, recorded=None, claim=idmap.claim) -> None:
@@ -218,27 +218,10 @@ def _same_as_recorded(idb, c, rec, recorded) -> bool:
     if raw is None or rec[3:5] != [idb.name, bool(idb.use_fake_user)]:
         return False
     try:
-        return _read_again(rec, raw) == _read_again(rec, multires.snapshot_bytes(idb))
+        return multires.read_again(rec, raw, rec[5:]) == multires.read_again(rec, multires.snapshot_bytes(idb), multires.whole_path(idb))
     except Exception as e:      # then it reads as changed: a step, never a lost change
         log.error_once(("snap_reread", str(e)), f"could not compare {rec[3]} with its snapshot: {e}", e)
         return False
-
-
-def _read_again(rec, raw: bytes) -> bytes:
-    """The digest of rec's datablock in the snapshot raw once this Blender has read it."""
-    from .. import multires
-    path = multires._tmp_path()
-    try:
-        with open(path, "wb") as fh:
-            fh.write(raw)
-        with multires.guests():
-            with bpy.data.libraries.load(path, link=False) as (_src, dst):
-                setattr(dst, rec[0], [rec[3]])
-            w = multires.snapshot_bytes(getattr(dst, rec[0])[0])
-    finally:
-        with contextlib.suppress(OSError):
-            os.remove(path)
-    return _dna_digest(w, multires.blend_blocks(w))[2]
 
 
 def _load_snapshot(uid, rec, values, recorded):

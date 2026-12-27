@@ -86,6 +86,38 @@ def snapshot_bytes(me) -> bytes:
             os.remove(path)
 
 
+def whole_path(idb) -> list:
+    """[the whole path] of a file named relative to the .blend: a save into another folder writes it anew (#1064)."""
+    p = getattr(idb, "filepath", "")
+    return [bpy.path.abspath(p.replace("\\", "/"))] if p.startswith("//") and bpy.data.filepath else []
+
+
+def read_again(rec, raw: bytes, whole: list) -> bytes:
+    """The digest of rec's datablock in the snapshot raw once this Blender has read it, its file named by the whole
+    path (whole: whole_path): two paths to the same file are no change."""
+    from .adapters.snapdigest import _dna_digest
+    path = _tmp_path()
+    try:
+        with open(path, "wb") as fh:
+            fh.write(raw)
+        with guests():
+            had = set(bpy.data.images)
+            with bpy.data.libraries.load(path, link=False) as (_src, dst):
+                setattr(dst, rec[0], [rec[3]])
+            got = getattr(dst, rec[0])[0]
+            key = "filepath_raw" if hasattr(got, "filepath_raw") else "filepath"
+            p = whole[0] if whole else getattr(got, key, "")
+            if p and not p.startswith("//"):
+                setattr(got, key, os.path.normcase(os.path.normpath(p)))
+            for i in set(bpy.data.images) - had - {got}:
+                i.filepath_raw = ""     # a texture's image: compared by its own record
+            w = snapshot_bytes(got)
+    finally:
+        with contextlib.suppress(OSError):
+            os.remove(path)
+    return _dna_digest(w, blend_blocks(w))[2]
+
+
 def _mesh_bytes(obj) -> bytes:
     """obj's mesh, to be kept or compared. #515: a load clears the mesh's note that its texture space is computed and
     Blender's next evaluation sets it again, so a mesh nobody changed looked changed: reading the value sets it now."""
