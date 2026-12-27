@@ -671,7 +671,7 @@ def test_what_the_steps_hold_is_kept_until_the_next_step():
         keyed._take(vals, k, {"Value": played})
     for new, old in ((rec(0.3), 0.7), (None, 0.7), (rec(0.7), 0.2)):       # (None: the material is gone)
         changes = {k: (vals[k], new)}
-        keyed.own_numbers(vals, changes)
+        keyed.own_numbers(vals, changes, {})
         assert keyed._number(changes[k][0], "Value") == old, (new, changes)
     keyed._OWN.clear()
 
