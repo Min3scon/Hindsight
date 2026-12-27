@@ -1315,7 +1315,9 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
         else:
             step.extra = dict(step.extra or {}, op=op_first)
         at = h.cursor
-        h.push(step)
+        if not h.push(step):
+            steps.append(h.step(len(h.entries) - 1))
+            return
         steps.append(step)
         if step.kind != DATA:        # its state follows only a step that is in the history: else it is tried again
             rt._apply_to_state(_state(step.target), step)

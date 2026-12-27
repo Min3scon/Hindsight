@@ -118,7 +118,9 @@ def join_with_history(context) -> bool:
         uid = runtime.obj_uid(o, create=True)
         h = R.history_for(uid)
         if h is not None and (h.waits or can and h.future_count() and not h.held()):
-            runtime.after_recovered(h, force=True)      # the later steps stay: what is on screen comes after them, then the join
+            # the later steps stay: what is on screen comes after them, then the join. A step of its own: the join's holds
+            # no place, material or value the members had at the last step
+            runtime.after_recovered(h, None if h.waits else f"Back to step {h.cursor}" if h.cursor else "Back to the start", True)
         if h is not None:
             runtime.keep_ahead(h)
         if uid in runtime._STATES and h is not None:

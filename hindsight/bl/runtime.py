@@ -11,7 +11,7 @@ import bpy
 import numpy as np
 from bpy.app.handlers import persistent
 
-from ..core import delta as D, globaltl, persist, store, topopack
+from ..core import delta as D, globaltl, history as _history, persist, store, topopack
 from ..core.delta import view_bits
 from ..core.history import History, MeshState, known
 from ..core.registry import Registry, new_uid
@@ -1213,7 +1213,8 @@ def commit(obj, label: str | None = None, mode: str | None = None, full: bool = 
         _DYN_NATIVE.discard(uid)
     _number(step)
     at = h.cursor
-    h.push(step)
+    if not h.push(step):
+        return h.step(len(h.entries) - 1)
     _apply_to_state(st, step)
     if step.kind != DELTA and obj.mode == "TEXTURE_PAINT" and texture_on():
         refresh_images(obj, st)      # a rebuilt mesh dropped the image baselines
@@ -1253,6 +1254,14 @@ def after_later(h, obj, label, step=None) -> bool:
     with contextlib.suppress(Exception):
         flash_status("Hindsight: " + text, 10.0)
     return True
+
+
+def _late(h, step) -> None:
+    log.warn(f"{step.label} on {_name_of(h)} came while the slider was back: it is recorded after the last step")
+    after_later(h, idmap.find(step.target), step.label)
+
+
+_history.LATE[0] = _late
 
 
 PUT_BACK_TEXT = ("The later steps can't be played right now, so your last change was put back. "
@@ -1625,6 +1634,10 @@ def tick() -> float:
     except Exception as e:
         log.error_once(("datarec_tick", str(e)), f"data recorder error: {e}", e)
     try:
+        note_op()
+    except Exception as e:
+        log.error_once(("note_op", str(e)), f"could not note the last operation: {e}", e)
+    try:
         from . import movie
         movie.follow_new_steps()        # #107; the camera check has its own timer now (#113, camrig.start)
     except Exception as e:
@@ -1672,6 +1685,47 @@ def to_end(h) -> bool:
     return True
 
 
+_LAST_OP = {"seq": None, "op": None, "group": None}     # the operator that made the last steps, and their place in Global
+
+
+def _last_op():
+    """(address, settings) of the last operator Blender keeps, a macro's parts with it."""
+    def read(op):
+        rna = op.properties.bl_rna.properties
+        return [repr(v[:] if getattr(p, "is_array", False) else v) for p in rna if p.type not in ("POINTER", "COLLECTION")
+                for v in (getattr(op.properties, p.identifier),)]
+    ops = bpy.context.window_manager.operators
+    return (ops[-1].as_pointer(), [read(ops[-1]), *map(read, ops[-1].macros)]) if len(ops) else None
+
+
+def note_op() -> None:
+    """After every tick: which operator made the steps that are new."""
+    if _LAST_OP["seq"] == _REG.next_seq:
+        return
+    last = max((x.entries[-1] for x in _REG.all() if x.entries), key=lambda e: e.seq, default=None)
+    _LAST_OP.update(seq=_REG.next_seq, op=_last_op(), group=last and globaltl._group_key(last))
+
+
+def _redone_op() -> None:
+    """Adjust Last Operation (F9) undoes the last operator and runs it again with other settings: one act, one step. Its
+    steps go here, as the adjusted ones come at the next tick. Nothing else ever takes a step away."""
+    was, now = _LAST_OP["op"], _last_op()
+    if not was or not now or now[0] != was[0] or now[1] == was[1]:
+        return
+    for h in _REG.all():
+        k = len(h.entries)
+        while k and globaltl._group_key(h.entries[k - 1]) == _LAST_OP["group"]:
+            k -= 1
+        if k == len(h.entries) or h.held() or any(e.meta.get("kind") == JOIN or datarec.is_switch(e.meta) for e in h.entries[k:]):
+            continue
+        if h.cursor > k:
+            h.goto(k, {m: _STATES[m] for m in h.members if m in _STATES})
+        if h.cursor == k:
+            del h.entries[k:]
+            _journal("TRUNC", {"hist": h.uid, "keep": k, "alone": True})
+            tag_redraw_all()
+
+
 def _after_native_undo() -> None:
     """Compare the mesh with our state (commit() detects the match)."""
     _IN_UNDO[0] = False
@@ -1683,6 +1737,11 @@ def _after_native_undo() -> None:
     _UID_CACHE.clear()
     _UNDONE.clear()                          # each undo is looked at anew
     _DYN_STROKED.clear()
+    try:
+        if UNDO_DIRECTION[0] == "undo":
+            _redone_op()
+    except Exception as e:
+        log.error_once(("redone_op", str(e)), f"could not take the adjusted operation's step back: {e}", e)
     _NATIVE_PENDING.update(_STATES.keys())   # objects in other modes are checked on their next commit
     # D53: Hindsight's jumps on Blender's undo are matched first; an object whose history that moved
     # is where it belongs and isn't compared again (in Edit Mode that compare would undo the undo)

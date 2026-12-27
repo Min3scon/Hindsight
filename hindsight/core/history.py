@@ -15,6 +15,7 @@ import numpy as np
 
 from . import delta as _delta
 from . import native as _native
+from . import step as _step
 from .step import is_unknown as _is_unknown
 from .types import (
     DATA, DELTA, JOIN, MISSING, TOPO,
@@ -221,6 +222,9 @@ def _share_chain(prev: Entry, step: Step) -> None:
             step.before.arrays[key] = b
 
 
+LATE = [None]        # runtime._late: records a step that came while the slider is back, see push
+
+
 class History:
     """Undo timeline of one object (or of several after a join)."""
 
@@ -311,14 +315,19 @@ class History:
         return self.stuck is None and self.reach()[1] < len(self.entries)
 
     # ----------------------------------------------------------- editing list
-    def push(self, step: Step) -> None:
-        """After the last step, never in place of one: who records after going back goes to the end first (runtime.after_later)."""
+    def push(self, step: Step) -> bool:
+        """After the last step, never in place of one: who records after going back goes to the end first (runtime.after_later).
+        A path that forgot it is an error in the tests; in front of a person LATE records the change at the end. False: it did."""
         if self.cursor < len(self.entries):
-            raise ValueError("a step is only recorded after the last one")
+            if _step.VERIFY or LATE[0] is None:
+                raise ValueError("a step is only recorded after the last one")
+            LATE[0](self, step)
+            return False
         if isinstance(step, Step) and self.entries:
             _share_chain(self.entries[-1], step)
         self.entries.append(step if isinstance(step, Entry) else Entry(step))
         self.cursor = len(self.entries)
+        return True
 
     def drop_oldest(self, n: int) -> int:
         n = max(0, min(int(n), len(self.entries)))

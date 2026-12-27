@@ -2,9 +2,12 @@
 and every place shows what was there when its step was made."""
 import os, sys; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import random
+from unittest import mock
 import bpy
 import tests.harness as H
 from hindsight.bl import datarec, joinsep, runtime
+from hindsight.core import step
+from hindsight.core.types import DATA, Step
 
 C = bpy.context
 
@@ -94,9 +97,94 @@ def test_join():
     assert joinsep.join_with_history(C)
     h = runtime.history_of(C.view_layer.objects.active)
     assert had <= set(ids(h)), ("cut", sorted(had - set(ids(h))))
+    assert [e.meta["label"] for e in h.entries[-2:]] == ["Back to step 1", "Join"], [e.meta["label"] for e in h.entries]
+
+
+def whole_tick():
+    C.view_layer.update()
+    runtime._tick_once()
+    datarec.tick(flush=True)
+    runtime.note_op()
+
+
+def test_f9():
+    """Adjust Last Operation is one step however often the number changes, also after going back; an undo by hand and a
+    new act are two. Blender's own ed.undo_redo needs a window (it ends the bpy module): here its undo is played, then
+    the operator again, and the operator Blender keeps is said by hand."""
+    op = [0, 0]
+    for back in (0, 2):
+        H.fresh()
+        ob = tracked("A")
+        C.view_layer.objects.active = ob
+        ob.select_set(True)
+        for x in range(1, 5):
+            ob.location.y = x
+            C.view_layer.update()
+            assert datarec.commit("Move", [runtime.obj_uid(ob)])
+        h = runtime.history_of(ob)
+        if back:
+            go(back)
+        bpy.ops.ed.undo_push(message="before")
+        had = ids(h)
+        with mock.patch.object(runtime, "_last_op", lambda: tuple(op)):
+            op[:] = op[0] + 1, 1
+            bpy.ops.transform.translate("EXEC_DEFAULT", True, value=(1, 0, 0))
+            whole_tick()
+            assert ids(h)[:-1] == had, (back, had, ids(h))
+            for x in (2, 3, 4, 5, 3, 6):
+                op[1] = x
+                bpy.ops.ed.undo()
+                bpy.ops.transform.translate("EXEC_DEFAULT", True, value=(x, 0, 0))
+                whole_tick()
+                ob, h = bpy.data.objects["A"], runtime.history_of(bpy.data.objects["A"])
+                assert ob.location.x == x and ids(h)[:-1] == had, (back, x, tuple(ob.location), had, ids(h))
+            had = ids(h)
+            bpy.ops.ed.undo()
+            whole_tick()
+            assert ids(h) == had, ("Blender's undo", had, ids(h))
+            op[:] = op[0] + 1, 1
+            bpy.ops.transform.translate("EXEC_DEFAULT", True, value=(0, 0, 9))
+            whole_tick()
+        h = runtime.history_of(bpy.data.objects["A"])
+        assert ids(h)[:-1] == had, ("a new act after an undo", had, ids(h))
+        for pos, want in ((len(had), (6, back or 4, 0)), (len(had) + 1, (0, back or 4, 9)), (1, (0, 1, 0))):
+            go(pos)
+            assert tuple(bpy.data.objects["A"].location) == want, (pos, want, tuple(bpy.data.objects["A"].location))
+
+
+def test_push_in_front_of_a_person():
+    """A path that forgot to go to the end: an error in the tests, never in front of a person; nothing is cut."""
+    H.fresh()
+    ob = tracked("A")
+    for x in range(1, 5):
+        ob.location.x = x
+        C.view_layer.update()
+        datarec.commit("Move", [runtime.obj_uid(ob)])
+    h = runtime.history_of(ob)
+    go(2)
+    had = ids(h)
+    ob.location.x = 9
+    C.view_layer.update()
+    new = Step(seq=0, label="Move", mode="OBJECT", target=runtime.obj_uid(ob), kind=DATA)
+    was, step.VERIFY = step.VERIFY, True
+    try:
+        h.push(new)
+        raise AssertionError("no error in the tests")
+    except ValueError:
+        assert ids(h) == had
+    finally:
+        step.VERIFY = False
+    try:
+        assert h.push(new) is False
+    finally:
+        step.VERIFY = was
+    assert ids(h)[:-1] == had and h.cursor == len(had) + 1, (had, ids(h))
+    for pos in (4, 5, 2, 5):
+        go(pos)
+        assert ob.location.x == (9 if pos == 5 else pos), (pos, tuple(ob.location))
 
 
 if __name__ == "__main__":
-    for t in (test_strokes, test_value, test_join):
+    for t in (test_strokes, test_value, test_join, test_f9, test_push_in_front_of_a_person):
         H.run(t)
     H.finish()
