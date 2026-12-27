@@ -233,39 +233,39 @@ def test_after_an_operator_and_its_redo_panel():
     assert abs(D.objects["O"].location[2] - z - 2) < 1e-5
 
 
-def empty():
-    return [n.name for n in mat().nodes if n.bl_idname == "ShaderNodeGroup" and n.node_tree is None]
-
-
-def beside_a_missing_group(change, before, attack="copy of a copy"):
-    """a change beside a node whose group isn't in the file at place k: its own step, and its value comes back with it"""
+def beside_a_missing_group(change, before):
+    """a change in a material whose node waits for its group, before or right after every jump: its own step, and its value comes back with it"""
     rough = lambda: mat().nodes["Principled BSDF"].inputs["Roughness"]
-    played(attack)
-    n = count()
-    for k in (x for x in range(n, 0, -1) if (go(x), look(), empty())[2]):
-        break
-    else:
-        raise AssertionError("no place with a missing group: the test shows nothing")
-    if before:
-        go(k + 1)
-        look()
-    was = which()
-    change(rough(), .875)
-    if before:
-        go(k)
-    for _ in range(3):
-        act(lambda: None)
-    made = which() - was
-    assert made, ("no step", k, n, empty(), rough().default_value)
-    if before:
-        go(count())
-        look()
-    assert abs(rough().default_value - .875) < 1e-6, ("the value", k, n, rough().default_value)
-    n = count()
-    go(0)
-    go(n)
-    look()
-    assert made <= which() and abs(rough().default_value - .875) < 1e-6, ("there and back", k, n, rough().default_value)
+    real, hits, shown = datarec._but_lost, [], 0
+    datarec._but_lost = lambda rec, now, lost: (hits.append(len(lost)), real(rec, now, lost))[1]
+    try:
+        for name in ("copy of a copy", "original deleted"):
+            played(name)
+            for k in range(1, count()):
+                played(name)
+                n = count()
+                for x in (0, n):
+                    go(x)
+                    look()
+                was = which()
+                hits.clear()
+                if before:
+                    change(rough(), .875)
+                go(k)
+                shown += any(hits)
+                if not before:
+                    change(rough(), .875)
+                for _ in range(3):
+                    act(lambda: None)
+                made = which() - was
+                assert made, ("no step", name, k, n, rough().default_value)
+                for x in (count(), 0, count()):
+                    go(x)
+                    look()
+                assert made <= which() and abs(rough().default_value - .875) < 1e-6, ("the value", name, k, n, rough().default_value)
+    finally:
+        datarec._but_lost = real
+    assert shown, "no jump left a node waiting: the test shows nothing"
 
 
 def silent(sock, v):
