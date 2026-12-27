@@ -11,10 +11,11 @@ from .materials import _set_socket, _socket_value
 
 _FRAME = [None]         # the frame the timer saw last
 _NOTED: dict = {}       # node tree -> what its curves played when its recorded numbers were set
-_BEFORE: set = set()    # the node trees this jump touches
+_WHOLE: list = []       # Global: the end of the whole slider this jump leaves, its last step if the jump goes there
 _TOUCHED: dict = {}     # (datablock, key) of such a tree -> the state
-_LEFT: dict = {}        # history -> the last step and the frame when the slider left the end (None: of the one that jumps)
-_END: dict = {}         # node tree -> the last step, the frame and its keyed numbers when the slider left the end
+_LEFT: dict = {}        # history (0: Global) -> the last step and the frame when the slider left the end (None: of the one that jumps)
+_OWN: dict = {}         # (values of a state, key) -> the record with played numbers, the numbers the steps hold instead
+_END: dict = {}         # node tree -> the last step and the frame, its keyed numbers when the slider left the end, its (datablock, key), the state
 _TREES = (MAT_PREFIX, NG_PREFIX, LMAT_PREFIX, WORLD_PREFIX, LWORLD_PREFIX)
 
 
@@ -60,13 +61,36 @@ def _with_numbers(rec, nums) -> dict:
     return {**rec, "tree": {**rec["tree"], "node": {**node, **{n: {**node[n], "out": v} for n, v in nums.items()}}}}
 
 
+def _take(vals, k, nums) -> None:
+    """The record takes these numbers; what the steps hold is kept for the next step (own_numbers)."""
+    a, (rec, own) = vals[k], _OWN.get((id(vals), k), (None, {}))
+    vals[k] = _with_numbers(a, nums)
+    _OWN[id(vals), k] = vals[k], {**{n: _number(a, n) for n in nums}, **(own if rec is a else {})}
+
+
+@guard.guarded("keyed")
+def own_numbers(vals, changes) -> None:
+    """What a step holds from before it: the number of the step before, not what the curve played since (unless that number was typed again)."""
+    for k, (a, b) in changes.items():
+        rec, own = _OWN.get((id(vals), k), (None, {}))
+        if own and rec is a:
+            changes[k] = (_with_numbers(a, {n: v for n, v in own.items() if not isinstance(b, dict) or _number(b, n) != v}), b)
+
+
 def _live_numbers(nt, curves) -> dict:
     return {n: _socket_value(nt.nodes[n].outputs[0]) for n in curves}
 
 
 def _end(h):
-    """The last step and the frame, where the slider is at the end."""
-    return (h.entries[-1], bpy.context.scene.frame_current_final) if h and h.entries and h.cursor == len(h.entries) else None
+    """The last step and the frame, where the slider is at the end (in Global the whole slider, not this history)."""
+    step = _WHOLE[1] if _WHOLE else h.entries[-1] if h and h.entries and h.cursor == len(h.entries) else None
+    return None if step is None else (step, bpy.context.scene.frame_current_final)
+
+
+def whole(groups, old: int, new: int) -> None:
+    """A jump in Global starts."""
+    _WHOLE[:] = [groups[-1][-1] if groups and at >= len(groups) else None for at in (new, old)]
+    _WHOLE[:] = [_end(None), _WHOLE[0]]
 
 
 @guard.guarded("keyed")       # (an error here must not cost the person's step)
@@ -86,13 +110,14 @@ def take_curves(idb, vals, new) -> bool:
         nums = {n: v for n, v in curves.items() if isinstance(a, dict) and _number(a, n) not in (None, v)
                 and (_number(b, n) == v or played and _number(b, n) == _number(a, n) and None not in (v if isinstance(v, list) else ()))}
         if nums:
-            vals[k], took = _with_numbers(a, nums), True
+            _take(vals, k, nums)
+            took = True
     return took
 
 
 def look() -> None:
     """The timer: a new frame is a change for what is noted, also frame 1, 5 and 1 again."""
-    _BEFORE.clear()     # (a jump that failed left them; one never runs over a tick)
+    _WHOLE.clear()      # (a jump that failed left them; one never runs over a tick)
     _TOUCHED.clear()
     if (frame := bpy.context.scene.frame_current_final) != _FRAME[0]:
         _FRAME[0] = frame
@@ -102,9 +127,10 @@ def look() -> None:
 
 def leave(h) -> None:
     """A jump of this history starts."""
-    if (end := _end(h)) is not None:
-        _LEFT[h.uid] = end
-    _LEFT[None] = _LEFT.get(h.uid)
+    uid, end = (0, _WHOLE[0]) if _WHOLE else (h.uid, _end(h))
+    if end is not None:
+        _LEFT[uid] = end
+    _LEFT[None] = _LEFT.get(uid)
 
 
 def touch(idb, uid, st, keys) -> None:
@@ -124,26 +150,32 @@ def touch(idb, uid, st, keys) -> None:
             _TOUCHED[uid, k] = st
             if nt is not None and not written and isinstance(rec := st.values[k], dict):    # (typed while hidden, it is in no step: it stays)
                 st.values[k] = _with_numbers(rec, {n: v for n, v in _live_numbers(nt, _curves(nt)).items() if _number(rec, n) is not None})
-            if nt is not None and nt.session_uid not in _BEFORE:
-                end, u = _LEFT[None], nt.session_uid
-                _BEFORE.add(u)
-                if end and _END.get(u, (0,))[0] is not end:
-                    _END[u] = (end, _live_numbers(nt, _curves(nt)))
+            if nt is not None and (end := _LEFT[None]) and _END.get(nt.session_uid, (0,))[0] is not end:
+                _END[nt.session_uid] = (end, _live_numbers(nt, _curves(nt)), (uid, k), st)
+
+
+def arrive() -> None:
+    """Global: at the end a tree this jump did not cross shows its numbers of the end again too (not one typed on since)."""
+    if _WHOLE and (now := _end(None)):
+        for end, nums, k, st in _END.values():
+            if end == now and (nt := tree_of(k[1][1])) is not None and isinstance(rec := st.values.get(k[1]), dict):
+                if all(_number(rec, n) == v for n, v in _live_numbers(nt, nums.keys() & nt.nodes.keys()).items()):
+                    _TOUCHED.setdefault(k, st)
 
 
 def settle_curves(vals, k, nt, h) -> None:
     """The end of a jump, after Blender played the keyframes: the number back that was there (at the end of the slider) or
     the recorded one, and the record takes it."""
     nums, curves = {}, _curves(nt)
-    end, kept = _END.get(nt.session_uid, (None, None))
+    end, kept = _END.get(nt.session_uid, (None, None))[:2]
     if end is None or end != _end(h):
         kept = {}
-    for n in curves if isinstance(vals[k], dict) else ():
+    for n in curves.keys() | kept.keys() if isinstance(vals[k], dict) else ():     # (a node made again: Blender has its curve off)
         want, sock = _number(vals[k], n), nt.nodes[n].outputs[0]
         if want is not None:
             if _socket_value(sock) != (want := kept.get(n, want)):
                 _set_socket(sock, want)
             nums[n] = _socket_value(sock)
     if nums:
-        vals[k] = _with_numbers(vals[k], nums)
+        _take(vals, k, nums)
     _note(nt, curves)

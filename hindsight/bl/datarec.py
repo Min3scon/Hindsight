@@ -1251,6 +1251,7 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
             if (changes or keyed._NOTED) and keyed.take_curves(idb, st.values, new):
                 hidden.clear()
                 changes = _diff(st.values, new, hidden)
+            keyed.own_numbers(st.values, changes)
         if (is_scene and (changes or hidden) and settled and not made and uid not in late
                 and (_RECENT.keys() - {uid}) & set(targets) and not _brings(changes)):
             late.add(uid)            # #731: nothing another step points at: after the drag it joins,
@@ -1628,6 +1629,7 @@ def let_drivers_run() -> None:
                       for u in (uid, k[1].rpartition(":")[2])]      # (a material is recorded with the object)
     played = list(_PLAYED.items())
     _PLAYED.clear()
+    keyed.arrive()
     trees = [(st.values, k, nt, _rt().reg().history_for(uid)) for (uid, k), st in keyed._TOUCHED.items()
              if k in st.values and (nt := keyed.tree_of(k[1])) is not None]
     ran = False
@@ -1667,7 +1669,7 @@ def let_drivers_run() -> None:
                 keyed.settle_curves(*tree)
             except Exception as e:
                 log.error_once(("keyed", str(e)), f"could not put a keyed number back after a jump: {e}", e)
-    for d in (keyed._BEFORE, keyed._TOUCHED):
+    for d in (keyed._WHOLE, keyed._TOUCHED):
         d.clear()
     keyed._LEFT.pop(None, None)
 
@@ -2438,7 +2440,7 @@ def forget() -> None:
     _SWITCHES.clear()
     _RECENT.clear()
     _LEFT.clear()
-    for d in (keyed._NOTED, keyed._BEFORE, keyed._TOUCHED, keyed._LEFT, keyed._END):
+    for d in (keyed._NOTED, keyed._WHOLE, keyed._TOUCHED, keyed._LEFT, keyed._END, keyed._OWN):
         d.clear()
     _UNUSED.clear()
     adapters.loose._KEPT.clear()

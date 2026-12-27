@@ -401,7 +401,7 @@ def test_a_jump_that_fails_halfway_leaves_no_old_number():
         go(0)
     assert wrote.called
     done()
-    assert not keyed._BEFORE and not keyed._TOUCHED
+    assert not keyed._WHOLE and not keyed._TOUCHED
     typed(0.3)
     there_and_back()
     shows(0.3)
@@ -472,6 +472,113 @@ def test_a_step_after_frame_changes_holds_only_what_was_done():
     assert "location" in held and "roughness" not in held, held[:300]
 
 
+def rough():
+    next(n for n in D.materials["Paint"].node_tree.nodes if n.bl_idname == "ShaderNodeBsdfPrincipled").inputs["Roughness"].default_value = 0.9
+
+
+def shown():
+    return {(m.name, n.name): round(n.outputs[0].default_value, 4) for m in D.materials if m.name in ("Paint", "Two")
+            for n in m.node_tree.nodes if n.bl_idname == "ShaderNodeValue"}
+
+
+def every_place(*acts, back=1, ways=(None, True)):
+    """Each act (frame, what is done) is one step; its place shows what was there then, from the end and from the start, and
+    the end what it showed (back: the frame the slider is moved at)."""
+    was = []
+    for frame, act in acts:
+        if frame != C.scene.frame_current:      # (else Blender plays the curve over what was typed)
+            C.scene.frame_set(frame)
+            done()
+        before = steps()
+        act()
+        done("Value")
+        done()
+        assert before < steps() and len(steps() - before) == 1, (before - steps(), steps() - before)
+        was.append(shown())
+    C.scene.frame_set(back)
+    done()
+    was[-1], all_steps, bad = shown(), steps(), []
+    for way in ways:
+        way = way and -len(acts)        # (the place before the first of them)
+        for ahead in range(1, len(acts)):
+            for at in (way, -ahead, None):
+                go(at)
+                done()
+                done()
+                if at != way and shown() != was[-1 - (ahead if at is not None else 0)]:
+                    bad.append((way, ahead, at, shown()))
+    assert not bad, (bad, was)
+    assert steps() == all_steps, (all_steps - steps(), steps() - all_steps)
+
+
+def number(v, name="Value", of="Paint"):
+    return lambda: setattr(D.materials[of].node_tree.nodes[name].outputs[0], "default_value", v)
+
+
+@both
+def test_another_setting_after_a_frame_change():
+    every_place((1, number(0.7)), (10, rough))
+
+
+@both
+def test_another_setting_seen_at_its_own_frame():
+    every_place((1, number(0.7)), (10, rough), back=10)
+
+
+@both
+def test_another_setting_and_then_a_number():
+    every_place((1, number(0.7)), (10, rough), (10, number(0.3)))
+
+
+@both
+def test_a_second_keyed_node():
+    nt = D.materials["Paint"].node_tree
+    nt.nodes.new("ShaderNodeValue").name = "B"
+    for frame, v in ((1, 0.0), (20, 1.0)):
+        nt.nodes["B"].outputs[0].default_value = v
+        nt.keyframe_insert('nodes["B"].outputs[0].default_value', frame=frame)
+    C.scene.frame_set(1)
+    done("Ready")
+    done()
+    every_place((1, number(0.7)), (10, number(0.2, "B")))
+
+
+@both
+def test_there_and_back_and_then_another_setting():
+    assert typed(0.7) == 1
+    there_and_back()
+    C.scene.frame_set(10)
+    done()
+    rough()
+    done("Roughness")
+    done()
+    for way in (None, 0):
+        go(way)
+        done()
+        go(-1)
+        done()
+        shows(0.7)
+
+
+def test_two_materials_on_one_action():
+    """From the start; from the end only the other material's steps are crossed (#1037)."""
+    start(False)
+    m = D.materials.new("Two")
+    m.use_nodes = True
+    m.node_tree.nodes.new("ShaderNodeValue")
+    of, ad = D.materials["Paint"].node_tree.animation_data, m.node_tree.animation_data_create()
+    ad.action = of.action
+    if hasattr(ad, "action_slot"):
+        ad.action_slot = of.action_slot
+    ob = D.objects.new("Box2", D.meshes.new("Box2"))
+    C.collection.objects.link(ob)
+    ob.data.materials.append(m)
+    C.scene.frame_set(1)
+    done("Ready")
+    done()
+    every_place((1, number(0.7)), (1, number(0.4, of="Two")), (20, number(0.2, of="Two")), ways=(True,))
+
+
 def test_a_number_typed_before_recording_began_stays():
     for own in (False, True):
         start(own, 0.7)
@@ -498,6 +605,8 @@ if __name__ == "__main__":
                  test_an_error_is_told_once_and_the_number_stays_recorded, test_a_jump_that_fails_halfway_leaves_no_old_number,
                  test_a_number_typed_while_the_curve_is_muted_is_a_step, test_deleting_a_keyframe_keeps_the_number_typed_before,
                  test_the_played_number_is_not_written_into_an_older_step, test_a_step_after_frame_changes_holds_only_what_was_done,
-                 test_a_number_typed_before_recording_began_stays):
+                 test_another_setting_after_a_frame_change, test_another_setting_seen_at_its_own_frame,
+                 test_another_setting_and_then_a_number, test_a_second_keyed_node, test_there_and_back_and_then_another_setting,
+                 test_two_materials_on_one_action, test_a_number_typed_before_recording_began_stays):
         H.run(test)
     H.finish()
