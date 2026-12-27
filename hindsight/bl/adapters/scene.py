@@ -110,6 +110,24 @@ class SceneAdapter(Adapter):
                     ob.parent = par
                     ob.matrix_parent_inverse = to_rna(body["parent_inverse"])
         _snapshots_back(values, recorded, colls=True)     # D179: collections after the objects they hold
+        from numpy import array_equal
+        from .. import datarec, meshio, runtime as rt
+        linked = datarec.linked_meshes() if made else ()
+        for ob, body in made:       # #1060: back as its delete kept it (the mesh in the file is of where the slider took it), then on
+            uid, at = idmap.uid_of(ob), body.get("at") if isinstance(body, dict) else None
+            own, snap = rt.reg().history_for(uid), recorded(f"snapshot:{uid}")
+            if at is None or own is None or ob.type == "MESH" and body["data"] in linked or len(own.members) > 1 or at and all(e.seq != at for e in own.entries):
+                continue
+            if snap is not None and ob.type == "MESH":
+                rt._STATES[uid] = datarec.MeshState((s := snap.copy()).counts, s.arrays, getattr(rt._STATES.get(uid), "values", None))
+                me, now, kept = ob.data, meshio.read_snapshot(ob.data), body.get("mesh")
+                rest = datarec._mesh_rest(me, now, lambda _me: ob)
+                if now.counts != snap.counts or not all(
+                        array_equal(now.arrays.get(k), snap.arrays.get(k)) for k in {*now.arrays, *snap.arrays}):
+                    rt._write_state(ob, rt._STATES[uid], {"__TOPO__"})      # which loses drivers and active layers:
+                    datarec.make_mesh("", body.get("data"), snap, kept or rest, me)
+            to, own.cursor = own.cursor, sum(e.seq <= at for e in own.entries)
+            rt._goto_history(own, to, True, {"hists": {}, "vb": {}, "va": {}, "meshes": {}, "wrote": False, "object_mode": True})
 
 
 _SCENE_SKIP = frozenset(_UI_PROPS | {

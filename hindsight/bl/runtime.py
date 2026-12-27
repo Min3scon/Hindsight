@@ -1949,7 +1949,7 @@ def _jump(h, pos: int, final: bool, acc: dict | None, at: dict) -> dict:
                 datarec.note_jump(acc["hists"], acc["vb"], acc["va"], acc["meshes"])
             datarec.resolve_missing_refs()
         return changes
-    states = {}
+    states, away = {}, set()
     for m in list(h.members):
         ob = find_object(m)
         if ob is None:
@@ -1958,6 +1958,10 @@ def _jump(h, pos: int, final: bool, acc: dict | None, at: dict) -> dict:
                 states[m] = datarec.baseline(other, m)
             elif _scene_history(h):
                 states[m] = _STATES.setdefault(m, MeshState({}, {}))    # #110: a scene that isn't there
+            elif getattr(_STATES.get(m), "counts", None) and _STATES[m].values.get(("rna", "data")) not in (
+                    acc["linked"] if acc and "linked" in acc else datarec.linked_meshes()):
+                states[m] = _STATES[m]      # #1061: away: nothing is written, but its state walks with its cursor
+                away.add(m)
             continue
         if ob is not None:
             if ob.mode == "EDIT":
@@ -1967,7 +1971,7 @@ def _jump(h, pos: int, final: bool, acc: dict | None, at: dict) -> dict:
                 with suspended():
                     bpy.ops.object.mode_set(mode="EDIT")
             states[m] = ensure_state(ob)
-    tracked = [m for m in h.members if datarec.uid_tracked(m)]
+    tracked = [m for m in h.members if datarec.uid_tracked(m) and m not in away]
     vb = {m: dict(states[m].values) for m in tracked if m in states}
     before = h.cursor
     changes = {}
@@ -2371,6 +2375,7 @@ def global_goto(context, g: int, final: bool = True, compared: bool = False, fai
     groups = _groups(vis)
     old = _gpos(vis, groups)
     acc = drag or {"hists": {}, "vb": {}, "va": {}, "meshes": {}, "wrote": False, "object_mode": True}
+    acc["linked"] = datarec.linked_meshes()
     held = _leave_edit_for_push(context, final) if g != old else None
     # the whole scene before the jump (objects it brings back or removes must not count on the wrong
     # side), for Blender's undo of a final jump only: R057, a drag doesn't read it at every event

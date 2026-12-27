@@ -586,6 +586,16 @@ def mesh_owned_elsewhere(ob) -> bool:
     return owner is not None and owner != idmap.uid_of(ob)
 
 
+def linked_meshes() -> set:
+    """The meshes that two objects use, there or away, recorded or not. What is held of a deleted one isn't played on then
+    (#1060): the copy that stayed can have strokes of its own on it. Asked of the record, then of the file for
+    the objects it has no mesh of: the slider takes none of those away, so it's the same at every place."""
+    seen: set = set()       # asked once for a whole commit or jump: it goes over every object
+    uses = {u: s.values.get(("rna", "data")) for u, s in list(_rt()._STATES.items())}
+    rest = [idmap.uid_of(o.data) for o in bpy.data.objects if o.type == "MESH" and not uses.get(idmap.uid_of(o))]
+    return {mu for mu in [*uses.values(), *rest] if mu and (mu in seen or seen.add(mu))}
+
+
 def mesh_owner_name(ob) -> str | None:
     me = getattr(ob, "data", None)
     owner = _MESH_OWNER.get(me.as_pointer()) if me is not None else None
@@ -1422,7 +1432,7 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
             for ou in sorted(new_set - old_set):
                 _track_new(ou)
             tracked = tracked_uids()
-            snaps, read = {}, {}
+            snaps, read, linked = {}, {}, linked_meshes()
             with _through_object() as through:
                 for ou in sorted(old_set ^ new_set):
                     body = _body(ou)
@@ -1437,6 +1447,13 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
                         if read[mu] is not None:
                             snaps[ou], rest = read[mu]
                             body = dict(body, mesh=rest)    # #497: Blender doesn't save a mesh nothing uses
+                        own, has, s = rt.reg().history_for(ou), rt._STATES.get(ou), snaps.get(ou)
+                        from numpy import array_equal
+                        # #1060: the step of its own this mesh is of; none where the history stands at another mesh (Ctrl+Z, redo).
+                        # #503: a new object has no history yet: its mesh is the one from before all its steps
+                        if (own is not None or ou in new_set) and isinstance(body, dict) and (s is None or mu not in linked and (has is None or not has.counts or
+                                has.counts == s.counts and all(array_equal(has.arrays.get(k), v) for k, v in s.arrays.items()))):
+                            body = dict(body, at=own.entries[own.cursor - 1].seq if own is not None and own.cursor else 0)
                     if ou in new_set:
                         by_adapter["scene"][f"body:{ou}"] = (MISSING, body if body is not None else MISSING)
                     else:
@@ -2265,6 +2282,8 @@ def _jump_matches(j, seen: dict) -> bool:
         return False
     for uid, (fb, fa, *written) in j["meshes"].items():
         ob = rt.find_object(uid)
+        if ob is None and uid not in want:
+            continue                    # #1061: the jump wrote its mesh and took it away
         if ob is None or ob.type != "MESH" or rt.mesh_fingerprint(ob, me=_written(ob, written)) != (fb if back else fa):
             return False
     return True
@@ -2578,13 +2597,15 @@ def remake_mesh(h, mu: str, back: bool):
     return None
 
 
-def make_mesh(name: str, mu, snap, rest):
-    """A mesh made again from its snapshot and _mesh_rest (a step from before a part was kept has less of it)."""
+def make_mesh(name: str, mu, snap, rest, me=None):
+    """A mesh made again from its snapshot and _mesh_rest (a step from before a part was kept has less of it).
+    me: this one, with the snapshot written to it already, gets the rest."""
     from . import meshio
-    me = bpy.data.meshes.new(name)
-    meshio.write_snapshot(me, snap)
+    if me is None:
+        me = bpy.data.meshes.new(name)
+        meshio.write_snapshot(me, snap)
     mats, props, keys, anim, keys_anim, keys_uid, lists = (list(rest or ()) + [None] * 7)[:7]
-    for ref in mats or ():
+    for ref in (mats or ())[len(me.materials):]:
         me.materials.append(idmap.find(ref) if ref else None)    # deleted since: an empty slot
     if props:
         adapters.write_id_props(me, props)
