@@ -2271,6 +2271,8 @@ def _jump_matches(j, seen: dict) -> bool:
         return False
     for uid, (fb, fa, *written) in j["meshes"].items():
         ob = rt.find_object(uid)
+        if ob is None and uid not in want:
+            continue                    # #1061: the jump wrote its mesh and took it away
         if ob is None or ob.type != "MESH" or rt.mesh_fingerprint(ob, me=_written(ob, written)) != (fb if back else fa):
             return False
     return True
