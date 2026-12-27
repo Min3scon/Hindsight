@@ -379,6 +379,18 @@ def take_uvmaps(obj, st, step) -> None:
         st.values[UVMAPS] = new
 
 
+def take_shown(obj, st, step) -> None:
+    """#1018: the values Blender's undo changed go with the next step of the mesh: no later one would say they were so."""
+    new = capture(obj)
+    changes = _data_diff(st.values, new) if is_tracked(obj) else {}
+    if changes and ("rna", "data") not in changes:
+        for a in dict.fromkeys(k[0] for k in changes):
+            step.records.append(DataChange(a, step.target, {p: c for (b, p), c in changes.items() if a == b}))
+        st.values = new
+        if step.target in _BODIES:              # D149: what brings it back if it's deleted later
+            _BODIES[step.target] = _pack_body(adapters.object_body(obj))
+
+
 # adapter -> path -> the (adapter, path) key: every object's recorded values share the same key
 # tuples instead of each holding its own (about a quarter of what an object's values take)
 _KEYS: dict = {}
@@ -1137,8 +1149,41 @@ def _mesh_step(ob, uid: str, label: str):
     if st is None or not st.counts or rt.is_excluded(ob) or rt._blocking(ob):
         rt.ensure_state(ob, refresh=True)                 # Multires and Dyntopo pause recording
         return None
-    deep = "corners" if len(me.vertices) <= OBJECT_DEEP_MAX else False
+    deep = uid in _SHOWN or ("corners" if len(me.vertices) <= OBJECT_DEEP_MAX else False)      # (as _on_undo compared it)
     return rt._observe(ob, st, True, label, "OBJECT", me=me, deep=deep)
+
+
+_SHOWN: dict = {}     # #1018: uid -> (values, mesh step) as Blender's undo left it, where no step beside the slider is
+
+
+def as_shown(uid: str, vals: dict, step, seen: bool = True) -> bool:
+    """Is it still as Blender's undo left it? Then no step: its next change, or a move of the slider, holds what differs.
+    seen: its mesh was compared, so no step means it is as the history holds it, which an act brought back."""
+    was, rt = _SHOWN.pop(uid, None), _rt()
+    if was and not _data_diff(was[0], vals) and (
+            not seen or step is was[1] or step and was[1] and rt._inverse_matches(step, was[1], _state(uid), False)):
+        _SHOWN[uid] = was
+        return True
+    if was and was[1] and step is None:
+        rt._DIRTY[uid] = 0.0                # a value changed in a sculpt mode: the mesh's difference is the next step
+    return False
+
+
+def keep_shown() -> None:
+    """Before the slider moves: what Blender's undo showed and no step holds becomes one step at the end."""
+    rt = _rt()
+    uids = [u for u in _SHOWN if (h := rt.reg().history_for(u)) is not None and h.cursor == len(h.entries)]
+    _SHOWN.clear()
+    if uids:
+        rt.OP_GROUP[0] = [None]
+        try:
+            for u, ob in zip(uids, map(idmap.find, uids)):
+                if getattr(ob, "mode", "OBJECT") != "OBJECT" or not uid_tracked(u):      # not tracked: Record "Sculpting only"
+                    rt.commit(ob, "Undo in Blender", full=True)
+            _MESH_DIRTY.update(uids)
+            commit("Undo in Blender", uids)
+        finally:
+            rt.OP_GROUP[0] = None
 
 
 @guard.guarded("datarec")
@@ -1261,8 +1306,10 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
         rt._journal("STEP", {"hist": h.uid, "at": at}, rt.step_payload(h.entries[-1]))
         rt._enforce(h)
 
+    back = []
+
     def one(uid):
-        nonlocal op_first, tracked
+        nonlocal op_first, tracked, label
         if uid not in tracked:
             return
         idb = idmap.find(uid)
@@ -1272,7 +1319,9 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
         if isinstance(idb, bpy.types.Object) and rt.is_excluded(idb):
             _EXCLUDED.add(uid)       # D54: nothing is recorded for it (caught up when it's back)
             return
-        mesh_step = None
+        mesh_step, seen = None, getattr(idb, "type", "") != "MESH"
+        if uid in _SHOWN:
+            _MESH_DIRTY.add(uid)
         if mesh and uid in _MESH_DIRTY and not (isinstance(idb, bpy.types.Object) and idb.type == "MESH"
                                                 and idb.mode == "OBJECT" and _mesh_busy(idb)):
             _MESH_DIRTY.discard(uid)
@@ -1280,6 +1329,7 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
                 if adapter_ok("object_mesh"):
                     try:
                         mesh_step = _mesh_step(idb, uid, label)
+                        seen = True
                     except Exception as e:
                         _adapter_failed("object_mesh", e, "capture")
         st = _state(uid)
@@ -1301,6 +1351,15 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
         else:
             new = capture(idb)
             changes = {} if fast and _same_values(st.values, new) else _diff(st.values, new, hidden)
+        was = _SHOWN.get(uid)
+        if as_shown(uid, new, mesh_step, seen):
+            return
+        if was and not changes and mesh_step is None:   # an act brought back what is held: what the undo showed is a step first
+            back.append(label)
+            (new, mesh_step), label = was, "Undo in Blender"
+            changes = _diff(st.values, new, hidden)
+            if mesh_step is not None:
+                mesh_step.label = label
         if (is_scene and (changes or hidden) and settled and not made and uid not in late
                 and (_RECENT.keys() - {uid}) & set(targets) and not _brings(changes)):
             late.add(uid)            # #731: nothing another step points at: after the drag it joins,
@@ -1453,6 +1512,10 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
         n, kept = len(steps), ({uid} & _MESH_DIRTY, {uid} & _MADE, {k: v for k, v in _SWITCHES.items() if k == uid})
         try:
             one(uid)
+            if back:                 # then the act, at a place of its own
+                label, op_first = back.pop(), None
+                _MESH_DIRTY.add(uid)
+                one(uid)
         except Exception as e:       # #731: the others' changes are recorded; this one is read again at the next tick
             log.error_once(("commit", str(e)), f"could not record a change, it is tried again: {e}", e)
             rt.tell(guard.LOST_TEXT.format(guard.LABELS["datarec"]))
@@ -2135,9 +2198,15 @@ def note_jump(hists: dict, values_before: dict, values_after: dict, meshes: dict
     not redone are dropped: a new jump starts a new line of redo. movie: of Create time lapse, whose frames move the
     cursors on without a jump of their own (they needn't be where it left them): movie.lapse_mark before and after."""
     drop_undone_jumps()
-    _JUMPS.append({"hists": {k: list(v) for k, v in hists.items()}, "vb": values_before,
+    of = _rt().reg().histories
+    _JUMPS.append({"hists": {k: [*v[:2], _steps(of.get(k))] for k, v in hists.items()}, "vb": values_before,
                    "va": values_after, "meshes": dict(meshes or {}), "undone": False, "movie": movie})
     del _JUMPS[:-_jumps_max()]
+
+
+def _steps(h):
+    """Which steps h has: one cut and another made leave their number as it was (#1018)."""
+    return h and (len(h.entries), h.entries[-1].seq if h.entries else 0)
 
 
 def _jumps_max() -> int:
@@ -2179,7 +2248,7 @@ def _jump_matches(j, seen: dict) -> bool:
     back = not j["undone"]
     for hid, (cb, ca, n) in j["hists"].items():
         h = rt.reg().histories.get(hid)
-        if h is None or len(h.entries) != n or h.cursor != (ca if back else cb) and not j.get("movie"):
+        if h is None or _steps(h) != n or h.cursor != (ca if back else cb) and not j.get("movie"):
             return False
     if j.get("movie"):
         from . import movie
@@ -2221,6 +2290,7 @@ def on_undo(direction: str = "undo") -> None:
 
 def _on_undo(direction: str):
     rt = _rt()
+    _SHOWN.clear()
     # #1018: with Global Undo off Blender's undo reads every mesh again, at another address: it is the mesh its state is of
     was, at = dict(*rt._IN_UNDO[1:]), {me.session_uid: me.as_pointer() for me in bpy.data.meshes}
     _MESH_OF.update({u: at.get(was.get(p), p) for u, p in _MESH_OF.items()})
@@ -2323,16 +2393,21 @@ def _on_undo(direction: str):
                     break
             else:
                 if h.cursor < len(h.entries):
-                    unknown.append((h, st, vals, mesh_step))
+                    unknown.append((h, st, vals, mesh_step, uid))
                 if h.entries:
+                    _SHOWN[uid] = vals, mesh_step
                     continue            # #1018: the state stays the slider's place's, the next change holds what differs
         st.values = vals
         if mesh_step is not None:
             rt._apply_to_state(st, mesh_step)
     ended = {h.uid for h in {x[0].uid: x[0] for x in unknown}.values() if h.uid not in moved and rt.to_end(h)}
     moved |= walked
-    for h, st, vals, mesh_step in unknown:
-        if h.uid not in ended:
+    for h, st, vals, mesh_step, uid in unknown:
+        if h.uid in ended:
+            ob = idmap.find(uid)                # its state is the end's now
+            _SHOWN[uid] = vals, _mesh_step(ob, uid, "") if getattr(ob, "type", "") == "MESH" and ob.mode == "OBJECT" else None
+        else:
+            _SHOWN.pop(uid, None)
             st.values = vals
             if mesh_step is not None:
                 rt._apply_to_state(st, mesh_step)

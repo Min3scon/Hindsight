@@ -151,6 +151,7 @@ _BACK_IN: set = set()     # uids in _PAUSED whose visit Blender's undo went back
 # top of the jumped-to mesh. For these objects Ctrl+Z never falls back to Blender's undo, and a
 # Blender undo that lands outside the history is put back (see commit()).
 _WROTE: set = set()
+_PUT_BACK: dict = {}      # #619: uid -> what differs till a timer puts the mesh back after Blender's undo; None: changed since, so recorded
 NATIVE_UNDO_TEXT = ("Blender's own undo can't go back past a history jump in Sculpt or Vertex Paint "
                     "Mode, so it was reversed. Use Ctrl+Z or the slider")
 NATIVE_UNDO_EDIT_TEXT = ("Blender's own undo went to an Edit Mode state that isn't next to this object's "
@@ -210,10 +211,12 @@ def set_registry(r: Registry) -> None:
     _GEN[0] += 1
     _STATES.clear()
     multires._BASE.clear()
+    datarec._SHOWN.clear()
     multires._PLAIN.clear()
     _DIRTY.clear()
     _STROKE_SEEN.clear()
     _WROTE.clear()
+    _PUT_BACK.clear()
     _UID_CACHE.clear()
     _NATIVE_PENDING.clear()
     _BACK_IN.clear()
@@ -1045,6 +1048,12 @@ def commit(obj, label: str | None = None, mode: str | None = None, full: bool = 
         if stroked:
             _tell_no_step(obj)
         return None
+    if _undo != "now" and (left := _PUT_BACK.get(uid)) is not None:
+        if stroked and dyntopo_active(obj):
+            _flush_dyntopo(obj)
+        if (new := _observe(obj, st, True, "", mode)) is None or _inverse_matches(new, left, st, False):
+            return None
+        _PUT_BACK[uid], full = None, True    # the person changed it before the timer came: a step, nothing is put back
     if _blocking(obj) and not _pause_end:
         undone = uid in _NATIVE_PENDING
         if undone:                           # an undo that stays in the visit: what the user does next is no undo
@@ -1108,6 +1117,12 @@ def commit(obj, label: str | None = None, mode: str | None = None, full: bool = 
                 bpy.data.meshes.remove(src)
     native = uid in _NATIVE_PENDING
     _NATIVE_PENDING.discard(uid)
+    back = None
+    if step is None and not native and not _undo and (datarec._SHOWN.get(uid) or (0, None))[1] is not None \
+            and _observe(obj, st, True, label, mode) is None:
+        back = datarec._SHOWN.pop(uid)       # an act brought back what is held: what the undo showed is a step first
+        step = back[1]
+        step.label = "Undo in Blender"
     if step is None:
         return None
     if visit and step.kind == DELTA and all(d.key == MASK_KEY and not d.idx.size for d in step.deltas):
@@ -1131,8 +1146,8 @@ def commit(obj, label: str | None = None, mode: str | None = None, full: bool = 
         # Native undo / redo / F9 redo moved the mesh onto a neighbouring recorded state. The
         # direction Blender went is tried first: after a step that returned to an earlier state,
         # both neighbours can match.
-        back, fwd = (h.cursor - 1, True, -1), (h.cursor, False, 1)
-        for idx, inverse, move in ((fwd, back) if UNDO_DIRECTION[0] == "redo" else (back, fwd)):
+        prev, nxt = (h.cursor - 1, True, -1), (h.cursor, False, 1)
+        for idx, inverse, move in ((nxt, prev) if UNDO_DIRECTION[0] == "redo" else (prev, nxt)):
             near = h.step(idx)
             if near is not None and _inverse_matches(step, near, st, inverse):
                 h.cursor += move
@@ -1154,8 +1169,13 @@ def commit(obj, label: str | None = None, mode: str | None = None, full: bool = 
             # or drops later ones: put the mesh back and say so.
             _put_back_after_native_undo(obj, st, step, NATIVE_UNDO_EDIT_TEXT)
             return None
-        if _undo and to_end(h):
+        far = _undo and to_end(h)
+        if far or _undo == "now" and not visit:  # #1018: an undo makes no step
+            step = _observe(obj, st, full, label, mode) if far else step
+            datarec._SHOWN[uid] = datarec.capture(obj), step
             return None
+    if (shown := back or uid in datarec._SHOWN) and not back and datarec.as_shown(uid, datarec.capture(obj), step) and not stroked:
+        return None                              # only Blender's late updates after its undo
     if visit and native and _undo:           # 5.2.6 has an undo stop with Dyntopo off and the mesh in triangles (#579)
         snap = meshio.read_snapshot(obj.data, ob=obj, extras=extras_on(obj) or topo_extras_on(obj))
         _PAUSED.add(uid)
@@ -1198,6 +1218,8 @@ def commit(obj, label: str | None = None, mode: str | None = None, full: bool = 
                           "morph_target": None})
     if visit or step.kind == TOPO:      # #918: a mesh without a UV map gets one with the first shape added in Edit Mode
         datarec.take_uvmaps(obj, st, step)
+    if shown:
+        datarec.take_shown(obj, st, step)
     if visit:
         _DYN_NATIVE.discard(uid)
     _number(step)
@@ -1217,7 +1239,7 @@ def commit(obj, label: str | None = None, mode: str | None = None, full: bool = 
     with contextlib.suppress(Exception):
         datarec.drop_undone_jumps()
     tag_redraw_all()
-    return step
+    return commit(obj, label, mode, True) or step if back else step
 
 
 PUT_BACK_TEXT = ("The later steps can't be played right now, so your last change was put back. "
@@ -1250,15 +1272,39 @@ KEPT_LATER_TEXT = "The {n} later steps are kept. Your change comes after them, a
 BEHIND_TEXT = ". The slider is not at the end: the later steps of {names} could not be played"
 
 
+def put_back_now() -> None:
+    """Before a save: a mesh that waits to be put back is put back now, or the file holds what Blender's undo left."""
+    for uid in list(_PUT_BACK):
+        _put_back(uid)
+
+
+def _put_back(uid) -> None:
+    """What the person changed since Blender's undo is a step, then nothing is put back. A mesh that can't be read or
+    recorded is never written over: it still waits, for the next change or save."""
+    ob = find_object(uid)
+    if uid not in _PUT_BACK or ob is None or dyntopo_active(ob) and not _flush_dyntopo(ob):
+        return
+    commit(ob, full=True)
+    if (left := _PUT_BACK.pop(uid)) is not None:
+        st = _STATES[uid]
+        _write_state(ob, st, {d.key for d in left.deltas} | set(st.removed) if left.kind == DELTA else {"__TOPO__"})
+        tag_redraw_all()
+
+
 def _put_back_after_native_undo(obj, st: MeshState, step: Step, text: str = NATIVE_UNDO_TEXT) -> None:
     keys = {d.key for d in step.deltas} | set(st.removed) if step.kind == DELTA else {"__TOPO__"}
     if obj.mode == "EDIT":
         keys = {"__TOPO__"}       # in Edit Mode the edit mesh is written by leaving and entering it
-    name = obj.name
+    name, uid = obj.name, obj_uid(obj)
+    waits = not bpy.app.background and obj.mode != "EDIT"
 
+    @guard.guarded("recorder")
     def _later():
-        ob = bpy.data.objects.get(name)
-        if ob is not None:
+        if stroke_running():
+            return 0.1            # never under a running stroke
+        if waits:
+            _put_back(uid)
+        elif (ob := bpy.data.objects.get(name)) is not None:
             _write_state(ob, st, keys)
             tag_redraw_all()
         return None
@@ -1266,6 +1312,8 @@ def _put_back_after_native_undo(obj, st: MeshState, step: Step, text: str = NATI
     if bpy.app.background:
         _later()                  # tests call the handler themselves, outside Blender's undo
     else:
+        if waits:
+            _PUT_BACK[uid] = _observe(obj, st, True, "", obj.mode) or step
         bpy.app.timers.register(_later, first_interval=0.0)
     if not text:
         return
@@ -1661,7 +1709,7 @@ def _after_native_undo() -> None:
         return
     if obj is not None and obj.type == "MESH" and obj.mode in RECORD_MODES:
         if obj_uid(obj) in _STATES:
-            commit(obj, _undo=True)
+            commit(obj, _undo="now")
     elif obj is not None and obj.type == "MESH" and obj.mode == "EDIT" and edit_steps_on(obj):
         if obj_uid(obj) in _STATES:
             commit_edit(obj, "Edit")
@@ -2108,8 +2156,10 @@ def goto(context, pos: int, final: bool = True, compared: bool | list = False, f
             compared[:] = [None]             # (hide_set tells of the scene alone: every object is compared)
             datarec._DIRTY.update(dict.fromkeys(datarec.tracked_uids(), datarec._now()))
     # #107: so is a change still waiting to settle (a filter); later in the bar's drag only what its own jumps left waits (#793)
-    if not (drag and any(compared[:1])) and commit_waiting():
-        return
+    if not (drag and any(compared[:1])):
+        datarec.keep_shown()
+        if commit_waiting():
+            return
     if drag and _BAR_DRAG.get("of") is not compared:
         _BAR_DRAG.clear()
         _BAR_DRAG.update(of=compared, ids=_all_ids(), pre=_recorded_values(), hists={}, vb={}, va={}, meshes={}, wrote=False, object_mode=True)
@@ -2313,6 +2363,8 @@ def global_goto(context, g: int, final: bool = True, compared: bool = False, fai
     failed: a history whose move fails is put in it and the others go on (#628); without it the jump ends there."""
     if _PAUSED:
         end_paused(now=True)                 # D153
+    if not compared:
+        datarec.keep_shown()                 # Movie Mode's frames too, as goto does
     vis = _visible_uids()
     if not compared:
         bridge_paused([h for h in list(_REG.histories.values()) if not vis.isdisjoint(h.members)])
