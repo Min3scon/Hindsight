@@ -10,7 +10,7 @@ from .. import guard, idmap
 from .drivers import _fcurves, _live
 from .keys import (ACT_PREFIX, ANIM_KEY, LMAT_PREFIX, LWORLD_PREFIX, MATA_PREFIX, MAT_PREFIX, NGA_PREFIX, NG_PREFIX,
                    WORLDP_PREFIX, WORLD_PREFIX)
-from .materials import _set_socket, _socket_value
+from .materials import _set_socket, _socket_value, material_changed
 
 _FRAME = [None]         # the frame the timer saw last
 _NOTED: dict = {}       # node tree -> what its curves played when its recorded numbers were set
@@ -284,3 +284,4 @@ def settle_curves(uid, vals, k, nt, h) -> None:
     if nums:
         _take(uid, vals, k, nums)
     _note(nt, curves)
+    material_changed(nt)        # (Blender played it inside the jump and told nobody: its kept record is older)

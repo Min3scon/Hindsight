@@ -1805,6 +1805,10 @@ def let_drivers_run() -> None:
         if trees:       # #912: the keyframes play now, not after the jump
             with contextlib.suppress(Exception):
                 bpy.context.view_layer.update()
+            for g in [g for g in bpy.data.node_groups if getattr(g.animation_data, "action", None) and g.users <= g.use_fake_user]:
+                adapters.material_changed(g)    # #1073: played too, and nobody was told: left_behind takes what it is now, or its recorded number is back
+                k = ("scene", adapters.keys.NG_PREFIX + (idmap.uid_of(g) or ""))
+                trees += [(u, v, k, g, _rt().reg().history_for(u)) for s in bpy.data.scenes if (u := idmap.uid_of(s)) and k in (v := _state(u).values or {})]
         for uid, (st, driver) in played:
             if driver and not ran:      # (only then: else 4.2 plays the keyframes over them)
                 ran = True
