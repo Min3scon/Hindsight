@@ -16,6 +16,7 @@ _ID_RUNTIME = (b"recalc", b"recalc_up_to_undo_push", b"recalc_after_undo_push", 
 # a char array of at least this many is a name or path: Blender reads it up to its end (5.0 writes a brush
 # asset's catalog name with what is after its end as it was in memory); shorter ones can be small numbers
 _TEXT_MIN = 32
+ACTION_NAMES = re.compile(rb"AC\0\0.{60}(?:.{8})?AC([^\0]+)", re.S)        # in a snapshot (5.x: a longer block head)
 # structs left out whole: custom properties (the D151 writer puts them back), and #496: the file a datablock was
 # appended from, which nobody can edit and 4.2 writes for one a jump makes again (a temporary file, new each time)
 _LEFT_OUT = (b"IDProperty", b"LibraryWeakReference")

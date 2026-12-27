@@ -229,7 +229,7 @@ def set_aside(coll: str, idb, state: str = "") -> bool:
         # (an action only it uses and no record knows is part of its state: it goes aside with it, a save leaves it out)
         own = state and ad and not ad.nla_tracks and (not act or act.users - act.use_fake_user == 1 and not idmap.uid_of(act))
         if own and act:
-            act.is_runtime_data = True
+            act.name, act.is_runtime_data = HELD + act.name, True       # (hidden: nobody picks it, its name is free)
         for x in (None if own else idb, tree):      # what else it uses may go too
             getattr(x, "animation_data_clear", bool)()
         # (5.x gives every light nodes: kept, or it isn't the same one, unless they use something)
@@ -259,7 +259,7 @@ def take_again(uid: str, name: str, state: str = ""):
     if (idb := idmap.find(HELD + uid + state)) is not None:
         idb[idmap.UID_PROP], idb.name = uid, name
         if act := getattr(getattr(idb, "animation_data", None), "action", None):
-            act.is_runtime_data = False
+            act.name, act.is_runtime_data = act.name.removeprefix(HELD), False
         if (u := idb.pop(HELD, None)) is not None:
             idb.image = idmap.find(u)
         if getattr(idb, "is_dirty", False):

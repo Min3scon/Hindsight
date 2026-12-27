@@ -381,7 +381,7 @@ def test_animated_ones_are_found_again_too():
                 a = x.animation_data
                 curves = (a.action.layers[0].strips[0].channelbags[0].fcurves if hasattr(a.action, "layers") else a.action.fcurves) if a.action else ()
                 out += [x.use_fake_user, x.users, [(c.data_path, [tuple(k.co) for k in c.keyframe_points]) for c in curves],
-                        [(d.data_path, d.driver.expression) for d in a.drivers], a.action and a.action.is_runtime_data]
+                        [(d.data_path, d.driver.expression) for d in a.drivers], a.action and (a.action.name, a.action.is_runtime_data)]
             return out
         u, seen = RealUndo(), {}
         try:
