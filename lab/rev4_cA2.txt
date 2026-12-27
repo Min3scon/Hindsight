@@ -1,0 +1,96 @@
+hindsight/bl/adapters/keyed.py
+====
+import contextlib
+
+====
+import bisect
+import contextlib
+import struct
+
+####
+hindsight/bl/adapters/keyed.py
+====
+        a = vals.get(k)
+        if a is b or not isinstance(b, dict) or (nt := tree_of(k[1])) is None:
+            continue
+
+====
+        if not k[1].startswith(_TREES) or (a := vals.get(k)) is b or _SEEN.get(k) is b or not isinstance(b, dict):
+            continue            # (a record looked at is made again only when its tree changed)
+        _SEEN[k] = b
+        if (nt := tree_of(k[1])) is None:
+            continue
+
+####
+hindsight/bl/adapters/keyed.py
+====
+        if any(v != _number(b, n) for n, v in _live_numbers(nt, curves).items()) or not _note(nt, curves):
+            continue            # (kept from before the frame changed, or nothing changed)
+====
+        act = idmap.uid_of(nt.animation_data.action)
+        live = _live_numbers(nt, curves)
+        _TYPED.update((nt.session_uid, n) for n, v in live.items() if v != curves[n])
+        if any(v != _number(b, n) for n, v in live.items()) or not _note(nt, curves):
+            continue
+        moved = next((x for x, v in new.items() if x[1].startswith(ACT_PREFIX) and act in x[1] and vals.get(x) != v), None)
+        if moved is not None:
+            if isinstance(vals.get(moved), dict) and isinstance(a, dict):
+                nums = {n: v for n, v in _old(vals[moved], moved[1]).items() if (nt.session_uid, n) not in _TYPED and isinstance(_number(a, n), float)}
+                if nums:
+                    vals[k] = _with_numbers(a, nums)
+                    took = True
+            _TYPED.difference_update([(nt.session_uid, n) for n in curves])
+            continue
+####
+hindsight/bl/adapters/keyed.py
+====
+def _live_numbers(nt, curves) -> dict:
+====
+_TYPED: set = set()
+_SEEN: dict = {}        # key of such a tree -> its record take_curves looked at last
+
+
+def _at(r, x):
+    """What a recorded curve gives at a frame, None if it isn't plain (Blender's own sum: evaluate_fcurve)."""
+    xs, ys, n = r["co"][::2], r["co"][1::2], len(r["co"]) // 2
+    i = bisect.bisect_right(xs, x) - 1
+    if not n or not 0 <= i < n - 1 and r.get("extrapolation") != "CONSTANT" and x != xs[-1]:
+        return None
+    kind = r["interpolation"][i] if 0 <= i < n - 1 else 0
+    if kind == 0 or xs[i] == x:
+        return ys[max(i, 0)]
+    x0, y0, x3, y3 = xs[i], ys[i], xs[i + 1], ys[i + 1]
+    if kind == 1:
+        return y0 + (y3 - y0) * (x - x0) / (x3 - x0)
+    if kind != 2:
+        return None
+    (hx, hy), (gx, gy) = r["handle_right"][2 * i:2 * i + 2], r["handle_left"][2 * i + 2:2 * i + 4]
+    p, q = (min(1, (x3 - x0) / abs(d)) if d else 1 for d in (hx - x0, x3 - gx))      # (Blender shortens handles that cross)
+    x1, y1, x2, y2 = x0 + p * (hx - x0), y0 + p * (hy - y0), x3 - q * (x3 - gx), y3 - q * (y3 - gy)
+    lo, hi = 0.0, 1.0
+    for _ in range(40):
+        t = (lo + hi) / 2
+        s = 1 - t
+        if s * s * s * x0 + 3 * s * s * t * x1 + 3 * s * t * t * x2 + t * t * t * x3 < x:
+            lo = t
+        else:
+            hi = t
+    return s * s * s * y0 + 3 * s * s * t * y1 + 3 * s * t * t * y2 + t * t * t * y3
+
+
+def _old(rec, key):
+    """Value node -> what its recorded curve gives at this frame (one that isn't plain: left out, the record's number stays)."""
+    frame, out = bpy.context.scene.frame_current_final, {}
+    for r in rec.get("fcurves") or ():
+        if r["path"].endswith(".outputs[0].default_value") and (v := _at(r, frame)) is not None:
+            out[r["path"].split('"')[1]] = struct.unpack("f", struct.pack("f", v))[0]
+    return out
+
+
+def _live_numbers(nt, curves) -> dict:
+####
+hindsight/bl/datarec.py
+====
+keyed._END, keyed._OWN):
+====
+keyed._END, keyed._OWN, keyed._SEEN, keyed._TYPED):
