@@ -62,6 +62,24 @@ def delete(n):
     O.object.delete()
 
 
+def mat(n):
+    obj(n).data.materials.append(bpy.data.materials.new("M"))
+
+
+def quick(n):
+    move(n)
+    C.view_layer.update()
+    O.ed.undo_push(message="move")
+    stroke(n)
+
+
+def edit_mode(n):
+    pick(n)
+    O.object.mode_set(mode="EDIT")
+    O.mesh.select_all(action="SELECT")
+    O.transform.translate(value=(0, 0, .5))
+
+
 def dup(n, new):
     pick(n)
     O.object.duplicate(linked=True)
@@ -72,7 +90,9 @@ def dup(n, new):
 START = [(add, "X", 5), (add, "Y", 8), (stroke, "X"), (stroke, "Y", 0.8)]
 ROWS = {6: [(delete, "X"), 2, (move, "X"), "switch", "undo", "undo", (move, "Y"), "redo", 5],
         17: [(dup, "X", "D"), "undo", 4, 3, (dup, "X", "D"), 2, (move, "X"), "undo", "switch", "undo", 4],
-        36: ["undo", (move, "X"), 2, (move, "X"), 3, "switch", "undo", "undo", (dup, "X", "D"), 2, "undo", "redo", "undo", "undo"]}
+        36: ["undo", (move, "X"), 2, (move, "X"), 3, "switch", "undo", "undo", (dup, "X", "D"), 2, "undo", "redo", "undo", "undo"],
+        137: [(stroke, "Y"), (mat, "Y"), 2, "undo", 1, "undo", "undo", "undo", "undo"],
+        52: [(quick, "X"), (mat, "X"), "undo", "undo", (edit_mode, "X")]}
 
 
 def here(n):
@@ -81,8 +101,8 @@ def here(n):
     h = runtime.history_of(o) if o is not None else None
     if h is None or not h.cursor:
         return None
-    mesh = None if datarec.mesh_owned_elsewhere(o) else [round(x, 3) for v in o.data.vertices for x in v.co]
-    return h.entries[h.cursor - 1], ([round(x, 3) for x in o.location], mesh)
+    mesh = None if datarec.mesh_owned_elsewhere(o) or o.mode == "EDIT" else [round(x, 3) for v in o.data.vertices for x in v.co]
+    return h.entries[h.cursor - 1], ([round(x, 3) for x in o.location] + [s.material and s.material.name for s in o.material_slots], mesh)
 
 
 def row(acts):
@@ -95,7 +115,7 @@ def row(acts):
         O.ed.undo_push(message="start")
         at = []                                      # (step, what it showed when it was made)
         for a in START + acts:
-            n, by_hand = ids(), isinstance(a, tuple)
+            n, by_hand, shown = ids(), isinstance(a, tuple), [*filter(None, map(here, ("X", "Y", "D")))]
             if a == "switch":
                 edit.use_global_undo = not edit.use_global_undo
             elif by_hand:
@@ -111,10 +131,12 @@ def row(acts):
             if by_hand:
                 new = ids().keys() - n.keys()
                 assert new, (a, "is no step")
-                if a[0] in (move, stroke):
+                if a[0] in (move, stroke, mat, edit_mode):
                     at.append(here(a[1]))
             else:
                 assert set(made(n)) <= ({"Undo in Blender"} if isinstance(a, int) else set()), (a, "made", made(n))
+                assert not made(n) or not all(any(e is x[0] and was == x[1] for e, was in at) for x in shown), (a, "a step that holds nothing")
+            assert len(bpy.data.materials) < 2, (a, "a second material")
         n = ids()
         for g in (*range(places(), 1, -1), *range(2, places() + 1)):
             runtime.global_goto(C, g, True)
@@ -140,6 +162,16 @@ def test_row_17():
 
 def test_row_36():
     row(ROWS[36])
+
+
+def test_row_137():
+    """A material the slider made again is the same one after Ctrl+Z: no second one, no step"""
+    row(ROWS[137])
+
+
+def test_row_52():
+    """What a person does next in Edit Mode holds the values Ctrl+Z changed too"""
+    row(ROWS[52])
 
 
 # --- in a sculpt or paint mode

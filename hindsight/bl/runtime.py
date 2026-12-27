@@ -1160,7 +1160,7 @@ def commit(obj, label: str | None = None, mode: str | None = None, full: bool = 
             step = _observe(obj, st, full, label, mode) if far else step
             datarec._SHOWN[uid] = datarec.capture(obj), step
             return None
-    if uid in datarec._SHOWN and datarec.as_shown(uid, datarec.capture(obj), step) and not stroked:
+    if (shown := uid in datarec._SHOWN) and datarec.as_shown(uid, datarec.capture(obj), step) and not stroked:
         return None                              # only Blender's late updates after its undo
     if visit and native and _undo:           # 5.2.6 has an undo stop with Dyntopo off and the mesh in triangles (#579)
         snap = meshio.read_snapshot(obj.data, ob=obj, extras=extras_on(obj) or topo_extras_on(obj))
@@ -1204,6 +1204,8 @@ def commit(obj, label: str | None = None, mode: str | None = None, full: bool = 
                           "morph_target": None})
     if visit or step.kind == TOPO:      # #918: a mesh without a UV map gets one with the first shape added in Edit Mode
         datarec.take_uvmaps(obj, st, step)
+    if shown:
+        datarec.take_shown(obj, st, step)
     if visit:
         _DYN_NATIVE.discard(uid)
     _number(step)

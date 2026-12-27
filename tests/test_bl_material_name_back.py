@@ -1,7 +1,7 @@
 import os, sys; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 """What the slider took away and made again keeps its name after Blender's Undo and Redo: the material, mesh or node
 group the undo brings back is the same one (its id was not in Blender's undo step), so no second one called 'Rot.001' is
-made. No slider move, undo or redo makes or cuts a step."""
+made. No undo or redo makes or cuts a step, and a slider move only the one that holds what Ctrl+Z showed (#1018)."""
 import bpy
 
 import tests.harness as H
@@ -89,6 +89,12 @@ def test_undo_after_the_slider_makes_no_second_one():
             it = used(kind)
             if rot != ["Rot"] and (rot or act == "end") or act == "end" and (it is None or it.name != "Rot"):
                 bad.append((kind, i, act, rot, getattr(it, "name", None)))
+            if (kind, i) == ("materials", 4):       # that undo went two steps back, to where the slider isn't beside
+                e = runtime.history_of(D.objects["O"]).entries[-1]
+                assert {(h.uid, x.seq) for h in runtime.reg().histories.values() for x in h.entries if x is e} == steps() - a, "not one step"
+                got = e.step.label, [{k: tuple(map(list, v)) for k, v in rec.changes.items()} for rec in e.step.records]
+                assert got == ("Undo in Blender", [{"location": ([2, 0, 0], [0, 0, 0])}]), got
+                a = a | steps()
             if steps() != a:
                 bad.append((kind, i, act, "cut", sorted(a - steps()), "made", sorted(steps() - a)))
         u = it.get(idmap.UID_PROP) if it else None

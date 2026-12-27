@@ -379,6 +379,16 @@ def take_uvmaps(obj, st, step) -> None:
         st.values[UVMAPS] = new
 
 
+def take_shown(obj, st, step) -> None:
+    """#1018: the values Blender's undo changed go with the next step of the mesh: no later one would say they were so."""
+    new = capture(obj)
+    changes = _data_diff(st.values, new) if is_tracked(obj) else {}
+    if changes and ("rna", "data") not in changes:
+        for a in dict.fromkeys(k[0] for k in changes):
+            step.records.append(DataChange(a, step.target, {p: c for (b, p), c in changes.items() if a == b}))
+        st.values = new
+
+
 # adapter -> path -> the (adapter, path) key: every object's recorded values share the same key
 # tuples instead of each holding its own (about a quarter of what an object's values take)
 _KEYS: dict = {}
