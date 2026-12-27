@@ -45,7 +45,7 @@ def _curves(nt) -> dict:
 def _note(nt, curves) -> bool:
     """Note what plays now. -> was it something else when the recorded numbers were set?"""
     ad = nt.animation_data
-    now = (bpy.context.scene.frame_current_final, ad.action.session_uid, getattr(ad, "action_slot_handle", 0), curves)
+    now = (ad.action.session_uid, getattr(ad, "action_slot_handle", 0), curves)
     was, _NOTED[nt.session_uid] = _NOTED.get(nt.session_uid), now
     return was != now
 
@@ -91,7 +91,7 @@ def take_curves(idb, vals, new) -> bool:
 
 
 def look() -> None:
-    """The timer: frame 1, 5 and 1 again is a change too (what is noted holds only the frame of the last commit)."""
+    """The timer: a new frame is a change for what is noted, also frame 1, 5 and 1 again."""
     _BEFORE.clear()     # (a jump that failed left them; one never runs over a tick)
     _TOUCHED.clear()
     if (frame := bpy.context.scene.frame_current_final) != _FRAME[0]:

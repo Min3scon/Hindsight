@@ -6,6 +6,7 @@ import bpy
 import tests.harness as H
 from hindsight.bl import datarec, log, prefs, runtime
 from hindsight.bl.adapters import keyed
+from hindsight.bl.adapters.drivers import _fcurves
 
 C, D = bpy.context, bpy.data
 PATH = 'nodes["Value"].outputs[0].default_value'
@@ -39,8 +40,8 @@ def typed(v):
     return len(steps() - before)
 
 
-def start(own):
-    """0.0 keyed at frame 1 and 1.0 at frame 20, recorded at frame 1."""
+def start(own, first=None):
+    """0.0 keyed at frame 1 and 1.0 at frame 20, recorded at frame 1 (first: a number typed there before that)."""
     H.fresh()
     bpy.ops.mesh.primitive_cube_add()
     C.object.name = "Box"
@@ -53,10 +54,19 @@ def start(own):
         m.node_tree.keyframe_insert(PATH, frame=frame)
     prefs.FORCE["record_scope"] = "EVERYTHING"
     C.scene.hindsight.use_global = not own
+    if first is not None:
+        C.scene.frame_set(1)
+        out().default_value = first
     datarec.set_file_tracked(True)
-    C.scene.frame_set(1)
+    if first is None:
+        C.scene.frame_set(1)
     done("Start")
     done("Start")
+
+
+def curve():
+    nt = D.materials["Paint"].node_tree
+    return next(iter(_fcurves(nt.animation_data.action, getattr(nt.animation_data, "action_slot", None))))
 
 
 def go(at):
@@ -397,6 +407,85 @@ def test_a_jump_that_fails_halfway_leaves_no_old_number():
     shows(0.3)
 
 
+@both
+def test_a_number_typed_while_the_curve_is_muted_is_a_step():
+    """A muted curve plays nothing, so its number typed is the person's."""
+    curve().mute = True
+    done("Mute")
+    C.scene.frame_set(20)
+    done()
+    assert typed(1.0) == 1
+    there_and_back()
+    shows(1.0)
+
+
+@both
+def test_deleting_a_keyframe_keeps_the_number_typed_before():
+    assert typed(0.7) == 1
+    D.materials["Paint"].node_tree.keyframe_delete(PATH, frame=1)
+    done("Delete Keyframe")
+    done()
+    go(-1)
+    done()
+    shows(0.7)
+
+
+@both
+def test_the_played_number_is_not_written_into_an_older_step():
+    n = D.materials["Paint"].node_tree.nodes.new("ShaderNodeValue")
+    n.name = "Driven"
+    driver = n.outputs[0].driver_add("default_value").driver
+    driver.expression = "frame * 0.01"
+    done("Driver")
+    done()
+    assert typed(0.7) == 1
+    C.scene.frame_set(10)
+    done()
+    driver.expression = "frame * 0.02"
+    done("Driver")
+    done()
+    assert typed(0.3) == 1
+    C.scene.frame_set(1)
+    done()
+    there_and_back()
+    for at in (-3, -2):
+        go(at)
+        done()
+        done()
+    shows(0.7)
+
+
+@both
+def test_a_step_after_frame_changes_holds_only_what_was_done():
+    """Blender plays the keyframes, but the record of the material is still the one from before."""
+    assert typed(0.7) == 1
+    there_and_back()
+    for frame in (5, 1):
+        C.scene.frame_set(frame)
+        done()
+    before = steps()
+    D.objects["Box"].location.x += 1
+    done("Move")
+    new = steps() - before
+    assert len(new) == 1
+    held = repr([h.step(i).records for h in runtime.reg().histories.values() for i in range(len(h.entries)) if (h.uid, h.step(i).seq) in new])
+    assert "location" in held and "roughness" not in held, held[:300]
+
+
+def test_a_number_typed_before_recording_began_stays():
+    for own in (False, True):
+        start(own, 0.7)
+        shows(0.7)
+        D.materials["Paint"].roughness = 0.9
+        done("Roughness")
+        go(-1)
+        done()
+        shows(0.7)
+        go(None)
+        done()
+        shows(0.7)
+
+
 if __name__ == "__main__":
     for test in (test_a_drag_and_then_its_key_stay, test_the_curves_number_typed_after_a_slider_move_is_a_step,
                  test_the_number_shown_typed_on_a_hidden_object_makes_no_step, test_a_key_on_the_number_shown_keeps_it,
@@ -406,6 +495,9 @@ if __name__ == "__main__":
                  test_a_number_typed_comes_back_after_frame_changes_in_the_middle, test_the_number_of_an_object_hidden_later_comes_back,
                  test_the_slider_leaves_a_number_typed_while_hidden, test_an_error_while_a_number_is_recorded_costs_no_step,
                  test_a_strip_at_half_strength_makes_no_step, test_a_colour_with_one_channel_driven, test_after_blenders_undo,
-                 test_an_error_is_told_once_and_the_number_stays_recorded, test_a_jump_that_fails_halfway_leaves_no_old_number):
+                 test_an_error_is_told_once_and_the_number_stays_recorded, test_a_jump_that_fails_halfway_leaves_no_old_number,
+                 test_a_number_typed_while_the_curve_is_muted_is_a_step, test_deleting_a_keyframe_keeps_the_number_typed_before,
+                 test_the_played_number_is_not_written_into_an_older_step, test_a_step_after_frame_changes_holds_only_what_was_done,
+                 test_a_number_typed_before_recording_began_stays):
         H.run(test)
     H.finish()
