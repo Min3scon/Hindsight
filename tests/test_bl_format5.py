@@ -320,7 +320,7 @@ def test_crash_after_a_save_of_new_steps_brings_them_back():
 def test_step_in_an_unknown_encoding_is_kept_and_saved_back():
     """#66: a .blend saved with a step in an encoding this build doesn't know after the cursor (as a later build
     saves it) opens whole, nothing reported damaged, with a note saying so; the steps before it play back and a
-    jump stops at it; the history is held (a stroke isn't recorded, it would cut the step); a save gives the
+    jump stops at it; a stroke is recorded after it and cuts nothing (#643), which is said; a save gives the
     step back byte for byte."""
     H.fresh()
     ob = H.make_mesh(1200, name="F5U")
@@ -351,7 +351,7 @@ def test_step_in_an_unknown_encoding_is_kept_and_saved_back():
     _check_opened(_open(path))
     rep = runtime.reg().load_report
     assert [(d["n"], d["held"]) for d in rep["unknown"]] == [(1, True)], rep["unknown"]
-    assert any("F5U" in t and "newer Hindsight" in t for _sev, t in runtime.load_notes), runtime.load_notes
+    assert any("F5U" in t and "newer Hindsight" in t and "is recorded after" in t for _sev, t in runtime.load_notes), runtime.load_notes
     ob = bpy.data.objects["F5U"]
     h = runtime.history_of(ob)
     assert (len(h.entries), h.cursor, h.reach()) == (5, 2, (0, 3)), (len(h.entries), h.cursor, h.reach())
@@ -361,14 +361,16 @@ def test_step_in_an_unknown_encoding_is_kept_and_saved_back():
     runtime.goto(C, 5)
     assert h.cursor == 3, h.cursor
     H.assert_same(H.snapshot(ob), shapes[3], "the jump stops at the unknown step")
-    assert not runtime.can_record(ob)
+    assert runtime.can_record(ob)
     H.enter(ob, "SCULPT")
     H.fake_stroke(ob, 9, n=60)
-    assert H.commit(ob) is None and len(h.entries) == 5, "a held history was recorded into"
+    kept = list(h.entries)
+    assert H.commit(ob) is not None and h.entries[:5] == kept and h.reach() == (6, 7), h.reach()
+    assert "newer Hindsight" in runtime._TOLD[0] and "recorded after them" in runtime._TOLD[0], runtime._TOLD
     H.enter(ob, "OBJECT")
     _save(os.path.join(TMP, "unknown_encoding_again.blend"))
     assert hashlib.sha256(SAVED[uid][3]).digest() == hashlib.sha256(unknown[0]).digest()
-    assert len(SAVED[uid]) == 5
+    assert len(SAVED[uid]) == 7
 
 
 def _two_histories():

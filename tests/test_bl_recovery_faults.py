@@ -28,7 +28,6 @@ TMP = tempfile.mkdtemp(prefix="hindsight_recovery_faults_")
 def setup(recovery="INTERRUPTED"):
     H.fresh()
     SETTINGS.crash_recovery = recovery
-    SETTINGS.max_steps = 10000
     runtime.missing_message[0] = None
 
 
@@ -134,7 +133,12 @@ def check(book, file_state, where=""):
         if len(h.members) > 1:
             continue                        # merged histories: checked by their own tests
         cursor = h.cursor
-        for i in list(range(len(h.entries) + 1)) + [cursor]:
+        first = h.reach()[0]
+        if first:                           # #309: steps no jump goes back to, only ever behind a change made outside
+            assert h.entries[first - 1].meta["label"] == runtime.OUTSIDE_WALL_LABEL, f"{where}: {name} stops at {first}"
+            runtime._goto_history(h, 0, True)
+            assert h.cursor == first, f"{where}: {name} went to {h.cursor}, past the change at {first}"
+        for i in list(range(first, len(h.entries) + 1)) + [cursor]:
             runtime._goto_history(h, i, True)
             ob = bpy.data.objects[name]
             if i > 0:
@@ -192,15 +196,18 @@ def _save_fails_and_keeps_the_last_save(fails, tag, fake=None, save_as=False):
         SETTINGS.crash_recovery = rec
         interrupt(path)
         ha = runtime.history_of(bpy.data.objects["A"])
-        # A's history is from the save before: left out, or (D107) bridged by Blender's backup copy,
+        # A's history is from the save before: behind a step no jump crosses (#309), or (D107) bridged by Blender's backup copy,
         # which holds A as that save had it, with one step to A as it is now
-        assert ha is None or not ha.entries or ha.entries[-1].load().label == runtime.OUTSIDE_LABEL, \
+        assert ha is None or not ha.entries or ha.entries[-1].meta["label"] in (
+            runtime.OUTSIDE_LABEL, runtime.OUTSIDE_WALL_LABEL), \
             f"{tag} {rec}: A's history from the save before is never played onto this mesh"
         hb = runtime.history_of(bpy.data.objects["B"])
         assert hb is not None and len(hb.entries) >= 3, (tag, rec, hb)
         if rec == "INTERRUPTED":
             # the .blend kept the save before, so the crash journal since that save stays with it
             assert len(hb.entries) == 4, f"{tag}: B's stroke after the failed save was not brought back"
+            # #309: A's three saved steps, the journal's one and the change
+            assert ha is not None and len(ha.entries) == 5, f"{tag}: steps of A are gone: {ha and len(ha.entries)}"
         check(book, file_state, f"{tag} {rec}")
 
 
@@ -488,10 +495,8 @@ def run_session(seed, n_actions=24):
                 H.enter(ob, "SCULPT")
                 runtime.goto(C, rng.randint(0, len(h.entries)))
             elif a < 0.7:
-                SETTINGS.max_steps = rng.choice((3, 4, 10000))
                 if h is not None and h.enabled:
                     book.stroke(ob, rng.randrange(10 ** 6))
-                SETTINGS.max_steps = 10000
             elif a < 0.75 and h is not None:
                 H.enter(ob, "SCULPT")
                 runtime.delete_past(C, ob)

@@ -235,9 +235,9 @@ Each comes with a recommendation; none blocks the others.
    20,000 vertices. Recommended: treat it as a first stop and keep going towards about a kilobyte per step in the
    optimisation tickets, plus a round on the opening work that doesn't depend on the history (1.5 to 1.7 s on a
    1M-vertex mesh).
-8. **The step cap and the memory limit** (`DECISIONS.md`): today both drop a history's oldest steps on their own
-   (`max_steps`, 10,000 steps per object by default; `memory_limit_mb`, 4096 MB in all; `enforce_caps` in
-   `hindsight/core/store.py`). `DECISIONS.md` still lists the step cap (up to 100,000, default 10,000), but the
+8. **The step cap and the memory limit** (`DECISIONS.md`). Decided and built: neither drops a step (#283; owner,
+   2026-12-22, #468). Before that, both dropped a history's oldest steps on their own (`max_steps`, 10,000 steps per
+   object by default; `memory_limit_mb`, 4096 MB in all). The
    owner's later givens (2026-11-22) keep every step ("No merging or dropping of old steps"), and the design's target
    of 100,000 steps is past the cap's default. Recommended: in V2 neither drops steps. The step cap goes, and the
    memory limit warns instead of dropping. Steps then go only when the user asks: Delete earlier steps, or recording

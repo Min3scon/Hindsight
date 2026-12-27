@@ -26,7 +26,7 @@ DECISIONS.md "Manual UI checks"). Status: [x] implemented + tested, [~] implemen
 | 15 | Shade Smooth/Flat in Edit Mode recorded | `sharp_face` channel in full diff | test_edit_mode_grouping | [x] |
 | 16 | Entering and leaving Edit Mode without changes records nothing | empty diff skipped | test_edit_mode_grouping | [x] |
 | 17 | Only changed vertices stored; full copies only on topology change | core/delta.py exact per-element deltas, TOPO snapshots | test_core_store, test_core_history | [~] |
-| 18 | Up to 10,000 steps per object | core/store.enforce_caps | test_core_store (10,050 -> 10,000), test_bl_stress | [x] |
+| 18 | Every step is kept, however many (owner, 2026-12-22, #468; the original: up to 10,000 per object) | core/store.enforce (only packs and measures) | test_bl_never_drop (25,000), test_bl_stress | [x] |
 
 ## Undo behaviour
 | # | Original behaviour | Where | Test | Status |
@@ -34,10 +34,10 @@ DECISIONS.md "Manual UI checks"). Status: [x] implemented + tested, [~] implemen
 | 19 | Works alongside Blender's native undo | ops_core fallback to ed.undo; native undo detected and synced | test_native_undo_sync_and_f9_replace | [x] |
 | 20 | Ctrl+Z step back (Cmd+Z on Mac) | ops_core keymaps (Sculpt, Vertex Paint; ctrl + oskey) | test_step_back_forward_ops; real key press **MANUAL** | [x] |
 | 21 | Ctrl+Shift+Z step forward (Cmd+Shift+Z) | ops_core keymaps | test_step_back_forward_ops | [x] |
-| 22 | Step back then sculpt starts a new branch | History.push truncates | test_branch_silent_and_confirm | [x] |
-| 23 | Confirmation only when >= Truncation Warning Threshold steps would be lost | runtime.commit + confirm dialog | test_branch_silent_and_confirm (dialog itself **MANUAL**) | [x] |
-| 24 | Below threshold future steps dropped silently | runtime.commit | test_branch_silent_and_confirm | [x] |
-| 25 | After confirming, repeat the stroke | stroke reverted, `confirm_truncate` | test_branch_silent_and_confirm | [x] |
+| 22 | Step back then sculpt starts a new branch | History.push truncates | test_branch_silent_and_keep | [x] |
+| 23 | With >= threshold later steps nothing is lost: they are kept and the stroke comes after them (was: a question) | runtime.commit, commit_paused | test_branch_silent_and_keep | [x] |
+| 24 | Below threshold future steps dropped silently | runtime.commit | test_branch_silent_and_keep | [x] |
+| 25 | The stroke never has to be repeated (was: put back, then a question) | runtime.commit | test_branch_silent_and_keep | [x] |
 
 ## Scrubber
 | # | Original behaviour | Where | Test | Status |

@@ -520,7 +520,8 @@ def history_vertex_reach(h, state, target_uid: str):
                 if e.target != target_uid:
                     continue
                 changed = []
-                if not _cross(ms, e.load(), forward, changed):
+                step = h.step(i)
+                if step is None or not _cross(ms, step, forward, changed):
                     break
                 arr = ms.arrays[POSITION_KEY].reshape(-1, 3)
                 if len(arr) != nv:
@@ -570,7 +571,8 @@ def history_extents_multi(h, state, target_uid: str, bases, tans, batch: int = 6
                 if e.target != target_uid:
                     continue
                 changed = []
-                if not _cross(ms, e.load(), forward, changed):
+                step = h.step(i)
+                if step is None or not _cross(ms, step, forward, changed):
                     break
                 arr = ms.arrays[POSITION_KEY]
                 for idx in changed:

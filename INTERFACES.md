@@ -43,7 +43,7 @@ Read the file. Key points:
 - `Entry(step=None, blob=None, meta=None)`: slot in a History. `.meta` dict always present
   (`seq,label,mode,target,time,kind,extra`). `.load() -> Step`, `.pack(codec)`, `.to_bytes(codec)`,
   `.nbytes()`, `.is_packed()`.
-- `Settings` dataclass + module global `SETTINGS` (max_steps=10000, memory_limit_mb=4096, raw_steps=64,
+- `Settings` dataclass + module global `SETTINGS` (memory_limit_mb=4096, raw_steps=64,
   compression="auto", truncation_threshold=10, crash_recovery="INTERRUPTED").
 
 ## 2. Storage engine — `core/codec.py`, `core/delta.py`, `core/step.py`, `core/store.py`
@@ -101,12 +101,9 @@ class Packer:                                    # background thread that packs 
 def enforce_tiers(histories: list, settings: Settings, packer: Packer | None = None) -> None
     # for each history: entries older than the newest `settings.raw_steps` are packed (via packer if given,
     # else synchronously).
-def enforce_caps(histories: list, settings: Settings) -> int
-    # 1) per history: while len(h.entries) > settings.max_steps: h.drop_oldest(1)
-    # 2) global: while total bytes > memory_limit_mb*2**20: drop the entry with the smallest seq across all
-    #    histories (oldest first), never dropping the entry right before a history's cursor if that would
-    #    leave the history empty... (just drop oldest; history keeps working since deltas are relative).
-    # returns number of entries dropped
+def enforce(histories: list, settings: Settings, packer: Packer | None = None, stats: dict | None = None) -> None
+    # enforce_tiers, then stats["total"] and stats["over_limit"] (past memory_limit_mb the caller warns).
+    # Nothing is ever dropped (owner, 2026-12-22, #468).
 def total_bytes(histories: list) -> int
 ```
 
@@ -187,11 +184,16 @@ class Journal:
     def flush(self, fsync: bool = True) -> None
     def size(self) -> int                          # bytes of valid data
     def read(self, upto: int | None = None) -> list[tuple[str, dict, bytes]]
-        # stops silently at the first truncated/corrupt record (crash tolerance) and at `upto` bytes
+        # stops at a half-written end and at `upto` bytes; damaged bytes are passed over and come as "DAMAGED" (#646)
+        # the header of a record with a payload also holds its length ("len"), which read() leaves out
     def truncate(self, size: int) -> None
     def close(self) -> None
 RTYPES = {"STEP": 1, "CURSOR": 2, "TRUNC": 3, "DROP": 4, "RESET": 5, "META": 6, "SAVE": 7}
 # STEP   header {"hist": uid, "at": cursor_before_push}, payload = step_to_bytes(step)
+#        "op": the number of its operation (#646); with ties also "tied": [history uid (if any) and "object N" of all it leans on (parents, all that constraints, modifiers, drivers and node groups point at), "collection N" (one they point at), "data N" (a mesh with other users),
+#        "op N" (an operation that changed the scene too; ties only its own steps, not a later one)], "was": what a step that ends a tie (parent, mesh, pointer, collection, deletion) tied its objects to before it, without what "tied" says; what many steps of an operation would say only its first says, the others "op N"
+#        One wrong byte in it: replay builds it again from the records before it, so new fields and their order
+#        belong in core.persist.replay meant() too
 # CURSOR header {"hist": uid, "cursor": int}
 # TRUNC  header {"hist": uid, "keep": int}          (entries[keep:] removed)
 # DROP   header {"hist": uid, "n": int}             (n oldest removed)
@@ -199,13 +201,14 @@ RTYPES = {"STEP": 1, "CURSOR": 2, "TRUNC": 3, "DROP": 4, "RESET": 5, "META": 6, 
 #                "mesh": {object uid: fingerprint} (optional: cleared at load, mesh changed without Hindsight)}
 # META   header {"hist": uid, "members": [...], "enabled": bool, "morph_target": int|None, "objects": {...},
 #                "file_at": int (optional: the file's state is this position, after a step made at load)}
-# META   header {"resync": true}                    (no hist: a recovered file was opened; replay starts
+# META   header {"resync": true, "ties": 1}                    (no hist: a recovered file was opened; replay starts
 #                                                    its bookkeeping again here)
 # META   header {"saved": {object uid: {...}}}      (no hist: recorded objects as the file holds them now)
 # A mesh fingerprint (here and in the registry's "saved") is "x3:" + 32 hex digits (xxh3-128, R060); 32 hex
 # digits without a tag are blake2b-128 (builds before R060) and are compared by hashing that way; another
 # tag is not known to this build and never counts as a change.
-# SAVE   header {"blend": path}                     (marks a successful save point)
+# SAVE   header {"blend": path, "ties": 1}                     (marks a successful save point)
+# "ties": 1 says that the steps behind it name their ties; without it damage stops every history.
 def atomic_write(path: str, data: bytes) -> None   # tmp file in same dir + flush + fsync + os.replace
 def atomic_write_json(path: str, obj) -> None
 
@@ -285,8 +288,8 @@ Add-on preferences (`bl/prefs.py`): class `HINDSIGHT_AP_prefs(bpy.types.AddonPre
 of the extension root (`base_package` passed from `__init__`), properties (each `update=` copies into
 `core.types.SETTINGS` via `bl.prefs.sync_settings(prefs)`):
 `crash_recovery` Enum LAST_SAVED/INTERRUPTED ("Crash Recovery",
-items "Last Saved", "Interrupted Session", default INTERRUPTED since #128), `truncation_threshold` Int 10 ("Truncation Warning Threshold"),
-`max_steps` Int 10000 ("Max Undo Steps", 1..10000), `memory_limit_mb` Int 4096 ("Memory Limit (MB)"),
+items "Last Saved", "Interrupted Session", default INTERRUPTED since #128), `truncation_threshold` Int 10 ("Keep later steps from": with this many later steps a change goes after them, else it replaces them),
+`memory_limit_mb` Int 4096 ("Memory Limit (MB)"),
 `raw_steps` Int 64 ("Uncompressed Recent Steps"), `compression` Enum AUTO/ZSTD/LZ4/ZLIB/NONE ("Compression"),
 scrubber appearance: `scrub_height` Int 6 px, `scrub_margin` Int 18 px, `scrub_color` FloatVector(4, COLOR_GAMMA)
 (1.0, 0.6, 0.24, 1.0), `scrub_bg_color` (0.1, 0.1, 0.1, 0.6), `scrub_show_counter` Bool True, `scrub_width_pct` Int 60.

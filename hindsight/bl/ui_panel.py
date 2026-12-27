@@ -15,7 +15,7 @@ import bpy
 
 from . import reg
 
-from . import guard
+from . import guard, slider_prop
 from .notice import ISSUES_URL
 from .prefs import draw_scrubber_props, get_prefs
 from .ctx import active_object as _ctx_active
@@ -117,7 +117,9 @@ def wrap(layout, context, text, icon='NONE', units=None):
         width = getattr(region, "width", None)
     if not isinstance(width, (int, float)) or width <= 0:
         width = 260 * scale
-    chars = max(18, int((width - (44 if icon != 'NONE' else 24) * scale) / (6.3 * scale)))
+    # besides the text: the margins, the icon, and in the sidebar the tabs at its edge
+    rest = 24 + (26 if icon != 'NONE' else 0) + (30 if units is None else 0)
+    chars = max(18, int((width / scale - rest) / 6.3))
     col = layout.column(align=True)
     for i, line in enumerate(_wrapped(str(text), chars)):
         col.label(text=line, icon=icon if i == 0 else ('BLANK1' if icon != 'NONE' else 'NONE'))
@@ -297,8 +299,8 @@ def _draw_slider(layout, context, info, units=None):
     back = row.row(align=True)
     back.enabled = pos > 0
     _operator(back, "hindsight.step_back", "", 'TRIA_LEFT', native_fallback=False)
-    if hasattr(wm, "hindsight_step"):
-        row.prop(wm, "hindsight_step", text="", slider=True)
+    if hasattr(wm, slider_prop.shown()):
+        row.prop(wm, slider_prop.shown(), text="", slider=True)
     else:
         row.label(text=f"{pos} / {n}")
     fwd = row.row(align=True)
@@ -314,6 +316,10 @@ def _draw_slider(layout, context, info, units=None):
         col.label(text=f"Morph target: step {mt}", icon='PINNED')
     if locked:
         wrap(layout, context, "Locked while Movie Mode is on.", 'LOCKED', units)
+    for end in (0, n):
+        why = _call("refusal", context, end)
+        if why and why is not _FAIL:
+            wrap(layout, context, why, 'LOCKED', units)
 
 
 def draw_history_options(layout, context):
@@ -321,25 +327,23 @@ def draw_history_options(layout, context):
     sh = _scene_props(context)
     col = layout.column(align=True)
     if sh is not None:
-        col.prop(sh, "use_global", text="Global history (all objects)")
+        col.prop(sh, "use_global", text="Global history")
         sub = col.row()
         sub.active = bool(sh.use_global)
         sub.prop(sh, "preserve_modes", text="Follow object and mode")
     col = layout.column(align=True)
-    row = col.row(align=True)
-    _operator(row, "hindsight.set_morph_target", "Set morph target", 'PINNED')
-    _operator(row, "hindsight.morph_brush", "Morph brush", 'BRUSH_DATA')
-    row = col.row(align=True)
-    _operator(row, "hindsight.delete_past", "Delete earlier steps", 'TRASH')
-    _operator(row, "hindsight.reset_history", "Clear history", 'FILE_REFRESH')
-    row = col.row(align=True)
+    # one button per row: two side by side are cut at the sidebar's usual width (#395)
+    _operator(col, "hindsight.set_morph_target", "Set morph target", 'PINNED')
+    _operator(col, "hindsight.morph_brush", "Morph brush", 'BRUSH_DATA')
+    _operator(col, "hindsight.delete_past", "Delete earlier steps", 'TRASH')
+    _operator(col, "hindsight.reset_history", "Clear history", 'FILE_REFRESH')
     obj = _ctx_active(context)
     recording = _call("is_recording", obj) if obj is not None else _FAIL
     if recording is False:
-        _operator(row, "hindsight.turn_on", "Record this object", 'REC')
+        _operator(col, "hindsight.turn_on", "Record this object", 'REC')
     else:
-        _operator(row, "hindsight.turn_off", "Pause recording", 'PAUSE')
-    _operator(row, "hindsight.reset_and_turn_off", "Clear and stop", 'CANCEL')
+        _operator(col, "hindsight.turn_off", "Pause recording", 'PAUSE')
+    _operator(col, "hindsight.reset_and_turn_off", "Clear and stop", 'CANCEL')
     _operator(layout, "hindsight.reset_all", "Clear all histories", 'TRASH')
 
 
@@ -382,8 +386,8 @@ def draw_help(layout, context):
     sub = layout.column(align=True)
     sub.scale_y = 0.85
     if s:
-        sub.label(text="Last self-check: " + s)
-    sub.label(text=f"Hindsight {addon_version()}. Back up your files.")
+        wrap(sub, context, "Last self-check: " + s)
+    wrap(sub, context, f"Hindsight {addon_version()}. Back up your files.")
 
 
 def _draw_memory_readout(layout, stats):
@@ -480,7 +484,9 @@ def draw_step_list(layout, context, around=12):
         return False
     col = layout.column(align=True)
     for pos, label, current in rows:
-        op = col.operator("hindsight.goto", text=f"{pos}  {label}", depress=current,
+        row = col.row(align=True)
+        row.enabled = _call("refusal", context, pos) in ("", _FAIL)      # the reason is in the tooltip
+        op = row.operator("hindsight.goto", text=f"{pos}  {label}", depress=current,
                           icon='RIGHTARROW_THIN' if current else 'BLANK1', emboss=current)
         op.position = pos
     return True
@@ -525,9 +531,8 @@ def draw_movie_camera(layout, context, sh):
     row = col.row(align=True)
     row.prop(sh, "movie_camera", text="Camera", toggle=True)
     row.prop(sh, "movie_lighting", text="Lighting", toggle=True)
-    row = col.row(align=True)
-    _operator(row, "hindsight.movie_frame", "Frame the model", 'CAMERA_DATA')
-    _operator(row, "hindsight.movie_view_from_viewport", "Use this view", 'VIEW3D')
+    _operator(col, "hindsight.movie_frame", "Frame the model", 'CAMERA_DATA')
+    _operator(col, "hindsight.movie_view_from_viewport", "Use this view", 'VIEW3D')
     if sh.movie_mode and sh.movie_lighting:
         try:
             from . import camrig
@@ -619,7 +624,7 @@ class VIEW3D_PT_hindsight_filter(_SubPanel, bpy.types.Panel):
         elif mode == 'WHITELIST':
             wrap(layout, context, "Only objects in these collections are recorded.")
         else:
-            wrap(layout, context, "Every mesh object is recorded.")
+            wrap(layout, context, "Off: no object is left out because of its collection.")
 
 
 class VIEW3D_PT_hindsight_memory(_SubPanel, bpy.types.Panel):
@@ -636,13 +641,12 @@ class VIEW3D_PT_hindsight_memory(_SubPanel, bpy.types.Panel):
             _draw_memory_readout(col, stats)
             limit = getattr(prefs, "memory_limit_mb", None) if prefs is not None else None
             if limit:
-                col.label(text=f"Limit: {int(limit)} MB, oldest steps go first")
+                wrap(col, context, "Above the limit you only get a warning. No steps are dropped.")
         if prefs is not None:
             col = layout.column()
             col.use_property_split = True
             col.use_property_decorate = False
             col.prop(prefs, "memory_limit_mb")
-            col.prop(prefs, "max_steps")
             col.prop(prefs, "raw_steps")
             col.prop(prefs, "compression")
 
@@ -680,7 +684,7 @@ class VIEW3D_PT_hindsight_advanced(_SubPanel, bpy.types.Panel):
             everything = False
         prefs = get_prefs(context)
         if everything and prefs is not None and hasattr(prefs, "record_kinds"):
-            wrap(layout, context, "What Record everything records on an object:")
+            wrap(layout, context, "Besides sculpting, record:")
             col = layout.column(align=True)
             col.prop(prefs, "record_kinds")
             layout.separator()

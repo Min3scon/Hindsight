@@ -72,8 +72,9 @@ def test_two_outside_saves_still_leave_it_out():
     outside_session(path, 97)
     setup()
     bpy.ops.wm.open_mainfile(filepath=path)
-    assert runtime.history_of(bpy.data.objects[NAME]) is None
-    assert any(runtime.OUTSIDE_MESH_TEXT.format(name=NAME) == t for _s, t in runtime.load_notes)
+    h = runtime.history_of(bpy.data.objects[NAME])
+    assert h is not None and h.entries[-1].meta["label"] == runtime.OUTSIDE_WALL_LABEL and h.reach()[0] == len(h.entries)
+    assert any(f"{NAME} was changed" in t and "stay in the file" in t for _s, t in runtime.load_notes)
 
 
 if __name__ == "__main__":

@@ -89,9 +89,10 @@ def check_fault(aid, where):
     finally:
         setattr(a, attr, orig)
     failed = {n for n, _l, _e, _t in guard.failed()}
-    assert failed == {"adapter:" + aid}, f"{where} fault in {aid}: switched off {failed}"
+    off = {"adapter:" + aid} if where != "apply" else set()     # a jump that can't put a value back: recording goes on
+    assert failed == off, f"{where} fault in {aid}: switched off {failed}"
     label = guard.LABELS["adapter:" + aid]
-    assert any(lbl == label for _n, lbl, _e, _t in guard.failed()), "the sidebar lists it by name"
+    assert not off or any(lbl == label for _n, lbl, _e, _t in guard.failed()), "the sidebar lists it by name"
     # the other adapters kept recording (when the fault came while recording)
     if where != "apply":
         others = {"rna": hist("B"), "object": hist("A"), "scene": hist("A")}[aid]

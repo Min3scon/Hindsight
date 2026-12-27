@@ -366,7 +366,7 @@ def test_grease_pencil_keys():
     """#117 review point 3: a Grease Pencil drawing keyed on later frames is framed on every frame the
     time lapse plays it (4.2's Grease Pencil by its box, a bound)."""
     TY._start()
-    g = bpy.data.grease_pencils.new("Sketch")
+    g = H.grease_pencils().new("Sketch")
     layer = g.layers.new("Lines")
     ob = TY._link("Sketch", g)
     for f, x in ((1, 0.0), (4, 30.0), (6, 0.0)):

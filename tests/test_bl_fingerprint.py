@@ -148,7 +148,7 @@ def test_a_stored_value_is_compared_the_way_it_was_made():
     ob.data.update()
     assert runtime.mesh_changed(ob, old) and runtime.mesh_changed(ob, new)
     for unknown in ("zz:" + "0" * 32, "x4:" + new[3:], None):
-        assert not runtime.mesh_changed(ob, unknown), ("a tag this build doesn't know is never a change", unknown)
+        assert runtime.mesh_changed(ob, unknown), ("a tag this build doesn't know is never taken as unchanged", unknown)
 
 
 if __name__ == "__main__":

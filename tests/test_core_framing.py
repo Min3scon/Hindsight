@@ -2,6 +2,7 @@ import os, sys; sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..")
 import tests.runner as R
 """Tests for hindsight.core.framing (Movie Mode camera and lighting math). Plain script, no bpy."""
 import copy
+import itertools
 import math
 
 import numpy as np
@@ -9,6 +10,7 @@ import numpy as np
 from hindsight.core import delta as _delta
 from hindsight.core import framing as F
 from hindsight.core.history import History, MeshState
+from hindsight.core.step import WALL, with_encoding
 from hindsight.core.types import (
     POSITION_KEY, MASK_KEY, EDGE_VERTS_KEY, ChannelDelta, Snapshot, Step, DELTA, TOPO, JOIN, DATA,
 )
@@ -552,11 +554,36 @@ def test_history_vertex_reach():
     assert F.history_vertex_reach(h, None, A) is None
 
 
+def test_a_step_that_cannot_be_read_ends_the_frame():
+    """#309: the camera is framed for the positions the history can reach, not for those behind such a step."""
+    h, end = make_case(1, topo_at=10 ** 6)
+    n = len(h.entries)
+    at = next(i for i in range(n // 2, n) if h.entries[i].target == A)
+    bases, tans = [np.eye(3)], [(0.5, 0.5)]
+    for kind, cursor in itertools.product(("locked", "damaged"), (0, n)):
+        hc, st = copy.deepcopy(h), copy.deepcopy(end)
+        hc.goto(cursor, {A: st})
+        short = copy.deepcopy(hc)
+        short.entries, short.cursor = (short.entries[:at], 0) if cursor == 0 else (short.entries[at + 1:], n - at - 1)
+        e = hc.entries[at]
+        e.pack()
+        if kind == "locked":
+            e.blob, hc.unknown = with_encoding(e.blob, WALL), 1
+        else:
+            e.blob = e.blob[:len(e.blob) // 2]
+        for f, args in ((F.history_vertex_reach, ()), (F.history_extents_multi, (bases, tans))):
+            got, want, every = (f(x, st, A, *args) for x in (hc, short, h if cursor == n else hc))
+            assert np.array_equal(got, want), (kind, cursor, f.__name__)
+            if cursor == n:
+                assert not np.array_equal(got, every), "the steps behind it change nothing: the case proves nothing"
+
+
 TESTS = [test_view_basis, test_lens_tangents, test_fit_invariant, test_merge, test_margin,
          test_degenerate, test_light_rig, test_shifted_equals_world_extents,
          test_history_extents_covers_every_step, test_history_extents_stops,
          test_extents_multi_and_batched_history, test_plus_and_ball, test_envelope_mirror_and_array_exact,
-         test_reach, test_extents_radii, test_history_vertex_reach]
+         test_reach, test_extents_radii, test_history_vertex_reach,
+         test_a_step_that_cannot_be_read_ends_the_frame]
 
 
 if __name__ == "__main__":

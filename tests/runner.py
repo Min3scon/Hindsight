@@ -17,6 +17,7 @@ class Skip(Exception):
 
 
 def run(fn):
+    print("start", fn.__name__, flush=True)      # a Blender that dies says in which test
     try:
         fn()
         print("PASS", fn.__name__)

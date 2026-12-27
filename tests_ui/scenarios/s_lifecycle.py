@@ -31,8 +31,8 @@ def leftovers():
     for menu in ("VIEW3D_MT_editor_menus", "VIEW3D_MT_object", "VIEW3D_MT_sculpt"):
         cls = getattr(bpy.types, menu)
         out += [f"menu {menu}: {f.__name__}" for f in cls._dyn_ui_initialize() if _ours(f)]
-    if hasattr(bpy.types.WindowManager, "hindsight_step"):
-        out.append("WindowManager.hindsight_step")
+    out += [f"WindowManager.{p}" for p in bpy.types.WindowManager.bl_rna.properties.keys()
+            if p.startswith("hindsight")]
     if "hindsight" in bpy.types.Scene.bl_rna.properties:
         out.append("Scene.hindsight")
     return out

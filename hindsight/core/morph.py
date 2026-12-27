@@ -47,8 +47,8 @@ def target_positions(h, state: MeshState, target_uid: str):
                 continue
             if kind == TOPO:
                 return None
-            step = e.load()
-            if step.kind != "DELTA":
+            step = h.step(i)
+            if step is None or step.kind != "DELTA":
                 return None
             for d in step.deltas:
                 if d.key != POSITION_KEY:

@@ -94,7 +94,6 @@ def run(d):
     yield 0.3
     prefs = C.mod("prefs").get_prefs()
     prefs.record_scope = "EVERYTHING"
-    prefs.max_steps = 60
     with d.override():
         bpy.ops.wm.read_homefile(use_empty=True)
     yield 1.0

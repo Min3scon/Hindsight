@@ -4,10 +4,11 @@ from __future__ import annotations
 import bpy
 import contextlib
 from ...core.types import MISSING
-from .. import idmap, log
+from .. import idmap
 from . import core
-from .animation import action_record, anim_values, write_action, write_anim
-from .core import struct_values, to_rna
+from .animation import action_record, anim_values, slot_players, write_action, write_anim
+from .core import refused, struct_values, to_rna
+from .drivers import with_current
 from .keys import (
     ACT_PREFIX, ANIMATED, ANIM_KEY, COMP_TREE, DATA_PREFIX, IDPROPS_KEY, INV_GROUPS, INV_LOOSE, MATA_PREFIX,
     MATP_PREFIX, MAT_PREFIX, NGA_PREFIX, NG_PREFIX, PART_PREFIX, REF_KEY, SK_PREFIX, SYSPROPS_KEY,
@@ -26,8 +27,8 @@ def anim_of(x) -> dict:
     ad = x.animation_data
     if ad is not None and ad.action is not None and ad.action.library is None:
         a = ad.action
-        if a.users <= 1 + bool(a.use_fake_user):
-            slot = getattr(ad, "action_slot", None)
+        slot = getattr(ad, "action_slot", None)     # #810: a shape key and its object play a slot each of one action
+        if a.users <= 1 + bool(a.use_fake_user) or slot is not None and slot_players(a, slot) <= 1:
             ident = slot.identifier if slot is not None else None
             au = idmap.claim(a)
             if au:
@@ -61,13 +62,13 @@ def owned_path(adapter_id: str, path: str) -> bool:
 
 def _owns_data(ob, d) -> bool:
     """The object that records its data's properties: the only user, or for a shared mesh the object
-    that records the mesh (D39)."""
+    that records the mesh (D39), else the first user by name, as for a material (#780)."""
     if d.users <= 1 + bool(getattr(d, "use_fake_user", False)):
         return True
-    if ob.type != "MESH":
-        return False
     from .. import datarec
-    return datarec._MESH_OWNER.get(d.as_pointer()) == idmap.uid_of(ob)
+    from .materials import material_owner_map
+    p = d.as_pointer()
+    return (ob.type == "MESH" and datarec._MESH_OWNER.get(p) or material_owner_map().get(p)) == idmap.uid_of(ob)
 
 
 def _own_prop(k: str) -> bool:
@@ -224,7 +225,7 @@ def _write_group(g, want: dict, owner=None) -> None:
         try:
             cur = g[k] if k in g else MISSING
             curv = cur.to_dict() if hasattr(cur, "to_dict") else cur.to_list() if hasattr(cur, "to_list") else cur
-            if cur is not MISSING and _idp_json(curv) == v:
+            if cur is not MISSING and core.same(_idp_json(curv), v):     # (True is not 1)
                 continue
             val = _idp_py(v, curv)
             if val is MISSING:
@@ -235,18 +236,16 @@ def _write_group(g, want: dict, owner=None) -> None:
                 del g[k]                 # Blender won't store a dict over an existing group
             g[k] = val
         except Exception as e:
-            log.error_once(("idprop", k, str(e)), f"could not put back the property {k}: {e}", e)
+            refused(("idprop", k, str(e)), f"could not put back the property {k}: {e}", e)
 
 
 def write_id_props(idb, values: dict) -> None:
-    if IDPROPS_KEY in values and values[IDPROPS_KEY] is not MISSING:
+    # MISSING: a file of beta 2 doesn't hold them, so what is set now stays (none at all is recorded as {})
+    if values.get(IDPROPS_KEY, MISSING) is not MISSING:
         _write_group(idb, values[IDPROPS_KEY])
-    elif IDPROPS_KEY in values:          # recorded as none: remove what is set now
-        _write_group(idb, {})
-    if SYSPROPS_KEY in values:
-        want = values[SYSPROPS_KEY]
-        g = _sys_group(idb, create=want is not MISSING and bool(want))
-        _write_group(g, {} if want is MISSING else want, idb)
+    want = values.get(SYSPROPS_KEY, MISSING)
+    if want is not MISSING:
+        _write_group(_sys_group(idb, create=bool(want)), want, idb)
 
 
 def _gn_inputs(m):
@@ -305,9 +304,10 @@ def _set_gn_inputs(m, recs) -> None:
             if isinstance(v, dict) and "ref" in v:
                 v = idmap.find(v["ref"]) if v["ref"] else None
             try:
+                v = with_current(v, getattr(x, a))
                 setattr(x, a, to_rna(v) if not isinstance(v, bpy.types.ID) else v)
             except Exception as e:
-                log.error_once(("gn_input", ident, a, str(e)), f"could not restore input {ident}.{a}: {e}", e)
+                refused(("gn_input", ident, a, str(e)), f"could not restore input {ident}.{a}: {e}", e)
 
 
 def _set_id_props(owner, props: dict) -> None:
@@ -317,9 +317,15 @@ def _set_id_props(owner, props: dict) -> None:
             if v is None:
                 continue                              # deleted now: left unset, like other references
         try:
+            # shortcut: a driven one that is gone comes back as 0.0; record its type if a whole number or a list needs it
+            v = with_current(v, owner.get(k, [0.0] * len(v) if isinstance(v, list) else 0.0))
             owner[k] = v
+            if (isinstance(v, (bool, int)) and type(owner[k]) is not type(v)    # Blender 5 keeps the type it has
+                    and (k.endswith("_use_attribute") or not isinstance(owner, bpy.types.NodesModifier))):    # an input: its socket's
+                del owner[k]
+                owner[k] = v
         except Exception:
-            pass
+            refused()
 
 
 def _hidden(ob) -> dict:
@@ -350,7 +356,7 @@ def _set_hidden(ob, hidden) -> None:
                 if ob.hide_get(view_layer=vl) != bool(h):
                     ob.hide_set(bool(h), view_layer=vl)
             except Exception:
-                pass
+                refused()
 
 
 # Settings a physics modifier keeps in structs of its own (struct_values leaves nested structs out).

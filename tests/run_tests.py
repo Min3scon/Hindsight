@@ -35,12 +35,16 @@ def _sandbox_env(tag):
 
 def run_suite(cmd_for, env, files, label):
     failed = []
+    whole = os.path.join(ROOT, ".tmp", "results", "tests", label)       # what is printed is cut; CI keeps this folder
+    os.makedirs(whole, exist_ok=True)
     t0 = time.time()
     for f in files:
         t = time.time()
         r = subprocess.run(cmd_for(f), capture_output=True, text=True, timeout=3600, env=env,
                            encoding="utf-8", errors="replace")
         out = r.stdout + r.stderr
+        with open(os.path.join(whole, os.path.basename(f) + ".txt"), "w", encoding="utf-8") as fh:
+            fh.write(out)
         npass = out.count("PASS ")
         nfail = out.count("FAIL ")
         ok = r.returncode == 0 and nfail == 0 and npass > 0
@@ -48,7 +52,10 @@ def run_suite(cmd_for, env, files, label):
               f"rc={r.returncode} {time.time() - t:.1f}s", flush=True)
         if not ok:
             failed.append(f)
-            print("\n".join("    " + line for line in out.strip().splitlines()[-30:]))
+            lines = out.strip().splitlines()
+            started = [x for x in lines if x.startswith("start test_")]
+            tail = [x for x in lines if not x.startswith("start test_")][-30:]
+            print("\n".join("    " + x for x in tail + ["last " + x for x in started[-1:]]))
     print(f"[{label}] {len(files) - len(failed)}/{len(files)} files passed in {time.time() - t0:.1f}s")
     return failed
 

@@ -26,6 +26,7 @@ from ..core.types import TOPO, Snapshot, Step, make_key
 from .prefs import value as _pref
 
 MR_KEY = make_key("multires:blob", "POINT", "INT8")
+_PLAIN: set = set()       # uids paused without the modifier: one found on them since was added while paused
 _BASE: dict = {}          # object uid -> (raw blob digest, compressed blob array) at the start of the visit
 _LEVEL: dict = {}         # object uid -> (levels, sculpt_levels, render_levels) seen while sculpting
 _PENDING: dict = {}       # uid -> time the visit began; its baseline is read again at the first tick after SETTLE
@@ -56,6 +57,23 @@ def _tmp_path() -> str:
     return path
 
 
+@contextlib.contextmanager
+def guests():
+    """What this block loads into the open file goes again at its end, also after an error. (Never Blender's temporary
+    data for that: it damages Blender's memory by itself, in 4.2 to 5.3, and Blender ends at some later time.)"""
+    from . import runtime
+    kinds = [k for k in dir(bpy.data) if isinstance(getattr(bpy.data, k), bpy.types.bpy_prop_collection)]
+    ours = {d.as_pointer() for k in kinds for d in getattr(bpy.data, k)}
+    fake = [g for g in bpy.data.grease_pencils if g.use_fake_user]     # (in 4.3 to 4.5 any load turns old Grease Pencil data's off)
+    with runtime.suspended():
+        try:
+            yield
+        finally:
+            bpy.data.batch_remove([d for k in kinds for d in getattr(bpy.data, k) if d.as_pointer() not in ours])
+            for g in (g for g in fake if not g.use_fake_user):
+                g.use_fake_user = True
+
+
 def snapshot_bytes(me) -> bytes:
     """The mesh datablock as the bytes of a .blend file."""
     path = _tmp_path()
@@ -66,6 +84,13 @@ def snapshot_bytes(me) -> bytes:
     finally:
         with contextlib.suppress(OSError):
             os.remove(path)
+
+
+def _mesh_bytes(obj) -> bytes:
+    """obj's mesh, to be kept or compared. #515: a load clears the mesh's note that its texture space is computed and
+    Blender's next evaluation sets it again, so a mesh nobody changed looked changed: reading the value sets it now."""
+    tuple(obj.data.texspace_location)
+    return snapshot_bytes(obj.data)
 
 
 def pack(raw: bytes) -> np.ndarray:
@@ -183,6 +208,14 @@ def hash_of(raw: bytes) -> bytes:
     struct = u8[(pos + so)[:, None] + np.arange(4)].any(axis=1)        # SDNA number 0 is raw data
     out = u8.copy()
     out[(pos + 8)[:, None] + np.arange(8)] = 0                          # the blocks' addresses
+    # 4.5 writes a material under a new address each time: in raw data the mesh itself points to (its list of them) read by number
+    words = lambda b: out[b[0] + hs:b[0] + b[2] - (b[2] - hs) % 8].view(np.uint64)
+    held = np.unique(np.concatenate([words(keep[i]) for i in np.flatnonzero(struct) if keep[i][1] in _OWN_IDS]))
+    ids = [a for a in (raw[b[0] + 8:b[0] + 16] for b in blocks if b[1] != b"DATA") if any(a)]
+    was = u8[(pos + 8)[:, None] + np.arange(8)].view(np.uint64).ravel()
+    for i in np.flatnonzero((held[np.searchsorted(held, was) % len(held)] == was) & ~struct):   # np.isin sorts every block: 5 % more
+        for k, a in enumerate(ids, 1):
+            words(keep[i])[words(keep[i]) == np.frombuffer(a, np.uint64)] = k
     structs = [keep[i] for i in np.flatnonzero(struct)]
     for p, _c, n in structs:
         out[p + hs:p + n] = 0                                           # read below, pointers by block number
@@ -195,13 +228,39 @@ def hash_of(raw: bytes) -> bytes:
 
 def begin_visit(obj) -> None:
     """Sculpt Mode starts on a Multires object: remember the mesh as it is."""
-    raw = snapshot_bytes(obj.data)
     from . import runtime
     uid = runtime.obj_uid(obj, create=True)
+    if (uid in _BASE or uid in _PLAIN) and runtime.is_paused(uid):
+        return                         # compared with the mesh as it was when the recording was paused
+    raw = _mesh_bytes(obj)
     _BASE[uid] = (hash_of(raw), pack(raw))
     m = modifier(obj)
     _LEVEL[uid] = (m.levels, m.sculpt_levels, m.render_levels)
     _PENDING[uid] = __import__("time").time()
+
+
+def hold(obj) -> None:
+    """The recording is paused: what is changed from here on (or since this visit began) is compared with this."""
+    from . import runtime
+    uid = runtime.obj_uid(obj, create=True)
+    if uid not in _BASE or obj.mode != "SCULPT":
+        raw = _mesh_bytes(obj)
+        rebase(uid, pack(raw), raw)
+    _PENDING.pop(uid, None)
+
+
+def rebase(uid, arr, raw=None) -> None:
+    _PLAIN.discard(uid)
+    _BASE[uid] = (hash_of(unpack(arr) if raw is None else raw), arr)
+
+
+def changed(obj) -> bool:
+    from . import runtime
+    uid = runtime.obj_uid(obj)
+    if uid in _PLAIN and active(obj):
+        return True                    # added while paused
+    base = _BASE.get(uid)
+    return base is not None and hash_of(_mesh_bytes(obj)) != base[0]
 
 
 _ENDING: set = set()      # uids whose Sculpt Mode just ended: the step is taken at the next flush, when the
@@ -233,21 +292,28 @@ def end_visit(obj, label: str = "Multires Sculpt"):
     from . import runtime
     uid = runtime.obj_uid(obj)
     base = _BASE.get(uid)
-    if uid is None or base is None:
+    st = runtime._STATES.get(uid)
+    added = uid in _PLAIN and active(obj) and st is not None and bool(st.counts)
+    if uid is None or (base is None and not added) or runtime.is_paused(uid):
         return None
-    raw = snapshot_bytes(obj.data)
+    raw = _mesh_bytes(obj)
     digest = hash_of(raw)
-    if digest == base[0]:
+    if not added and digest == base[0]:
         return None
     after = pack(raw)
+    before = st.to_snapshot() if added else _snap(obj, base[1])
+    if not added and not active(obj) and st is not None and st.counts:      # applied while paused: the mesh had other counts
+        before = Snapshot(dict(st.counts), before.arrays)
     step = Step(seq=0, label=label, mode="SCULPT", target=uid, time=__import__("time").time(), kind=TOPO,
-                before=_snap(obj, base[1]), after=_snap(obj, after), extra={"multires": 1})
-    st = runtime._STATES.get(uid)
+                before=before, after=_snap(obj, after), extra={"multires": 1})
     if st is None or not st.counts:
         runtime.ensure_state(obj, refresh=True)
     r = runtime.commit(obj, label=label, mode="SCULPT", _mr_step=step)
     runtime.ensure_state(obj, refresh=True)     # D221: the state is the mesh, not the snapshot alone
-    _BASE[uid] = (digest, after)
+    rebase(uid, after, raw)
+    if not active(obj):
+        _PLAIN.add(uid)            # read only while paused: it can be added again
+        del _BASE[uid]             # applied or removed: from here on it is recorded as any mesh
     return r
 
 
@@ -264,7 +330,7 @@ def tick(obj) -> None:
         del _PENDING[uid]
     elif uid in _PENDING and __import__("time").time() - _PENDING[uid] >= SETTLE[0] and not runtime.stroke_running():
         del _PENDING[uid]
-        raw = snapshot_bytes(obj.data)
+        raw = _mesh_bytes(obj)
         _BASE[uid] = (hash_of(raw), pack(raw))
     now = (m.levels, m.sculpt_levels, m.render_levels)
     if now != _LEVEL[uid]:

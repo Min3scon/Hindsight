@@ -55,7 +55,14 @@ and predictor tag it may use. A build that knows encoding 3 can decode every enc
 coding or tag comes with a new encoding number, never inside an old one; so an unknown codec id inside a known encoding
 (today the engine's `unknown codec id`) can only mean damage, and is read as damage.
 
-Numbers 5 to 254 are free for later encodings. **255 is never given out**: tests use it to make an unknown step.
+**32** is a JOIN step played the other way round (`unjoin` in its header, #308): encoding 3 under another number,
+written and read by `hindsight/core/step.py`. A build without it keeps the step untouched and never crosses it.
+The other numbers from 5 to 253 are free for later encodings. **255 is never given out**: tests use it to make an unknown step.
+
+**254 is the wall (#309), and no build may ever decode it.** It is the step "Changed outside Hindsight": the mesh was
+changed in a session without Hindsight and the one saved can't be rebuilt, so the steps before it stay in the file and
+the cursor can't cross it. Its header is encoding 3's (label, target, time), with no mesh in it. A build that doesn't know the number carries
+it as an unknown step, which keeps every step too.
 
 ## Today's steps are encodings 1, 3 and 4
 
@@ -64,7 +71,8 @@ Numbers 5 to 254 are free for later encodings. **255 is never given out**: tests
 | `HSS1` | (JSON header) | 1 | every step of a format 1 or 2 history (beta 1, beta 2 work in progress); no longer written | `decode_v1`: JSON header, XOR delta records `HD`, compressed body |
 | `HSS3` | 3 | 3 | format 3 and 4 histories: steps without data records | `decode_v3`: binary header, `HE` delta records (wrapping difference, predictors, byte planes), compressed body |
 | `HSS3` | 4 | 4 | format 4 histories: steps with data records (adapters other than the mesh recorder) | `decode_v3`, with the data records section |
-| `HSS3` | 5 to 254 | later | written by later builds | the build's decoder for it, or carried unread |
+| `HSS3` | 254 | the wall | "Changed outside Hindsight" (#309) | none, on purpose |
+| `HSS3` | 5 to 253 | later | written by later builds | the build's decoder for it, or carried unread |
 
 (Decoders in `native/src/step.rs`.) Packed steps and steps written quickly (the crash journal and saving, header flag
 8: values stored as they are) are the same encodings; the flag marks a step written with its recipe's quick settings,
@@ -95,7 +103,8 @@ kept untouched and saved back as it was, the user is told, and it is never misre
   and says why; a morph target beyond one can't be set.
 - **Recording**: goes on as usual while no unknown step lies after the cursor (new steps go after the cursor and
   nothing is cut). If one does (the file was saved with the cursor before it), recording would cut it, so that history
-  is **held**: all of it is kept and saved back as it was, it is not recorded into, and its note says so.
+  is **held**: all of it is kept and saved back as it was, and a change is recorded after all of its steps, behind a
+  wall (`runtime.keep_ahead`, #643). Hindsight says so at the first such change, and the note at opening says it too.
 - **The packer**: never re-packs an unknown step.
 - **Saving**: the step's bytes go back into a step part unchanged, with the CRC-32 they came with; a full step part
   holding it is handed over as it is (#41).
@@ -104,10 +113,11 @@ kept untouched and saved back as it was, the user is told, and it is never misre
 **Built in #66** (engine 0.13.0, API 12): `step_encoding` reads the encoding from the step prefix, decoding a step
 in an encoding this build doesn't know raises `UnknownEncoding` (not `CorruptStep`), and `recompress` leaves it.
 At open its history counts it (`History.unknown`, the load report's `unknown`), the cursor stays within
-`History.reach()`, and a history with one after the cursor is `held()`: strokes, `commit` and data steps don't
-record into it. Not yet: Movie Mode, a time lapse and a morph target beyond an unknown step rely on the jump
-stopping, without a message of their own; a join still cuts a held history's steps after the cursor
-(`bl/joinsep.py`), and the crash journal's replay doesn't look for unknown steps.
+`History.reach()`, and a history with one after the cursor is `held()`: strokes, data
+steps and a join go after its last step, behind a wall (#643; until then nothing was recorded there, and a join cut the
+steps after the cursor). Not yet: Movie Mode, a time lapse and a morph target beyond an unknown step rely on the jump
+stopping, without a message of their own. A crash record with a step in an unknown encoding is not replayed at all: it
+stays on the disk, and the note says to update Hindsight.
 
 **Before #66** the engine read both cases as damage. Measured on this branch (bpy 5.3.0, a throwaway script, not merged):
 a format 3 step with byte 10 set to 5 or 255 and its prefix CRC fixed gives `CorruptStep: step blob: bad header` from

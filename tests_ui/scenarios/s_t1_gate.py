@@ -231,7 +231,8 @@ def run(d):
     before = counts()
     with d.override():
         bpy.ops.object.constraint_add(type="COPY_LOCATION")
-    yield from step("add a constraint", ROWS["con"], ["B"])
+    # 2 s: a script's add is a "Change" step, and D147 joins a change of the same list within 1.5 s to it (#719)
+    yield from step("add a constraint", ROWS["con"], ["B"], wait=2.0)
     before = counts()
     ob("B").constraints[0].influence = 0.4      # dragging the Influence slider: settle path
     yield from step("constraint influence (settle)", ROWS["con"], ["B"], wait=1.2)
@@ -371,6 +372,11 @@ def run(d):
     yield from step("Ctrl+R loop cut", ROWS["edit"], ["E"])
     # knife: K, a click on the leftmost and on the rightmost face of the flat grid, Enter. The knife
     # only takes points on the mesh, so the clicks go on face centers (projected to the screen)
+    # seen from above: on 4.2 no click cut anything in the slanted view, from above each one does
+    rv = space.region_3d
+    view = rv.view_rotation.copy(), rv.view_perspective
+    rv.view_rotation, rv.view_perspective = (1, 0, 0, 0), "ORTHO"
+    yield 0.5
     e.update_from_editmode()
     mw = e.matrix_world
     flat = [mw @ f.center for f in me.polygons if f.normal.z > 0.99]
@@ -382,6 +388,9 @@ def run(d):
             if q is not None:
                 pts.append((reg.x + int(q.x), reg.y + int(q.y)))
     k0, k1 = min(pts), max(pts)
+    for p in (k0, k1):
+        d.log("knife point", p, "lies in", [r.type for r in area.regions if r.width > 1 and r.height > 1
+                                              and r.x <= p[0] < r.x + r.width and r.y <= p[1] < r.y + r.height])
     before = counts()
 
     def knife_gesture():
@@ -390,6 +399,7 @@ def run(d):
         yield 0.2
         d.key("K", x=k0[0], y=k0[1])
         yield 0.5
+        d.log("knife: running operators", [o.bl_idname for o in d.view3d()[0].modal_operators])
         prev = k0
         for (kx, ky) in (k0, k1):
             for t in (0.25, 0.5, 0.75, 1.0):
@@ -400,7 +410,7 @@ def run(d):
             d.ev("LEFTMOUSE", "RELEASE", x=kx, y=ky)
             yield 0.25
         d.key("RET")
-        yield 0.3
+        yield 1.0
 
     def edge_count():
         with d.override():
@@ -414,7 +424,12 @@ def run(d):
         d.log("knife: Blender made no cut from the simulated clicks; the gesture is repeated once")
         d.note("knife_retry", True)
         yield from knife_gesture()
-    yield from step("K knife", ROWS["edit"], ["E"])
+    n_cut = edge_count()
+    rv.view_rotation, rv.view_perspective = view
+    yield 0.3
+    d.check("K knife: Blender made a cut", n_cut != n_edges, (n_edges, n_cut))
+    if n_cut != n_edges:
+        yield from step("K knife", ROWS["edit"], ["E"])
     with d.override():
         bpy.ops.mesh.select_all(action="DESELECT")
         bpy.ops.mesh.select_random(ratio=0.08, seed=13)

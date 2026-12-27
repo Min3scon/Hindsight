@@ -1,7 +1,7 @@
 """Round B, features: each one exercised through the real interface with hard checks.
 
 Morph History brush, Movie Mode playback, Join (and scrubbing back past it), Separate, Collection
-Filtering, and the confirmation before a stroke drops 10 or more later steps.
+Filtering, and a stroke after going back over 10 or more steps, which are kept.
 """
 import hashlib
 
@@ -74,7 +74,7 @@ def run(d):
     with d.override():
         rt.goto(bpy.context, 5)
 
-    # ---------------------------------------------------------------- truncation confirmation
+    # ---------------------------------------------------------------- many later steps are kept
     for k in range(8):
         yield from C.real_stroke(d, k)
     n = C.info(d)["len"]
@@ -84,15 +84,10 @@ def run(d):
     d.console_mark()
     yield from C.real_stroke(d, 1)
     yield 0.4
-    d.shot("branch_dialog")
-    d.check("a stroke that would drop 10+ steps is held back", C.info(d)["len"] == n and C.info(d)["pos"] == 1,
+    d.shot("later_steps_kept")
+    d.check("a stroke with 10+ later steps is recorded after them", C.info(d)["len"] == C.info(d)["pos"] == n + 1,
             C.info(d))
-    d.check("...and the mesh is put back", mesh_hash(a) == states[1])
-    d.key("RET")                                    # confirm the dialog
-    yield 0.5
-    d.check("after confirming, the later steps are dropped", C.info(d)["len"] == 1, C.info(d))
-    yield from C.real_stroke(d, 1)
-    d.check("the repeated stroke is recorded", C.info(d)["len"] == 2, C.info(d))
+    d.check("...and stays on the mesh", mesh_hash(a) != states[1])
 
     # ---------------------------------------------------------------- Movie Mode
     activate(d, a, "OBJECT")

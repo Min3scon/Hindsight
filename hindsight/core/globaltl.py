@@ -36,7 +36,8 @@ def global_groups(reg, visible=None) -> list:
     get = by.get
     for h in _visible_histories(reg, visible):
         uid = h.uid
-        for i, e in enumerate(h.entries):
+        lo, hi = h.reach()       # #309: a step no jump can cross is no position (it would stop every other history)
+        for i, e in enumerate(h.entries[lo:hi], lo):
             m = e.meta
             if isinstance(m, dict):
                 seq = m["seq"]
@@ -140,9 +141,9 @@ def plan_global_goto(reg, g: int, visible=None, groups=None, index=None) -> dict
         for h in _visible_histories(reg, visible):
             e = index.get(h.uid)
             k = bisect_left(e[0], g) if e is not None else 0
-            cur[h.uid] = e[1][k - 1] if k else 0
+            cur[h.uid] = e[1][k - 1] if k else h.reach()[0]
         return cur
-    cur = {h.uid: 0 for h in _visible_histories(reg, visible)}
+    cur = {h.uid: h.reach()[0] for h in _visible_histories(reg, visible)}
     for grp in groups[:g]:
         for _seq, hid, i in grp:
             cur[hid] = max(cur[hid], i + 1)
@@ -207,6 +208,9 @@ def _stroke(e) -> bool:
     return not (isinstance(extra, dict) and ("op" in extra or "_snapshots" in extra))
 
 
+BACK_LABEL = "Back in Global history"      # a step only so that another object stays as it was on screen
+
+
 def pivot_entry(reg, old_g: int, new_g: int, visible=None, groups=None):
     """(hist_uid, entry_index) of the step that decides which object is 'current' after a move: the
     first step of the operation the move ended on (or, going back, the one just undone)."""
@@ -218,5 +222,7 @@ def pivot_entry(reg, old_g: int, new_g: int, visible=None, groups=None):
         k = min(new_g, len(groups) - 1)
     else:
         k = max(0, min(new_g, len(groups)) - 1)
-    _seq, hid, i = groups[k][0]
+    # #755: what the person did decides, never the "Back" step of another object
+    _seq, hid, i = next((t for t in groups[k] if reg.histories[t[1]].entries[t[2]].meta.get("label") != BACK_LABEL),
+                        groups[k][0])
     return hid, i

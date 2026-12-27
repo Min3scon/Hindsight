@@ -2,8 +2,8 @@
 from __future__ import annotations
 
 import bpy
-from .. import idmap, log
-from .core import _UI_PROPS, set_struct_values, struct_values
+from .. import idmap
+from .core import refused, _UI_PROPS, set_struct_values, struct_values
 from .keys import COLL_NAMES, _RECREATED
 from .meshlists import _give_name
 from .settings import _ID_SKIP
@@ -35,6 +35,7 @@ def collection_settings(sc) -> dict:
     layers = {}
     for vl in sc.view_layers:
         rows = {}
+        _ = vl.active_layer_collection      # (a layer a jump just made has no layer_collection until this is read)
         stack = list(vl.layer_collection.children)
         while stack:
             lc = stack.pop()
@@ -70,7 +71,7 @@ def write_collection_settings(sc, rec) -> None:
                             setattr(lc, f, w)
                 stack.extend(lc.children)
     except Exception as e:
-        log.error_once(("coll_settings", str(e)), f"could not restore collection settings: {e}", e)
+        refused(("coll_settings", str(e)), f"could not restore collection settings: {e}", e)
 
 
 def collection_tree(scene) -> list:

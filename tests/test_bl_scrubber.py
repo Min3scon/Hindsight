@@ -150,8 +150,11 @@ class FakeRuntime:
     def scrub_info(self, context):
         return self.info
 
-    def goto(self, context, pos, final=True):
+    def goto(self, context, pos, final=True, compared=False):
         self.calls.append((pos, final))
+
+    def push_drag(self, context):
+        self.calls.append("push")       # a drag is one entry on Blender's undo (#578)
 
     def tag_redraw_all(self):
         self.redraws += 1
@@ -181,14 +184,15 @@ def test_drag_throttle_and_final():
         t[0] += 0.001
         d.move(None, S.x_from_pos(40, lay, 100))       # throttled, but end() uses it
         assert d.end(None, cancel=False) == 40
-        assert fake.calls[-1] == (40, True), fake.calls
+        # one jump to where it was let go, then one push for the whole drag, none before
+        assert fake.calls == [(30, False), (31, False), (40, True), "push"], fake.calls
         assert fake.redraws == 3
 
         fake.calls.clear()
         d = S._Drag(lay, fake.info)
         d.begin(None, S.x_from_pos(70, lay, 100))
         assert d.end(None, cancel=True) == 10          # cancel restores the start position
-        assert fake.calls == [(70, False), (10, True)], fake.calls
+        assert fake.calls == [(70, False), (10, True), "push"], fake.calls
     finally:
         S._runtime, S._clock = old_rt, old_clock
 

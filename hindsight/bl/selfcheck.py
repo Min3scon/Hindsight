@@ -260,7 +260,7 @@ def run_checks(retry_failed=True):
                 from . import datarec, runtime
                 from ..core.types import SETTINGS
                 thr = SETTINGS.truncation_threshold
-                SETTINGS.truncation_threshold = 0     # never ask (and never put the mesh back), as _bridge_paused
+                SETTINGS.truncation_threshold = 0     # never ask (and never put the mesh back)
                 try:
                     for uid in list(runtime._STATES):
                         ob = None

@@ -157,7 +157,6 @@ def save_load(tmp, ob, h):
 
 def bench(n, tmp):
     H.fresh()
-    SETTINGS.max_steps = 10000
     SETTINGS.memory_limit_mb = 4096
     SETTINGS.raw_steps = 64
     SETTINGS.compression = "auto"
