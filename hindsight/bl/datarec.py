@@ -2277,6 +2277,8 @@ def jump_told(depsgraph) -> None:
     """depsgraph_update_post while a jump runs: what it touched is looked at when it has ended."""
     for u in depsgraph.updates:
         x = getattr(u.id, "original", u.id)
+        if isinstance(x, bpy.types.Object) and not (u.is_updated_transform or u.is_updated_geometry):
+            continue        # (every object is told of so when a datablock comes or goes)
         adapters.value_changed(x)
         if isinstance(x, (bpy.types.Material, bpy.types.NodeTree, bpy.types.World)):
             _TOLD.add(adapters.material_changed(x))
@@ -2302,13 +2304,14 @@ def _touched(hists) -> set:
 def jump_ended(hists=None) -> None:
     """The one rule: before a jump all a person did is recorded, so what differs from the record when it has ended is the jump's
     or Blender's replay, never a person's. hists: the ids of the histories it moved; None: every datablock is read."""
+    before = {*_JUMPED}     # (still wrong, maybe, where this jump touched nothing)
     _JUMPED.clear()
-    with contextlib.suppress(Exception):
+    with _rt().suspended(), contextlib.suppress(Exception):      # (what it tells of is the jump's: nothing waits after it)
         bpy.context.view_layer.update()
     with idmap.frame():
         if hists is None:
             adapters.forget_materials()
-        for u in tracked_uids() if hists is None else tracked_uids() & _touched(hists):
+        for u in tracked_uids() if hists is None else tracked_uids() & (_touched(hists) | before):
             idb, was = idmap.find(u), _state(u).values
             if idb is not None and was and not is_linked(idb):
                 adapters.value_changed(idb)

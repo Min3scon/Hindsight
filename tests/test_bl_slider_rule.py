@@ -84,11 +84,15 @@ def attacked(name):
     was, n = which(), count()
     for k in (*range(n, -1, -1), *range(n + 1), 0, n, 0, n):
         go(k)
-        narrow = {u: dict(v) for u, v in datarec._JUMPED.items()}
         look()
         act(lambda: None)                   # an operator that changes nothing compares everything
         assert which() == was, (name, k, sorted(which() ^ was, key=str))
-        assert set(narrow) >= set(datarec._JUMPED), (name, k, "noted later than at the jump's end")
+    for k in (*range(n, -1, -1), *range(n + 1)):        # (apart: reading everything also empties the caches a narrow look relies on)
+        go(k)
+        narrow = dict(datarec._JUMPED)
+        datarec.jump_ended()
+        missed = {(u[:8], x) for a, b in ((narrow, datarec._JUMPED), (datarec._JUMPED, narrow)) for u in a for x in a[u] if a[u][x] != b.get(u, {}).get(x)}
+        assert not missed, (name, k, "the narrow look differs from reading everything", sorted(missed, key=str))
 
 
 def ready():
