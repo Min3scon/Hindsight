@@ -45,7 +45,7 @@ KINDS = {
     "custom property": (empty, plane, lambda o, t: o.__setitem__("who", t), lambda o: o["who"]),
     "instance": (plane, empty, hidden_collection, lambda o: o.instance_collection),
 }
-KNOWN = {}      # kind -> its issue: lost, and not what this file is about
+KNOWN = {"bone's shape": 751, "particle object": 1051, "instance": 1000}      # kind -> its issue: lost, and not what this file is about
 
 
 def steps(): return {(h, e.meta.get("label"), e.meta.get("t"), i) for h, x in runtime.reg().histories.items() for i, e in enumerate(x.entries)}
