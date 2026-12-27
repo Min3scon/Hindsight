@@ -22,7 +22,7 @@ def timer():
 
 
 def steps():
-    return [e.id for h in runtime.reg().histories.values() for e in h.entries]
+    return [e.seq for h in runtime.reg().histories.values() for e in h.entries]
 
 
 def curves(idb):
