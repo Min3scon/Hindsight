@@ -579,6 +579,151 @@ def test_two_materials_on_one_action():
     every_place((1, number(0.7)), (1, number(0.4, of="Two")), (20, number(0.2, of="Two")), ways=(True,))
 
 
+def test_a_number_typed_on_a_hidden_object_in_the_middle_stays():
+    """Typed while the slider stands back: one act at most, and the way to the end leaves it."""
+    start(False)
+    m = D.materials.new("Two")
+    m.use_nodes = True
+    m.node_tree.nodes.new("ShaderNodeValue")
+    ob = D.objects.new("Box2", D.meshes.new("Box2"))
+    C.collection.objects.link(ob)
+    ob.data.materials.append(m)
+    done("Ready")
+    done()
+    assert typed(0.7) == 1
+    D.objects["Box"].hide_viewport = True
+    done("Hide")
+    number(0.4, of="Two")()
+    done("Value")
+    done()
+    C.scene.frame_set(1)
+    done()
+    go(-3)
+    done()
+    go(-1)
+    done()
+    done()
+    before = steps()
+    out().default_value = 0.3
+    done("Value")
+    done()
+    made, cut = steps() - before, before - steps()
+    assert len(made) <= 1 and (made or not cut), (made, cut)
+    before = steps()
+    for at in (None, -1, None):
+        go(at)
+        done()
+        done()
+        if at is None:
+            shows(0.3)
+    assert steps() == before, (before - steps(), steps() - before)
+
+
+@both
+def test_the_same_number_typed_again_at_another_frame():
+    """Right from the start, no step made or cut. Two steps back from the END it shows 0.461: known, #1056."""
+    every_place((1, number(0.7)), (10, number(0.7)), (20, number(0.2)), ways=(True,))
+    there_and_back()
+    before = steps()
+    for at in (-1, -2, None):
+        go(at)
+        done()
+        done()
+        assert steps() == before, (at, before - steps(), steps() - before)
+
+
+@both
+def test_the_slider_at_another_frame_and_then_another_setting():
+    """Right from the start, no step made or cut. One step back from the END it shows 0.461: known, #1056."""
+    for frame in (10, 5):       # (there, and one frame change later)
+        start(not C.scene.hindsight.use_global)
+        assert typed(0.7) == 1
+        C.scene.frame_set(10)
+        done()
+        there_and_back()
+        C.scene.frame_set(frame)
+        done()
+        before = steps()
+        rough()
+        done("Roughness")
+        done()
+        assert before < steps() and len(steps() - before) == 1, (before - steps(), steps() - before)
+        before = steps()
+        for at in (-1, None, 0, -1):
+            go(at)
+            done()
+            done()
+            assert steps() == before, (at, before - steps(), steps() - before)
+        shows(0.7)
+
+
+def test_what_the_steps_hold_is_kept_until_the_next_step():
+    """Straight on the two functions: a step's old side is the number of the step before, unless that one is typed again."""
+    def rec(v):
+        return {"tree": {"node": {"Value": {"out": v}}}}
+
+    vals, k = {"k": rec(0.7)}, "k"
+    keyed._OWN.clear()
+    for played in (0.461, 0.2):         # (two frame changes, no step between)
+        keyed._take(vals, k, {"Value": played})
+    for new, old in ((rec(0.3), 0.7), (None, 0.7), (rec(0.7), 0.2)):       # (None: the material is gone)
+        changes = {k: (vals[k], new)}
+        keyed.own_numbers(vals, changes)
+        assert keyed._number(changes[k][0], "Value") == old, (new, changes)
+    keyed._OWN.clear()
+
+
+def test_the_end_of_a_material_that_is_gone_is_left_alone():
+    start(False)
+    assert typed(0.7) == 1
+    go(0)
+    assert keyed._END
+    for end, _nums, (_uid, k), st in list(keyed._END.values()):
+        for gone in (None, "gone"):
+            with mock.patch.dict(st.values, {k: gone}), mock.patch.object(keyed, "_WHOLE", [None, end[0]]):
+                keyed._TOUCHED.clear()
+                keyed.arrive()
+                assert not keyed._TOUCHED
+
+
+def test_a_jump_keeps_nothing_and_leaves_a_material_of_an_older_end():
+    start(False)
+    assert typed(0.7) == 1
+    go(0)
+    go(None)
+    assert not keyed._WHOLE and keyed._OWN      # (before the timer runs)
+    done()
+    D.objects["Box"].location.x += 1
+    done("Move")
+    done()
+    with mock.patch.object(keyed, "settle_curves", wraps=keyed.settle_curves) as looked:
+        go(-1)
+        go(None)
+    assert not looked.called
+    shows(0.7)
+    datarec.forget()
+    assert not keyed._OWN
+
+
+def test_a_node_deleted_on_a_hidden_object_in_the_middle_stops_no_jump():
+    start(False)
+    assert typed(0.7) == 1
+    D.objects["Box"].hide_viewport = True
+    done("Hide")
+    bpy.ops.mesh.primitive_cube_add()
+    done("Add")
+    done()
+    go(-3)
+    done()
+    go(-1)
+    done()
+    nt, before = D.materials["Paint"].node_tree, steps()
+    nt.nodes.remove(nt.nodes["Value"])
+    go(None)
+    done()
+    assert before <= steps()
+
+
 def test_a_number_typed_before_recording_began_stays():
     for own in (False, True):
         start(own, 0.7)
@@ -607,6 +752,10 @@ if __name__ == "__main__":
                  test_the_played_number_is_not_written_into_an_older_step, test_a_step_after_frame_changes_holds_only_what_was_done,
                  test_another_setting_after_a_frame_change, test_another_setting_seen_at_its_own_frame,
                  test_another_setting_and_then_a_number, test_a_second_keyed_node, test_there_and_back_and_then_another_setting,
-                 test_two_materials_on_one_action, test_a_number_typed_before_recording_began_stays):
+                 test_two_materials_on_one_action, test_a_number_typed_on_a_hidden_object_in_the_middle_stays,
+                 test_the_same_number_typed_again_at_another_frame, test_the_slider_at_another_frame_and_then_another_setting,
+                 test_what_the_steps_hold_is_kept_until_the_next_step, test_the_end_of_a_material_that_is_gone_is_left_alone,
+                 test_a_jump_keeps_nothing_and_leaves_a_material_of_an_older_end,
+                 test_a_node_deleted_on_a_hidden_object_in_the_middle_stops_no_jump, test_a_number_typed_before_recording_began_stays):
         H.run(test)
     H.finish()
