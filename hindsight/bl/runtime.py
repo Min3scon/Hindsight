@@ -3361,9 +3361,12 @@ def turned(was, now, name=""):
         return was if new == was else new       # (the same record, not a copy: keyed._OWN knows it by that)
     if type(was) is type(now) and isinstance(was, (list, tuple)) and len(was) == len(now):
         return type(was)(turned(a, b, name) for a, b in zip(was, now))
-    if (name in adapters.core.PATHS and isinstance(was, str) and isinstance(now, str) and was.replace("\\", "/") == now.replace("\\", "/")
-            and was.startswith("\\\\") == now.startswith("\\\\")):       # (\\ is the network, // the file's own folder)
-        return now
+    if name in adapters.core.PATHS and isinstance(was, str) and isinstance(now, str):
+        if was.replace("\\", "/") == now.replace("\\", "/") and was.startswith("\\\\") == now.startswith("\\\\"):       # (\\ is the network, // the file's own folder)
+            return now
+        if now.startswith("//") and os.path.isabs(was) and not was.startswith("//"):       # #1064: as a save writes a whole path
+            from . import persistence
+            return now if persistence._same_path(bpy.path.abspath(now.replace("\\", "/")), was) else was
     return was
 
 

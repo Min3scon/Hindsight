@@ -53,7 +53,8 @@ def volume(p):
 
 KINDS = {"image": image, "packed": lambda p: image(p).pack(), "texture": texture, "volume": volume,
          "sound": lambda p: setattr(D.sounds.load(p[:-3] + "wav"), "use_fake_user", True),
-         "clip": lambda p: setattr(D.movieclips.load(p), "use_fake_user", True)}
+         "clip": lambda p: setattr(D.movieclips.load(p), "use_fake_user", True),
+         "cache": lambda p: setattr(D.objects["O"].modifiers.new("Ca", "MESH_CACHE"), "filepath", p[:-3] + "mdd")}
 
 
 def case(kind, path, first, last, change="", seen=False):
@@ -104,6 +105,13 @@ def test_the_same_file_is_no_step():
 
 def test_the_same_file_of_other_kinds():
     assert all([case(*c) for c in OTHERS])
+
+
+def test_a_modifiers_file_the_first_save_names_from_its_folder():
+    """#1064: Blender turns the whole path into "//a.mdd" as it saves; another file there is still a change"""
+    assert all([case("cache", p, "", "p/f.blend") for p in ("{t}/p/a.png", "{t}/p/tex/a.png", "{t}/up/a.png")])
+    here = os.path.dirname(D.filepath)
+    assert runtime.turned({"filepath": here + "/a.mdd"}, {"filepath": "//b.mdd"}) == {"filepath": here + "/a.mdd"}
 
 
 def test_another_file_is_a_step():
