@@ -82,6 +82,7 @@ class HINDSIGHT_PG_scene(bpy.types.PropertyGroup):
     movie_user_camera: bpy.props.PointerProperty(
         type=bpy.types.Object, name="Camera before Movie Mode", options={'HIDDEN'},
         description="The scene camera Hindsight's camera stood in for. It is put back when Movie Mode is switched off")
+    movie_locked: bpy.props.BoolProperty(options={'HIDDEN'}, name="Lock Interface was off before Movie Mode")
     movie_prev_camera: bpy.props.StringProperty(
         name="Camera before Movie Mode (name)", default="", options={'HIDDEN'},
         description="Name of the camera to put back, in files saved by earlier builds. "

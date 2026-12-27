@@ -776,6 +776,24 @@ def test_a_change_waiting_in_sculpt_mode_survives_a_jump_back():
     H.assert_same(H.snapshot(a), end, "the change at the end")
 
 
+def test_a_scene_keeps_its_name_while_it_renders():
+    """Blender before 5.0 dies when the scene it renders is renamed: a jump over the renaming leaves the name, the timer gives it afterwards."""
+    from types import SimpleNamespace
+    from hindsight.bl import adapters, datarec, idmap
+    H.fresh()
+    sc = bpy.data.scenes.new("Before"); sc[idmap.UID_PROP] = "u-film"; idmap.note(sc, "u-film")
+    st = SimpleNamespace(values={("scene", adapters.SCENE_NAME): "After"}); real = datarec._renders_by_name
+    datarec._renders_by_name = lambda idb: True
+    try:
+        assert datarec.scene_here("u-film", sc, st) == sc and sc.name == "Before", sc.name
+        datarec.resolve_taken_names()
+        assert sc.name == "Before", "renamed at the end of the jump"
+    finally:
+        datarec._renders_by_name = real
+    datarec.name_scenes()
+    assert sc.name == "After" and "u-film" not in adapters.NAME_TAKEN, sc.name
+
+
 def test_lamps_made_on_a_frame_leave_the_camera_where_it_is():
     """#117 review 1: the frame handler makes the lamps at a step where the jump took the user's light
     away. It can't walk the history there, so framing again placed the camera from that one step (here
@@ -841,6 +859,6 @@ for f in [test_create_time_lapse_and_playback, test_off_pauses_and_keeps_keys, t
           test_a_change_waiting_to_be_recorded_survives_a_jump_back,
           test_a_stroke_at_the_end_moves_the_step_value, test_undo_of_a_followed_stroke_sticks,
           test_undo_of_a_followed_change_sticks_in_object_mode, test_an_operator_that_just_ended_survives_a_jump_back,
-          test_a_change_waiting_in_sculpt_mode_survives_a_jump_back]:
+          test_a_change_waiting_in_sculpt_mode_survives_a_jump_back, test_a_scene_keeps_its_name_while_it_renders]:
     H.run(f)
 H.finish()

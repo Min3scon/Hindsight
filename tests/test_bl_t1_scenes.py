@@ -98,6 +98,20 @@ def test_a_scene_made_changed_and_deleted():
     _walk(states, seqs)
 
 
+def test_a_window_that_shows_the_scene_gets_another_one():
+    """Going back over a scene's making removes it. Every window that showed it shows another scene then: one left
+    without a scene crashes Blender 4.2 (its own remove only looks after the window in use)."""
+    states, seqs = _run(OPS[:1])
+    win = bpy.context.window_manager.windows[0]
+    win.scene = bpy.data.scenes["Made"]
+    steps = {(u, e.seq) for u, h in runtime.reg().histories.items() for e in h.entries}
+    L.goto_after(seqs[0])
+    assert read() is None and win.scene == bpy.data.scenes["Scene"], (read(), win.scene)
+    L.goto_after(seqs[1])
+    assert read() == states[1], (read(), states[1])
+    assert {(u, e.seq) for u, h in runtime.reg().histories.items() for e in h.entries} == steps
+
+
 def test_a_scene_made_again_keeps_its_history():
     """Going back over the deletion makes the scene again with its id: its history goes on from there."""
     states, seqs = _run()
@@ -112,6 +126,247 @@ def test_a_scene_made_again_keeps_its_history():
     assert h.cursor == len(h.entries) and read()[1] == 99, (h.cursor, len(h.entries), read())
     L.goto_after(seqs[2])
     assert read() == states[2], (read(), states[2])
+
+
+def test_a_movie_keeps_the_scene_it_goes_back_over():
+    """A render waits for Movie Mode's jump, and Blender's removal of a scene waits for the render: it hung for good.
+    And Create time lapse in a scene that was made as a step removed the scene under itself."""
+    from hindsight.bl import runtime
+    states, seqs = _run(OPS[:2])
+    steps = lambda: sorted((h.uid, e.seq) for h in runtime.reg().histories.values() for e in h.entries)
+    was = steps()
+    for _ in range(2):
+        for seq, want in ((seqs[0], ()), (seqs[-1], ("MadeEmpty", "MadeTri"))):
+            runtime.goto._movie = True          # as Movie Mode shows a frame
+            try:
+                L.goto_after(seq)
+            finally:
+                runtime.goto._movie = False
+            sc = bpy.data.scenes.get("Made")
+            assert sc is not None and tuple(sorted(o.name for o in sc.objects)) == want, (sc, want)
+            L.tick_like("look")
+            assert steps() == was, "looking at the kept scene made or cut a step"
+    assert read() == states[-1], (read(), states[-1])
+    _walk(states, seqs, "after the movie")      # any other jump removes it and makes it again
+
+
+def test_blenders_undo_and_redo_of_a_movies_way_over_a_kept_scene():
+    """Blender's undo of Create time lapse in a scene that was made as a step: an object with one step of its own took
+    it for that step and Blender's redo couldn't take it back, so the last frame showed the object without it."""
+    states, seqs = _run(OPS[:2])
+    steps = lambda: sorted((h.uid, e.seq) for h in runtime.reg().histories.values() for e in h.entries)
+    was = steps()
+    bpy.ops.ed.undo_push(message="before")
+    runtime.goto._movie = True          # as Movie Mode shows a frame
+    try:
+        L.goto_after(seqs[0])
+        bpy.ops.ed.undo_push(message="Create time lapse")
+        L.tick_like("first frame")
+        for go in (bpy.ops.ed.undo, bpy.ops.ed.redo):
+            go()
+            L.tick_like("look")
+        L.goto_after(seqs[-1])
+    finally:
+        runtime.goto._movie = False
+    L.tick_like("last frame")
+    assert steps() == was, "a step was made or lost"
+    assert read() == states[-1], (read(), states[-1])
+
+
+def test_a_change_after_blenders_undo_of_create_time_lapse_cuts_no_step():
+    """The cursors stayed at the start with everything shown, so the next change of an object cut all its steps. Also
+    when frames were played in between, which move the cursors on, and in a scene that was made as a step."""
+    for own in (False, True):
+        L.fresh_scene()
+        L.track_all()
+        L.tick_like("baseline")
+        if own:
+            bpy.context.window.scene = bpy.data.scenes.new("Own")
+            L.tick_like("New Scene")
+        bpy.context.scene.hindsight.use_global = True
+        bpy.ops.mesh.primitive_cube_add()
+        cube = bpy.context.object.name
+        L.tick_like("Add Cube")
+        for x in (1.0, 2.0):
+            bpy.data.objects[cube].location.x = x
+            L.tick_like("Move")
+        steps = lambda: {(h.uid, e.seq) for h in runtime.reg().histories.values() for e in h.entries}
+        was = steps()
+        bpy.ops.ed.undo_push(message="before")
+        assert bpy.ops.hindsight.create_time_lapse() == {"FINISHED"}
+        bpy.ops.ed.undo_push(message="Create time lapse")
+        for frame in (1, 3):
+            bpy.context.scene.frame_set(frame)
+            bpy.ops.ed.undo()
+            L.tick_like("look")
+            assert steps() == was and bpy.data.objects[cube].location.x == 2.0, (own, frame)
+            assert all(h.cursor == len(h.entries) for h in runtime.reg().histories.values()), (own, frame)
+            bpy.ops.ed.redo()
+            L.tick_like("look")
+            assert steps() == was and runtime.scrub_info(bpy.context)["pos"] == 0, (own, frame)
+        bpy.ops.ed.undo()
+        bpy.data.objects[cube].location.z = 3.0
+        L.tick_like("a change")
+        assert was < steps() and len(steps()) == len(was) + 1, (own, was - steps())
+
+
+def _lapse_of(change, shape, n=5):
+    """n changes of a cube that was there from the start, then Create time lapse with a step on each frame. What the
+    cube showed at every step."""
+    L.fresh_scene()
+    bpy.ops.mesh.primitive_cube_add()
+    bpy.context.object.name = "Filmed"
+    L.track_all()
+    L.tick_like("baseline")
+    bpy.context.scene.hindsight.use_global = True
+    bpy.context.scene.hindsight.frames_per_step = 1
+    shows = [shape()]
+    for i in range(n):
+        change(i)
+        L.tick_like("Change")
+        shows.append(shape())
+    assert runtime.scrub_info(bpy.context)["len"] == n, runtime.scrub_info(bpy.context)
+    bpy.ops.ed.undo_push(message="before")
+    assert bpy.ops.hindsight.create_time_lapse() == {"FINISHED"}
+    bpy.ops.ed.undo_push(message="Create time lapse")
+    return shows
+
+
+def _undo_of_frames(change, shape):
+    n = 5
+    for frames in ((2,), (4,), (6, 3, 1, 5)):
+        shows = _lapse_of(change, shape, n)
+        ids = {(h.uid, e.seq) for h in runtime.reg().histories.values() for e in h.entries}
+
+        def right(want, what):
+            bpy.context.view_layer.update()
+            L.tick_like("look")
+            pos = runtime.scrub_info(bpy.context)["pos"]
+            assert (pos, shape()) == (want, shows[want]), (frames, what, "slider", pos, "not", want, shape())
+
+        for f in frames:
+            bpy.context.scene.frame_set(f)
+            bpy.ops.ed.undo_push(message="Change Frame")
+            right(f - 1, f"frame {f}")
+        back = (1, *frames)
+        for f in reversed(back[:-1]):
+            bpy.ops.ed.undo()
+            right(f - 1, f"Ctrl+Z to frame {f}")
+        bpy.ops.ed.undo()
+        right(n, "Ctrl+Z of Create time lapse")
+        bpy.ops.ed.redo()
+        right(0, "Create time lapse again")
+        for f in frames:
+            bpy.ops.ed.redo()
+            right(f - 1, f"Ctrl+Shift+Z to frame {f}")
+        for f in range(1, n + 2):
+            bpy.context.scene.frame_set(f)
+            right(f - 1, f"the film's frame {f}")
+        assert ids == {(h.uid, e.seq) for h in runtime.reg().histories.values() for e in h.entries}, "the steps"
+
+
+def test_blenders_undo_of_a_frame_takes_slider_and_strokes_together():
+    """A stroke changes no recorded value, so the undo of any frame was taken for the undo of Create time lapse: the
+    slider went to the end and the mesh to an earlier step, and later frames showed shapes it never had."""
+    def stroke(i):
+        me = bpy.data.objects["Filmed"].data
+        me.vertices[i].co.z += 1.0
+        me.update()
+
+    _undo_of_frames(stroke, lambda: [round(v.co.z, 3) for v in bpy.data.objects["Filmed"].data.vertices])
+
+
+def test_blenders_undo_of_a_frame_over_several_steps_takes_the_slider_along():
+    """A frame two or more steps away is beside no neighbour of the cursor: it stayed, and the next change cut steps
+    that were shown."""
+    def move(i):
+        bpy.data.objects["Filmed"].location.x = i + 1.0
+
+    _undo_of_frames(move, lambda: bpy.data.objects["Filmed"].location.x)
+
+
+def test_blenders_undo_of_a_frame_goes_to_the_step_the_scene_says():
+    """There and back, two steps look the same: the slider went to the wrong one of the two."""
+    def move(i):
+        bpy.data.objects["Filmed"].location.x = 1.0 + i % 2
+
+    _undo_of_frames(move, lambda: bpy.data.objects["Filmed"].location.x)
+
+
+def test_a_step_made_in_movie_mode_stays_after_an_undo_of_a_later_frame():
+    """Blender keeps its undo before the timer moves the Step value onto the new step: the slider went one step short,
+    and the next change cut the new one."""
+    def move():
+        bpy.data.objects["Filmed"].location.y += 7.0
+
+    def stroke():
+        me = bpy.data.objects["Filmed"].data
+        me.vertices[7].co.z += 3.0
+        me.update()
+
+    def shape():
+        ob = bpy.data.objects["Filmed"]
+        return ob.location.x, ob.location.y, ob.data.vertices[7].co.z
+
+    for act in (move, stroke):
+        for back in (2, 5):
+            _lapse_of(lambda i: setattr(bpy.data.objects["Filmed"].location, "x", i + 1.0), shape)
+            bpy.context.scene.frame_set(6)
+            bpy.ops.ed.undo_push(message="Change Frame")
+            L.tick_like("look")
+            act()
+            bpy.context.view_layer.update()
+            bpy.ops.ed.undo_push(message="Change")
+            L.tick_like("Change")
+            want = shape()
+            bpy.context.scene.frame_set(back)
+            bpy.ops.ed.undo_push(message="Change Frame")
+            L.tick_like("look")
+            bpy.ops.ed.undo()
+            bpy.context.view_layer.update()
+            L.tick_like("look")
+            ids = {(h.uid, e.seq) for h in runtime.reg().histories.values() for e in h.entries}
+            assert (runtime.scrub_info(bpy.context)["pos"], shape()) == (6, want), (act.__name__, back, runtime.scrub_info(bpy.context), shape())
+            bpy.data.objects["Filmed"].location.z = 5.0
+            L.tick_like("Later")
+            assert ids <= {(h.uid, e.seq) for h in runtime.reg().histories.values() for e in h.entries}, (act.__name__, back, "a step is gone")
+
+
+def test_a_change_after_blenders_undo_of_a_frame_change_cuts_no_shown_step():
+    """Frame 1 stands before the scene was made. Blender's undo of going there brings a later step back, and the cursors
+    stayed at the start: the next change of an object cut the steps it shows."""
+    L.fresh_scene()
+    L.track_all()
+    L.tick_like("baseline")
+    bpy.context.window.scene = bpy.data.scenes.new("Own")
+    L.tick_like("New Scene")
+    bpy.context.scene.hindsight.use_global = True
+    bpy.context.scene.hindsight.frames_per_step = 1
+    bpy.ops.mesh.primitive_cube_add()
+    cube = bpy.context.object.name
+    L.tick_like("Add Cube")
+    for x in (1.0, 2.0):
+        bpy.data.objects[cube].location.x = x
+        L.tick_like("Move")
+    bpy.ops.ed.undo_push(message="before")
+    assert bpy.ops.hindsight.create_time_lapse() == {"FINISHED"}
+    bpy.ops.ed.undo_push(message="Create time lapse")
+    n = runtime.scrub_info(bpy.context)["len"]
+    bpy.context.scene.frame_set(n)      # the last step but one
+    bpy.ops.ed.undo_push(message="Change Frame")
+    L.tick_like("look")
+    shown = {(h.uid, e.seq) for h in runtime.reg().histories.values() for e in h.entries[:h.cursor]}
+    assert bpy.data.objects[cube].location.x == 1.0
+    bpy.context.scene.frame_set(1)
+    bpy.ops.ed.undo_push(message="Change Frame")
+    L.tick_like("look")
+    bpy.ops.ed.undo()
+    L.tick_like("look")
+    assert bpy.data.objects[cube].location.x == 1.0
+    bpy.data.objects[cube].location.z = 3.0
+    L.tick_like("a change")
+    left = {(h.uid, e.seq) for h in runtime.reg().histories.values() for e in h.entries}
+    assert shown <= left, shown - left
 
 
 def test_the_first_scene_deleted():
@@ -452,7 +707,16 @@ def test_the_window_layout_cant_be_put_back():
 
 if __name__ == "__main__":
     H.run(test_a_scene_made_changed_and_deleted)
+    H.run(test_a_window_that_shows_the_scene_gets_another_one)
     H.run(test_a_scene_made_again_keeps_its_history)
+    H.run(test_a_movie_keeps_the_scene_it_goes_back_over)
+    H.run(test_blenders_undo_and_redo_of_a_movies_way_over_a_kept_scene)
+    H.run(test_a_change_after_blenders_undo_of_create_time_lapse_cuts_no_step)
+    H.run(test_a_change_after_blenders_undo_of_a_frame_change_cuts_no_shown_step)
+    H.run(test_blenders_undo_of_a_frame_takes_slider_and_strokes_together)
+    H.run(test_blenders_undo_of_a_frame_over_several_steps_takes_the_slider_along)
+    H.run(test_blenders_undo_of_a_frame_goes_to_the_step_the_scene_says)
+    H.run(test_a_step_made_in_movie_mode_stays_after_an_undo_of_a_later_frame)
     H.run(test_the_first_scene_deleted)
     H.run(test_a_deleted_scene_comes_back_after_save_and_reload)
     H.run(test_a_scene_made_again_while_another_holds_its_name)
