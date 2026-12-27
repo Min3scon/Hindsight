@@ -8,7 +8,7 @@ import struct
 from itertools import repeat
 from ...core.types import MISSING
 from .. import idmap, log
-from .drivers import animated_slots, with_current, without_driven
+from .drivers import animated_slots, lost_sockets, with_current, without_driven
 from .keys import ANIMATED, ANIM_KEY, SNAP_PREFIX
 
 
@@ -337,8 +337,8 @@ def _without_animated(a, b, path="") -> bool:
     """True if a and b differ outside what an animation sets (ANIMATED, at any depth)."""
     if a == ANIMATED or b == ANIMATED or same(a, b, path):
         return False
-    if isinstance(a, dict) and isinstance(b, dict) and "links" in a and "links" in b:
-        a, b = _lost_sockets(a, b)
+    if isinstance(a, dict) and isinstance(b, dict):
+        a, b = lost_sockets(a, b)
     if isinstance(a, dict) and isinstance(b, dict) and a.keys() ^ b.keys() <= _MAY_LACK.keys():
         return any(_without_animated(a.get(k, _MAY_LACK.get(k)), b.get(k, _MAY_LACK.get(k)), path)
                    and not _no_slot(k, a, b, path) for k in a.keys() | b.keys())
@@ -347,19 +347,6 @@ def _without_animated(a, b, path="") -> bool:
             a, b = ([x for x in rows if not _partly_driven(x)] for rows in (a, b))
         return len(a) != len(b) or any(map(_without_animated, a, b, repeat(path)))
     return True
-
-
-def _lost_sockets(a: dict, b: dict) -> tuple:
-    """Two records of a node tree, both without the sockets and links of a group node whose group is gone where one of
-    them has no input value there: Blender 4.2 drops its sockets on opening the file, nobody changed them (#426)."""
-    na, nb = a.get("node") or {}, b.get("node") or {}
-    gone = {n for n in na.keys() & nb.keys() if not ("in" in na[n] and "in" in nb[n])
-            and all((r.get("props") or {}).get("node_tree") == {"ref": None} for r in (na[n], nb[n]))}
-    if not gone:
-        return a, b
-    return tuple({**t, "node": {n: {k: v for k, v in r.items() if n not in gone or k not in ("in", "out")}
-                                for n, r in t["node"].items()},
-                  "links": [x for x in t["links"] if x[0] not in gone and x[2] not in gone]} for t in (a, b))
 
 
 def _partly_driven(row) -> bool:
