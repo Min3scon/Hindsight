@@ -11,13 +11,13 @@ from ...core import codec
 from ...core.types import MISSING
 from .. import idmap, log
 from . import core, materials
-from .core import refused, note_name
+from .core import HELD, SHOWN, keep_paint, note_name, refused, set_aside, take_again
 from .idprops import _ID_EMPTY4, _ID_EMPTY5, id_props, write_id_props
 from .keys import (
     COLL_NAMES, DNA_PREFIX, IDPROPS_KEY, INV_GROUPS, INV_LOOSE, LMAT_PREFIX, LOOSE_PREFIXES, LPROPS_PREFIX,
     LWORLD_PREFIX, META_PREFIX, NG_PREFIX, SNAP_PREFIX, SYSPROPS_KEY, TEXT_PREFIX, _MAT_CACHE)
 from .materials import group_owner_map, material_owner_map, write_material
-from .snapdigest import _DINFO, _digest, _dna_digest, _dna_info, _heads  # noqa: F401 (tests)
+from .snapdigest import state_of, take_state, _DINFO, _digest, _dna_digest, _dna_info, _heads  # noqa: F401 (tests)
 
 
 LOOSE_READ_MAX = 32        # unused materials and worlds read again per operation, in turn (see forget_loose_data)
@@ -53,10 +53,11 @@ def _unused(idb) -> bool:
     return idb.library is None and idb.users - int(bool(idb.use_fake_user)) <= 0
 
 
-def _remove(coll: str, idb) -> None:
-    """Remove a datablock from the file (cache files and paint curves have no remove(): batch_remove)."""
+def _remove(coll: str, idb, aside: bool = False) -> None:
+    """Remove a datablock from the file (cache files and paint curves have no remove(): batch_remove), or set it aside."""
     c = getattr(bpy.data, coll)
-    c.remove(idb) if hasattr(c, "remove") else bpy.data.batch_remove([idb])
+    if not (aside and set_aside(coll, idb, state_of(_SNAPS.get(idb.get(idmap.UID_PROP), (0, None))[1]))):
+        c.remove(idb) if hasattr(c, "remove") else bpy.data.batch_remove([idb])
 
 
 def _ids(name: str):
@@ -72,7 +73,7 @@ def _ids(name: str):
         # the collection's own blocks only if that gets slow
         return [c for c in coll if c.users and c.as_pointer() not in held]
     if name not in _WHEN_UNUSED or not len(coll):
-        return coll
+        return [i for i in coll if not i.name.startswith(HELD)] if name in SHOWN else coll
     users, fake = np.empty(len(coll), np.int32), np.empty(len(coll), bool)
     coll.foreach_get("users", users)
     coll.foreach_get("use_fake_user", fake)
@@ -283,14 +284,6 @@ def _load_snapshot(uid, rec, values, recorded):
     return got
 
 
-def _keep_paint(old, new) -> None:
-    """A snapshot holds no pixels of an image painted and not saved: its copy gets them."""
-    if isinstance(old, bpy.types.Image) and old.is_dirty and len(old.pixels) == len(new.pixels) > 0:
-        px = np.empty(len(old.pixels), np.float32)
-        old.pixels.foreach_get(px)
-        new.pixels.foreach_set(px)
-
-
 def _snapshots_back(values: dict, recorded=None, replace: bool = False, colls: bool = False) -> None:
     """D154: a file-level datablock deleted since is made again from its snapshot, with its id (before the
     other writers). replace: after them, one that still differs from its snapshot is replaced by it (what
@@ -298,7 +291,7 @@ def _snapshots_back(values: dict, recorded=None, replace: bool = False, colls: b
     colls: collections only, both ways, after the scene's objects (D179: a snapshot brought along an object
     not made again yet as a copy); without it, no collection."""
     from .. import multires
-    for path, rec in values.items():
+    for path, rec in sorted(values.items(), key=lambda x: not (isinstance(x[1], list) and x[1][:1] == ["images"])):     # (a texture needs its image)
         if (not path.startswith(SNAP_PREFIX) or not isinstance(rec, list) or len(rec) < 5
                 or (rec[0] == "collections") != colls):
             continue
@@ -309,21 +302,23 @@ def _snapshots_back(values: dict, recorded=None, replace: bool = False, colls: b
             continue
         _LOOSE_GONE.pop(uid, None)
         try:
+            raw = _unb64(rec[2])
+            want = _digest(raw, multires.blend_blocks(raw), _DINFO.get(rec[1], ((), {})))
             if old is not None:
                 now = _take(rec[0], old, None, bool(c is not None and c[3]))
-                raw = _unb64(rec[2])
-                if now[2] == _digest(raw, multires.blend_blocks(raw), _DINFO.get(rec[1], ((), {}))):
+                if now[2] == want:
                     now[1] = rec
                     _SNAPS[uid] = now
                     continue
-            new = _load_snapshot(uid, rec, values, recorded)
+            new = (take_state(uid, rec, old, lambda x: _take(rec[0], x, None, False)[2] == want)
+                   or _load_snapshot(uid, rec, values, recorded))
             if new is None:
                 continue
             if old is not None:
-                _keep_paint(old, new)
+                keep_paint(old, new)
                 old.user_remap(new)
                 idmap.unnote(old)
-                _remove(rec[0], old)
+                _remove(rec[0], old, True)
             new[idmap.UID_PROP] = uid
             idmap.note(new, uid)
             if new.name != rec[3]:
@@ -445,7 +440,7 @@ def _make_loose_again(values: dict, recorded=None) -> None:
                 continue
             try:
                 coll = getattr(bpy.data, _LOOSE_COLL[kind])
-                idb = coll.new(meta[1], meta[3]) if kind == "ng" else coll.new(meta[1])
+                idb = take_again(uid, meta[1]) or (coll.new(meta[1], meta[3]) if kind == "ng" else coll.new(meta[1]))
                 idb[idmap.UID_PROP] = uid
                 idmap.note(idb, uid)
                 note_name(idb, meta[1])
@@ -479,14 +474,13 @@ def _queue_loose_removals(sc, values: dict) -> None:
         want = set(want)
         for kind in kinds:
             for idb in list(getattr(bpy.data, _LOOSE_COLL.get(kind, kind), ())):   # (4.2: no annotations)
-                if idb.library is not None or (kind == "tx" and idb.name == TEXT_NAME):
+                if idb.library is not None or idb.name.startswith(HELD) or (kind == "tx" and idb.name == TEXT_NAME):
                     continue
                 u = idmap.uid_of(idb)
                 if u and u not in want:
                     if values.get(META_PREFIX + u) is MISSING and not idb.asset_data:       # (made again, it has no asset mark: #941)
                         _KEPT.pop(u, None)          # back over the step that kept it (the list alone may be older than that)
                     _LOOSE_GONE[u] = "lw" if isinstance(idb, bpy.types.World) else kind
-
 
 
 def _queue_left_action(ob, recorded) -> None:
@@ -553,7 +547,7 @@ def flush_loose_removals() -> bool:
     stays = False
     if not _LOOSE_GONE:
         return stays
-    todo = dict(_LOOSE_GONE)
+    todo = dict(sorted(_LOOSE_GONE.items(), key=lambda x: x[1] == "images"))     # (after the textures that use them)
     _LOOSE_GONE.clear()
     for uid, kind in todo.items():
         idb = idmap.find(uid)
@@ -573,7 +567,8 @@ def flush_loose_removals() -> bool:
             if kind == "actions":
                 with contextlib.suppress(Exception):
                     _LEFT[uid] = _take(kind, idb, None, False)[1]
-            _remove(_LOOSE_COLL.get(kind, kind), idb)
+            # (its id stays noted: Blender's undo can bring it back without one)
+            _remove(_LOOSE_COLL.get(kind, kind), idb, True)
         except Exception as e:
             log.error_once(("loose_rm", uid, str(e)), f"could not take away {getattr(idb, 'name', uid)}: {e}", e)
     return stays

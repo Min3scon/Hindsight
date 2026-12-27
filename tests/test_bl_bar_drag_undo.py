@@ -198,7 +198,282 @@ def test_an_undo_that_ends_in_a_mode_loses_no_step():
     in_a_mode("EDIT", False)
 
 
+def test_what_blender_makes_a_picture_of_is_set_aside_not_removed():
+    """#1035: Blender's preview thread reads on in a removed datablock: one with a preview stays, hidden, without a user."""
+    import os
+    import tempfile
+    from hindsight.bl import idmap
+    from hindsight.bl.adapters import core, loose, materials
+    m, im, plain = bpy.data.materials.new("Seen"), bpy.data.images.new("Pic", 4, 4), bpy.data.materials.new("Unseen")
+    m.use_nodes = True
+    m.node_tree.nodes.new("ShaderNodeTexImage").image = im
+    m.use_fake_user = True
+    u, sid = idmap.uid_of(m, create=True), m.session_uid
+    idmap.uid_of(im, create=True)
+    m.preview_ensure()
+    im.preview_ensure()
+    rec = materials.material_record(m)
+    loose._remove("materials", plain, True)
+    assert "Unseen" not in bpy.data.materials, "no picture of this one: it goes"
+    loose._remove("materials", m, True)
+    assert m.users == 0 and im.users == 0 and "Seen" not in bpy.data.materials, "its name and what it used are free"
+    loose._remove("images", im, True)
+    assert "Pic" not in bpy.data.images and m not in loose._loose_mats() and im not in list(loose._ids("images"))
+    path = os.path.join(tempfile.mkdtemp(), "saved.blend")
+    bpy.ops.wm.save_as_mainfile(filepath=path, copy=True)
+    with bpy.data.libraries.load(path) as (there, _):
+        left = [n for n in (*there.materials, *there.images) if n.startswith(core.HELD)]
+    assert not left, f"in the saved file: {left}"
+    materials.write_material(u, rec, "materials")
+    assert (m.name, m.session_uid, len(bpy.data.materials)) == ("Seen", sid, len({x.name for x in bpy.data.materials}))
+    assert idmap.find(u) == m and any(n.type == "TEX_IMAGE" for n in m.node_tree.nodes), "the way forward takes the same one"
+
+
+def test_an_image_a_texture_and_a_light_are_taken_again_as_they_were():
+    """#1035: made anew from its snapshot an image could differ from the recorded one: a step nobody made. The same ones come
+    back, and a picture painted on has at each place the pixels it had there."""
+    H.fresh()
+    prefs.FORCE["record_scope"], prefs.FORCE["record_texture_painting"] = "EVERYTHING", True
+    ob = H.make_mesh(8, name="O")
+    H.enter(ob, "TEXTURE_PAINT")        # (4.2 makes its brush now, not in between)
+    H.enter(ob, "OBJECT")
+    C.view_layer.update()
+    L.track_all()
+    datarec.finish_operation("set up")
+    look()
+    C.scene.hindsight.use_global = True
+
+    def make():
+        im, t, li = bpy.data.images.new("Photo", 4, 4), bpy.data.textures.new("Tex", "IMAGE"), bpy.data.lights.new("Li", "SPOT")
+        m = bpy.data.materials.new("Mat")
+        m.use_nodes = True
+        m.node_tree.nodes.new("ShaderNodeTexImage").image = t.image = im
+        ob.data.materials.append(m)
+        t.use_fake_user = li.use_fake_user = True
+        for x in (im, t, li, m):
+            x.preview_ensure()
+
+    def them():
+        return [(x.name, x.session_uid, x.users, x.use_fake_user) for x in (
+            bpy.data.images["Photo"], bpy.data.textures["Tex"], bpy.data.lights["Li"], bpy.data.materials["Mat"])]
+    u = RealUndo()
+    try:
+        u.op("make", make)
+        made, one = them(), runtime.scrub_info(C)["len"]
+        assert bpy.data.textures["Tex"].image == bpy.data.images["Photo"]
+        u.op("move", lambda: T.translate("O", (0, 0, 1)).run())
+        before, n = ids(), runtime.scrub_info(C)["len"]
+        bar([0, n])
+        assert ids() == before and them() == made, f"{them()}, not {made}"
+        assert bpy.data.textures["Tex"].image == bpy.data.images["Photo"]
+        for way in ("undo", "redo"):
+            label, problems = u.move(way)
+            assert not problems and ids() == before, f"{way} to '{label}': {problems}"
+        u.op("move", lambda: T.translate("O", (0, 0, 1)).run())
+        assert sum(map(len, ids().values())) == sum(map(len, before.values())) + 1, "one move, one step"
+    finally:
+        u.close()
+    im, ob = bpy.data.images["Photo"], bpy.data.objects["O"]      # (new after an undo)
+    H.enter(ob, "TEXTURE_PAINT")
+    look()
+    n, seen = runtime.scrub_info(C)["len"], {}
+    seen[n] = seen[one] = list(im.pixels)
+    for k in (1, 2):
+        im.pixels = [k / 4] * 64
+        im.update()
+        assert H.commit(ob) is not None, "the stroke made no step"
+        look()
+        seen[runtime.scrub_info(C)["len"]] = list(im.pixels)
+    H.enter(ob, "OBJECT")
+    look()
+    before = ids()
+    for path in ([0, one], [n + 1], [0, n + 2], [0, n], [n + 2], [0, n + 1]):
+        bar(path)
+        assert runtime.scrub_info(C)["pos"] == path[-1] and ids() == before, f"{path}: at {runtime.scrub_info(C)['pos']}, {ids()}, not {before}"
+        assert list(bpy.data.images["Photo"].pixels) == seen[path[-1]], f"{path}: other pixels"
+    assert len(seen) == 4 and len({str(v) for v in seen.values()}) == 3
+
+
+def aside():
+    from hindsight.bl.adapters.core import HELD
+    return [f"{c} {x.name}" for c in ("images", "textures", "lights", "materials") for x in getattr(bpy.data, c) if x.name.startswith(HELD)]
+
+
+def two_objects(wide):
+    H.fresh()
+    prefs.FORCE["record_scope"], prefs.FORCE["record_texture_painting"] = "EVERYTHING", False
+    for name in "AB":
+        H.make_mesh(8, name=name)
+    C.view_layer.update()
+    L.track_all()
+    datarec.finish_operation("set up")
+    look()
+    C.scene.hindsight.use_global = wide
+    C.view_layer.objects.active = bpy.data.objects["A"]
+    look()
+
+
+def test_there_and_back_over_a_change_sets_one_copy_aside():
+    """#1035: every trip over a change of an image, texture or light with a preview left two more copies set aside."""
+    two_objects(True)
+    D = bpy.data
+
+    def make():
+        for x in (D.lights.new("Li", "SPOT"), D.images.new("Im", 4, 4), D.textures.new("Te", "CLOUDS")):
+            x.use_fake_user = True
+            x.preview_ensure()
+
+    def change(k):
+        D.lights["Li"].energy, D.images["Im"].alpha_mode, D.textures["Te"].noise_scale = 70 + k, ("PREMUL", "NONE")[k], 1.5 + k
+
+    def them():
+        return [D.lights["Li"].energy, D.images["Im"].alpha_mode, D.textures["Te"].noise_scale] + [
+            (x.name, x.use_fake_user, x.users) for c in (D.lights, D.images, D.textures) for x in c if not x.name.startswith(".")]
+    u, seen = RealUndo(), {}
+    try:
+        for name, fn in (("make", make), ("change", lambda: change(0)), ("change again", lambda: change(1))):
+            u.op(name, fn)
+            seen[runtime.scrub_info(C)["len"]] = them()
+        before, (one, two, n) = ids(), seen
+        for _ in range(4):
+            for path in ([n, two], [two, n]):
+                bar(path)
+                assert them() == seen[path[-1]] and ids() == before, f"{path}: {them()}, not {seen[path[-1]]}"
+        assert len(aside()) == 3, f"one change, one copy of each: {aside()}"
+        for _ in range(4):
+            for path in ([n, two, one], [one, n], [n, 0], [0, one], [one, 0], [0, n]):
+                bar(path)
+                assert ids() == before and (not path[-1] or them() == seen[path[-1]]), f"{path}: {them()}"
+        assert len(aside()) <= 6, f"no more than the states there were: {aside()}"
+        D.images["Im"].pixels = [0.5] * 64          # painted, no stroke recorded: back over the making it is as it was made
+        D.images["Im"].update()
+        im = D.images["Im"].session_uid
+        bar([n, 0, n])                              # (to the same state: the painted one itself is taken again)
+        assert D.images["Im"].session_uid == im and list(D.images["Im"].pixels)[:4] == [0, 0, 0, 1], list(D.images["Im"].pixels)[:4]
+    finally:
+        u.close()
+
+
+def test_a_persons_action_is_left_alone():
+    """#1035: a light with a preview is set aside, its action isn't: it keeps its name, keys and fake user, and is in the saved file."""
+    import os
+    import tempfile
+    D = bpy.data
+    KEYS = [(1, 10), (50, 500)]
+
+    def light(name="Li"):
+        li = D.lights.new(name, "SPOT")
+        li.use_fake_user = True
+        li.preview_ensure()
+
+    def keys(shield):
+        li = D.lights["Li"]
+        for f, v in KEYS:
+            li.energy = v
+            li.keyframe_insert("energy", frame=f)
+        li.animation_data.action.use_fake_user = shield
+
+    def colour():
+        D.lights["Li"].color = (1, .5, .25)
+
+    def of(a):
+        curves = a.layers[0].strips[0].channelbags[0].fcurves if hasattr(a, "layers") else a.fcurves
+        return [tuple(k.co) for c in curves for k in c.keyframe_points]
+
+    def pick():
+        light("Li2")
+        a = D.actions["LiAction"]
+        ad = D.lights["Li2"].animation_data_create()
+        ad.action = a
+        if hasattr(a, "slots"):
+            ad.action_slot = a.slots[0]
+
+    def saved():
+        """the actions in the saved file: name -> keys"""
+        path = os.path.join(tempfile.mkdtemp(), "saved.blend")
+        bpy.ops.wm.save_as_mainfile(filepath=path, copy=True)
+        with D.libraries.load(path) as (there, here):
+            names = list(there.actions)
+            here.actions = list(names)
+        got = {n: of(a) for n, a in zip(names, here.actions)}
+        for a in here.actions:
+            D.actions.remove(a)
+        return got
+    for shield in (True, False):
+        two_objects(True)
+        u = RealUndo()
+        try:
+            u.op("make", light)
+            none = runtime.scrub_info(C)["len"]
+            u.op("keys", lambda: keys(shield))
+            one = runtime.scrub_info(C)["len"]
+            if shield:                              # back before the keys, something else done there
+                bar([one, none])
+                a = D.actions["LiAction"]
+                assert a.use_fake_user and of(a) == KEYS, f"{a} {a.use_fake_user} {of(a)}"
+                u.op("colour", colour)
+                assert D.actions["LiAction"].use_fake_user and saved() == {"LiAction": KEYS}, f"in the file: {saved()}"
+                continue
+            u.op("colour", colour)
+            before, n = ids(), runtime.scrub_info(C)["len"]
+            for path in ([n, one], [one, n], [n, none], [none, n], [n, one]):
+                bar(path)
+                li = D.lights["Li"]
+                a = li.animation_data and li.animation_data.action
+                assert ids() == before and (of(a) if a else []) == (KEYS if path[-1] != none else []), f"{path}: {ids()} {a}"
+            D.orphans_purge(do_local_ids=True, do_linked_ids=True, do_recursive=False)
+            look()
+            for path in ([one, n], [n, none], [none, one]):
+                bar(path)
+                assert ids() == before, f"purged, {path}: {ids()}, not {before}"
+            u.op("pick", pick)
+            assert of(D.lights["Li2"].animation_data.action) == KEYS
+            there = saved()
+            assert D.lights["Li2"].animation_data.action.name in there and all(k == KEYS for k in there.values()), f"in the file: {there}"
+        finally:
+            u.close()
+
+
+def test_a_material_set_aside_is_in_no_other_objects_slot():
+    """#1035: A's slider back over the making of a material B used too: B's slot got the empty one set aside."""
+    two_objects(False)
+    D = bpy.data
+
+    def act(name):
+        C.view_layer.objects.active = D.objects[name]
+        look()
+
+    def make():
+        m = D.materials.new("Red")
+        m.use_nodes, m.diffuse_color = True, (1, 0, 0, 1)
+        m.preview_ensure()
+        D.objects["A"].data.materials.append(m)
+
+    def blue():
+        D.objects["B"].data.materials[0] = D.materials.new("Blue")
+    u = RealUndo()
+    try:
+        u.op("make", make)
+        act("B")
+        u.op("give", lambda: D.objects["B"].data.materials.append(D.materials["Red"]))
+        u.op("other", blue)
+        before, n = ids(), runtime.scrub_info(C)["len"]
+        act("A")
+        a = runtime.scrub_info(C)["len"]
+        bar([a, 0])
+        act("B")
+        bar([n, n - 1])
+        assert len(aside()) == 1 and D.objects["B"].data.materials[0] is None, D.objects["B"].data.materials[0]
+        act("A")
+        bar([0, a])
+        red = D.materials["Red"]
+        assert D.objects["A"].data.materials[0] == red == D.objects["B"].data.materials[0] and not aside(), "both have it again"
+        assert tuple(red.diffuse_color) == (1, 0, 0, 1) and len(red.node_tree.nodes) == 2 and ids() == before
+    finally:
+        u.close()
+
+
 if __name__ == "__main__":
-    for t in (test_an_undo_that_ends_in_a_mode_loses_no_step, test_undo_history_to_a_place_no_step_shows, test_a_mode_seen_inside_an_undo_makes_no_step, test_there_and_back, test_to_the_start, test_one_step_back, test_there_and_back_over_moves_is_no_entry):
+    for t in (test_a_persons_action_is_left_alone, test_there_and_back_over_a_change_sets_one_copy_aside, test_a_material_set_aside_is_in_no_other_objects_slot, test_an_image_a_texture_and_a_light_are_taken_again_as_they_were, test_what_blender_makes_a_picture_of_is_set_aside_not_removed, test_an_undo_that_ends_in_a_mode_loses_no_step, test_undo_history_to_a_place_no_step_shows, test_a_mode_seen_inside_an_undo_makes_no_step, test_there_and_back, test_to_the_start, test_one_step_back, test_there_and_back_over_moves_is_no_entry):
         H.run(t)
     H.finish()

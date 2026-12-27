@@ -10,7 +10,7 @@ from tests.test_bl_evening_rest import look, seeded
 from hindsight.bl import datarec, idmap, prefs, runtime
 
 D, O = bpy.data, bpy.ops
-KINDS = ("materials", "meshes", "node_groups")
+KINDS = ("materials", "meshes", "node_groups", "shown")      # shown: a material with a preview, set aside, not removed (#1035)
 
 
 def steps():
@@ -37,8 +37,10 @@ def shape(name, x):
 
 def make(kind):
     ob = D.objects["O"]
-    if kind == "materials":
-        ob.data.materials.append(D.materials.new("Rot"))
+    if kind in ("materials", "shown"):
+        m = D.materials.new("Rot"); ob.data.materials.append(m)
+        if kind == "shown":
+            m.preview_ensure()
     elif kind == "meshes":
         ob.data = shape("Rot", 2)
     else:
@@ -47,7 +49,7 @@ def make(kind):
 
 def used(kind):
     ob = D.objects["O"]
-    if kind == "materials":
+    if kind in ("materials", "shown"):
         return next((s.material for s in ob.material_slots), None)
     if kind == "meshes":
         return ob.data
@@ -72,6 +74,7 @@ def evening(kind, seed=1):
 ACTS = {"materials": ("undo", 0, "end", "undo", 0, "end", 1, "end"),
         "meshes": (0, "end", "undo", "redo", 0, "end", "undo", 0, "end", 1, "end"),
         "node_groups": (0, "end", "undo", "redo", 0, "end", "undo", 0, "end", 1, "end")}
+ACTS["shown"] = ACTS["meshes"]
 
 
 def test_undo_after_the_slider_makes_no_second_one():
@@ -85,7 +88,7 @@ def test_undo_after_the_slider_makes_no_second_one():
                 getattr(O.ed, act)(); look()
             else:
                 goto(n if act == "end" else act)
-            rot = [x.name for x in getattr(D, kind) if x.name.startswith("Rot")]
+            rot = [x.name for x in getattr(D, "materials" if kind == "shown" else kind) if x.name.startswith("Rot")]
             it = used(kind)
             if rot != ["Rot"] and (rot or act == "end") or act == "end" and (it is None or it.name != "Rot"):
                 bad.append((kind, i, act, rot, getattr(it, "name", None)))
@@ -105,6 +108,19 @@ def test_undo_after_the_slider_makes_no_second_one():
     assert not bad, len(bad)
 
 
+def test_one_set_aside_stays_so_through_an_undo():
+    """Blender's undo gives back lost ids: not to a material set aside, or two would carry one id."""
+    evening("shown"); m = used("shown"); u = m[idmap.UID_PROP]
+    goto(0); O.ed.undo_push(message="slider")
+    aside = [x for x in D.materials if x.name.startswith(idmap.HELD)]
+    assert len(aside) == 1, [x.name for x in D.materials]
+    D.objects["O"].name = "P"; O.ed.undo_push(message="name")
+    O.ed.undo(); look()
+    got = [(x.name, x.get(idmap.UID_PROP)) for x in D.materials]
+    assert [n for n, _ in got if n.startswith(idmap.HELD)] and u not in [i for _, i in got], got
+
+
 if __name__ == "__main__":
     H.run(test_undo_after_the_slider_makes_no_second_one)
+    H.run(test_one_set_aside_stays_so_through_an_undo)
     H.finish()

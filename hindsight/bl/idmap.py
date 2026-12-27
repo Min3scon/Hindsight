@@ -14,6 +14,7 @@ import bpy
 from ..core.registry import new_uid
 
 UID_PROP = "_hindsight_uid"
+HELD = ".hindsight-gone"      # name and id of a datablock set aside (adapters/core.py set_aside)
 
 # bpy.data collections searched by find(), in a fixed order (objects first: most lookups)
 COLLECTIONS = ("objects", "meshes", "materials", "node_groups", "worlds", "scenes", "collections",
@@ -193,7 +194,7 @@ def restore_after_undo() -> int:
                 if idb.library is not None:
                     continue
                 u = _session.get(idb.session_uid)
-                if u is not None and idb.get(UID_PROP) != u:
+                if u is not None and idb.get(UID_PROP) != u and not idb.name.startswith(HELD):
                     idb[UID_PROP] = u
                     n += 1
             except Exception:

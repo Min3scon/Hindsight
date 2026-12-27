@@ -427,7 +427,7 @@ def _make_again(muid: str, rec: dict, coll: str):
     if not isinstance(name, str):
         return None
     try:
-        m = getattr(bpy.data, coll).new(name)
+        m = core.take_again(muid, name) or getattr(bpy.data, coll).new(name)
         if rec.get("tree") is not None and getattr(m, "node_tree", None) is None:
             m.use_nodes = True              # Blender 4.2: a new material has no node tree
         m[idmap.UID_PROP] = muid

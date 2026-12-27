@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import bpy
+import numpy as np
 import math
 import struct
 from itertools import repeat
@@ -210,6 +211,53 @@ def name_taken(idb):
     """The name idb should have at this step when another datablock holds it, else None."""
     w = NAME_TAKEN.get(idmap.uid_of(idb))
     return w if w is not None and idb.name != w else None
+
+
+SHOWN = ("materials", "worlds", "lights", "textures", "images")      # Blender makes previews of these by itself
+HELD = idmap.HELD
+
+
+def set_aside(coll: str, idb, state: str = "") -> bool:
+    """#1035: Blender's preview thread reads on in a removed datablock and crashes. So one with a preview stays, empty, without
+    a user and under a hidden name and id (HELD): only take_again finds it, a save leaves it out. False: remove it.
+    shortcut: an image keeps its pixels until the file is opened again; free them if that gets big."""
+    if coll not in SHOWN or not idb.preview:
+        return False
+    if not idb.name.startswith(HELD):
+        tree = getattr(idb, "node_tree", None)
+        for x in (idb, tree):               # what it uses may go too
+            getattr(x, "animation_data_clear", bool)()
+        # (5.x gives every light nodes: kept, or it isn't the same one, unless they use something)
+        if tree is not None and (coll != "lights" or any(getattr(n, p, None) for n in tree.nodes for p in ("image", "node_tree", "ies"))):
+            tree.nodes.clear()
+        if getattr(idb, "image", None):
+            idb[HELD] = idmap.uid_of(idb.image) or ""       # (take_again puts it back)
+            idb.image = None
+        idb.asset_clear()
+        idb.use_fake_user = False
+        idb[idmap.UID_PROP] = f"{HELD}{idb.get(idmap.UID_PROP)}{state}"
+        idb.name = HELD
+    return True
+
+
+def keep_paint(old, new) -> None:
+    """A snapshot holds no pixels of an image painted and not saved: its copy gets them."""
+    if isinstance(old, bpy.types.Image) and old.is_dirty and len(old.pixels) == len(new.pixels) > 0:
+        px = np.empty(len(old.pixels), np.float32)
+        old.pixels.foreach_get(px)
+        new.pixels.foreach_set(px)
+
+
+def take_again(uid: str, name: str, state: str = ""):
+    """#1035: the datablock set aside for this id (in this state), or None. An image painted on without a save: the picture
+    its snapshot makes, as one made anew has it (the strokes' own records follow)."""
+    if (idb := idmap.find(HELD + uid + state)) is not None:
+        idb[idmap.UID_PROP], idb.name = uid, name
+        if (u := idb.pop(HELD, None)) is not None:
+            idb.image = idmap.find(u)
+        if getattr(idb, "is_dirty", False):
+            idb.reload()
+    return idb
 
 
 def _note_ref(owner, path: str, ref, found, aid: str, apath: str) -> None:
