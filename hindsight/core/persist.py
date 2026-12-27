@@ -989,10 +989,10 @@ def replay(reg, records: list) -> int:
     left_ops = set()  # operations (global positions) that lost a step
     cuts = {}        # uid -> steps to keep, of the cuts no step has followed yet
     filed = {}       # uid -> the history as the file's mesh needs it, while it is replayed on a branch below that (#637)
-    deleted = {}     # uid -> the branch as it was when the person had deleted the file's later steps
+    deleted = {}     # uid -> the branch as it was when the person had deleted the file's later steps, in the session that writes now or on the branch it took
     lost = {}        # uid -> place of a record that is missing: nothing beyond it follows what is there (#644)
     gaps = set()     # those of `stopped` that a step can go on with: it names one that is there
-    offered = {}     # uid -> (where the branch starts, the branch), not taken when the file was opened
+    offered = {}     # uid -> (where the branch starts, the branch, its `deleted`), not taken when the file was opened
     number, missing = 0, 0      # of the last STEP, DROP or RESET; how many are missing that no writer knew of
     seen, named = set(), {}  # numbers of the steps read; number of a step whose record is missing -> uid, as the next one of that history says
     known = False    # a record since then said "lost": the next number left out is that one
@@ -1078,7 +1078,7 @@ def replay(reg, records: list) -> int:
         gaps.update(its)
 
     def take(h):
-        at, (entries, *rest) = offered.pop(h.uid)
+        at, (entries, *rest), deleted[h.uid] = offered.pop(h.uid)
         filed[h.uid] = (at, view(h))
         show(h, (list(entries), *rest))              # `waiting` keeps its own
 
@@ -1143,7 +1143,7 @@ def replay(reg, records: list) -> int:
             h.entries.pop()
             damaged[u] = damaged.get(u, 0) + 1
             _clamp_hist(h)
-        if u in filed and len(h.entries) <= filed[u][0]:        # nothing of the branch is left: the file's steps stay
+        if u in filed and len(h.entries) <= filed[u][0] and not deleted.get(u):        # nothing of the branch is left: the file's steps stay
             show(h, filed.pop(u)[1])
 
     def hurt(uid, said=None):
@@ -1238,9 +1238,9 @@ def replay(reg, records: list) -> int:
         skew.clear(); stopped.clear(); went_back.clear(); live.clear(); cuts.clear(); lost.clear(); gaps.clear(); sure.clear()
         holes = 0
         for u, (at, v) in filed.items():        # opened as the file is; a branch taken before stays offered
-            offered[u] = (at, view(reg.histories[u]))
+            offered[u] = (at, view(reg.histories[u]), deleted.get(u))
             show(reg.histories[u], v)
-        filed.clear()
+        filed.clear(); deleted.clear()
         waiting.clear()
         waiting.update(offered)
 
@@ -1622,10 +1622,9 @@ def replay(reg, records: list) -> int:
         elif m not in h.members:
             h.members.append(m)
     first_version()
-    for u, (at, v) in offered.items():               # a branch nobody took yet
+    for u in list(offered):                          # a branch nobody took yet
         if u not in filed and (u not in stopped or u in gaps):
-            filed[u] = (at, view(reg.histories[u]))
-            show(reg.histories[u], v)
+            take(reg.histories[u])
             if lost.get(u) == 10**9:                  # only that it was taken is missing
                 del lost[u]
     for u in lost:

@@ -1126,6 +1126,70 @@ def test_a_saved_step_stays_when_the_operation_that_cut_it_is_not_all_there():
         assert b not in recs or sum(told.values()), (name, "nothing is said")
 
 
+def test_a_deletion_counts_in_the_session_that_made_it_and_after_its_crash_only():
+    """#640: "Delete later steps", then that session is over: closed without saving, or crashed and the next one went on
+    from the file's own steps. An operation on two objects that lost a step there cuts none of the file's steps."""
+    from hindsight.core.history import History
+    from hindsight.core.persist import replay
+    from hindsight.core.step import step_to_bytes
+
+    def step(seq, no, uid, at, after, s="s1", op=None):
+        x = _delta_step(seq, {"H1": "objA", "H2": "objB"}[uid], np.random.default_rng(seq))
+        x.extra = {**(x.extra or {}), **({"op": op} if op else {})}
+        return "STEP", {"hist": uid, "s": s, "no": no, "at": at, "after": after, "under": 0}, step_to_bytes(x)
+
+    def cut(keep, s="s1", **more):
+        return "TRUNC", {"hist": "H1", "keep": keep, "s": s, **more}, b""
+
+    def opened(n, had=0):
+        return "META", {"resync": True, "s": f"s{n}", "from": [f"s{n - 1}", "X"], "had": had, "ties": 1}, b""
+
+    def lost(s, no):                                 # one operation on both objects: 40, on B, is missing
+        return cut(1, s), step(41, no, "H1", 1, 1, s, 41), step(42, no + 1, "H2", 2, 40, s, 41)
+
+    def left(n, **more):
+        return "META", {"left": True, "s": f"s{n}", **more}, b""
+
+    def taken(n):
+        return "META", {"hist": "H1", "branch": True, "s": f"s{n}"}, b""
+    alone, all5 = cut(3, alone=True), [1, 2, 3, 4, 5]
+    own = cut(1, "s2"), step(42, 2, "H2", 2, 40, "s2", 41)         # its step on A is missing too
+    hurt = cut(1), step(41, 1, "H1", 1, 1, op=41), ("STEP", {**step(42, 2, "H2", 1, 31, op=41)[1], "tied": ["H1"]}, b"x")
+    wrong = []
+    for name, recs, want in (
+            ("the same session", (alone, *lost("s1", 2)), [1, 2, 3]),
+            ("closed", (alone, left(1)), all5),
+            ("closed, opened", (alone, left(1), opened(2)), all5),
+            ("closed, opened, an operation", (alone, left(1), opened(2), *lost("s2", 2)), all5),
+            ("closed, opened, no step of it on A", (alone, left(1), opened(2), *own), all5),
+            ("crash, opened", (alone, opened(2, 1)), [1, 2, 3]),
+            ("crash, the file's steps, an operation",
+             (alone, opened(2, 1), step(38, 1, "H1", 5, 5, "s2"), *lost("s2", 3)), [*all5, 38]),
+            ("crash, the file's steps, no step of it on A", (alone, opened(2, 1), *own), all5),
+            ("crash, brought back, an operation", (alone, opened(2, 1), taken(2), *lost("s2", 2)), [1, 2, 3]),
+            ("crash, brought back, crash, an operation",
+             (alone, opened(2, 1), taken(2), opened(3, 1), taken(3), *lost("s3", 2)), [1, 2, 3]),
+            ("crash, brought back, deleted again",
+             (alone, opened(2, 1), taken(2), cut(2, "s2", alone=True), *lost("s2", 2)), [1, 2]),
+            ("crash, brought back, closed, an operation",
+             (alone, opened(2, 1), taken(2), left(2), opened(3), *lost("s3", 2)), all5),
+            ("crash, the file's steps, deleted there",
+             (alone, opened(2, 1), cut(4, "s2", alone=True), step(38, 1, "H1", 4, 4, "s2"), *lost("s2", 3)), [1, 2, 3, 4]),
+            ("crash, a script that deletes and ends",
+             (alone, opened(2, 1), cut(2, "s2", alone=True), left(2, script=True), opened(3, 1), taken(3), *lost("s3", 2)), [1, 2, 3]),
+            ("a damaged record", (alone, *hurt), [1, 2, 3])):
+        reg, h = _saved_history(5, 5)
+        x = reg.histories["H2"] = History("H2", ["objB"])
+        x.entries, x.cursor, reg.by_object["objB"] = [Entry(_delta_step(31, "objB", np.random.default_rng(31)))], 1, "H2"
+        reg.save_id, reg.next_seq = "X", 40
+        replay(reg, [("SAVE", {"save_id": "X", "s": "s1", "ties": 1}, b""), *recs])
+        if h.branch:
+            h.take_branch()
+        if _seqs(h) != want:
+            wrong.append((name, _seqs(h), want))
+    assert not wrong, "\n".join(map(str, wrong))
+
+
 def test_an_error_nobody_foresaw_costs_only_its_history():
     from hindsight.core.persist import replay
     save = ("SAVE", {"s": "s1", "ties": 1}, b"")

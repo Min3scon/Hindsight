@@ -299,6 +299,12 @@ def test_deleting_the_later_steps_is_kept():
     back(crashes("later_stroke", "sA sA sA save 2 later 1 sA", "0 later"))
 
 
+def test_deleting_the_later_steps_then_ctrl_z_a_save_or_again():
+    back(crashes("later_undo", "sA sA sA save 1 later undo"))
+    back(crashes("later_save", "sA sA sA save 1 later save", "sA"))
+    back(crashes("later_twice", "sA sA sA sA save 3 later", "2 later"))
+
+
 def test_deleting_the_later_steps_then_a_stroke_by_a_script():
     path = crashes("later_script", "sA sA sA save 1 later", "sA")       # the second: in the background, on the shape as saved
     with open(path + ".state", "rb") as fh:
