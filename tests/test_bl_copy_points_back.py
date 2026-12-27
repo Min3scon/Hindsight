@@ -66,7 +66,7 @@ def lost(kind, first):
         def copy():
             for o in bpy.context.scene.objects: o.select_set(o.name == "Source")
             bpy.context.view_layer.objects.active = D.objects["Source"]; O.object.duplicate(); bpy.context.object.name = "Copy"
-        low, seen = runtime.scrub_info(bpy.context)["pos"], {}
+        low, seen = (runtime.scrub_info(bpy.context) or {"pos": 0})["pos"], {}
         for act in (lambda: made(add, "Target"), lambda: made(source, "Source"), lambda: point(D.objects["Source"], D.objects["Target"]),
                     copy, lambda: setattr(D.objects["Copy"].location, "x", 3), lambda: setattr(D.objects["Target"].location, "y", 2)):
             E.act(act); seen[runtime.scrub_info(bpy.context)["pos"]] = who(read)
