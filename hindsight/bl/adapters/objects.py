@@ -249,7 +249,7 @@ OBJECT_TYPES_REMADE = frozenset({"MESH", "EMPTY", "CAMERA", "SPEAKER", "LATTICE"
 
 
 def _shape_recorded(t, uid) -> bool:
-    """The record of the object uid holds the shape of its data of type t (bones, points, strokes)."""
+    """The record of the object uid holds the shape of its data of type t (bones, hair curves, points)."""
     from .. import runtime
     st = runtime._STATES.get(uid)
     return st is not None and isinstance(st.values.get(("object", DATA_PREFIX + _SHAPE_RECORDED[t])), dict)

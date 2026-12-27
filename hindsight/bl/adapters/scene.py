@@ -101,10 +101,15 @@ class SceneAdapter(Adapter):
             _queue_left_action(have[uid], recorded)
             _leave_scene(have[uid], own, unheld)
         made, others = [], _other_colls(idb) if want - set(have) else ()
-        for uid in sorted(want - set(have)):
-            ob = _recreate_object(idb, uid, recorded(f"body:{uid}"), recorded(f"snapshot:{uid}"), others)
-            if ob is not None:
-                made.append((ob, recorded(f"body:{uid}")))
+        bodies = {uid: recorded(f"body:{uid}") for uid in sorted(want - set(have))}
+        idmap.set_gone({*bodies, *(b["data"] for b in bodies.values() if isinstance(b, dict) and b.get("data"))})
+        try:
+            for uid, body in bodies.items():
+                ob = _recreate_object(idb, uid, body, recorded(f"snapshot:{uid}"), others)
+                if ob is not None:
+                    made.append((ob, body))
+        finally:
+            idmap.set_gone(())
         for ob, body in made:                       # parents after every object exists
             if isinstance(body, dict) and body.get("parent"):
                 par = idmap.find(body["parent"])

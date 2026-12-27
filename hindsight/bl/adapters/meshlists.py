@@ -50,7 +50,7 @@ def shape_key_list(key, anim=None) -> dict:
     return {"blocks": blocks, "use_relative": bool(key.use_relative)}
 
 
-_PENDING_UV: dict = {}       # object session_uid -> UV map flags to set once the mesh is written
+_PENDING_UV: dict = {}       # object pointer -> UV map flags to set once the mesh is written
 
 
 def write_mesh_lists(ob, values: dict) -> None:
@@ -73,12 +73,12 @@ def write_mesh_lists(ob, values: dict) -> None:
         _fill_made(ob, made)
     uv = values.get("uvmaps")
     if isinstance(uv, list):
-        _PENDING_UV[ob.session_uid] = uv
+        _PENDING_UV[ob.as_pointer()] = uv
 
 
 def after_mesh_write(ob) -> None:
     """UV maps are attributes of the mesh, written after the data: their flags go on now."""
-    uv = _PENDING_UV.pop(ob.session_uid, None)
+    uv = _PENDING_UV.pop(ob.as_pointer(), None)
     if not uv or ob.data is None:
         return
     layers = ob.data.uv_layers

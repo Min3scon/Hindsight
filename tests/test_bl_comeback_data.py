@@ -84,6 +84,7 @@ def state():
             s["keys"] = k and [(b.name, b.relative_key.name, len(b.data), _r(b.data[0].co)) for b in k.key_blocks]
             s["keys anim"] = _anim(k)
             s["keys props"] = k and k.get("note")
+            s["keys time"] = k and (k.use_relative, round(k.eval_time, 4))
         elif o.type == "ARMATURE":
             s["bone constraints"] = [(b.name, [(c.name, c.type) for c in b.constraints]) for b in o.pose.bones]
             s["bones"] = [(b.name, _r(b.head_local), _r(b.tail_local)) for b in d.bones]
@@ -432,6 +433,59 @@ def test_bone_constraint_driver():
         b.constraints.remove(b.constraints["Copy Location"])
     replay(setup, ("Add a constraint", lambda: ob("X").pose.bones["Bone"].constraints.new("LIMIT_SCALE")),
            ("Remove the constraint", remove), move("Z"))
+
+
+def test_absolute_keys_over_a_topology_change():
+    """Absolute shape keys have a time of their own: the points between two keys hang on it."""
+    def setup():
+        k = keys()
+        k.use_relative, k.eval_time = False, 15.0
+    replay(setup, move("A"), ("Subdivide A", lambda: subdivide("A")), move("Z"))
+
+
+def test_a_driver_that_reads_the_shape_keys():
+    def setup():
+        k = keys()
+        dr = ob("Z").driver_add("scale", 0).driver
+        v = dr.variables.new()
+        v.name = "x"
+        v.targets[0].id_type, v.targets[0].id = "KEY", k
+        v.targets[0].data_path = 'key_blocks["Key 1"].value'
+        dr.expression = "1 + x"
+    replay(setup, move("A"), ("Subdivide A", lambda: subdivide("A")), move("Z"))
+
+
+def test_keys_without_groups_deleted_after_an_edit():
+    replay(keys, ("Subdivide A", lambda: subdivide("A")),
+           ("Move a key's point", lambda: setattr(ob("A").data.shape_keys.key_blocks[1].data[0].co, "x", 4.0)),
+           remove_data("A"), move("Z"))
+
+
+def test_a_driven_constraint_the_slider_takes_away():
+    """Ten rounds: Blender 4.4+ can crash at the evaluation after constraints.remove() of a driven one."""
+    def add():
+        ob("A").constraints.new("COPY_LOCATION").target = ob("Z")
+        drive(ob("A"), 'constraints["Copy Location"].influence')
+    for _ in range(10):
+        replay(nothing, ("Add a driven constraint", add), move("Z"))
+
+
+def test_a_rig_whose_bones_were_not_recorded_stays_away():
+    """An older file: without its bones the rig would come back empty, and nothing would say so."""
+    from hindsight.bl import idmap
+    from hindsight.bl.adapters.keys import BONES, DATA_PREFIX
+    L.fresh_scene()
+    cube("Z", 5.0)
+    bpy.ops.object.armature_add()
+    C.active_object.name = "X"
+    L.track_all()
+    L.tick_like("baseline")
+    first, uid = L.max_seq(), idmap.uid_of(ob("X"))
+    remove_data("X")[1]()
+    L.tick_like("Delete the data of X")
+    del L.runtime._STATES[uid].values[("object", DATA_PREFIX + BONES)]
+    L.goto_after(first)
+    assert "X" not in D.objects or len(ob("X").data.bones) == 1, "X came back without its bones"
 
 
 def test_scene_camera_deleted():
