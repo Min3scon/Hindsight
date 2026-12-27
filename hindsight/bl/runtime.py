@@ -3339,6 +3339,25 @@ def _to_the_end(ob, u, h, st, left) -> bool:
     return True
 
 
+_TEXT = {"idprops", "sysprops", "data.idprops", "data.sysprops", "custom", "pose"}      # where custom properties are kept: text, whatever their name
+
+
+def turned(was, now, name=""):
+    """#901: was, with the paths as Blender writes them when it opens a file from another system: /tmp\\ is /tmp/ on Linux
+    and macOS, //a/b is //a\\b on Windows. Only the slashes of a path differ: nobody changed that. Other text did change.
+    Only for a look at an opening or right after our own write: at any other time the person changed the slashes."""
+    if isinstance(was, dict) and isinstance(now, dict):
+        if name == "render" and was.get("threads_mode") == now.get("threads_mode") == "AUTO":
+            was = {**was, "threads": now["threads"]}      # #971: this computer's cores, counted by Blender: nobody's change
+        return {k: turned(v, now[k], n) if (n := k[-1] if isinstance(k, tuple) else k) not in _TEXT and k in now else v for k, v in was.items()}
+    if type(was) is type(now) and isinstance(was, (list, tuple)) and len(was) == len(now):
+        return type(was)(turned(a, b, name) for a, b in zip(was, now))
+    if (name in adapters.core.PATHS and isinstance(was, str) and isinstance(now, str) and was.replace("\\", "/") == now.replace("\\", "/")
+            and was.startswith("\\\\") == now.startswith("\\\\")):       # (\\ is the network, // the file's own folder)
+        return now
+    return was
+
+
 def _values_changed(old, now) -> bool:
     changes = datarec._diff(old, now)
     return len(changes) > len(list(datarec._moves_only(changes)))
@@ -3364,6 +3383,7 @@ def _back_together(saved, changed, left, same) -> dict:
                     was = _saved_or_dropped(rec, u, left)
                     datarec._state(u).values = dict(was)     # a kept datablock is compared with its record there (D156)
                     now = datarec.capture(ob)
+                    was = turned(was, now)      # (never the state's own dict: what _diff adds to was must show below)
                     differs = _values_changed(was, now)
                     if isinstance(ob, bpy.types.Object) and not rec.get("missing") and not datarec._diff(was, now) \
                             and was == datarec._state(u).values:      # (else its commit takes in what the record didn't know)
@@ -3586,6 +3606,7 @@ def _check_outside(ob, u, rec, left, changed, copy, back, same) -> bool:
         if (old and h is not None and h.cursor < len(h.entries) and h.enabled and not h.held()
                 and not (isinstance(ob, bpy.types.Object) and is_excluded(ob))):
             now = datarec.capture(ob)
+            st.values = turned(st.values, now)
             changes = datarec._diff(st.values, now)
             datarec._owner_moves(st, changes, u)
             if (changes or h in back) and not _to_the_end(ob, u, h, st, left):

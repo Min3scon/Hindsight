@@ -8,6 +8,7 @@ Record everything now covers almost everything in a file, add-ons' data included
 
 Still to come in this section as their tickets land: the history always inside the .blend (no history folder option; files saved with V1 move in at the next save), Record everything as the default, and every step kept exactly.
 
+Opening a file that was made on another system no longer adds a step "Changes Outside Hindsight", and moving the slider in it adds no step either: Blender writes the file's paths with its own slashes as it opens it, and that counted as a change. Slashes you change yourself are still a step (#901). The same for a computer with another number of processor cores: Blender counts them itself while Threads is on Auto-Detect (#971).
 Moving a slider cuts far fewer steps: what the move itself leaves behind (a material or text nothing uses any more, an object's place in a scene that is gone, its hiding there) is no longer taken for your change, which cut all steps ahead. The same when you drag the timeline bar; what an add-on changes while you hold it is still recorded. And after Blender ended without saving: in 4.2, with a point cloud and a Grease Pencil added since the last save, moving the slider of the reopened file to the start and the end cut steps, and no longer does. Some cases stay open (#793).
 
 Going back with the slider no longer cuts the Edit Mode step of an imported OBJ or of a mesh without a UV map, and an object with an empty mesh no longer stops it (#918, #955, #956).

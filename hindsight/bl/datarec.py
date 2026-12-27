@@ -1370,6 +1370,8 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
             new = {}
         else:
             new = capture(idb)
+            if label == rt.OUTSIDE_LABEL:
+                st.values = rt.turned(st.values, new)
             changes = {} if fast and _same_values(st.values, new) else _diff(st.values, new, hidden)
             if (changes or keyed._NOTED) and keyed.take_curves(idb, st.values, new):
                 hidden.clear()
@@ -1875,7 +1877,9 @@ def write(idb, st: MeshState, data_keys: dict, shape: bool = False) -> None:
     sync_taken_names()
     sync_missing_refs(idb, st, data_keys)
     if failed or any(type(st.values.get((aid, p))) is dict for aid, ps in data_keys.items() for p in ps):
-        differs = _diff(st.values, capture(idb))        # (it also takes in what an older version's record doesn't hold)
+        now = capture(idb)
+        st.values = rt.turned(st.values, now)       # (#901: only what changes was written: a path beside it stays as it is)
+        differs = _diff(st.values, now)     # (it also takes in what an older version's record doesn't hold)
     if failed:
         # what it really has is its baseline now: the next look at it doesn't record the difference as a step
         wrote = {(aid, p) for aid in failed for q in data_keys[aid] for p in (q, *adapters.DEPENDENTS.get(q, ()))}
@@ -2089,6 +2093,10 @@ def name_scenes() -> None:
         _sync_hidden_keys(resolve_taken_names())
 
 
+# shortcut: the modifiers of Blender 4.2 to 5.3 with a path in them, a new one goes in here (#901: reading every object again costs a jump 15 %)
+WITH_PATH = {"MESH_CACHE", "OCEAN", "FLUID", "NODES", "MULTIRES", "PARTICLE_SYSTEM", "CLOTH", "SOFT_BODY", "DYNAMIC_PAINT"}
+
+
 def resolve_missing_refs() -> None:
     """D37: an object a restore couldn't refer to is back (the global history brought it back): put
     the recorded references in now, so Blender matches the history again. D55: then collections
@@ -2096,6 +2104,11 @@ def resolve_missing_refs() -> None:
     let_drivers_run()
     resolve_taken_names()
     _sync_hidden_keys()
+    while adapters.objects.AGAIN:       # #901: made again with its paths as recorded, not as Blender turned them at the opening
+        u = adapters.objects.AGAIN.pop()
+        ob, st = idmap.find(u), _rt()._STATES.get(u)
+        if ob is not None and st is not None and st.values and any(m.type in WITH_PATH for m in ob.modifiers):
+            st.values = _rt().turned(st.values, {("object", k): v for k, v in adapters.modifier_values(ob).items()})
     if adapters.flush_loose_removals():       # D152: datablocks the jump went back over the making of
         # #116: one that stays (something unrecorded uses it) is the position's own, or the next operation
         # counts it as made there: a step at the jump's position that throws every later step away
