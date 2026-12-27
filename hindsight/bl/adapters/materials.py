@@ -1,8 +1,6 @@
 """Data adapters: materials and node groups (see ADAPTERS.md)."""
 from __future__ import annotations
 
-import contextlib
-
 import bpy
 from .. import idmap
 from . import core
@@ -589,11 +587,3 @@ def write_material_slots(ob, rec) -> None:
             ob.active_material_index = int(active)
     except Exception as e:
         refused(("material_slots", str(e)), f"could not restore the material slots: {e}", e)
-
-
-def end_picture(idb) -> None:
-    """#1035: call before a datablock goes: Blender's thread that makes its picture (waiting 2 s, or at work) reads on in the
-    freed one and crashes. Setting the render engine, to the same one too, ends all those threads."""
-    if idb.preview:
-        with contextlib.suppress(TypeError):       # (an engine whose add-on is off)
-            bpy.context.scene.render.engine = bpy.context.scene.render.engine

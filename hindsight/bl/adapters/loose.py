@@ -11,7 +11,7 @@ from ...core import codec
 from ...core.types import MISSING
 from .. import idmap, log
 from . import core, materials
-from .core import refused, note_name
+from .core import HELD, SHOWN, note_name, refused, set_aside
 from .idprops import _ID_EMPTY4, _ID_EMPTY5, id_props, write_id_props
 from .keys import (
     COLL_NAMES, DNA_PREFIX, IDPROPS_KEY, INV_GROUPS, INV_LOOSE, LMAT_PREFIX, LOOSE_PREFIXES, LPROPS_PREFIX,
@@ -53,11 +53,11 @@ def _unused(idb) -> bool:
     return idb.library is None and idb.users - int(bool(idb.use_fake_user)) <= 0
 
 
-def _remove(coll: str, idb) -> None:
-    """Remove a datablock from the file (cache files and paint curves have no remove(): batch_remove)."""
-    materials.end_picture(idb)
+def _remove(coll: str, idb, aside: bool = False) -> None:
+    """Remove a datablock from the file (cache files and paint curves have no remove(): batch_remove), or set it aside."""
     c = getattr(bpy.data, coll)
-    c.remove(idb) if hasattr(c, "remove") else bpy.data.batch_remove([idb])
+    if not (aside and set_aside(coll, idb)):
+        c.remove(idb) if hasattr(c, "remove") else bpy.data.batch_remove([idb])
 
 
 def _ids(name: str):
@@ -73,7 +73,7 @@ def _ids(name: str):
         # the collection's own blocks only if that gets slow
         return [c for c in coll if c.users and c.as_pointer() not in held]
     if name not in _WHEN_UNUSED or not len(coll):
-        return coll
+        return [i for i in coll if not i.name.startswith(HELD)] if name in SHOWN else coll
     users, fake = np.empty(len(coll), np.int32), np.empty(len(coll), bool)
     coll.foreach_get("users", users)
     coll.foreach_get("use_fake_user", fake)
@@ -324,7 +324,7 @@ def _snapshots_back(values: dict, recorded=None, replace: bool = False, colls: b
                 _keep_paint(old, new)
                 old.user_remap(new)
                 idmap.unnote(old)
-                _remove(rec[0], old)
+                _remove(rec[0], old, True)
             new[idmap.UID_PROP] = uid
             idmap.note(new, uid)
             if new.name != rec[3]:
@@ -437,10 +437,11 @@ def _make_loose_again(values: dict, recorded=None) -> None:
             if not path.startswith(pre) or not isinstance(v, dict):
                 continue
             uid = path[len(pre):]
-            if idmap.find(uid) is not None:
-                _LOOSE_GONE.pop(uid, None)
-                continue
             meta = _loose_meta(uid, values, recorded)
+            if (idb := idmap.find(uid)) is not None:
+                _LOOSE_GONE.pop(uid, None)
+                idb.use_fake_user |= bool(meta and meta[2] and idb.name.startswith(HELD))
+                continue
             if meta is None or meta[0] != kind:
                 log.warn(f"a {kind} datablock can't be made again: its details weren't recorded")
                 continue
@@ -487,7 +488,6 @@ def _queue_loose_removals(sc, values: dict) -> None:
                     if values.get(META_PREFIX + u) is MISSING and not idb.asset_data:       # (made again, it has no asset mark: #941)
                         _KEPT.pop(u, None)          # back over the step that kept it (the list alone may be older than that)
                     _LOOSE_GONE[u] = "lw" if isinstance(idb, bpy.types.World) else kind
-
 
 
 def _queue_left_action(ob, recorded) -> None:
@@ -575,7 +575,7 @@ def flush_loose_removals() -> bool:
                 with contextlib.suppress(Exception):
                     _LEFT[uid] = _take(kind, idb, None, False)[1]
             idmap.unnote(idb)
-            _remove(_LOOSE_COLL.get(kind, kind), idb)
+            _remove(_LOOSE_COLL.get(kind, kind), idb, True)
         except Exception as e:
             log.error_once(("loose_rm", uid, str(e)), f"could not take away {getattr(idb, 'name', uid)}: {e}", e)
     return stays

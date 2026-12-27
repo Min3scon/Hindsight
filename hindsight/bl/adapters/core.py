@@ -212,6 +212,32 @@ def name_taken(idb):
     return w if w is not None and idb.name != w else None
 
 
+SHOWN = ("materials", "worlds", "lights", "textures", "images")      # Blender makes previews of these by itself
+HELD = ".hindsight-gone"
+
+
+def set_aside(coll: str, idb) -> bool:
+    """#1035: Blender's preview thread reads on in a removed datablock and crashes. So one with a preview stays, empty, without
+    a user and under a hidden name (HELD): the way forward takes it again, a save leaves it out. False: remove it.
+    shortcut: an image keeps its pixels until the file is opened again; free them if that gets big."""
+    if coll not in SHOWN or not idb.preview:
+        return False
+    if not idb.name.startswith(HELD):
+        if coll not in ("materials", "worlds"):
+            idb.pop(idmap.UID_PROP, None)       # (these are always made again from their snapshot)
+        tree = getattr(idb, "node_tree", None)
+        for x in (idb, tree):               # what it uses may go too
+            getattr(x, "animation_data_clear", bool)()
+        if tree is not None:
+            tree.nodes.clear()
+        if getattr(idb, "image", None):
+            idb.image = None
+        idb.asset_clear()
+        idb.use_fake_user = False
+        idb.name = HELD
+    return True
+
+
 def _note_ref(owner, path: str, ref, found, aid: str, apath: str) -> None:
     """Remember a recorded reference that couldn't be put back because the object it points to is
     deleted now (the sidebar says so, datarec.resolve_missing_refs puts it in when that object is

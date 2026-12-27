@@ -198,27 +198,38 @@ def test_an_undo_that_ends_in_a_mode_loses_no_step():
     in_a_mode("EDIT", False)
 
 
-def test_a_picture_being_made_ends_before_its_datablock_goes():
-    """#1035: the module makes no pictures: a stand-in says one is being made. The engine set again is what ends it."""
-    from types import SimpleNamespace as N
-    from hindsight.bl.adapters import loose, materials
-    sets = []
-
-    class Render:
-        engine = property(lambda self: "X", lambda self, v: sets.append((v, "Seen" in bpy.data.materials)))
-    bpy.data.materials.new("Seen").preview_ensure()
-    bpy.data.materials.new("Unseen")
-    materials.bpy = N(context=N(scene=N(render=Render())))
-    try:
-        loose._remove("materials", bpy.data.materials["Unseen"])
-        assert not sets, "no picture of this one"
-        loose._remove("materials", bpy.data.materials["Seen"])
-    finally:
-        materials.bpy = bpy
-    assert sets == [("X", True)] and "Seen" not in bpy.data.materials, sets
+def test_what_blender_makes_a_picture_of_is_set_aside_not_removed():
+    """#1035: Blender's preview thread reads on in a removed datablock: one with a preview stays, hidden, without a user."""
+    import os
+    import tempfile
+    from hindsight.bl import idmap
+    from hindsight.bl.adapters import core, loose, materials
+    m, im, plain = bpy.data.materials.new("Seen"), bpy.data.images.new("Pic", 4, 4), bpy.data.materials.new("Unseen")
+    m.use_nodes = True
+    m.node_tree.nodes.new("ShaderNodeTexImage").image = im
+    m.use_fake_user = True
+    u, sid = idmap.uid_of(m, create=True), m.session_uid
+    idmap.uid_of(im, create=True)
+    m.preview_ensure()
+    im.preview_ensure()
+    rec = materials.material_record(m)
+    loose._remove("materials", plain, True)
+    assert "Unseen" not in bpy.data.materials, "no picture of this one: it goes"
+    loose._remove("materials", m, True)
+    assert m.users == 0 and im.users == 0 and "Seen" not in bpy.data.materials, "its name and what it used are free"
+    loose._remove("images", im, True)
+    assert "Pic" not in bpy.data.images and m not in loose._loose_mats() and im not in list(loose._ids("images"))
+    path = os.path.join(tempfile.mkdtemp(), "saved.blend")
+    bpy.ops.wm.save_as_mainfile(filepath=path, copy=True)
+    with bpy.data.libraries.load(path) as (there, _):
+        left = [n for n in (*there.materials, *there.images) if n.startswith(core.HELD)]
+    assert not left, f"in the saved file: {left}"
+    materials.write_material(u, rec, "materials")
+    assert (m.name, m.session_uid, len(bpy.data.materials)) == ("Seen", sid, len({x.name for x in bpy.data.materials}))
+    assert idmap.find(u) == m and any(n.type == "TEX_IMAGE" for n in m.node_tree.nodes), "the way forward takes the same one"
 
 
 if __name__ == "__main__":
-    for t in (test_a_picture_being_made_ends_before_its_datablock_goes, test_an_undo_that_ends_in_a_mode_loses_no_step, test_undo_history_to_a_place_no_step_shows, test_a_mode_seen_inside_an_undo_makes_no_step, test_there_and_back, test_to_the_start, test_one_step_back, test_there_and_back_over_moves_is_no_entry):
+    for t in (test_what_blender_makes_a_picture_of_is_set_aside_not_removed, test_an_undo_that_ends_in_a_mode_loses_no_step, test_undo_history_to_a_place_no_step_shows, test_a_mode_seen_inside_an_undo_makes_no_step, test_there_and_back, test_to_the_start, test_one_step_back, test_there_and_back_over_moves_is_no_entry):
         H.run(t)
     H.finish()
