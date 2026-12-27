@@ -1,6 +1,7 @@
 import os, sys; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 """#870: a copy (Shift+D) points at what it pointed at when the slider went back over both and forward again: a curve's bevel
 object, a text's curve, a camera's focus object and the rest of KINDS. Step by step and at once, whichever comes back first."""
+import tempfile
 import uuid
 import bpy
 import tests.harness as H
@@ -119,15 +120,64 @@ def depth_set(read, shared=False):
 def depth_set_shared(read): return depth_set(read, True)
 
 
-def in_use(read):
-    """Another object uses the copy's curve and its bevel object is taken off after the copy was deleted: the copy that comes back leaves it."""
+def in_use(read, recorded=True):
+    """Another object uses the copy's curve and its bevel object is taken off after the copy was deleted: the copy that comes back leaves it.
+    recorded False: its recording was switched off and the file saved and opened, so only Blender knows that it uses the curve."""
     def kill(): D.objects.remove(D.objects["Copy"])
     def off(): D.objects["Third"].data.bevel_object = None
-    for f in (third, kill, off): E.act(f)
+    E.act(third)
+    if not recorded:
+        datarec.set_tracked(D.objects["Third"], False); E.look()
+        with tempfile.TemporaryDirectory() as t: O.wm.save_as_mainfile(filepath=t + "/a.blend"); O.wm.open_mainfile(filepath=t + "/a.blend")
+        E.look()
+    for f in (kill, off): E.act(f)
     h = runtime.reg().history_for(idmap.uid_of(bpy.context.scene))
     runtime._goto_history(h, len(h.entries) - 1, True); E.look()
     d = D.objects["Third"].data
     return [] if (d.bevel_object, "Copy" in D.objects, d.users) == (None, True, 2) else [f"bevel object {d.bevel_object}, {sorted(D.objects.keys())}, users {d.users}"]
+
+
+def in_use_unrecorded(read): return in_use(read, False)
+
+
+def back_alone(read):
+    """The same, and the other object is deleted too; one jump to before it was made: the copy is the only user, the bevel object stays off."""
+    def kill(): D.objects.remove(D.objects["Copy"])
+    def off(): D.objects["Third"].data.bevel_object = None
+    def kill_third(): D.objects.remove(D.objects["Third"])
+    for f in (third, kill, off, kill_third): E.act(f)
+    h = runtime.reg().history_for(idmap.uid_of(bpy.context.scene))
+    runtime._goto_history(h, len(h.entries) - 3, True); E.look()
+    d = D.objects["Copy"].data
+    return [] if (d.bevel_object, "Third" in bpy.context.scene.objects, d.users) == (None, False, 1) else [f"bevel object {d.bevel_object}, {sorted(D.objects.keys())}, users {d.users}"]
+
+
+def moved_on(read):
+    """Another object uses the copy's data; the copy is deleted, a number set through the other one, which then gets other data. Nobody else
+    uses the copy's data when the copy comes back: only its empty pointer is filled, the number stays as the person left it."""
+    def number(d): return (d.dof, "aperture_fstop") if hasattr(d, "dof") else (d, "bevel_depth")
+    def kill(): D.objects.remove(D.objects["Copy"])
+    def change(): setattr(*number(D.objects["Third"].data), 0.6)
+    def other(): D.objects["Third"].data = D.objects["Source"].data
+    for f in (third, kill, change, other): E.act(f)
+    h = runtime.reg().history_for(idmap.uid_of(bpy.context.scene))
+    runtime._goto_history(h, len(h.entries) - 1, True); E.look()
+    d = D.objects["Copy"].data
+    return [] if (round(getattr(*number(d)), 2), d.users) == (0.6, 1) else [f"number {getattr(*number(d)):.2f}, users {d.users}"]
+
+
+def switched_off(read):
+    """The copy is back and points again; its recording is switched off and what it points at taken off: the next slider move leaves that."""
+    def kill(): D.objects.remove(D.objects["Copy"])
+    E.act(kill); h = runtime.reg().history_for(idmap.uid_of(bpy.context.scene)); top = len(h.entries)
+    runtime._goto_history(h, top - 1, True); E.look()
+    copy, back = D.objects["Copy"], who(read)["Copy"]
+    datarec.set_tracked(copy, False)
+    if hasattr(copy.data, "dof"): copy.data.dof.focus_object = None
+    else: copy.data.bevel_object = None
+    E.look(); mine = runtime.reg().history_for(idmap.uid_of(D.objects["Target"]))
+    for k in (0, len(mine.entries)): runtime._goto_history(mine, k, True); E.look()
+    return [] if (back, who(read)["Copy"]) == ("Target", None) else [f"back: {back}, taken off, after the slider: {who(read)['Copy']}"]
 
 
 def set_later(read):
@@ -196,7 +246,8 @@ def test_a_copy_points_at_what_it_did():
 
 def test_what_points_comes_back_before_its_target():
     red = []
-    for kind, walks in {"bevel object": (together, own, depth_set, depth_set_shared, in_use, set_later, *LATER), "camera's focus": (together, own, *LATER)}.items():
+    for kind, walks in {"bevel object": (together, own, depth_set, depth_set_shared, in_use, in_use_unrecorded, back_alone, set_later, moved_on, switched_off, *LATER),
+                        "camera's focus": (together, own, moved_on, switched_off, *LATER)}.items():
         for walk in walks:
             for first in (False, True):
                 bad = lost(kind, first, walk)
