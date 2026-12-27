@@ -1987,6 +1987,12 @@ def _jump(h, pos: int, final: bool, acc: dict | None, at: dict) -> dict:
             mesh_keys, data_keys = datarec.split_keys(keys)
             if st is not None and adapters.SCENE_NAME in data_keys.get("scene", ()):
                 ob = datarec.scene_here(target, ob, st)       # #110: made again, removed or renamed
+            if ob is None and target in away and mesh_keys:      # #1060: a linked copy still uses its mesh
+                me = idmap.find(st.values.get(("rna", "data")))
+                copy = next((o for o in bpy.data.objects if me is not None and o.data == me), None)
+                if copy is not None:
+                    _write_state(copy, st, mesh_keys, final)
+                    _after_mesh_write(copy, True)
             if ob is None or st is None:
                 continue
             if not isinstance(ob, bpy.types.Object):

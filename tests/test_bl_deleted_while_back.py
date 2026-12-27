@@ -124,9 +124,64 @@ def test_undo_past_a_slider_move_while_it_was_away():
     assert all(s in (None, first, second) for s in seen), "a shape it never had"
 
 
+def _linked(who, own):
+    """A and its linked copy C, two strokes on A; who is deleted (one by one) with the slider back. Wrong visits of places"""
+    L.fresh_scene()
+    bpy.context.scene.hindsight.use_global = True
+    L.track_all(); look()
+    obs = bpy.data.objects
+
+    def do(what, f):
+        f(); bpy.context.view_layer.update(); L.tick_like(what); look()
+
+    def only(name):
+        for o in obs: o.select_set(o.name == name)
+        bpy.context.view_layer.objects.active = obs[name]
+
+    def new():
+        bpy.ops.mesh.primitive_uv_sphere_add(segments=8, ring_count=5); bpy.context.object.name = "A"
+
+    def copy():
+        only("A"); bpy.ops.object.duplicate(linked=True); bpy.context.object.name = "C"
+
+    def stroke(at):
+        for v in list(obs["A"].data.vertices)[at:at + 9]: v.co.y += 4
+        obs["A"].data.update(); obs["A"].update_tag()
+
+    def shows():
+        return {n: [round(v.co.y, 3) for v in obs[n].data.vertices] for n in "AC" if n in obs}
+
+    do("new", new); do("stroke", lambda: stroke(0)); do("copy", copy); do("stroke", lambda: stroke(5))
+    was = []
+    for g in range(5):
+        runtime.global_goto(bpy.context, g, True); look(); was.append(shows())
+    if own:
+        only("A"); runtime.set_global(bpy.context, False); look()
+        runtime.goto(bpy.context, runtime.reg().history_for(runtime.obj_uid(obs["A"])).cursor - 1, True); look()
+    else:
+        runtime.global_goto(bpy.context, 3, True); look()
+    for n in who:
+        do("delete", lambda: (only(n), bpy.ops.object.delete()))
+    if own: runtime.set_global(bpy.context, True); look()
+    n = len(runtime._groups(frozenset(runtime._visible_uids())))
+    assert n == 4 + len(who), n
+    wrong = []
+    for g in (*range(n, -1, -1), *range(n + 1), *range(n, -1, -1)):
+        runtime.global_goto(bpy.context, g, True); look()
+        want = was[g] if g < 5 else {k: v for k, v in was[4].items() if k not in who[:g - 4]}
+        if shows() != want: wrong.append(g)
+    return wrong
+
+
+def test_linked_copies():
+    bad = {(who, own): w for who in ("A", "C") for own in (False, True) if (w := _linked(who, own))}
+    assert not bad, bad
+
+
 if __name__ == "__main__":
     H.run(test_deleted_while_the_slider_stands_back)
     H.run(test_only_a_true_pair_is_noted)
     H.run(test_redo_of_a_slider_move_that_took_it_away)
     H.run(test_undo_past_a_slider_move_while_it_was_away)
+    H.run(test_linked_copies)
     H.finish()
