@@ -13,7 +13,6 @@ import tempfile
 import bpy
 import tests.harness as H
 from hindsight.bl import runtime
-from hindsight.core.types import SETTINGS
 
 C = bpy.context
 TMP = tempfile.mkdtemp(prefix="hindsight_wp_")
@@ -86,9 +85,8 @@ def test_a_stroke_after_going_back_branches_like_other_modes():
     runtime.goto(C, 1)
     assert weights(ob) == states[1]
     ob.vertex_groups["Arm"].add([200, 201], 0.33, "REPLACE")
-    SETTINGS.truncation_threshold = 10
     assert H.commit(ob) is not None
-    assert len(h.entries) == 2 and h.cursor == 2          # the one undone step was replaced, not kept
+    assert len(h.entries) == 3 and h.cursor == 3          # the undone step stays, the new one comes after it
     print("PASS test_a_stroke_after_going_back_branches_like_other_modes")
 
 

@@ -21,8 +21,6 @@ def check(where):
 
 def test_kept_groups_match_a_full_build():
     H.fresh()
-    from hindsight.core.types import SETTINGS
-    SETTINGS.truncation_threshold = 0          # a stroke after scrubbing back never asks first
     obs = [H.make_mesh(300, name=n, location=(3 * i, 0, 0)) for i, n in enumerate("ABC")]
     rng = random.Random(4)
     extended = 0

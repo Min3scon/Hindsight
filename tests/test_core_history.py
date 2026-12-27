@@ -286,7 +286,15 @@ def test_branching():
     branch = Step(seq=1000, label="Branch", mode="SCULPT", target=UID, kind=DELTA, deltas=[d])
     st.apply_delta(d, True)   # what the recorder does: baseline already holds the new state
     gt_branch = (dict(st.counts), {k: v.copy() for k, v in st.arrays.items()})
-    dropped = h.push(branch)
+    try:
+        h.push(branch)      # never in place of the later steps
+        raise AssertionError("a step came before the last one")
+    except ValueError:
+        assert len(h) == N_STEPS and h.cursor == 100
+    dropped = h.entries[100:]       # what an old crash record's TRUNC does
+    del h.entries[100:]
+    h.morph_target = None
+    assert h.push(branch)
     assert len(dropped) == N_STEPS - 100
     assert all(isinstance(e, Entry) for e in dropped)
     assert [e.seq for e in dropped] == list(range(100, N_STEPS))
@@ -298,8 +306,8 @@ def test_branching():
     assert_state(st, gt_branch)
     h.goto(37, states)
     assert_state(st, gt[37])
-    # truncate_future
-    dropped = h.truncate_future()
+    dropped = h.entries[37:]
+    del h.entries[37:]
     assert len(dropped) == 64 and len(h) == 37 and h.cursor == 37
 
 

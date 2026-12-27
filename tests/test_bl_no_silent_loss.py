@@ -10,7 +10,6 @@ import bpy
 import tests.harness as H
 from hindsight.bl import datarec, guard, joinsep, morph, persistence, prefs, runtime, ui_menu
 from hindsight.core import persist
-from hindsight.core.types import SETTINGS
 
 C = bpy.context
 
@@ -19,7 +18,6 @@ def paused_in_the_middle(steps, at, work=True):
     """An object with `steps` recorded strokes, put at step `at` and paused; with work, one stroke made while paused.
     Returns the object, its history and the mesh at every position."""
     H.fresh()
-    assert SETTINGS.truncation_threshold == 10, "the default"
     ob = H.make_mesh(1500, name="Cube")
     H.enter(ob, "SCULPT")
     states = [H.snapshot(ob)]
@@ -75,7 +73,6 @@ def back_and_sculpt(steps, at, save=False, again=1):
     """`steps` strokes, the slider to `at`, then `again` strokes with the default preferences: every one is a step, no
     later step goes, and every position shows what it showed."""
     H.fresh()
-    assert SETTINGS.truncation_threshold == 10, "the default"
     ob = H.make_mesh(1500, name="Cube")
     H.enter(ob, "SCULPT")
     states = [H.snapshot(ob)]
