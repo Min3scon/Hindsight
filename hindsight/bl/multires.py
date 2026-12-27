@@ -15,7 +15,10 @@ Preference "Record Multires" (off by default until a real-window check). Off: re
 Multires object as before.
 """
 import contextlib
+import functools
+import hashlib
 import os
+import posixpath
 import tempfile
 
 import bpy
@@ -23,6 +26,7 @@ import numpy as np
 
 from ..core import codec
 from ..core.types import TOPO, Snapshot, Step, make_key
+from . import idmap
 from .prefs import value as _pref
 
 MR_KEY = make_key("multires:blob", "POINT", "INT8")
@@ -86,15 +90,40 @@ def snapshot_bytes(me) -> bytes:
             os.remove(path)
 
 
-def whole_path(idb) -> list:
-    """[the whole path] of a file named relative to the .blend: a save into another folder writes it anew (#1064)."""
+def _whole(p: str) -> str:
+    return os.path.normcase(os.path.normpath(bpy.path.abspath(p.replace("\\", "/")))).replace("\\", "/")
+
+
+@functools.lru_cache(256)
+def _digest_of(folder: str, salt: str) -> str:
+    """A folder can't be read from it. Slow and short, as names of folders could be tried out one after another."""
+    return salt + hashlib.pbkdf2_hmac("sha256", folder.encode("utf-8", "surrogateescape"), salt.encode(), 100_000, 4).hex()
+
+
+def file_mark(idb) -> list:
+    """[the digest of a folder / the file's path from there] of a file named relative to the .blend: a save into
+    another folder writes that path anew (#1064). Never the folder itself: people give their .blend files away."""
     p = getattr(idb, "filepath", "")
-    return [bpy.path.abspath(p.replace("\\", "/"))] if p.startswith("//") and bpy.data.filepath else []
+    if not (p.startswith("//") and bpy.data.filepath):
+        return []
+    tail = posixpath.normpath(p[2:].replace("\\", "/"))
+    while tail.startswith("../"):
+        tail = tail[3:]
+    tail = "/" + os.path.normcase(tail).replace("\\", "/")
+    return [_digest_of(_whole(p).removesuffix(tail), idmap.uid_of(bpy.data.scenes[0]) or "") + tail]
 
 
-def read_again(rec, raw: bytes, whole: list) -> bytes:
-    """The digest of rec's datablock in the snapshot raw once this Blender has read it, its file named by the whole
-    path (whole: whole_path): two paths to the same file are no change."""
+def same_file(rec, path: str, idb) -> bool:
+    """Is idb's file the recorded one? path: how the record names it; its file_mark is rec's 6th value, if it has one."""
+    now = _whole(idb.filepath)
+    if len(rec) < 6:
+        return path != "" and _whole(path) == now
+    mark, _, tail = rec[5].partition("/")
+    return now.endswith("/" + tail) and _digest_of(now[:-len(tail) - 1], mark[:-8]) == mark
+
+
+def read_again(rec, raw: bytes) -> tuple:
+    """(the digest of rec's datablock in the snapshot raw once this Blender has read it, but its file's path; that path)."""
     from .adapters.snapdigest import _dna_digest
     path = _tmp_path()
     try:
@@ -106,16 +135,16 @@ def read_again(rec, raw: bytes, whole: list) -> bytes:
                 setattr(dst, rec[0], [rec[3]])
             got = getattr(dst, rec[0])[0]
             key = "filepath_raw" if hasattr(got, "filepath_raw") else "filepath"
-            p = whole[0] if whole else getattr(got, key, "")
-            if p and not p.startswith("//"):
-                setattr(got, key, os.path.normcase(os.path.normpath(p)))
+            p = getattr(got, key, "")
+            if p:
+                setattr(got, key, "")
             for i in set(bpy.data.images) - had - {got}:
                 i.filepath_raw = ""     # a texture's image: compared by its own record
             w = snapshot_bytes(got)
     finally:
         with contextlib.suppress(OSError):
             os.remove(path)
-    return _dna_digest(w, blend_blocks(w))[2]
+    return _dna_digest(w, blend_blocks(w))[2], p
 
 
 def _mesh_bytes(obj) -> bytes:

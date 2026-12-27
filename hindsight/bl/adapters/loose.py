@@ -121,7 +121,7 @@ def _take(name, idb, prev, new) -> list:
         if did not in _DNA:
             _DNA[did] = _b64(dna)
         raw = raw[:blocks[0][0]] + b"".join(mv[p:p + n] for p, c, n in blocks if c not in (b"DNA1", b"REND", b"TEST"))
-    return [idb.session_uid, [name, did, _b64(raw), idb.name, bool(idb.use_fake_user)] + multires.whole_path(idb), digest, new]
+    return [idb.session_uid, [name, did, _b64(raw), idb.name, bool(idb.use_fake_user)] + multires.file_mark(idb), digest, new]
 
 
 def _file_snapshots(out: dict, inv: list, recorded=None, claim=idmap.claim) -> None:
@@ -218,7 +218,8 @@ def _same_as_recorded(idb, c, rec, recorded) -> bool:
     if raw is None or rec[3:5] != [idb.name, bool(idb.use_fake_user)]:
         return False
     try:
-        return multires.read_again(rec, raw, rec[5:]) == multires.read_again(rec, multires.snapshot_bytes(idb), multires.whole_path(idb))
+        (a, p), (b, q) = (multires.read_again(rec, r) for r in (raw, multires.snapshot_bytes(idb)))
+        return a == b and (p == q or multires.same_file(rec, p, idb))
     except Exception as e:      # then it reads as changed: a step, never a lost change
         log.error_once(("snap_reread", str(e)), f"could not compare {rec[3]} with its snapshot: {e}", e)
         return False

@@ -8,6 +8,7 @@ import tests.harness as H
 from tests import t1_gate_lib as L
 from tests.test_bl_evening_rest import look
 from hindsight.bl import datarec, prefs, runtime
+from hindsight.bl.adapters import loose
 
 D, C = bpy.data, bpy.context
 OTHER = ([bpy.app.binary_path, "-b", "--factory-startup", "--python-exit-code", "1", "--python-expr"] if bpy.app.binary_path
@@ -109,7 +110,17 @@ def test_another_file_is_a_step():
     assert all([case(*c, seen=True) for c in CHANGED])
 
 
+def test_the_file_names_no_folder_of_the_person():
+    assert case("image", "//a.png", "p/f.blend", "p/f.blend")
+    recs = [v for h in runtime.reg().histories.values() for e in h.entries for r in e.load().records for k, pair in r.changes.items()
+            if k.startswith("@ls:") for v in pair if isinstance(v, list) and v[0] == "images"]
+    print("RESULT marks", [r[5:] for r in recs])
+    assert recs and all(len(r) == 6 and r[5].endswith("/a.png") for r in recs)
+    for held in [r[5].encode() for r in recs] + [loose._unb64(r[2]) for r in recs] + [open(D.filepath, "rb").read()]:
+        assert b"hindsight_path_" not in held
+
+
 if __name__ == "__main__":
-    for t in (test_the_same_file_is_no_step, test_the_same_file_of_other_kinds, test_another_file_is_a_step):
+    for t in (test_the_same_file_is_no_step, test_the_same_file_of_other_kinds, test_another_file_is_a_step, test_the_file_names_no_folder_of_the_person):
         H.run(t)
     H.finish()
