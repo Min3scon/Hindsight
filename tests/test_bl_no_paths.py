@@ -492,7 +492,7 @@ def test_a_damaged_table():
     w = f"{t}/up/a.png"
     bpy.ops.wm.save_as_mainfile(filepath=f"{t}/p/good.blend", compress=False)
     shutil.copy(paths._pc(), f"{t}/files.txt")
-    bad = {"list": [["hs:1", w]], "flat list": [1, 2], "string": "hs:", "number": 7, "null": None, "true": True, "wrong keys": {"": w, w: w, "hs:": w},
+    bad = {"list": [["hs:1", w]], "flat list": [1, 2], "string": "hs:", "number": 7, "null": None, "true": True, "wrong keys": {"": w, w: w, "hs:": w}, "paths as keys": lambda d: {paths.show(k): paths.show(k) for k in d},
            "wrong values": lambda d: dict(zip(d, (5, None, [w], {}))), "zero bytes": lambda d: dict.fromkeys(d, "C:/\0x"), "missing": ...}
     for what, x in bad.items():
         bpy.ops.wm.open_mainfile(filepath=f"{t}/p/good.blend")
