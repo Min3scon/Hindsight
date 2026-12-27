@@ -10,6 +10,7 @@ operator finished), or (2) changes have settled for SETTLE seconds (property edi
 from __future__ import annotations
 
 import contextlib
+import functools
 import marshal
 import time
 
@@ -1997,6 +1998,8 @@ def resolve_missing_refs() -> None:
     if not adapters.MISSING_REFS:
         adapters.drop_recreated_orphans()
         return
+    had = functools.cache(lambda: {(e.target, u) for h in _rt().reg().histories.values() for i, e in enumerate(h.entries) if e.meta.get("kind") == DATA      # who used which data
+                                   for r in getattr(e.step or h.step(i), "records", ()) if r.adapter == "rna" for u in r.changes.get("data", ())})
     for ou, d in list(adapters.MISSING_REFS.items()):
         todo = {}
         for _path, (ref, aid, apath) in list(d.items()):
@@ -2009,9 +2012,11 @@ def resolve_missing_refs() -> None:
             for aid, paths in todo.items():
                 for p in paths:
                     w = adapters.WANTED.pop((ou, aid, p), MISSING)
+                    adapters._VAL_CACHE.pop(getattr(owner.data, "session_uid", None), None)       # Blender doesn't tell of a change in a scene no window shows
                     if p == adapters.DATA_PREFIX + adapters.DATA_VALUES and (now := capture(owner, {aid}).get((aid, p))):     # #870: only the empty pointers
                         w = _pointing(now, st.values.get((aid, p)) if w is MISSING else w)
-                        if w != now and (owner.data.users > 1 + owner.data.use_fake_user or [s.values.get(("rna", "data")) for s in _rt()._STATES.values()].count(st.values.get(("rna", "data"))) > 1): w = now      # another object used this data too: it may have taken the pointer off since
+                        if w != now and (owner.data.users > 1 + owner.data.use_fake_user or [s.values.get(("rna", "data")) for s in _rt()._STATES.values()].count(st.values.get(("rna", "data"))) > 1
+                                         or any(x != ou and u == st.values.get(("rna", "data")) for x, u in had())): w = now      # another object used this data too: it may have taken the pointer off since
                     if w is not MISSING:
                         st.values[(aid, p)] = w
             write(owner, st, todo)

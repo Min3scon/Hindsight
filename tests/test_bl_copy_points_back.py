@@ -166,6 +166,33 @@ def moved_on(read):
     return [] if (round(getattr(*number(d)), 2), d.users) == (0.6, 1) else [f"number {getattr(*number(d)):.2f}, users {d.users}"]
 
 
+def taken_off(how):
+    """The copy is deleted, what it pointed at taken off through another object with the same data, which then gets other data (moved) or
+    is in another scene (scene). The scene's own slider, then the other one's, then Global: off where it was off, on where it was on."""
+    def walk(read):
+        def third(): (D.scenes.new("Other") if how == "scene" else bpy.context.scene).collection.objects.link(D.objects.new("Third", D.objects["Copy"].data))
+        def pointer(d): return (d.dof, "focus_object") if hasattr(d, "dof") else (d, "bevel_object")
+        def on(): return getattr(*pointer(data)) is not None
+        def kill(): D.objects.remove(D.objects["Copy"])
+        def off(): setattr(*pointer(D.objects["Third"].data), None)
+        def other(): D.objects["Third"].data = D.objects["Source"].data
+        data = D.objects["Copy"].data
+        for f in (third, kill, off, *((other,) if how == "moved" else ())): E.act(f)
+        was, bad = steps(), []
+        def look(place, wanted=False):
+            E.look()
+            if on() != wanted: bad.append(f"{place}: {'on' if on() else 'off'}")
+        mine, scene = (runtime.reg().history_for(idmap.uid_of(x)) for x in (D.objects["Third"], bpy.context.scene))
+        for k in (-1, 0, -1): runtime._goto_history(scene, len(scene.entries) + k, True); look(f"the scene's slider {k}")
+        if how == "moved":
+            for k, wanted in ((1, False), (0, True), (1, False), (2, False)): runtime._goto_history(mine, k, True); look(f"the other one's slider at {k}", wanted)
+            E.goto("global", 10 ** 6); top = runtime.scrub_info(bpy.context)["pos"]
+            for k, wanted in ((1, False), (2, True), (1, False), (0, False)): E.goto("global", top - k); look(f"Global {k} back", wanted)
+        return bad + ([] if steps() == was else ["the steps are not the same"])
+    walk.__name__ = f"taken_off {how}"
+    return walk
+
+
 def switched_off(read):
     """The copy is back and points again; its recording is switched off and what it points at taken off: the next slider move leaves that."""
     def kill(): D.objects.remove(D.objects["Copy"])
@@ -231,7 +258,7 @@ def who(read):
     return {n: one(D.objects[n]) for n in ("Source", "Copy") if n in D.objects}
 
 
-LATER = through_third("off", "Third"), through_third("number", "Third", "Target")
+LATER = through_third("off", "Third"), through_third("number", "Third", "Target"), taken_off("moved"), taken_off("scene")
 
 
 def test_a_copy_points_at_what_it_did():
