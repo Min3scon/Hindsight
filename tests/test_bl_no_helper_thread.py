@@ -94,6 +94,34 @@ def test_waiting_records_keep_their_order_and_an_error_loses_none():
     assert j == [b"a", b"small", b"b again"] and not jobs, list(j)
 
 
+def test_a_big_record_that_could_not_be_written_is_told_and_noted_as_lost():
+    """Like a small one (#644): the person hears of it, and the next record says where, so a recovery stops before it."""
+    class Disk(list):
+        closed, full = False, True
+
+        def append(self, rtype, header, payload=b""):
+            if self.full:
+                raise OSError("No space left on device")
+            super().append(repr(header))        # (as a file: what it holds stays)
+
+        def flush(self, fsync):
+            pass
+
+        def last(self, *a):
+            pass
+    H.fresh()
+    disk, jobs, lost = Disk(), persistence._JW["jobs"], persistence._J["lost"]
+    assert not jobs and not lost and not runtime.UNWRITTEN["fails"]
+    head = {"s": 1, "hist": 7, "at": 3, "no": 1}
+    jobs.append((disk, "STEP", head, Made(b"big"), None))
+    persistence.write_ready()
+    assert lost == {7: 3} and runtime.UNWRITTEN["fails"], (lost, runtime.UNWRITTEN)
+    disk.full = False
+    jobs.append((disk, "STEP", dict(head, at=4, no=2), Made(b"next"), None))
+    persistence.write_ready()
+    assert "{7: 3}" in disk[-1] and not lost and not runtime.UNWRITTEN["fails"], (disk, lost, runtime.UNWRITTEN)
+
+
 def test_a_step_packed_while_its_job_waits_stays_as_it_is():
     H.fresh()
     ob = H.make_mesh(1500, name="P")
@@ -160,6 +188,7 @@ def test_a_small_step_never_overtakes_a_big_one_in_the_crash_record():
 if __name__ == "__main__":
     H.run(test_a_small_step_never_overtakes_a_big_one_in_the_crash_record)
     H.run(test_waiting_records_keep_their_order_and_an_error_loses_none)
+    H.run(test_a_big_record_that_could_not_be_written_is_told_and_noted_as_lost)
     H.run(test_a_step_packed_while_its_job_waits_stays_as_it_is)
     H.run(test_an_error_in_the_tick_leaves_no_big_step_out_of_the_crash_record)
     H.run(test_no_thread_up_to_5_0_and_steps_are_packed_all_the_same)
