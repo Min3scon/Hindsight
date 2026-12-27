@@ -2,11 +2,11 @@
 change: no step, at the opening or when the slider moves later. Blender itself turns the paths here: they are set with the
 other system's slashes, saved and opened. Slashes changed in any other text, or in a path by hand, are a change.
 #971: the same for the number of cores, which Blender counts itself while the threads are on Auto-Detect."""
-import os
+import os, sys; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import tempfile
 
-import tests.harness as H
 import bpy
+import tests.harness as H
 from tests import t1_gate_lib as L
 from hindsight.bl import datarec, idmap, prefs, runtime
 from hindsight.bl.adapters import objects, scene
@@ -91,7 +91,7 @@ def test_turned_slashes_make_no_step():
             bpy.context.scene.frame_end = 77            # another history with a step ahead: it stays where it is (_back_together)
             tick()
             was = steps()
-            for at in (0, 1, END):          # (0 first: the object is made again at 1 with its paths as recorded)
+            for at in (0, 1, 2, END):       # (0 first: the object is made again at 1 with its paths as recorded; 2: only the other history is back)
                 slider(at)
                 for o in bpy.data.objects:
                     o.update_tag()
