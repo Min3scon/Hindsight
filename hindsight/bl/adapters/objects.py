@@ -414,6 +414,10 @@ def _recreate_object(scene, uid, body, snap, others=None):
         log.warn("an object can't be brought back: its details weren't recorded")
         refused(path=uid)       # as below: the next look makes no step of it
         return None
+    if body.get("held"):            # a file opened after the deletion, or another object recorded the data
+        from .. import datarec
+        for k, v in {("rna", "data"): body["data"], **{("object", p): v for p, v in body["held"].items()}}.items():
+            datarec._state(uid).values.setdefault(k, v)
     data = idmap.find(body["data"]) if body.get("data") else None
     if data is None and body.get("type") == "MESH" and snap is not None:
         from .. import datarec, runtime
