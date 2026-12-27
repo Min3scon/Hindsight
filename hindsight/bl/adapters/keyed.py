@@ -10,9 +10,10 @@ from .. import guard, idmap
 from .drivers import _fcurves, _live
 from .keys import (ACT_PREFIX, ANIM_KEY, LMAT_PREFIX, LWORLD_PREFIX, MATA_PREFIX, MAT_PREFIX, NGA_PREFIX, NG_PREFIX,
                    WORLDP_PREFIX, WORLD_PREFIX)
-from .materials import _set_socket, _socket_value
+from .materials import _set_socket, _socket_value, material_changed
 
 _FRAME = [None]         # the frame the timer saw last
+_IDLE: set = set()      # node groups Blender doesn't play as a jump starts: it tells nobody of a number typed there, and no jump may write over it
 _NOTED: dict = {}       # node tree -> what its curves played when its recorded numbers were set
 _WHOLE: list = []       # Global: the end of the whole slider this jump leaves, its last step if the jump goes there
 _TOUCHED: dict = {}     # (datablock, key) of such a tree -> the state
@@ -222,6 +223,7 @@ def look() -> None:
     """The timer: a new frame is a change for what is noted, also frame 1, 5 and 1 again."""
     _WHOLE.clear()      # (a jump that failed left them; one never runs over a tick)
     _TOUCHED.clear()
+    _LEFT.pop(None, None)
     if (frame := bpy.context.scene.frame_current_final) != _FRAME[0]:
         _FRAME[0] = frame
         _LEFT.clear()       # (else a number typed at the end is lost: Blender played another one since)
@@ -230,6 +232,10 @@ def look() -> None:
 
 def leave(h) -> None:
     """A jump of this history starts."""
+    if None not in _LEFT:       # (the first one of this jump)
+        dg = bpy.context.view_layer.depsgraph
+        _IDLE.clear()
+        _IDLE.update(g.session_uid for g in bpy.data.node_groups if g.animation_data and not (dg and g.evaluated_get(dg).is_evaluated))
     uid, end = (0, _WHOLE[0]) if _WHOLE else (h.uid, _end(h))
     if end is not None:
         _LEFT[uid] = end
@@ -284,3 +290,4 @@ def settle_curves(uid, vals, k, nt, h) -> None:
     if nums:
         _take(uid, vals, k, nums)
     _note(nt, curves)
+    material_changed(nt)        # (Blender played it inside the jump and told nobody: its kept record is older)

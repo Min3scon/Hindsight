@@ -2198,8 +2198,9 @@ def goto(context, pos: int, final: bool = True, compared: bool | list = False, f
     if h is not None and not compared and not use_global(context):
         bridge_paused([h])                   # so is what was changed while paused: the jump writes over it
     drag = isinstance(compared, list)        # the bar's drag: what its own jumps did is told at their end, so what is told here
+    if drag or context.mode == "OBJECT" and not (compared or IN_HANDLER[0]):
+        context.view_layer.update()          # #1091: what a script set right before it is told now, or the jump writes over it unseen
     if drag:                                 # is somebody else's (an add-on's timer): recorded as ever, then read anew (#793)
-        context.view_layer.update()
         had, there = dict(*compared[1:]), _untold()
         if datarec._DIRTY and any(compared[:1]) or compared[1:] and had.keys() != there.keys():
             if compared[0]:
