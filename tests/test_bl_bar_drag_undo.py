@@ -493,12 +493,24 @@ def _delete(kind):
     coll.remove(coll["Gone"])
 
 
+KEYED = 'nodes["Principled BSDF"].inputs["Metallic"].default_value'
+
+
 def _painted():
     """a material Blender has made a picture of, as every material shown in a window (in the background nothing makes one)"""
     m = bpy.data.materials.new("Shown")
     m.use_nodes = True
     m.preview_ensure()
     bpy.data.objects["O"].data.materials.append(m)
+    for frame, value in ((1, 0.6), (40, 0.1)):
+        m.node_tree.nodes["Principled BSDF"].inputs["Metallic"].default_value = value
+        m.node_tree.keyframe_insert(KEYED, frame=frame)
+
+
+def _keys():
+    """(material, its keys) of every material"""
+    acts = {m.name: m.node_tree.animation_data.action for m in bpy.data.materials}
+    return [(n, [round(k.co.y, 3) for k in (getattr(a, "fcurves", None) or a.layers[0].strips[0].channelbags[0].fcurves)[0].keyframe_points]) for n, a in acts.items()]
 
 
 def test_ctrl_z_after_a_drag_over_a_material_and_a_deletion():
@@ -530,6 +542,12 @@ def test_ctrl_z_after_a_drag_over_a_material_and_a_deletion():
                 seen.append((do or "bar", at, n, ids() == before, pos != n or L.snap() == scene))
                 if at != pos or not all(seen[-1][3:]):
                     wrong.append(kind)
+            for i in range(4):
+                u.op("move", lambda: T.translate("O", (0, 0, 1)).run())
+            i = runtime.scrub_info(C)
+            seen.append(("four moves", i["pos"], i["len"], sum(map(len, ids().values())) - sum(map(len, before.values())), all(ids().get(h, [])[:len(e)] == e for h, e in before.items()), _keys()))
+            if seen[-1][1:] != (n + 4, n + 4, 4, True, [("Shown", [0.6, 0.1])]):
+                wrong.append(kind)
             print("RESULT", kind, "wrong" if kind in wrong else "right", seen)
         finally:
             u.close()
