@@ -1315,15 +1315,12 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
         else:
             step.extra = dict(step.extra or {}, op=op_first)
         at = h.cursor
-        dropped = h.push(step)
+        h.push(step)
         steps.append(step)
         if step.kind != DATA:        # its state follows only a step that is in the history: else it is tried again
             rt._apply_to_state(_state(step.target), step)
         for r in step.records or ():
             _state(step.target).apply_record(r, True)
-        if dropped:
-            rt._journal("TRUNC", {"hist": h.uid, "keep": at})
-            rt.drop_back(dropped)
         rt._journal("STEP", {"hist": h.uid, "at": at}, rt.step_payload(h.entries[-1]))
         rt._enforce(h)
 
@@ -1407,8 +1404,27 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
                 _BODIES[uid] = _pack_body(adapters.object_body(idb))
             except Exception as e:
                 log.error_once(("body", str(e)), f"could not read an object's details: {e}", e)
-        sw = _SWITCHES.pop(uid, None)
         h = rt.reg().history_for(uid)
+        if (h is not None and h.enabled and not h.held() and h.future_count()
+                and (changes or mesh_step is not None or uid in _SWITCHES)):
+            # made after going back: after the last step, one place in Global with what else this operation changed
+            n, was_group = len(h.entries), rt.OP_GROUP[0]
+            rt.OP_GROUP[0] = group or [op_first]
+            try:
+                played = rt.after_later(h, idb, label)
+                op_first = rt.OP_GROUP[0][0]
+            finally:
+                rt.OP_GROUP[0] = was_group
+            if not played:
+                _DIRTY[uid] = _now()
+                if mesh_step is not None:
+                    _MESH_DIRTY.add(uid)
+                _WAITS.add(uid)
+            elif gone:
+                targets.append(uid)      # after_recovered records nothing for a deleted scene: its step comes now, at the end
+            steps.extend(h.step(i) for i in range(n, len(h.entries)))
+            return
+        sw = _SWITCHES.pop(uid, None)
         if sw is None and (changes or mesh_step is not None) and h is not None:
             # D196: back before its switch, only a step of its own cuts the switch ahead, so it is made again
             ahead = next_switch(h, uid, h.cursor)

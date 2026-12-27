@@ -140,7 +140,6 @@ _STROKE_SEEN: set = set()   # object uids changed while a stroke operator was ru
 _TRACK = {"name": None, "uid": None, "mode": None}
 _SUSPEND = [0]
 IN_HANDLER = [False]          # True while Movie Mode applies a step from a frame-change handler
-_LAST_UNDO_MATCH = [0.0]
 # Objects whose next commit may be a Blender undo/redo landing on a recorded neighbour. Set by the
 # undo_post/redo_post handler. Without it, a change that happens to reverse the previous step
 # (fill a mask, then clear it) would be mistaken for an undo and not recorded.
@@ -191,7 +190,6 @@ def undo_is_blenders(obj, delta: int = -1) -> bool:
     m = h.entries[k].meta if 0 <= k < (len(h.entries) if h else 0) else {}
     return not (m.get("extra") or {}).get("dyn") or m.get("label") == DYNTOPO_VISIT_LABEL
 _UID_CACHE: dict = {}
-_PENDING_TRUNCATE: dict = {}  # object uid -> number of future steps awaiting confirmation
 missing_message = [None]      # history folder missing for this file, set by persistence
 load_notes = []               # [(severity, text)] problems found while loading this file
 
@@ -1172,8 +1170,6 @@ def commit(obj, label: str | None = None, mode: str | None = None, full: bool = 
                 h.cursor += move
                 UNDO_MOVES[0] += 1
                 _apply_to_state(st, step)
-                if inverse:
-                    _LAST_UNDO_MATCH[0] = time.time()
                 _journal("CURSOR", {"hist": h.uid, "cursor": h.cursor})
                 tag_redraw_all()
                 return None
@@ -1202,35 +1198,9 @@ def commit(obj, label: str | None = None, mode: str | None = None, full: bool = 
         return None
     if h is not None:
         keep_ahead(h)
-        fut = h.future_count()
-        if fut > 0:
-            replace = fut == 1 and time.time() - _LAST_UNDO_MATCH[0] < 3.0
-            thr = SETTINGS.truncation_threshold
-            if not replace and thr > 0 and fut >= thr:
-                # Never throw the stroke away and never cut that many steps: it goes after the last one.
-                _DYN_LAST[uid] = was
-                hists, dirty = [], [(d, d.copy()) for d in (_DIRTY, datarec._DIRTY, datarec._MESH_DIRTY)]
-                try:
-                    for x in _REG.all() if use_global(bpy.context) else [h]:
-                        if x is h or x.enabled and x.future_count():
-                            hists.append((x, x.cursor, len(x.entries), x.waits, {
-                                m: (s, s.to_snapshot() if (o := find_object(m)) and (o == obj or _changed_while_paused(o, m))
-                                    else None, dict(s.values)) for m in x.members if (s := _STATES.get(m))}))
-                            if x is not h:
-                                x.waits = x.waits or x.entries[x.cursor]
-                    if not after_recovered(h, label, True):
-                        return None
-                except Exception as e:
-                    log.error_once(("far", h.uid, str(e)), f"could not play the later steps of {_name_of(h)}: {e}", e)
-                    _put_back_far(obj, step, hists, dirty)
-                    return None
-                text = KEPT_LATER_TEXT.format(n=fut)
-                if behind := [_name_of(x) for x, *_ in hists if x.future_count()]:
-                    text += BEHIND_TEXT.format(names=", ".join(behind))
-                log.info(text)
-                with contextlib.suppress(Exception):
-                    flash_status("Hindsight: " + text, 10.0)
-                return h.step(len(h.entries) - 1)
+        if h.future_count():
+            _DYN_LAST[uid], n = was, len(h.entries)
+            return h.step(len(h.entries) - 1) if after_later(h, obj, label, step) and len(h.entries) > n else None
     else:
         h = _REG.create(uid)
         _journal("META", {"hist": h.uid, "members": list(h.members), "enabled": True,
@@ -1243,15 +1213,12 @@ def commit(obj, label: str | None = None, mode: str | None = None, full: bool = 
         _DYN_NATIVE.discard(uid)
     _number(step)
     at = h.cursor
-    removed = h.push(step)
+    h.push(step)
     _apply_to_state(st, step)
     if step.kind != DELTA and obj.mode == "TEXTURE_PAINT" and texture_on():
         refresh_images(obj, st)      # a rebuilt mesh dropped the image baselines
     if step.kind == DELTA and getattr(obj.data, "shape_keys", None) is not None:
         _SHAPES_STALE.add(uid)   # D106: a stroke can change a shape key; read again when leaving
-    if removed:
-        _journal("TRUNC", {"hist": h.uid, "keep": at})
-        drop_back(removed)
     entry = h.entries[-1]
     _journal("STEP", {"hist": h.uid, "at": at}, step_payload(entry))
     _enforce(h)
@@ -1259,6 +1226,33 @@ def commit(obj, label: str | None = None, mode: str | None = None, full: bool = 
         datarec.drop_undone_jumps()
     tag_redraw_all()
     return commit(obj, label, mode, True) or step if back else step
+
+
+def after_later(h, obj, label, step=None) -> bool:
+    """No step is ever replaced: a change made after going back comes after the last step. The later steps are played in
+    memory, then the step leads from the last state to what is on screen. With global history all others go to their
+    end too. False: they can't be played now; a stroke (step) is put back, any other change waits for the next tick."""
+    hists, dirty = [], [(d, d.copy()) for d in (_DIRTY, datarec._DIRTY, datarec._MESH_DIRTY)]
+    try:
+        for x in _REG.all() if use_global(bpy.context) else [h]:
+            if x is h or x.enabled and x.future_count():
+                hists.append((x, x.cursor, len(x.entries), x.waits, {
+                    m: (s, s.to_snapshot() if (o := find_object(m)) and (o == obj or _changed_while_paused(o, m))
+                        else None, dict(s.values)) for m in x.members if (s := _STATES.get(m))}))
+                if x is not h:
+                    x.waits = x.waits or x.entries[x.cursor]
+        after_recovered(h, label, True)
+    except Exception as e:
+        log.error_once(("far", h.uid, str(e)), f"could not play the later steps of {_name_of(h)}: {e}", e)
+        _put_back_far(obj, step, hists, dirty)
+        return False
+    text = KEPT_LATER_TEXT
+    if behind := [_name_of(x) for x, *_ in hists if x.future_count()]:
+        text += BEHIND_TEXT.format(names=", ".join(behind))
+    log.info(text)
+    with contextlib.suppress(Exception):
+        flash_status("Hindsight: " + text, 10.0)
+    return True
 
 
 PUT_BACK_TEXT = ("The later steps can't be played right now, so your last change was put back. "
@@ -1278,16 +1272,16 @@ def _put_back_far(obj, step: Step, hists, dirty) -> None:
             o, st.values = find_object(m), values
             if snap is not None:
                 st.set_snapshot(snap)
-                if o == obj:
+                if o == obj and step is not None:
                     _revert(o, st, step)     # another object's change stays: it is recorded at the next tick
             elif played and o is not None:   # nobody changed it: on screen it is as it was here
                 ensure_state(o, True, True)
     for d, was in dirty:
         d.update(was)
-    tell(PUT_BACK_TEXT)
+    tell(PUT_BACK_TEXT if step is not None else WAITS_TEXT)
 
 
-KEPT_LATER_TEXT = "The {n} later steps are kept. Your change comes after them, as the last step"
+KEPT_LATER_TEXT = "The later steps are kept. Your change comes after them, as the last step"
 BEHIND_TEXT = ". The slider is not at the end: the later steps of {names} could not be played"
 
 
@@ -1346,36 +1340,6 @@ def _revert(obj, st: MeshState, step: Step) -> None:
         _write_state(obj, st, {d.key for d in step.deltas} | set(st.removed))
     else:
         _write_state(obj, st, {"__TOPO__"})
-
-
-# No caller since #647 (nothing asks any more); kept with confirm_truncate and _PENDING_TRUNCATE: PR #500 still names it
-def _ask_truncate(n: int) -> None:
-    if bpy.app.background:
-        return
-    try:
-        wm = bpy.context.window_manager
-        win = wm.windows[0]
-        area = next((a for a in win.screen.areas if a.type == "VIEW_3D"), None)
-        region = next((r for r in area.regions if r.type == "WINDOW"), None) if area else None
-        with bpy.context.temp_override(window=win, area=area, region=region):
-            bpy.ops.hindsight.confirm_truncate("INVOKE_DEFAULT", count=n)
-    except Exception as e:
-        log.error_once(("truncate_dialog", str(e)), f"could not show the new-branch dialog: {e}", e)
-
-
-def confirm_truncate(obj) -> int:
-    """User confirmed: drop the future steps. They then repeat their stroke."""
-    h = history_of(obj)
-    uid = obj_uid(obj)
-    _PENDING_TRUNCATE.pop(uid, None)
-    if h is None:
-        return 0
-    at = h.cursor
-    n = len(h.truncate_future())
-    if n:
-        _journal("TRUNC", {"hist": h.uid, "keep": at, "alone": True})
-    tag_redraw_all()
-    return n
 
 
 _ENFORCE_COUNT = [0]
@@ -3754,19 +3718,6 @@ def turn_off(context, obj) -> None:
 
 
 BACK_LABEL = globaltl.BACK_LABEL
-
-
-def drop_back(removed) -> None:
-    """removed: steps a new one just replaced. The "Back" steps of their operation go with them: nobody made those."""
-    datarec.adapters.loose.forget_kept()
-    ops = {globaltl._group_key(e) for e in removed if e.meta.get("label") != BACK_LABEL}
-    for x in _REG.all():
-        # shortcut: a Back with a later step after it stays, that step is made on it
-        if x.future_count() and (e := x.entries[-1]).meta.get("label") == BACK_LABEL and globaltl._group_key(e) in ops:
-            del x.entries[-1]
-            if x.morph_target == len(x.entries) + 1:
-                x.morph_target = None
-            _journal("TRUNC", {"hist": x.uid, "keep": len(x.entries)})
 
 
 def after_recovered(h, label: str | None = None, force: bool = False) -> int:

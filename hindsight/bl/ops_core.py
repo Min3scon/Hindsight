@@ -1,4 +1,4 @@
-"""Core operators: step back/forward (Ctrl+Z / Ctrl+Shift+Z), goto, truncation confirmation."""
+"""Core operators: step back/forward (Ctrl+Z / Ctrl+Shift+Z), goto."""
 import bpy
 
 from . import reg
@@ -68,26 +68,6 @@ class HINDSIGHT_OT_goto(bpy.types.Operator):
 
     def execute(self, context):
         runtime.goto(context, self.position, final=True)
-        return {'FINISHED'}
-
-
-class HINDSIGHT_OT_confirm_truncate(bpy.types.Operator):
-    bl_idname = "hindsight.confirm_truncate"
-    bl_label = "Start a new branch"
-    bl_description = "Drop the steps after the current one so you can sculpt from here"
-    count: bpy.props.IntProperty(default=0)
-
-    def invoke(self, context, event):
-        return context.window_manager.invoke_props_dialog(self, width=360)
-
-    def draw(self, context):
-        col = self.layout.column()
-        col.label(text=f"Sculpting here drops {self.count} later steps.", icon='ERROR')
-        col.label(text="Your stroke was not applied. Click OK, then repeat it.")
-
-    def execute(self, context):
-        n = runtime.confirm_truncate(_ctx_active(context))
-        self.report({'INFO'}, f"Dropped {n} steps. Repeat your stroke to continue.")
         return {'FINISHED'}
 
 
@@ -173,8 +153,7 @@ class HINDSIGHT_OT_record_file(bpy.types.Operator):
 
 
 classes = (HINDSIGHT_OT_step_back, HINDSIGHT_OT_step_forward, HINDSIGHT_OT_goto, HINDSIGHT_OT_record_everything, HINDSIGHT_OT_record_file, HINDSIGHT_OT_bring_back,
-           HINDSIGHT_OT_record_scene,
-           HINDSIGHT_OT_confirm_truncate)
+           HINDSIGHT_OT_record_scene)
 
 _keymaps = []
 

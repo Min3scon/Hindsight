@@ -108,13 +108,6 @@ class HINDSIGHT_AP_prefs(bpy.types.AddonPreferences):
         name="On open", description="Which history to load when a file is opened",
         items=CRASH_RECOVERY_ITEMS, default='INTERRUPTED', update=_update)
 
-    # History
-    truncation_threshold: IntProperty(
-        name="Keep later steps from",
-        description="A stroke after going back drops the later steps if there are fewer than this. "
-                    "Otherwise they are kept, and the stroke becomes the last step",
-        default=10, min=1, soft_max=1000, update=_update)
-
     # Memory
     memory_limit_mb: IntProperty(
         name="Limit (MB)",
@@ -210,7 +203,6 @@ class HINDSIGHT_AP_prefs(bpy.types.AddonPreferences):
         col.prop(self, "record_multires")
         col.prop(self, "record_dyntopo")
         col.prop(self, "edit_steps_max")
-        col.prop(self, "truncation_threshold")
 
         col = section("Memory", 'MEMORY')
         col.prop(self, "memory_limit_mb")

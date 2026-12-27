@@ -18,13 +18,12 @@ from mathutils import Matrix
 
 from ..core.history import MeshState, TOPO_MARK
 from ..core.step import SNAPSHOTS_KEY
-from ..core.types import JOIN, SETTINGS, Step, split_key
+from ..core.types import JOIN, Step, split_key
 from . import log, meshio, runtime
 
 MAP_ATTR = "_hs_src"
 CONFIRM_MESSAGE = "Join these objects and merge their histories?"
-DROPS_MESSAGE = "Join these objects and merge their histories? This drops {n} later step{s}."
-CHANGED_TEXT = "Not joined: the scene, the selection or the later steps changed after the question. Join again"
+CHANGED_TEXT = "Not joined: the scene or the selection changed after the question. Join again"
 
 
 # ----------------------------------------------------------------------------- helpers
@@ -81,13 +80,9 @@ def _any_history(objs) -> bool:
 
 
 def _question(context) -> tuple:
-    """What the join's question is about: the scene, the active object, the selection, the later steps that would go."""
+    """What the join's question is about: the scene, the active object, the selection."""
     a, others = _members(context)
-    hs = {}
-    if others and all(o.type == "MESH" for o in (a, *others)):       # else nothing is merged and none go
-        hs = {h.uid: h for h in map(runtime.history_of, (a, *others)) if h is not None}
-    n = sum(h.future_count() for h in hs.values() if not (h.waits or h.held() or h.stuck is not None))   # these are never cut
-    return context.scene.session_uid, a.session_uid, {o.session_uid for o in others}, n
+    return context.scene.session_uid, a.session_uid, {o.session_uid for o in others}
 
 
 def _info(o, uid) -> dict:
@@ -118,11 +113,12 @@ def join_with_history(context) -> bool:
             runtime.commit(A)
         _set_mode("OBJECT")
     members = [A] + others
+    can = {A} < set(context.selected_editable_objects)      # else Blender refuses: nothing goes to the end for it
     for o in members:
         uid = runtime.obj_uid(o, create=True)
         h = R.history_for(uid)
-        if h is not None and h.waits:
-            runtime.after_recovered(h, force=True)
+        if h is not None and (h.waits or can and h.future_count() and not h.held()):
+            runtime.after_recovered(h, force=True)      # the later steps stay: what is on screen comes after them, then the join
         if h is not None:
             runtime.keep_ahead(h)
         if uid in runtime._STATES and h is not None:
@@ -181,12 +177,6 @@ def join_with_history(context) -> bool:
         hb = R.history_for(info["uid"])
         if hb is not None and hb is not hist and hb not in absorbed:
             absorbed.append(hb)
-    for h in (hist, *absorbed):     # redo steps go, like at any new step: only now, a join that isn't made cuts none
-        if h.future_count():
-            at = h.cursor
-            dropped = h.truncate_future()
-            runtime._journal("TRUNC", {"hist": h.uid, "keep": at})
-            runtime.drop_back(dropped)
     all_members = list(hist.members)
     entries = list(hist.entries)
     for hb in absorbed:
@@ -402,9 +392,7 @@ class HINDSIGHT_OT_join(bpy.types.Operator):
         if _any_history(list(context.selected_objects) + [context.view_layer.objects.active]):
             try:
                 self.asked = _question(context)
-                n = self.asked[-1]
-                return context.window_manager.invoke_confirm(
-                    self, event, message=DROPS_MESSAGE.format(n=n, s="s" * (n > 1)) if n else CONFIRM_MESSAGE)
+                return context.window_manager.invoke_confirm(self, event, message=CONFIRM_MESSAGE)
             except TypeError:
                 return context.window_manager.invoke_confirm(self, event)
         return bpy.ops.object.join()
@@ -418,13 +406,7 @@ class HINDSIGHT_OT_join(bpy.types.Operator):
         if not others:
             return bpy.ops.object.join()
         if A is not None and A.type == "MESH" and _any_history([A] + others):
-            can = {A} < set(context.selected_editable_objects)
-            # a waiting change goes at the slider; after the later steps when Blender is sure to refuse, so none are cut
-            thr, SETTINGS.truncation_threshold = SETTINGS.truncation_threshold, 0 if can else 1
-            try:
-                return {'FINISHED'} if join_with_history(context) else {'CANCELLED'}
-            finally:
-                SETTINGS.truncation_threshold = thr
+            return {'FINISHED'} if join_with_history(context) else {'CANCELLED'}
         return bpy.ops.object.join()
 
 

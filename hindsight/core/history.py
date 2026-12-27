@@ -311,20 +311,14 @@ class History:
         return self.stuck is None and self.reach()[1] < len(self.entries)
 
     # ----------------------------------------------------------- editing list
-    def truncate_future(self) -> list:
-        dropped = self.entries[self.cursor:]
-        del self.entries[self.cursor:]
-        if self.morph_target is not None and self.morph_target > self.cursor:
-            self.morph_target = None
-        return dropped
-
-    def push(self, step: Step) -> list:
-        dropped = self.truncate_future()
+    def push(self, step: Step) -> None:
+        """After the last step, never in place of one: who records after going back goes to the end first (runtime.after_later)."""
+        if self.cursor < len(self.entries):
+            raise ValueError("a step is only recorded after the last one")
         if isinstance(step, Step) and self.entries:
             _share_chain(self.entries[-1], step)
         self.entries.append(step if isinstance(step, Entry) else Entry(step))
         self.cursor = len(self.entries)
-        return dropped
 
     def drop_oldest(self, n: int) -> int:
         n = max(0, min(int(n), len(self.entries)))
