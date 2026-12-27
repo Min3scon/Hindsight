@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include: [{"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 0, "args": "0/6"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 1, "args": "1/6"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 2, "args": "2/6"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 3, "args": "3/6"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 4, "args": "4/6"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 5, "args": "5/6"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 6, "args": "p0/6"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 7, "args": "p1/6"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 8, "args": "p2/6"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 9, "args": "p3/6"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 10, "args": "p4/6"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 11, "args": "p5/6"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 0, "args": "0/6"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 1, "args": "1/6"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 2, "args": "2/6"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 3, "args": "3/6"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 4, "args": "4/6"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 5, "args": "5/6"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 6, "args": "p0/6"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 7, "args": "p1/6"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 8, "args": "p2/6"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 9, "args": "p3/6"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 10, "args": "p4/6"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 11, "args": "p5/6"}]
+        include: [{"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 0, "args": "even"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 1, "args": "time"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 2, "args": "pr"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 3, "args": "fault"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 0, "args": "even"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 1, "args": "time"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 2, "args": "pr"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 3, "args": "fault"}]
     env:
       PIP_DISABLE_PIP_VERSION_CHECK: "1"
       PYTHONHASHSEED: "0"
@@ -43,7 +43,7 @@ jobs:
           unzip -q base/hindsight/wheels/*manylinux*x86_64.whl -d base-eng
       - name: The part
         env:
-          SCRIPT: "jp_suite.py"
+          SCRIPT: "us2_lab.py"
           ARGS: ${{ matrix.args }}
           PYTHONPATH: ${{ github.workspace }}/product:${{ github.workspace }}/eng
         run: |
