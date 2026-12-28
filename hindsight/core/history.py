@@ -15,9 +15,10 @@ import numpy as np
 
 from . import delta as _delta
 from . import native as _native
+from .crc import crc32
 from .step import is_unknown as _is_unknown
 from .types import (
-    DATA, DELTA, JOIN, MISSING, TOPO,
+    DATA, DELTA, JOIN, MISSING, POSITION_KEY, TOPO,
     ChannelDelta, DataChange, Entry, Snapshot, Step,
     key_dtype, key_width, split_key,
 )
@@ -202,6 +203,12 @@ class MeshState:
         return Snapshot(dict(self.counts), {k: v.copy() for k, v in self.arrays.items()})
 
 
+def _far(st: MeshState) -> float | None:
+    """How far out its farthest point lies (NaN or inf: garbage)."""
+    p = st.light.get(POSITION_KEY)
+    return None if p is None or not p.size else float(max(p.max(), -p.min()))
+
+
 def _share_chain(prev: Entry, step: Step) -> None:
     """A TOPO step's `before` is the mesh the TOPO step before it left (its `after`): where the two
     are bit for bit the same, the new step holds the older step's arrays, not a second copy of them.
@@ -239,6 +246,7 @@ class History:
         self.waits = False      # the first recovered step ahead that nobody was shown (its entry): a change goes after them all (#496)
         self.stuck = None       # the first step that couldn't be shown after a crash (its entry): reach() ends there (#628)
         self.unknown = 0        # steps read at open in an encoding this build doesn't know (#66)
+        self.wrong = None       # goto: (step number, True: its mesh was made anew, False: it stayed) when a state was another one than its steps are of
 
     def take_branch(self) -> None:
         """The interrupted session's steps, from where it went on (#637). For an object that is there again."""
@@ -357,12 +365,58 @@ class History:
         pos = max(lo, min(int(pos), hi))
         changed: dict = {}
         cur = self.cursor
+        self.wrong = None
         if pos != cur:
             forward = pos > cur
+            far = {t: _far(states[t]) for t in {e.target for e in self.entries[min(cur, pos):max(cur, pos)] if not e.sums} if t in states}
             n = self.cross(range(cur, pos) if forward else range(cur - 1, pos - 1, -1), states, join_hook, changed)
             pos = cur + n if forward else cur - n       # short of pos: beside a step that can't be read (step)
+            for t in [t for t in changed if t in states]:
+                e = self._not_its(t, cur, pos, states[t], far.get(t))
+                if e is None:
+                    continue
+                new = self._anew(t, pos)
+                self.wrong = e.seq, new is not None
+                if new is None:         # back the way it came, exact to the bit: nothing is written, the cursor stays
+                    self.cross(range(pos - 1, cur - 1, -1) if forward else range(pos, cur), states, join_hook, {})
+                    self.cursor = cur
+                    return {}
+                states[t].set_snapshot(new.to_snapshot())
+                changed[t].add(TOPO_MARK)
         self.cursor = pos
         return changed
+
+    def _not_its(self, target: str, cur: int, pos: int, st, far) -> Entry | None:
+        """A stroke holds a difference: put on another shape than the one it was made from, it gives garbage. The step
+        after which target's points aren't the ones recorded, None when they are (one CRC-32 a jump)."""
+        forward = pos > cur
+        for e in reversed(self.entries[cur:pos]) if forward else self.entries[pos:cur]:
+            kind = e.meta.get("kind", DELTA)
+            if e.target != target or kind == DATA:
+                continue
+            if kind != DELTA:
+                return None             # a whole mesh: whatever was there before it
+            p = st.light.get(POSITION_KEY)
+            if not e.sums:              # shortcut: out of a file, only garbage is seen; exact once the file keeps the sums
+                now = _far(st)
+                return e if far is not None and np.isfinite(far) and not now <= 1e6 * max(far, 1.0) else None
+            if e.sums[forward] is not None:
+                return None if p is None or crc32(p) == e.sums[forward] else e
+        return None
+
+    def _anew(self, target: str, pos: int):
+        """target's mesh at pos from the nearest whole one in this history; None: there is none, or it isn't right either."""
+        whole = [i for i, e in enumerate(self.entries) if e.target == target and e.meta.get("kind") == TOPO]
+        for i in sorted(whole, key=lambda i: abs(i + 1 - pos)):
+            step = self.step(i)
+            if step is None or step.after is None:
+                continue
+            st = MeshState({}, {})
+            st.set_snapshot(step.after)
+            order = range(i + 1, pos) if pos > i else range(i, pos - 1, -1)
+            if self.cross(order, {target: st}, None, {}) == len(order) and self._not_its(target, i + 1, pos, st, 1.0) is None:
+                return st
+        return None
 
     def cross(self, order: range, states: dict, join_hook, changed: dict) -> int:
         """The loop of goto over the steps at these places; returns how many it crossed (it stops before one that

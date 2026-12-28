@@ -179,6 +179,7 @@ class Step:
     after: Optional[Snapshot] = None              # TOPO / JOIN
     extra: dict = field(default_factory=dict)     # JSON-serialisable metadata
     records: list = field(default_factory=list)  # list[DataChange] (any kind; DATA steps have only these)
+    sums: list = field(default_factory=list, compare=False, repr=False)     # in memory only, see Entry.sums
 
     def freeze(self) -> None:
         """What a step holds never changes once it is recorded (#497): its arrays are read-only, so a write in place
@@ -251,7 +252,7 @@ class Entry:
     doesn't read every packed step again. One tuple, replaced whole: the packer thread swaps it while
     the main thread may be saving, and a reader always gets bytes and the checksum of those bytes.
     """
-    __slots__ = ("meta", "step", "sound", "_bc", "_nbytes", "__weakref__")
+    __slots__ = ("meta", "step", "sound", "sums", "_bc", "_nbytes", "__weakref__")
 
     def __init__(self, step: Optional[Step] = None, blob: Optional[bytes] = None,
                  meta: Optional[dict] = None, crc: Optional[int] = None):
@@ -259,6 +260,7 @@ class Entry:
         if step is not None:
             step.freeze()
         self.sound = None       # do its whole meshes add up? None: not looked at yet
+        self.sums = step.sums if step is not None else []   # the points' CRC-32 before and after it (None, None: it moves none); empty: not known, out of a file
         if blob is None:
             self._bc = _NO_BLOB
         else:

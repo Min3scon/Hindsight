@@ -12,12 +12,14 @@ import numpy as np
 from bpy.app.handlers import persistent
 
 from ..core import delta as D, globaltl, persist, store, topopack
+from ..core.crc import crc32
 from ..core.delta import view_bits
 from ..core.history import History, MeshState, known
 from ..core.registry import Registry, new_uid
 from ..core.step import SNAPSHOTS_KEY, WALL, is_unknown, is_wall, old_size, step_to_bytes, unpacked_size, with_encoding
 from ..core.store import Packer
 from ..core.types import (
+    POSITION_KEY,
     DataChange, JOURNAL_CODEC, SETTINGS, Entry, Snapshot, Step, DATA, DELTA, JOIN, TOPO, CHANNEL_TYPES, split_key, key_width,
     key_dtype, MASK_KEY,
 )
@@ -835,9 +837,12 @@ def _observe(obj, st: MeshState, full: bool, label: str, mode: str, me=None, dee
 
 def _apply_to_state(st: MeshState, step: Step) -> None:
     if step.kind == DELTA:
+        moves = any(d.key == POSITION_KEY for d in step.deltas)
+        before = crc32(st.light[POSITION_KEY]) if moves and POSITION_KEY in st.light else None
         for d in step.deltas:
             st.apply_delta(d, True)
         st.removed.clear()
+        step.sums[:] = before, None if before is None else crc32(st.light[POSITION_KEY])
     else:
         st.set_snapshot(step.after)
         st.removed.clear()
@@ -1849,6 +1854,9 @@ WAITS_TEXT = "There isn't enough memory to record your change yet. Close somethi
 History.adds_up = staticmethod(lambda counts, arrays: arrays.keys() == {multires.MR_KEY} or meshio.adds_up(counts, arrays))
 
 
+WRONG_STATE_TEXT = "This step can't be shown: the mesh is not the one it was made on. Nothing was changed"
+
+
 def _put_right(h, at: dict) -> None:
     """The one repair after a jump that failed: the cursor where it was before the part that failed (at, _crossings)
     and every state as Blender has it. An object that left the mesh its state is of (#156, #157) gets back the state it
@@ -2085,7 +2093,11 @@ def _jump(h, pos: int, final: bool, acc: dict | None, at: dict) -> dict:
     if acc is None:
         datarec.jump_written()
         datarec.let_drivers_run()       # (before the jump goes onto Blender's undo stack)
-    why = _refused(h, pos) or (NO_MEMORY_TEXT.format(n=h.cursor) if h.cursor != pos else "")
+    if h.wrong:
+        log.warn(f"step {h.wrong[0]} of {_name_of(h)}: its mesh was not the one the step was made from, "
+                 + ("made anew" if h.wrong[1] else "left as it is"))
+    why = (WRONG_STATE_TEXT if h.wrong and not h.wrong[1] else _refused(h, pos)) or (
+        NO_MEMORY_TEXT.format(n=h.cursor) if h.cursor != pos else "")
     if why:
         tell(why)
     ob = find_object(h.members[0]) if h.members else None
