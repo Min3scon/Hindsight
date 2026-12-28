@@ -12,13 +12,14 @@ from __future__ import annotations
 import contextlib
 import marshal
 import time
+import weakref
 
 import bpy
 
 from ..core import globaltl
 from ..core.history import DATA_MARK, MeshState, known
 from ..core.native import ENGINE as _ENGINE
-from ..core.step import SNAPSHOTS_KEY
+from ..core.step import SNAPSHOTS_KEY, has_records
 from ..core.types import DATA, MISSING, DataChange, Entry, Step
 from .prefs import value as _pref
 from . import adapters, guard, idmap, log, rigmark
@@ -2178,42 +2179,54 @@ def jump_written(own: bool = True) -> None:
 
 
 _USED: set = set()           # the node groups the materials and groups this jump wrote use
-_NO_STEP: dict = {}         # a node group no step records -> how many steps there were: not looked for again until there are more
+_GROUPS_IN = weakref.WeakKeyDictionary()       # a step -> the node groups' paths in its records: read once, a step never changes
 
 
-def group_steps(gu: str, ahead: bool = False) -> dict:
-    """#871: a node group's newest record, animation and details in the steps up to here (ahead: in all); where a step gave it to another owner, what it had."""
-    hs, K, out, any_ = _rt().reg().histories.values(), adapters.keys, {}, False
-    if _NO_STEP.get(gu) == (n := sum(len(h.entries) for h in hs)):
-        return out
-    for h, i in sorted(((h, i) for h in hs for i in range(len(h.entries))), key=lambda x: -x[0].entries[x[1]].seq):
-        for r in getattr(h.step(i), "records", ()):
-            for k in {K.NG_PREFIX + gu, K.NGA_PREFIX + gu, K.META_PREFIX + gu} & r.changes.keys():
-                any_ = True
-                if ahead or i < h.cursor:
-                    out.setdefault(k, r.changes[k][r.changes[k][1] is not MISSING])
-        if len(out) == 3:
-            break
-    if not any_:
-        _NO_STEP[gu] = n
+def _groups_in(h, i: int):
+    e, K = h.entries[i], adapters.keys
+    if (ps := _GROUPS_IN.get(e)) is None and (s := h.step(i) if has_records(e) else ()) is not None:
+        ps = _GROUPS_IN[e] = {p for r in getattr(s, "records", None) or () for p in r.changes if p.startswith((K.NG_PREFIX, K.NGA_PREFIX, K.META_PREFIX))}
+    return ps or ()
+
+
+def group_steps(ahead: bool = False) -> dict:
+    """#871: a node group's path -> (number, history, index) of the newest step up to here (ahead: of all) that records it."""
+    out = {}
+    for h in _rt().reg().histories.values():
+        for i in range(len(h.entries) if ahead else h.cursor):
+            for p in _groups_in(h, i):
+                out[p] = max(out.get(p, (-1,)), (h.entries[i].seq, h, i), key=lambda x: x[0])
+    return out
+
+
+def _group_record(gu: str, steps: dict) -> dict:
+    """A node group's record, animation and details there; where the step gave it to another owner, what it had."""
+    out, K = {}, adapters.keys
+    for p in (K.NG_PREFIX + gu, K.NGA_PREFIX + gu, K.META_PREFIX + gu):
+        if p in steps:
+            _seq, h, i = steps[p]
+            ch = [r.changes[p] for r in h.step(i).records if p in r.changes]
+            out[p] = next((new for _old, new in ch if new is not MISSING), ch[0][0])
     return out
 
 
 def _make_waited_groups() -> None:
     """#871: a jump over the step that made a node group and the one that used it: no state holds it. It is missing, or as it was where the jump began."""
-    held = {k[1][len(adapters.keys.NG_PREFIX):] for s in _rt()._STATES.values() if s is not None and s.values for k in s.values if k[1].startswith(adapters.keys.NG_PREFIX)}
+    ng = adapters.keys.NG_PREFIX
+    held = {k[1][len(ng):] for s in _rt()._STATES.values() if s is not None and s.values for k in s.values if k[1].startswith(ng)}
     todo = sorted({ref for d in adapters.MISSING_REFS.values() for ref, _aid, _p in d.values() if idmap.find(ref) is None} | _USED - held)
     _USED.clear()
-    held = {u for u in held if idmap.find(u) is not None}
+    steps, got = todo and group_steps(), {}
     for gu in todo:         # (grows: a group in a group)
-        if gu not in held and (v := group_steps(gu)):
+        if (gu not in held or idmap.find(gu) is None) and (v := _group_record(gu, steps)):
             adapters._make_loose_again(v)
-            rec = v.get(adapters.keys.NG_PREFIX + gu) or {}
-            todo += [t["ref"] for n in ((rec.get("tree") or {}).get("node") or {}).values() if isinstance(t := (n.get("props") or {}).get("node_tree"), dict) and t.get("ref") and t["ref"] not in todo]
-    for gu in reversed([x for x in todo if x not in held]):       # the inner ones first
-        if (g := idmap.find(gu)) is not None and isinstance(g, bpy.types.NodeTree):
-            v = group_steps(gu)
-            adapters.materials.write_group(gu, v.get(adapters.keys.NG_PREFIX + gu))
+            got[gu] = v
+            for n in (((v.get(ng + gu) or {}).get("tree") or {}).get("node") or {}).values():
+                if isinstance(t := (n.get("props") or {}).get("node_tree"), dict) and t.get("ref") and t["ref"] not in todo:
+                    todo.append(t["ref"])
+    for gu, v in reversed(got.items()):       # the inner ones first
+        if isinstance(g := idmap.find(gu), bpy.types.NodeTree):
+            adapters.materials.write_group(gu, v.get(ng + gu))
             if isinstance(a := v.get(adapters.keys.NGA_PREFIX + gu), dict):
                 adapters.write_anim_of(g, a)
 

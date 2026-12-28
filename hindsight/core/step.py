@@ -346,6 +346,11 @@ def packed_records(b) -> bytes:
     return (_decoded(b)[13] or b"") if not is_wall(b) and _N.step_info(_plain(b))[-1] else b""
 
 
+def has_records(e) -> bool:
+    """A packed step says it without being unpacked."""
+    return e.step is not None or not is_wall(e.blob) and bool(_N.step_info(_plain(e.blob))[-1])
+
+
 def ids_in(e) -> set:
     """The ids of data in the records of an entry's step, a packed one's not read: a save may ask it of all steps."""
     s = e.step                  # first: the packer sets the blob, then takes the step
