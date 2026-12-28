@@ -983,7 +983,7 @@ def replay(reg, records: list) -> int:
     for i, (t, h, p) in reversed(list(enumerate(records))):     # from the end: numbers start again at a save, so it is the next one after it
         if t == "META" and h and "whole" in h:
             whole[f"{h.get('s')} {h['whole']}"] = p
-        elif t == "STEP" and h and is_wall(p):
+        elif t == "STEP" and h and isinstance(p, bytes) and is_wall(p):      # anything else: play() counts it as damaged
             records[i] = t, h, whole.pop(f"{h.get('s')} {h.get('no')}", p)
     strings = {}                     # label, mode, target and kind values shared between the steps
     start = _save_point(records, getattr(reg, "save_id", None), _save_ids(reg)) + 1
