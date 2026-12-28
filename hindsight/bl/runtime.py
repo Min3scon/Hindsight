@@ -1890,11 +1890,13 @@ def _played_multires(h, obj, st, on: bool) -> None:
     """h was played in memory: obj's last snapshot goes on a copy of it, for the deltas after it (on: the state becomes that mesh),
     or with them written on it, as what the change after them is compared with (_multires_stops does it for a jump)."""
     uid = obj_uid(obj)
-    last = next((e for e in reversed(h.entries[:h.cursor]) if (e.meta.get("extra") or {}).get("multires") and e.meta.get("target") == uid), None)
+    last = next((i for i in range(h.cursor - 1, -1, -1) if (h.entries[i].meta.get("extra") or {}).get("multires") and h.entries[i].target == uid), None)
+    if last is not None and (last_step := h.step(last)) is None:
+        raise MemoryError(NO_MEMORY_TEXT.format(n=last))
     with multires.guests():
         copy = obj.copy()
         copy.data = obj.data.copy()
-        multires.restore(copy, last.load().after.arrays[multires.MR_KEY] if last else multires._BASE[uid][1])
+        multires.restore(copy, last_step.after.arrays[multires.MR_KEY] if last is not None else multires._BASE[uid][1])
         if on:
             _read_back(copy, st)
         elif step := _observe(copy, st, True, "", "OBJECT"):
@@ -3867,8 +3869,11 @@ def _back_steps(h, stood: int, states: dict, kept: dict, bases: dict) -> int:
     name, number, group = _BACK[0]
     if states.keys() != kept.keys() or any((bases[m] is None) != (m not in multires._BASE) for m in kept):
         return 0
-    steps = []
+    steps, seen = [], set()
     for m, (st, snap, values) in kept.items():
+        if id(st) in seen:          # linked objects have one state for their one mesh: one Back
+            continue
+        seen.add(id(st))
         changes = datarec._diff(st.values, values)
         if ("rna", "data") in changes or MISSING in changes.get(("scene", datarec.adapters.SCENE_NAME), ()):
             return 0
