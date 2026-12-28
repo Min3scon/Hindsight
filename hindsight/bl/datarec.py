@@ -1810,8 +1810,8 @@ def let_drivers_run() -> None:
     played = list(_PLAYED.items())
     _PLAYED.clear()
     keyed.arrive()
-    trees = [(uid, st.values, k, nt, _rt().reg().history_for(uid)) for (uid, k), st in keyed._TOUCHED.items()
-             if k in st.values and (nt := keyed.tree_of(k[1])) is not None]
+    trees = [(u, v, j, nt, _rt().reg().history_for(u)) for (uid, k), st in keyed._TOUCHED.items()
+             if (nt := keyed.tree_of(k[1])) is not None for u, v, j in keyed.holders(uid, k, st, _rt()._STATES)]
     ran = False
     with _rt().suspended():
         for x in again:

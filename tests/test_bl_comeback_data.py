@@ -615,6 +615,66 @@ def test_scene_camera_deleted():
     replay(setup, move("A"), ("Delete Cam", lambda: D.objects.remove(ob("Cam"))), move("Z"))
 
 
+def test_keyed_group_of_a_deleted_mesh():
+    """Two walks over the deletion: no step nobody made, and the keyed number of the group is what each place recorded."""
+    from hindsight.bl import datarec
+    L.fresh_scene()
+    cube("A")
+    cube("Z", 5.0)
+    L.track_all()
+    L.tick_like("baseline")
+    places = []
+
+    def tick():
+        L.runtime._tick_once()
+        datarec.tick()
+
+    def value():
+        return D.node_groups["G"].nodes["Value"].outputs[0]
+
+    def did(label, act):
+        act()
+        C.view_layer.update()
+        L.tick_like(label)
+        tick()
+        g = D.node_groups.get("G")
+        places.append((L.max_seq(), g and round(value().default_value, 3)))
+
+    def key(v, frame):
+        value().default_value = v
+        value().keyframe_insert("default_value", frame=frame)
+
+    def paint():
+        m = D.materials.new("M")
+        m.use_nodes = True
+        ob("A").data.materials.append(m)
+
+    def put():
+        D.materials["M"].node_tree.nodes.new("ShaderNodeGroup").node_tree = D.node_groups["G"]
+
+    def steps():
+        return [(e.seq, e.meta.get("label")) for h in L.runtime.reg().histories.values() for e in h.entries]
+
+    did("Paint", paint)
+    did("Group", lambda: D.node_groups.new("G", "ShaderNodeTree").nodes.new("ShaderNodeValue"))
+    did("Put", put)
+    did("Key 1", lambda: key(0.3, 1))
+    did("Key 20", lambda: key(0.9, 20))
+    did("Delete A", lambda: D.meshes.remove(ob("A").data))
+    did("Move Z", lambda: setattr(ob("Z").location, "x", 7.0))
+    was = steps()
+    for seq, number in (places[::-1] + places) * 2:
+        L.goto_after(seq)
+        tick()
+        assert steps() == was, f"the slider made or cut a step: {set(steps()) ^ set(was)}"
+        if number in (0.3, 0.9):
+            assert round(value().default_value, 3) == number, (number, value().default_value)
+    for x in (8.0, 9.0):        # a person goes on: one step each
+        n = len(steps())
+        did("Move Z", lambda: setattr(ob("Z").location, "x", x))
+        assert len(steps()) == n + 1
+
+
 if __name__ == "__main__":
     for n, f in list(globals().items()):
         if n.startswith("test_"):

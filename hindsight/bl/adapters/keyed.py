@@ -19,7 +19,7 @@ _WHOLE: list = []       # Global: the end of the whole slider this jump leaves, 
 _TOUCHED: dict = {}     # (datablock, key) of such a tree -> the state
 _LEFT: dict = {}        # history (0: Global) -> the last step and the frame when the slider left the end (None: of the one that jumps)
 _OWN: dict = {}         # (the owner's uid, key) -> the record with played numbers, the numbers the steps hold instead
-_END: dict = {}         # node tree -> the last step and the frame, its keyed numbers when the slider left the end, its (datablock, key), the state
+_END: dict = {}         # the tree's recorded id (Blender's own is another one when the slider made it again) -> the last step and the frame, its keyed numbers when the slider left the end, its (datablock, key), the state
 _TYPED: set = set()     # (node tree, node) whose number was the person's when take_curves looked last
 _SEEN: dict = {}        # (the owner's uid, key) of such a tree -> its record take_curves looked at last
 _TREES = (MAT_PREFIX, NG_PREFIX, LMAT_PREFIX, WORLD_PREFIX, LWORLD_PREFIX)
@@ -250,8 +250,9 @@ def touch(idb, uid, st, keys) -> None:
     if None not in _LEFT or not (ids or hidden):
         return
     every = hidden or any(p.startswith(ACT_PREFIX) for ps in keys.values() for p in ps)     # (1,000 slots: only what is written)
-    for k in list(st.values) if every else [(a, t + i) for a in keys for i in ids for t in _TREES]:
-        if k not in st.values or not k[1].startswith(_TREES):
+    gone = {(a, p) for a, ps in keys.items() for p in ps if p.startswith(_TREES)} - st.values.keys()      # (its record goes to another owner: holders)
+    for k in [*st.values, *gone] if every else [(a, t + i) for a in keys for i in ids for t in _TREES]:
+        if k not in st.values and k not in gone or not k[1].startswith(_TREES):
             continue
         nt = tree_of(k[1])
         written = k[1].rpartition(":")[2] in ids or nt is not None and idmap.uid_of(nt.animation_data.action) in ids
@@ -259,8 +260,15 @@ def touch(idb, uid, st, keys) -> None:
             _TOUCHED[uid, k] = st
             if nt is not None and not written and isinstance(rec := st.values[k], dict):    # (typed while hidden, it is in no step: it stays)
                 st.values[k] = _with_numbers(rec, {n: v for n, v in _live_numbers(nt, _curves(nt)).items() if _number(rec, n) is not None})
-            if nt is not None and (end := _LEFT[None]) and _END.get(nt.session_uid, (0,))[0] is not end:
-                _END[nt.session_uid] = (end, _live_numbers(nt, _curves(nt)), (uid, k), st)
+            if nt is not None and (end := _LEFT[None]) and _END.get(own := k[1].rpartition(":")[2], (0,))[0] is not end:
+                _END[own] = (end, _live_numbers(nt, _curves(nt)), (uid, k), st)
+
+
+def holders(uid, k, st, states) -> list:
+    """(owner, its values, key) that record this tree after the jump: an unused one is in the scene's record, in the object's
+    when a mesh that uses it came back."""
+    keys = [(a, t + k[1].rpartition(":")[2]) for a in ("object", "scene") for t in _TREES]
+    return [(uid, st.values, k)] if k in st.values else [(u, s.values, j) for u, s in states.items() for j in keys if j in (s.values or ())]
 
 
 def arrive() -> None:
@@ -276,7 +284,7 @@ def settle_curves(uid, vals, k, nt, h) -> None:
     """The end of a jump, after Blender played the keyframes: the number back that was there (at the end of the slider) or
     the recorded one, and the record takes it."""
     nums, curves = {}, _curves(nt)
-    end, kept = _END.get(nt.session_uid, (None, None))[:2]
+    end, kept = _END.get(k[1].rpartition(":")[2], (None, None))[:2]
     if end is None or end != _end(h):
         kept = {}
     if marked := {n: _filled(curves[n], v) for n, v in _marked(vals[k]).items() if n in curves}:
