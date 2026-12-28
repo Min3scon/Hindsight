@@ -82,6 +82,55 @@ def test_undo_and_redo_of_a_jump_with_an_unused_action():
         u.close()
 
 
+def test_a_scene_ctrl_z_brought_back_beside_an_unused_action():
+    """the same leftover action, and a scene deleted and brought back by Ctrl+Z: the slider makes no step, both stay"""
+    H.fresh()
+    bpy.ops.mesh.primitive_cube_add()
+    prefs.FORCE["record_scope"] = "EVERYTHING"
+    S.L.track_all()
+    datarec.set_file_tracked(True)
+    runtime.set_global(bpy.context, True)
+    S.look()
+
+    def scene():
+        D.scenes.new("A").frame_end = 99
+
+    def unscene():
+        D.scenes.remove(D.scenes["A"])
+
+    def frame_end():
+        D.scenes["A"].frame_end += 1
+
+    def same(what):
+        S.look()
+        assert _steps() == was, (what, set(_steps()) ^ set(was))
+    u = RealUndo()
+    try:
+        for f in (scene, group, key, drop, unscene):
+            n = S.end()
+            S.act(f)
+            u.push(f.__name__)
+            assert S.end() == n + 1, (f.__name__, n, S.end())
+        assert len(D.actions) == 1 and not D.actions[0].users, "no unused action: the test tests nothing"
+        was = _steps()
+        for back, there in ((bpy.ops.ed.undo, True), (bpy.ops.ed.redo, False), (bpy.ops.ed.undo, True)):
+            back()
+            same(back)
+            assert ("A" in D.scenes) == there and len(D.actions) == 1, (back, there, D.scenes.keys(), len(D.actions))
+        for _ in "12":          # work in the scene that came back
+            old = set(_steps())
+            S.act(frame_end)
+            assert old < set(_steps()), "the edit is no step, or it cut one"
+        was, top = _steps(), S.end()
+        for n in (0, top, *range(top, -1, -1), top):
+            runtime.global_goto(bpy.context, n)
+            same(n)
+        assert "A" in D.scenes and D.scenes["A"].frame_end == 101 and len(D.actions) == 1, (D.scenes.keys(), len(D.actions))
+    finally:
+        u.close()
+
+
 if __name__ == "__main__":
     H.run(test_undo_and_redo_of_a_jump_with_an_unused_action)
+    H.run(test_a_scene_ctrl_z_brought_back_beside_an_unused_action)
     H.finish()

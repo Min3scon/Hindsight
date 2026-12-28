@@ -198,10 +198,80 @@ def test_the_slider_beside_it_makes_and_cuts_no_step():
         assert was.items() <= held().items() and len(held()) == len(was) + 2
 
 
+def everything():
+    from hindsight.bl import prefs
+    ob = start()
+    prefs.FORCE["record_scope"] = "EVERYTHING"
+    L.track_all()
+    bpy.context.scene.hindsight.use_global = True
+    datarec.finish_operation("everything")
+    look(5.0)
+    return ob
+
+
+def made(f, *seconds):
+    """the labels of the steps f made; none may go"""
+    was = steps()
+    f()
+    for s in seconds:
+        look(s)
+    now = steps()
+    assert was.items() <= now.items(), (was, now)
+    return sorted(now[k] for k in now if k not in was)
+
+
+def test_a_scene_switched_off_and_on_beside_it():
+    with beside():
+        everything()
+    with beside("HS_TEST_OT_beside"):
+        got = made(lambda: bpy.data.scenes.new("A"), 5.0, 5.0)
+        assert set(got) == {"New Scene"}, got       # (its own record and the first scene's: one place)
+        sc = bpy.data.scenes["A"]
+        datarec.set_tracked(sc, False)
+        assert made(lambda: setattr(sc, "frame_end", 99), 5.0, 5.0) == [], ("switched off", steps())
+        got = made(lambda: datarec.set_tracked(sc, True), 5.0, 5.0)
+        assert got == [datarec.CHANGES_WHILE_OFF], got
+        for v in (77, 88):
+            got = made(lambda: setattr(sc, "frame_end", v), 0.4, 5.0, 5.0)
+            assert len(set(got)) == 1, (v, got)
+
+
+def test_a_script_makes_a_scene_in_the_middle_of_its_drag():
+    """the scene is a step at the next tick, the rest of the drag another one: nothing is lost"""
+    with beside():
+        ob = everything()
+    was = steps()
+    with beside("HS_TEST_OT_beside"):
+        look(5.0)
+        for i in range(10):
+            ob.location.x += 0.5
+            if i == 5:
+                bpy.data.scenes.new("M")
+            look(0.05)
+        look(5.0)
+        look(5.0)
+        now = steps()
+        assert was.items() <= now.items(), "a step went"
+        end = globaltl.global_length(runtime.reg(), runtime._visible_uids())
+        seen = {}
+        for to in (end, end - 1, end - 2, 0, end):
+            runtime.global_goto(bpy.context, to)
+            for _ in "123":
+                runtime._tick_once()
+                look(5.0)
+            assert steps() == now, (to, "the slider made, cut or changed a step")
+            seen[to] = round(bpy.data.objects["O"].location.x, 3) if "O" in bpy.data.objects else None, "M" in bpy.data.scenes
+        # the scene with the drag so far, then the rest of the drag
+        assert seen[end] == (5.0, True) and seen[end - 1][1] and 0 < seen[end - 1][0] < 5 and seen[end - 2] == (0.0, False), (seen, now)
+        for v in (7.0, 8.0):
+            assert len(made(lambda: setattr(bpy.data.objects["O"].location, "x", v), 0.4, 5.0, 5.0)) == 1, v
+
+
 bpy.utils.register_class(HS_TEST_OT_beside)
 bpy.utils.register_class(HS_TEST_OT_macro)
 for f in [test_what_a_person_changes_beside_it_is_a_step_at_once, test_its_drag_is_one_step_when_it_rests,
           test_its_cancelled_drag_leaves_no_step, test_one_that_starts_anew_every_second_is_the_same_helper,
-          test_operators_it_calls_itself_are_one_drag, test_the_slider_beside_it_makes_and_cuts_no_step]:
+          test_operators_it_calls_itself_are_one_drag, test_the_slider_beside_it_makes_and_cuts_no_step,
+          test_a_scene_switched_off_and_on_beside_it, test_a_script_makes_a_scene_in_the_middle_of_its_drag]:
     H.run(f)
 H.finish()
