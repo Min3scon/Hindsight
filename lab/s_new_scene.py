@@ -85,7 +85,9 @@ def run(d):
         n = C.info(d)["len"]
         yield from C.drag_slider_to(d, max(n - 3, 0))
         yield 0.5
-        yield from C.drag_slider_to(d, n)
+        wide()
+        yield 0.3
+        yield from C.drag_slider_to(d, n if C.info(d)['len'] == n else C.info(d)['len'])
 
     def native():
         with d.override():
