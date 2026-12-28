@@ -59,6 +59,11 @@ coding or tag comes with a new encoding number, never inside an old one; so an u
 written and read by `hindsight/core/step.py`. A build without it keeps the step untouched and never crosses it.
 The other numbers from 5 to 253 are free for later encodings. **255 is never given out**: tests use it to make an unknown step.
 
+**33** is a step whose header would pass 65,535 bytes (one act on thousands of objects). Its details and the pictures
+of its meshes stand in the body, before its records: u32 length and JSON (`sizes`, `snaps`), then the details, the
+records and each mesh once. Without these it is encoding 4. Every step that fits keeps the number and bytes it had. An
+older build keeps such a step in the file and doesn't cross it.
+
 **254 is the wall (#309), and no build may ever decode it.** It is the step "Changed outside Hindsight": the mesh was
 changed in a session without Hindsight and the one saved can't be rebuilt, so the steps before it stay in the file and
 the cursor can't cross it. Its header is encoding 3's (label, target, time), with no mesh in it. A build that doesn't know the number carries
