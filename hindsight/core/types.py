@@ -179,7 +179,7 @@ class Step:
     after: Optional[Snapshot] = None              # TOPO / JOIN
     extra: dict = field(default_factory=dict)     # JSON-serialisable metadata
     records: list = field(default_factory=list)  # list[DataChange] (any kind; DATA steps have only these)
-    sums: list = field(default_factory=list, compare=False, repr=False)     # in memory only, see Entry.sums
+    sums: list = field(default_factory=list, compare=False, repr=False)     # see Entry.sums
 
     def freeze(self) -> None:
         """What a step holds never changes once it is recorded (#497): its arrays are read-only, so a write in place
@@ -204,7 +204,7 @@ class Step:
     def meta(self) -> dict:
         return {"seq": self.seq, "label": self.label, "mode": self.mode,
                 "target": self.target, "time": self.time, "kind": self.kind,
-                "extra": self.extra}
+                "extra": self.extra, "sums": self.sums}
 
 
 _NO_BLOB = (None, None)
@@ -260,12 +260,13 @@ class Entry:
         if step is not None:
             step.freeze()
         self.sound = None       # do its whole meshes add up? None: not looked at yet
-        self.sums = step.sums if step is not None else []   # the points' CRC-32 before and after it (None, None: it moves none); empty: not known, out of a file
         if blob is None:
             self._bc = _NO_BLOB
         else:
             self._bc = (blob, crc if crc is not None else crc32(blob) & 0xFFFFFFFF)
         self.meta = meta if meta is not None else (step.meta() if step else {})
+        s = step.sums if step is not None else self.meta.get("sums") if type(self.meta) is dict else None
+        self.sums = s if type(s) is list and len(s) in (0, 2) else []  # the points' CRC-32 before and after it (None, None: it moves none); empty: not known, saved by an older version
         self._nbytes = None
 
     @property

@@ -203,12 +203,6 @@ class MeshState:
         return Snapshot(dict(self.counts), {k: v.copy() for k, v in self.arrays.items()})
 
 
-def _far(st: MeshState) -> float | None:
-    """How far out its farthest point lies (NaN or inf: garbage)."""
-    p = st.light.get(POSITION_KEY)
-    return None if p is None or not p.size else float(max(p.max(), -p.min()))
-
-
 def _share_chain(prev: Entry, step: Step) -> None:
     """A TOPO step's `before` is the mesh the TOPO step before it left (its `after`): where the two
     are bit for bit the same, the new step holds the older step's arrays, not a second copy of them.
@@ -368,11 +362,10 @@ class History:
         self.wrong = None
         if pos != cur:
             forward = pos > cur
-            far = {t: _far(states[t]) for t in {e.target for e in self.entries[min(cur, pos):max(cur, pos)] if not e.sums} if t in states}
             n = self.cross(range(cur, pos) if forward else range(cur - 1, pos - 1, -1), states, join_hook, changed)
             pos = cur + n if forward else cur - n       # short of pos: beside a step that can't be read (step)
             for t in [t for t in changed if t in states]:
-                e = self._not_its(t, cur, pos, states[t], far.get(t))
+                e = self._not_its(t, cur, pos, states[t])
                 if e is None:
                     continue
                 new = self._anew(t, pos)
@@ -386,7 +379,7 @@ class History:
         self.cursor = pos
         return changed
 
-    def _not_its(self, target: str, cur: int, pos: int, st, far) -> Entry | None:
+    def _not_its(self, target: str, cur: int, pos: int, st) -> Entry | None:
         """A stroke holds a difference: put on another shape than the one it was made from, it gives garbage. The step
         after which target's points aren't the ones recorded, None when they are (one CRC-32 a jump)."""
         forward = pos > cur
@@ -397,9 +390,8 @@ class History:
             if kind != DELTA:
                 return None             # a whole mesh: whatever was there before it
             p = st.light.get(POSITION_KEY)
-            if not e.sums:              # shortcut: out of a file, only garbage is seen; exact once the file keeps the sums
-                now = _far(st)
-                return e if far is not None and np.isfinite(far) and not now <= 1e6 * max(far, 1.0) else None
+            if not e.sums:
+                return None             # saved by an older version: nobody can say (a guess would refuse real jumps)
             if e.sums[forward] is not None:
                 return None if p is None or crc32(p) == e.sums[forward] else e
         return None
@@ -414,7 +406,7 @@ class History:
             st = MeshState({}, {})
             st.set_snapshot(step.after)
             order = range(i + 1, pos) if pos > i else range(i, pos - 1, -1)
-            if self.cross(order, {target: st}, None, {}) == len(order) and self._not_its(target, i + 1, pos, st, 1.0) is None:
+            if self.cross(order, {target: st}, None, {}) == len(order) and self._not_its(target, i + 1, pos, st) is None:
                 return st
         return None
 

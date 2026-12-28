@@ -24,7 +24,7 @@ def case(name, f):
             for p in [*range(n, -1, -1), *range(n + 1), 0, n]:
                 runtime.goto(C, p); look(); g = get(bpy.data.objects["A"]); w = seen.setdefault(p, g)
                 if g.tobytes() != w.tobytes(): print("RESULT", name + again, "OTHER at", p, "of", n, flush=True)
-        print("RESULT", name + again, "steps", n, "same steps", [e.seq for e in runtime.history_of(bpy.data.objects["A"]).entries] == ids, "wrong", h.wrong, flush=True)
+        print("RESULT", name + again, "steps", n, "same steps", [e.seq for e in runtime.history_of(bpy.data.objects["A"]).entries] == ids, "wrong", getattr(h, "wrong", None), flush=True)
         if not again:
             p = os.path.join(tempfile.mkdtemp(), "a.blend"); bpy.ops.wm.save_as_mainfile(filepath=p); bpy.ops.wm.open_mainfile(filepath=p); C.view_layer.update(); look()
             stroke(bpy.data.objects["A"], 3)
