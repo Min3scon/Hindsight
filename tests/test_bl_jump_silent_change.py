@@ -101,8 +101,8 @@ def test_kept_material():
     run(material, parent, rough, lambda: D.materials["Ma"].roughness)
 
 
-def test_a_refused_value_beside_a_new_brush():
-    """After a crash an object can't be made again (#831): one refused value of the scene. The brushes the same jump takes
+def test_a_refused_value_beside_a_new_palette():
+    """After a crash an object can't be made again (#831): one refused value of the scene. The palettes the same jump takes
     away are still there then (they go after it): they were taken for what is there, and their going cut every step ahead."""
     from hindsight.bl.adapters import core, scene
     H.fresh()
@@ -113,9 +113,9 @@ def test_a_refused_value_beside_a_new_brush():
     look()
     low = end()
 
-    def brush():
-        D.brushes.new("Mine").use_fake_user = True
-    act(brush)
+    def palette():
+        D.palettes.new("Mine").use_fake_user = True
+    act(palette)
     top, was, real = end(), steps(), scene._queue_loose_removals
     assert top == low + 1, (low, top)
 
@@ -125,17 +125,17 @@ def test_a_refused_value_beside_a_new_brush():
     scene._queue_loose_removals = queue
     try:
         goto(low)
-        assert "Mine" not in D.brushes
+        assert "Mine" not in D.palettes
         goto(top)
     finally:
         scene._queue_loose_removals = real
     assert steps() == was, f"the slider cut {len(was - steps())} and made {len(steps() - was)}"
-    assert "Mine" in D.brushes, D.brushes.keys()
+    assert "Mine" in D.palettes, D.palettes.keys()
 
 
 if __name__ == "__main__":
     datarec._now = lambda: CLOCK[0]
     H.run(test_remesh_size)
     H.run(test_kept_material)
-    H.run(test_a_refused_value_beside_a_new_brush)
+    H.run(test_a_refused_value_beside_a_new_palette)
     H.finish()

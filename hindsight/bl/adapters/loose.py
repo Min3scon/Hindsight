@@ -15,7 +15,7 @@ from .core import HELD, SHOWN, keep_paint, note_name, refused, set_aside, take_a
 from .idprops import _ID_EMPTY4, _ID_EMPTY5, id_props, write_id_props
 from .keys import (
     COLL_NAMES, DNA_PREFIX, IDPROPS_KEY, INV_GROUPS, INV_LOOSE, LMAT_PREFIX, LOOSE_PREFIXES, LPROPS_PREFIX,
-    LWORLD_PREFIX, META_PREFIX, NG_PREFIX, SNAP_PREFIX, SYSPROPS_KEY, TEXT_PREFIX, _MAT_CACHE)
+    LWORLD_PREFIX, META_PREFIX, NG_PREFIX, SNAP_PREFIX, SYSPROPS_KEY, TEXT_PREFIX, _MAT_CACHE, _TOOLS, tools)
 from .materials import group_owner_map, material_owner_map, write_material
 from .snapdigest import state_of, take_state, _DINFO, _digest, _dna_digest, _dna_info, _heads  # noqa: F401 (tests)
 
@@ -28,8 +28,8 @@ _TEXT_PROPS = ("filepath", "use_module", "indentation")
 # object data: recorded with its object; snapshotted when it has none (kept with a fake user)
 _DATA_COLLS = ("meshes", "curves", "metaballs", "lattices", "armatures", "cameras", "lights", "lightprobes",
                "speakers", "volumes", "pointclouds", "hair_curves")
-_SNAP_COLLS = ("images", "actions", "palettes", "brushes", "linestyles", "masks", "movieclips", "sounds",
-               "fonts", "cache_files", "paint_curves", "textures", "particles", "grease_pencils",
+_SNAP_COLLS = ("images", "actions", "palettes", "linestyles", "masks", "movieclips", "sounds",
+               "fonts", "cache_files", "textures", "particles", "grease_pencils",
                "collections", "annotations") + _DATA_COLLS
 # D174/D175: of these only _ids' are recorded here; with no user at all they are left alone (dropped at save)
 _OFF_SCENE = _DATA_COLLS + ("collections",)
@@ -40,6 +40,8 @@ _PROP_COLLS = _SNAP_COLLS + ("texts",)
 _LOOSE_TURN = [0]
 SNAP_READ_MAX = 2          # D154: datablocks there were at the first read, snapshotted again per operation, in turn
 _SNAPS: dict = {}          # uid -> [session_uid, record, digest of its blocks, made after the first read]
+_GONE_SNAPS: dict = {}     # the same of what isn't in the file now: back by Blender's undo of a jump it lies at other addresses,
+#                            and keeps its record while its digest is the same (datarec._jump_matches compares the records)
 _DNA: dict = {}            # DNA id -> the record of that DNA block (DNA_PREFIX)
 _SNAP_TURN = [0]
 _UNMATCHED: set = set()    # D156: uids snapshotted since the file was opened, not yet compared with their record
@@ -54,7 +56,7 @@ def _unused(idb) -> bool:
 
 
 def _remove(coll: str, idb, aside: bool = False) -> None:
-    """Remove a datablock from the file (cache files and paint curves have no remove(): batch_remove), or set it aside."""
+    """Remove a datablock from the file (cache files have no remove(): batch_remove), or set it aside."""
     c = getattr(bpy.data, coll)
     if not (aside and set_aside(coll, idb, state_of(_SNAPS.get(idb.get(idmap.UID_PROP), (0, None))[1]))):
         c.remove(idb) if hasattr(c, "remove") else bpy.data.batch_remove([idb])
@@ -128,11 +130,11 @@ def _file_snapshots(out: dict, inv: list, recorded=None, claim=idmap.claim) -> N
     """D154: a record of every file-level datablock, to make it again when going back over its deletion
     (nothing lighter is exact). New datablocks are snapshotted at once and at every operation after;
     those there were at the first read SNAP_READ_MAX per operation, in turn.
-    shortcut: a change of one of those is found within len/SNAP_READ_MAX operations (as D151's materials;
-    on 4.2 dozens, for its local default brushes), so deleting it right after a change makes the older
+    shortcut: a change of one of those is found within len/SNAP_READ_MAX operations (as D151's materials),
+    so deleting it right after a change makes the older
     state again; a cheap per-type check would find it at once."""
     seen, old, failed = {}, [], []
-    # every id first: a snapshot holds the ids of what its datablock uses (a brush's paint curve made with it)
+    # every id first: a snapshot holds the ids of what its datablock uses (a texture's image made with it)
     todo = [(name, idb, u) for name in _SNAP_COLLS for idb in _ids(name)
             if _snappable(name, idb) and (u := claim(idb))]
     for name, idb, _u in todo:
@@ -145,7 +147,7 @@ def _file_snapshots(out: dict, inv: list, recorded=None, claim=idmap.claim) -> N
             try:
                 if c is None:
                     _UNMATCHED.add(u)
-                c = _take(name, idb, c, c[3] if c is not None else _SNAP_READ[0])
+                c = _take(name, idb, c or _GONE_SNAPS.get(u), c[3] if c is not None else _SNAP_READ[0])
             except Exception as e:
                 log.error_once(("snap", name, str(e)), f"could not record {idb.name}: {e}", e)
                 if c is None:
@@ -168,6 +170,7 @@ def _file_snapshots(out: dict, inv: list, recorded=None, claim=idmap.claim) -> N
                     d, seen[u], rec, recorded):
                 seen[u][1] = rec
     _SNAP_READ[0] = True
+    _GONE_SNAPS.update((u, c) for u, c in _SNAPS.items() if u not in seen)
     _SNAPS.clear()
     _SNAPS.update(seen)
     for u, c in seen.items():
@@ -184,6 +187,7 @@ def _file_snapshots(out: dict, inv: list, recorded=None, claim=idmap.claim) -> N
 
 def forget_snapshots() -> None:
     _SNAPS.clear()
+    _GONE_SNAPS.clear()
     _LEFT.clear()
     _UNMATCHED.clear()
     _SNAP_READ[0] = False
@@ -233,7 +237,7 @@ def _load_snapshot(uid, rec, values, recorded):
     if raw is None:
         log.warn(f"{rec[3]} can't be made again: the snapshot's DNA wasn't recorded")
         return None
-    colls = _SNAP_COLLS + ("materials", "node_groups", "texts", "worlds", "objects", "collections", "meshes",
+    colls = _SNAP_COLLS + _TOOLS + ("materials", "node_groups", "texts", "worlds", "objects", "collections", "meshes",
                            "curves", "metaballs", "lattices", "armatures", "cameras", "lights", "lightprobes",
                            "speakers", "volumes", "pointclouds", "hair_curves", "grease_pencils")
     colls = tuple(dict.fromkeys(c for c in colls if hasattr(bpy.data, c)))
@@ -277,7 +281,7 @@ def _snapshots_back(values: dict, recorded=None, replace: bool = False, colls: b
     not made again yet as a copy); without it, no collection."""
     from .. import multires
     for path, rec in sorted(values.items(), key=lambda x: not (isinstance(x[1], list) and x[1][:1] == ["images"])):     # (a texture needs its image)
-        if (not path.startswith(SNAP_PREFIX) or not isinstance(rec, list) or len(rec) < 5
+        if (not path.startswith(SNAP_PREFIX) or not isinstance(rec, list) or len(rec) < 5 or rec[0] in _TOOLS
                 or (rec[0] == "collections") != colls):
             continue
         uid = path[len(SNAP_PREFIX):]
@@ -362,6 +366,10 @@ def scene_loose(sc, claim=idmap.claim) -> dict:
                 out[LPROPS_PREFIX + u] = p
     st = runtime._STATES.get(suid)
     _file_snapshots(out, inv, (lambda k: st.values.get(("scene", k))) if st is not None else None, claim)
+    if st is not None and (old := tools(st.values).intersection(st.values.get(("scene", INV_LOOSE)) or ())):      # as recorded there: no change
+        inv += old
+        out.update({k: v for (_a, k), v in st.values.items() if k.rpartition(":")[2] in old})
+        out.update({k: st.values[("scene", k)] for u in old if (k := DNA_PREFIX + (out.get(SNAP_PREFIX + u) or (0, ""))[1]) and ("scene", k) in st.values})
     out[INV_LOOSE] = sorted(inv)
     return out
 
@@ -376,7 +384,7 @@ def write_loose(path: str, v) -> None:
     else:
         return
     idb = idmap.find(uid)
-    if idb is None:
+    if idb is None or isinstance(idb, (bpy.types.Brush, bpy.types.PaintCurve)):
         return
     try:
         if pre == LPROPS_PREFIX:
@@ -545,8 +553,9 @@ def flush_loose_removals() -> bool:
         try:
             if not _unused(idb):
                 if not _kept_by_record(idb, kind):
-                    log.warn(f"{idb.name} was made after this point but can't be taken away: something uses it now")
                     stays = True
+                    if not all(isinstance(u, (bpy.types.Brush, bpy.types.Texture)) for u in bpy.data.user_map(subset=[idb])[idb]):     # (a brush keeps its texture)
+                        log.warn(f"{idb.name} was made after this point but can't be taken away: something uses it now")
                 continue
             if kind in _OFF_SCENE and not idb.use_fake_user and (kind != "collections" or uid in COLL_NAMES):
                 continue          # D174: object data with no user isn't recorded (Blender drops it at save);

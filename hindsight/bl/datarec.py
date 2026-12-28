@@ -2466,7 +2466,8 @@ def _jump_matches(j, seen: dict) -> bool:
     want = j["vb"] if back else j["va"]
     if not want and not j["meshes"]:
         return False
-    if not all(uid in seen and not _data_diff(vals, seen[uid]) for uid, vals in want.items()):
+    own = adapters.keys.no_tools       # (an older file's brushes: not read, so on neither side)
+    if not all(uid in seen and not _data_diff(own(vals), own(seen[uid])) for uid, vals in want.items()):
         return False
     # a datablock that exists on the other side of the jump only (brought back or removed by it)
     # must not exist now (a gone scene is in seen as {}, #110)

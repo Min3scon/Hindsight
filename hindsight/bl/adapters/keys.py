@@ -121,3 +121,21 @@ DNA_PREFIX = "@dna:"       # DNA id -> the DNA block those snapshots were writte
 
 # ----------------------------------------------------------------------------- collection settings (D127)
 COLL_SETTINGS = "coll_settings"
+
+
+_TOOLS = ("brushes", "paint_curves")      # #1095: a brush (its paint curve with it) is a tool, not part of the model: no step, no jump touches one
+
+
+def tools(values) -> set:
+    """The ids of the brushes in an older file's steps, and their kinds in its inventory."""
+    return {"@" + c for c in _TOOLS} | {k[1][len(SNAP_PREFIX):] for k, v in values.items()
+                                        if k[1].startswith(SNAP_PREFIX) and isinstance(v, list) and v[0] in _TOOLS}
+
+
+def no_tools(values) -> dict:
+    """A scene's values without them (nor the DNA blocks, which follow from the snapshots)."""
+    if ("scene", INV_LOOSE) not in values:
+        return values
+    ids = tools(values)
+    return {k: [u for u in v if u not in ids] if k[1] == INV_LOOSE else v for k, v in values.items()
+            if k[1].rpartition(":")[2] not in ids and not k[1].startswith(DNA_PREFIX)}
