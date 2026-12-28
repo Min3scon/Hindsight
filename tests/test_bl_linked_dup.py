@@ -54,14 +54,20 @@ def test_strokes_on_both_are_one_history():
         H.enter(ob, "OBJECT")
         C.view_layer.objects.active = ob
         check_every_position(ob, states)
-    # scrubbed back in B's slider, a stroke on A replaces what came after, as on one object
+    # scrubbed back in B's slider, a stroke on A comes after the last step, as on one object
+    kept = [e.seq for e in ha.entries]
     H.enter(b, "SCULPT")
     runtime.goto(C, 2)
     assert ha.cursor == 2
     H.enter(a, "SCULPT")
     H.fake_stroke(a, 9, n=60)
     assert runtime.commit(a) is not None
-    assert len(ha.entries) == 3 and ha.cursor == 3, (len(ha.entries), ha.cursor)
+    assert [e.seq for e in ha.entries[:-1]] == kept and len(ha.entries) == ha.cursor == 5, (len(ha.entries), ha.cursor)
+    states.append(H.snapshot(a))
+    for ob in (a, b):
+        H.enter(ob, "OBJECT")
+        C.view_layer.objects.active = ob
+        check_every_position(ob, states)
 
 
 def test_b_sculpted_first():

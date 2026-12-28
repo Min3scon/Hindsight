@@ -265,15 +265,16 @@ def test_global_undo_off_reads_every_mesh_at_another_address():
         op("move", step_x)
         op("move", step_x)
         C.preferences.edit.use_global_undo = False
-        runtime.global_goto(C, 5, True)
+        runtime.global_goto(C, 3, True)
         assert h.cursor == 2 and shape() == places[2], h.cursor
         bpy.ops.ed.undo()
         C.view_layer.update()
         assert shape() == places[h.cursor], f"after Ctrl+Z the slider is at {h.cursor}, the shape is of another place"
-        for g in (2, 5, 2, 5):
+        places.append(places[1])        # A was moved while the slider was back: Ball stays as it was on screen, by a step of its own
+        for g in (2, 3, 5, 3, 4, 2, 5, 2, 3):
             runtime.global_goto(C, g, True)
             assert shape() == places[h.cursor], f"global place {g}: Ball at {h.cursor} has the shape of another place"
-        assert len(h.entries) == 2, len(h.entries)
+        assert len(h.entries) == 3, len(h.entries)
     finally:
         C.preferences.edit.use_global_undo = True
         datarec.push_undo, datarec.PUSH_IN_BACKGROUND[0] = was

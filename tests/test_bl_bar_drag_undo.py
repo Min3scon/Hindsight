@@ -111,9 +111,11 @@ def landed(acts, want):
                 assert ids() == before, f"{a} made or cut a step"
         at = runtime.scrub_info(C)
         assert at["pos"] == (at["len"] if want == "end" else want), f"the bar is at {at['pos']} of {at['len']}, not {want}"
-        kept = [s for v in ids().values() for s in v][:at["pos"]]
+        kept = ids()
         move()
-        assert [s for v in ids().values() for s in v][:-1] == kept, "the move after it cut a step"
+        now = ids()
+        assert all(now[u][:len(v)] == v for u, v in kept.items()), "the move after it cut a step"
+        assert sum(map(len, now.values())) == sum(map(len, kept.values())) + 1, "one step, the last"
     finally:
         u.close()
 

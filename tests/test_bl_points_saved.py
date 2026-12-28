@@ -251,15 +251,20 @@ def test_own():
 
 
 def test_what_was_purged_or_no_step_names_leaves():
-    for how in ("purged", "cut"):
+    for how in ("purged", "kept", "cut"):
         low, _top, _look = begin("two materials", True)
         go(low)
         save_open(how); save_open(how)      # the second one is where Blender left them out
         assert {"One", "Two"} <= set(D.materials.keys()), how
         if how == "purged":
             D.orphans_purge()
-        else:                       # a new step here: the steps after this place go
+        elif how == "kept":         # a new step here: the steps after this place stay, and what they name
             cube(); tick(); L.tick_like("Cube"); tick()
+            save_open(how + "2")
+            assert {"One", "Two"} <= set(D.materials.keys()), how
+            continue
+        else:                       # an older version cut them
+            assert sum(map(H.old_cut, list(runtime.reg().all())))
         save_open(how + "2")
         assert not {"One", "Two"} & set(D.materials.keys()), how
         sizes = []

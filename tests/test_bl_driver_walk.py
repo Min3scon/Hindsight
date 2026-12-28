@@ -706,10 +706,11 @@ def test_a_driver_that_breaks_and_runs_again_makes_no_step_and_hides_none():
             if fn is None:
                 go("A", len(steps("A")) - 1)
                 continue
-            was = {o: len(steps(o)) for o in "AE"}
+            was = {o: list(steps(o)) for o in "AE"}
             do(label, fn)
-            made.append((label, *(len(steps(o)) - was[o] for o in "AE")))
-        want = [("breaks", 0, 1), ("typed", 1, 0), ("typed there", 0, 0), ("beside", 1, 0), ("runs again", 0, 1),
+            assert all(list(steps(o))[:len(was[o])] == was[o] for o in "AE"), (name, label, "a step went or changed")
+            made.append((label, *(len(steps(o)) - len(was[o]) for o in "AE")))
+        want = [("breaks", 0, 1), ("typed", 1, 0), ("typed there", 1, 0), ("beside", 1, 0), ("runs again", 0, 1),
                 ("breaks again", 0, 1), ("typed again", 1, 0)]
         go("A", len(steps("A")) - 2)
         if made != want or round(value(name), 3) != 0.3:

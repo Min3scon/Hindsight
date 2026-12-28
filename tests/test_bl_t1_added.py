@@ -1123,12 +1123,13 @@ def test_the_owner_after_a_reload_with_the_cursor_after_a_change_of_mesh():
     from tests import oracle as O
     e, d = bpy.data.objects["E"], bpy.data.objects["D"]
     assert datarec.mesh_owner_name(e) == "E", "after a reload"
-    nd = len(runtime.history_of(d).entries)
+    nd, kept = len(runtime.history_of(d).entries), [x.seq for x in runtime.history_of(e).entries]
     e.data.vertices[1].co.x += 0.5
     e.data.update()
     L.tick_like("a script moves vertex 1 of the shared mesh")
     h = runtime.history_of(e)
-    assert (len(h.entries), len(runtime.history_of(d).entries)) == (last + 1, nd), "the edit is E's step"
+    assert len(kept) > last and [x.seq for x in h.entries[:-1]] == kept, "the edit comes after E's last step"
+    assert len(runtime.history_of(d).entries) == nd, "the edit is E's step"
     end = O.read_mesh(e, O.mesh_state)
     runtime._goto_history(h, 0, True)
     runtime._goto_history(h, len(h.entries), True)

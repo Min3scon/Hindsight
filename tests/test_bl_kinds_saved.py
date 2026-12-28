@@ -251,13 +251,18 @@ def test_two_at_once_and_a_second_scene():
 
 
 def test_what_no_step_needs_leaves_the_file():
-    for how in ("cut", "cleared"):
+    for how in ("kept", "cut", "cleared"):
         low, top, was = begin("armature")
         go(low)
         save_open(how)
         assert len(bones()) == 1, bones()
-        if how == "cut":            # a new step of the scene here: its steps after this place go
+        if how == "kept":           # a new step of the scene here: its steps after this place stay, and what they need
             bpy.ops.mesh.primitive_cube_add(); tick(); L.tick_like("Cube"); tick()
+            save_open(how + "2")
+            assert len(bones()) == 1, (how, bones())
+            continue
+        if how == "cut":            # an older version cut them
+            assert sum(map(H.old_cut, list(runtime.reg().all())))
         else:
             cleanup.remove()
         save_open(how + "2")

@@ -248,11 +248,12 @@ def test_global_timeline_is_built_once_until_it_changes():
         H.fake_stroke(a, 50)                         # a new step
         assert H.commit(a) is not None
         assert shown() == fresh() == (6, 6)
-        runtime.goto(C, 3)                           # going back and sculpting: a new branch
+        runtime.goto(C, 3)                           # going back and sculpting: a step after the last one
         H.enter(b, "SCULPT")
         H.fake_stroke(b, 60)
         assert H.commit(b) is not None
         assert shown() == fresh()
+        runtime.goto(C, 3)
         runtime.delete_past(C, a)                    # steps dropped from the start
         assert shown() == fresh()
         H.enter(b, "OBJECT")                         # an object excluded by Collection Filtering

@@ -60,8 +60,11 @@ def test_an_added_object_keeps_its_id():
         assert bpy.data.objects["Cube"].get(idmap.UID_PROP) == cu, "the cube lost its id"
         u.op("rotate cube", lambda: T.rotate("Cube", 0.6).run())
         h = runtime.reg().history_for(cu)
-        assert h is not None and [e.meta.get("label") for e in h.entries] == ["rotate cube"], h
+        assert h is not None and [e.meta.get("label") for e in h.entries] == ["move cube", "rotate cube"], h
         end = L.snap()
+        for at, z in ((1, 1), (2, 0), (1, 1), (2, 0)):
+            runtime._goto_history(h, at, True)
+            assert round(bpy.data.objects["Cube"].location.z, 4) == z, (at, bpy.data.objects["Cube"].location.z)
         runtime.global_goto(C, 0, True)
         assert "Cube" not in C.scene.objects
         runtime.global_goto(C, glen(), True)
@@ -84,8 +87,13 @@ def test_an_object_switched_on_keeps_its_id():
         undo_ok(u, "undo")
         a = bpy.data.objects["A"]
         assert a.get(idmap.UID_PROP) == ua and datarec.is_tracked(a), "A lost its id or its recording"
+        x = a.location.x
         u.op("rotate A", lambda: T.rotate("A", 0.4).run())
-        assert len(runtime.reg().history_for(ua).entries) == 1
+        h = runtime.reg().history_for(ua)
+        assert [e.meta.get("label") for e in h.entries] == ["move A", "move A again", "rotate A"], h
+        for at, far in ((0, 0), (1, 1), (2, 2), (3, 0), (1, 1), (3, 0)):
+            runtime._goto_history(h, at, True)
+            assert abs(bpy.data.objects["A"].location.x - x - far) < 1e-5, (at, bpy.data.objects["A"].location.x)
     finally:
         u.close()
 

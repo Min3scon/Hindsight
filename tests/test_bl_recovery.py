@@ -134,9 +134,9 @@ def test_delete_earlier_steps_past_the_saved_step():
     file_state = save(ob, path)
     runtime.goto(C, 3)
     assert runtime.delete_past(C, ob) == 3
-    stroke(ob, 50, after)           # recorded at the state after step 3; step 4 goes
+    stroke(ob, 50, after)           # recorded at the state after step 3; step 4 stays before it
     live = seqs(ob)
-    assert len(live) == 1
+    assert live[:-1] == all4[3:] and len(live) == 2
     ob = crash(path)
     h = runtime.history_of(ob)
     # the step before the saved state goes, the two that lead to where the session went on stay
@@ -183,12 +183,12 @@ def test_new_branch_below_the_saved_step():
     stroke(ob, 50, after)
     stroke(ob, 51, after)
     live = seqs(ob)
-    assert live[:2] == saved[:2] and len(live) == 4
+    assert live[:5] == saved and len(live) == 7
     ob = interrupt(path)
     h = runtime.history_of(ob)
-    assert seqs(ob) == saved and h.cursor == 5, (seqs(ob), h.cursor)
-    check(ob, after, file_state)                 # a script that jumps sees the file's steps, and makes none
-    assert seqs(ob) == saved and not notes(), (seqs(ob), notes())
+    assert seqs(ob) == live and h.cursor == 5, (seqs(ob), h.cursor)
+    check(ob, after, file_state)                 # a script that jumps makes no step
+    assert seqs(ob) == live and not notes(), (seqs(ob), notes())
     stroke(ob, 60, after)                        # what it changes goes after the steps that wait
     live.append(seqs(ob)[-1])
     assert seqs(ob) == live and live[-1] not in saved, (seqs(ob), live)
@@ -197,9 +197,9 @@ def test_new_branch_below_the_saved_step():
         opened(path)
         ob = bpy.data.objects[NAME]
         h = runtime.history_of(ob)
-        assert seqs(ob) == live and h.cursor == 2 and not notes(), (seqs(ob), h.cursor, notes())
+        assert seqs(ob) == live and h.cursor == 5 and not notes(), (seqs(ob), h.cursor, notes())
         H.enter(ob, "SCULPT")
-        for i in (5, 4, 3, 2, 1, 5):
+        for i in (*range(len(live), 0, -1), len(live)):
             runtime.goto(C, i)
             H.assert_same(H.snapshot(ob), after[live[i - 1]], f"position {i}")
 
@@ -281,7 +281,7 @@ def test_the_same_closed_without_saving_opens_as_saved():
         stroke(ob, 70, after)
 
     wrong = []
-    for act, n, at, ahead in ((past, 4, 1, 0), (clear, 3, 3, 2), (clear_else, 3, 3, 0), (twice, 5, 5, 6), (again, 5, 5, 4)):
+    for act, n, at, ahead in ((past, 4, 1, 1), (clear, 3, 3, 2), (clear_else, 3, 3, 0), (twice, 5, 5, 6), (again, 5, 5, 7)):
         setup()
         ob, after, path = start("closed_" + act.__name__, n)
         runtime.goto(C, at)
@@ -309,9 +309,9 @@ def test_second_interruption_starts_from_the_recovered_history():
     assert len(first) == 6 and runtime.history_of(ob).cursor == 0
     H.enter(ob, "SCULPT")
     runtime.goto(C, 3)
-    stroke(ob, 70, after)           # replaces the last three recovered steps
+    stroke(ob, 70, after)           # comes after the recovered steps
     live = seqs(ob)
-    assert live == first[:3] + [live[-1]], live
+    assert live[:-1] == first, live
     ob = crash(path)
     h = runtime.history_of(ob)
     assert seqs(ob) == live and h.cursor == 0, (seqs(ob), h.cursor)
@@ -942,11 +942,12 @@ def test_any_change_before_the_steps_are_shown_goes_after_them():
             now = [e.seq for e in h.entries]
             assert (now[:len(live)], h.cursor) == (live, len(now)), (case, live, now, h.cursor)
             assert then != "other" or bpy.data.objects[apart].location.x == 7, f"{case}: the other change is gone"
-            assert len(now) == len(live) + (then == "same") or then == "other", (case, live, now)
+            stays = then == "other" and everyone        # Global: by a step of its own it stays as it was on screen
+            assert len(now) == len(live) + (then == "same" or stays), (case, live, now)
             find, attr, _of = things[what]
             on_screen = getattr(find(), attr)[0]
-            assert abs(on_screen - (1. if then == "same" else .8)) < 1e-6, f"{case}: {on_screen} is on screen"
-            for pos, x in enumerate((.2, .4, .6, .8) + ((1.,) if then == "same" else ()), 1):   # one step back from 1.0: #596
+            assert abs(on_screen - (1. if then == "same" else .4 if stays else .8)) < 1e-6, f"{case}: {on_screen} is on screen"
+            for pos, x in enumerate((.2, .4, .6, .8) + ((1.,) if then == "same" else (.4,) if stays else ()), 1):   # one step back from 1.0: #596
                 runtime._goto_history(h, pos, True)
                 assert abs(getattr(find(), attr)[0] - x) < 1e-6, (case, pos, x, getattr(find(), attr)[0])
 

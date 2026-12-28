@@ -363,13 +363,14 @@ def test_changed_by_somebody_else_during_a_drag():
             for f in (move, move, *((scene, text) if others else ()), *(rough, move) * 3):
                 act(f)
             bpy.context.scene.hindsight.use_global = True
-            had, n = said(word), sum(map(len, steps().values()))
+            had, was, n = said(word), {u: list(v) for u, v in steps().items()}, sum(map(len, steps().values()))
             bar(way(0), cancel, change)
             got = said(word) - had, sum(map(len, steps().values())) - n
             if word in ("Zz", "Zm", "Zg", "gone", "gone group"):
-                ok = got[1] == 1 and ("gone" in word or got[0] >= 1)
+                ok = got[1] == 2 and ("gone" in word or got[0] >= 1)
             else:
-                ok = got == ((1, 1) if word == "'hide'" else (1, -3 if others else -2))       # (what is ahead of a change is cut, as ever)
+                ok = got == (1, 2 if word == "'hide'" else 1)       # (2: O had later steps and stays as it is by a step of its own)
+            ok = ok and all(list(steps()[u])[:len(v)] == v for u, v in was.items())        # nothing ahead of a change goes
             if not ok:
                 bad.append((word, others, cancel, got))
     assert not bad, bad
