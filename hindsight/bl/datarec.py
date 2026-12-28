@@ -600,9 +600,18 @@ def take_over(ob) -> None:
     owner = _MESH_OWNER.get(ob.data.as_pointer()) if ob.type == "MESH" else None
     o = idmap.find(owner) if owner is not None else ob
     if getattr(o, "data", None) != ob.data:
+        uid = idmap.uid_of(ob)
         if o is not None:
-            _MESH_OF.pop(idmap.uid_of(ob), None)    # ob may be back by this jump: its state is from before (D190)
+            _MESH_OF.pop(uid, None)     # ob may be back by this jump: its state is from before (D190)
+        elif _last_stroke(uid) > _last_stroke(owner):
+            return                      # ob recorded this mesh after that object did: its own state is the newer one
         refresh_mesh_users()
+
+
+def _last_stroke(uid: str) -> int:
+    """The number of the last step before its cursor that holds uid's mesh, 0: none"""
+    h = _rt().reg().history_for(uid)
+    return max((e.seq for e in h.entries[:h.cursor] if e.target == uid and e.meta.get("kind") != DATA), default=0) if h else 0
 
 
 def takes_over(ob, uid: str, step):
