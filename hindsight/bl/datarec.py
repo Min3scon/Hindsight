@@ -1168,26 +1168,18 @@ def _typed(idb) -> dict:
     return {k: was[k] for k, v in now.items() if k in was and was[k] != v}
 
 
-def _masked(v, played):
-    """A record with what is ANIMATED in `played`."""
-    if isinstance(played, dict) and isinstance(v, dict):
-        return {k: _masked(x, played.get(k, x)) for k, x in v.items()}
-    if isinstance(played, list) and isinstance(v, list) and len(v) == len(played):
-        return list(map(_masked, v, played))
-    return played if played == adapters.ANIMATED or v == adapters.ANIMATED else v
-
-
 def _by_hand(uid, idb, st, new, changes, hidden) -> None:
     """A keyed value changed by hand is a step, once (#944); what the animation plays over it is none, but the next step holds it."""
     now, held, at = _typed(idb), _HELD.get(uid, {}), bpy.context.scene.frame_current_final
     for k in [k for k in now if k in new]:
         if held.get(k) != at or k in hidden:
-            a = st.values.get(k, now[k])
-            changes[k] = (a if k in held else _masked(a, now[k]), new[k])
+            changes[k] = (st.values.get(k, now[k]), new[k])
             hidden.pop(k, None)
-    for k in [k for k in held if k not in now]:
-        if changes and k in hidden:
-            changes[k] = hidden.pop(k)
+            _RECENT.pop(uid, None)      # (it goes on with no step before it: that one may have set the key)
+    for k in held.keys() & new.keys() - now.keys() - changes.keys() if changes else ():
+        if st.values.get(k, new[k]) != new[k]:
+            changes[k] = (st.values[k], new[k])
+            hidden.pop(k, None)
     held = {**({} if changes else dict.fromkeys(held)), **dict.fromkeys(now, at)}
     _HELD.pop(uid, None)
     if held:

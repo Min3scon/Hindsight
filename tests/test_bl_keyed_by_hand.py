@@ -24,7 +24,7 @@ def hist():
 
 def steps():
     """Which steps there are, and what they hold."""
-    return [(e.seq, h.step(i).label, repr(h.step(i).extra), repr([(r.adapter, sorted(r.changes.items())) for r in h.step(i).records or ()])) for h in runtime.reg().histories.values() for i, e in enumerate(h.entries)]
+    return sorted((e.seq, h.step(i).label, repr(h.step(i).extra), repr([(r.adapter, sorted(r.changes.items())) for r in h.step(i).records or ()])) for h in runtime.reg().histories.values() for i, e in enumerate(h.entries))
 
 
 def frame(n):
@@ -156,6 +156,7 @@ def test_same_number_at_another_frame():
 
 def test_auto_key_and_two_at_once():
     idb, path, hand = ready()
+    datarec._RECENT.clear()     # (as if the keys had been set a while ago: what comes at once goes on with that step)
     one(lambda: (setattr(idb(), "location", hand), idb().keyframe_insert("location")))
     other = cube("B")
     datarec.set_file_tracked(True)
@@ -203,11 +204,46 @@ def test_reopen():
     walk(lambda: at(idb, path))
 
 
+def test_undo_and_redo():
+    idb, path, hand = ready()
+    bpy.ops.ed.undo_push(message="before")
+    one(lambda: put(idb, path, hand))
+    bpy.ops.ed.undo_push(message="by hand")
+    typed = at(idb, path)
+    bpy.ops.ed.undo()
+    timer()
+    assert at(idb, path) != typed, "undone"
+    bpy.ops.ed.redo()
+    timer()
+    assert at(idb, path) == typed, (at(idb, path), typed)
+    one(lambda: None, 0, "nothing after the redo")
+    one(lambda: put(idb, path, (1, 2, 4)), 1, "a value after the redo")
+    one(lambda: put(idb, "scale", (2, 2, 2)), 1, "a size after the redo")
+    walk(lambda: at(idb, path))
+
+
+def test_render_and_frames_played():
+    idb, path, hand = ready()
+    r = C.scene.render
+    r.engine, r.resolution_x, r.resolution_y, C.scene.cycles.samples = "CYCLES", 8, 8, 1
+    bpy.ops.object.camera_add()
+    C.scene.camera = C.object
+    timer()
+    one(lambda: put(idb, path, hand))
+    one(lambda: bpy.ops.render.render(), 0, "a render")
+    one(lambda: put(idb, "scale", (2, 2, 2)))
+    one(lambda: [frame(f) for f in range(5, 25)], 0, "20 frames played")
+    one(lambda: put(idb, path, hand))
+    one(lambda: put(idb, "scale", (3, 3, 3)))
+    walk(lambda: at(idb, path))
+
+
 if __name__ == "__main__":
     for name in KINDS:
         test = lambda name=name: kind(name)
         test.__name__ = "test_" + name.replace(" ", "_")
         H.run(test)
-    for t in (test_other_axis, test_same_number_at_another_frame, test_auto_key_and_two_at_once, test_the_animation_makes_none, test_reopen):
+    for t in (test_other_axis, test_same_number_at_another_frame, test_auto_key_and_two_at_once, test_the_animation_makes_none, test_reopen, test_undo_and_redo,
+              test_render_and_frames_played):
         H.run(t)
     H.finish()
