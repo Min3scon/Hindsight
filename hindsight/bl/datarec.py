@@ -26,7 +26,7 @@ from .adapters import keyed
 
 SETTLE = 0.3
 CONTINUE = 1.5               # a "Change" step is continued, not followed by another, if the next update comes this soon
-_CLOCK = {"last": None, "gap": 0.0, "batch": None, "next": None}    # time of the last update that made something dirty, the
+_CLOCK = {"last": None, "gap": 0.0, "batch": None, "next": None, "guest": {}, "seen": {}, "new": False, "own": False}    # time of the last update that made something dirty, the
                                                       # gap before it, when the changes now waiting began,
                                                       # and the next step's number after the last commit
 _RECENT: dict = {}           # uid -> (seq, time) of its newest settle-committed "Change" step
@@ -49,7 +49,10 @@ def _note_update(now: float) -> None:
 
 
 def _settle_time() -> float:
-    return max(SETTLE, 1.5 * _CLOCK["gap"])
+    # beside another add-on's running operator, what changed again and again, or first since it began, may be its drag:
+    # it must rest for a second (a slow redraw after the first change is no rest)
+    drag = _CLOCK["guest"] and _CLOCK["batch"] is not None and (_CLOCK["new"] or _CLOCK["last"] - _CLOCK["batch"] > 0.05)
+    return max(1.0 if drag else SETTLE, 1.5 * _CLOCK["gap"])
 # Modal operators that don't change data: navigation and UI. Anything else running means an
 # operation is still in progress (transform, knife, a sculpt stroke, ...).
 _PASSIVE_PREFIXES = ("VIEW3D_OT_rotate", "VIEW3D_OT_move", "VIEW3D_OT_zoom", "VIEW3D_OT_navigate",
@@ -819,15 +822,26 @@ def _mesh_rest(me, snap, through, st=None) -> list:
 
 
 def _operation_running(own: bool = False) -> bool:
-    """own: only Blender's own operators count; an add-on's can run for the whole session."""
+    """Another add-on's operator can run for the whole session: it holds nothing back (_settle_time knows of it).
+    own: Hindsight's don't count either."""
+    guest, now = {}, _now()
     try:  # runs every timer tick: a try costs nothing, suppress costs a context manager
         for win in bpy.context.window_manager.windows:
             for op in getattr(win, "modal_operators", ()):
-                if not op.bl_idname.startswith(_PASSIVE_PREFIXES) and not (
-                        own and hasattr(bpy.types, op.bl_idname)):      # bpy.types has only those made in Python
+                name = op.bl_idname
+                if name.startswith(_PASSIVE_PREFIXES):
+                    continue
+                made = getattr(bpy.types, name, bpy.types.Macro)    # only those made in Python; a macro runs Blender's own
+                if issubclass(made, bpy.types.Macro) or not own and name.startswith("HINDSIGHT_OT_"):
+                    _CLOCK["own"] = True
                     return True
+                guest[name] = now
     except Exception:
         pass
+    # one that ends and starts again within a second is the same helper, not a drag that begins
+    _CLOCK["new"] |= any(now - _CLOCK["seen"].get(n, 0) > 1 for n in guest.keys() - _CLOCK["guest"].keys())
+    _CLOCK["guest"] = guest
+    _CLOCK["seen"].update(guest)
     return False
 
 
@@ -948,6 +962,8 @@ def tick(flush: bool = False) -> None:
     if not _DIRTY and not finished:
         return
     settled = bool(_DIRTY) and (flush or _now() - max(_DIRTY.values()) >= _settle_time())
+    if finished and not settled and _DIRTY and _CLOCK["guest"] and not _CLOCK["own"]:
+        return      # never seen running: the other add-on's operator may call it at every mouse move
     if finished or settled:
         prev = _OPS["marker"]
         _OPS["marker"] = marker
@@ -1301,7 +1317,7 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
     for u in targets:
         _DIRTY.pop(u, None)
     began = _CLOCK["batch"]          # when the changes recorded now began (D147)
-    _CLOCK["batch"] = None
+    _CLOCK.update(batch=None, new=False, own=False)
     _scenes_made(targets)
     # the scene first: a collection or object it brings back gets the lower step number, so it
     # exists before an object's own step from the same operation is replayed (and is removed last);
