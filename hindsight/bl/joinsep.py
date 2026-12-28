@@ -125,7 +125,7 @@ def join_with_history(context) -> bool:
             # the later steps stay: what is on screen comes after them, then the join. A step of its own: the join's holds
             # no place, material or value the members had at the last step
             name = runtime._back_to(h)[0]
-            went = runtime.after_later(h, o, name, back=name, keep=members)
+            went = runtime.after_later(h, o, name, keep=members)
             if went is None:            # said by after_later
                 _take_back(kept)
                 return False

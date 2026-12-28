@@ -380,9 +380,9 @@ def test_record_everything_keeps_an_object_mode_change():
     check_positions(ob, states, [0, 2, 1, 2, 0, 1, 0, 2])
     check_positions_off(ob, states, [0, 2, 1, 0, 2])
     runtime.goto(C, 1)
-    states.append(move(ob, -0.5))
-    assert labels(ob) == ["Multires Sculpt", "Change", "Change"] and len(set(states)) == 4, (labels(ob), states)
-    check_positions(ob, states, [0, 3, 1, 3, 2, 3, 0, 2, 1, 3])
+    states += [states[1], move(ob, -0.5)]        # the place it was made at comes before it
+    assert labels(ob) == ["Multires Sculpt", "Change", "Back to step 1", "Change"] and len(set(states)) == 4, (labels(ob), states)
+    check_positions(ob, states, [0, 4, 1, 4, 2, 4, 3, 4, 0, 3, 0, 2, 3, 1, 3, 2, 1, 4])
     print("PASS test_record_everything_keeps_an_object_mode_change")
 
 

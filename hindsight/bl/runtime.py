@@ -1245,10 +1245,10 @@ def others_behind() -> bool:
         x.cursor < len(x.entries) and x.enabled and x.members and x.stuck is None and not x.held() for x in _REG.all())
 
 
-def after_later(h, obj, label, step=None, back=None, keep=()):
+def after_later(h, obj, label, step=None, keep=()):
     """No step is ever replaced: a change made after going back comes after the last step. The later steps are played in
     memory, then the step leads from the last state to what is on screen. With global history all others go to their
-    end too (h None: only they; back: the name of their steps). None: they can't be played now; a stroke (step) is put back,
+    end too (h None: only they). None: they can't be played now; a stroke (step) is put back,
     any other change waits for the next tick. Else what _put_back_far takes to undo it (keep: objects that may be gone then)."""
     hists, dirty = [], [(d, d.copy()) for d in (_DIRTY, datarec._DIRTY, datarec._MESH_DIRTY)]
     try:
@@ -1259,7 +1259,7 @@ def after_later(h, obj, label, step=None, back=None, keep=()):
                         else None, dict(s.values)) for m in x.members if (s := _STATES.get(m))}))
                 if x is not h:
                     x.waits = x.waits or x.entries[x.cursor]
-        after_recovered(h, label, True, back or BACK_LABEL)
+        after_recovered(h, label, True)
     except Exception as e:
         names = ", ".join(_name_of(x) for x, *_ in hists)
         log.error_once(("far", names, str(e)), f"could not play the later steps of {names}: {e}", e)
@@ -3856,11 +3856,12 @@ def _back_to(h) -> tuple:
     return f"Back to step {pos}" if pos else "Back to the start", globaltl._group_key(e) if e is not None else 0
 
 
-def _back_steps(h, stood: int, states: dict, kept: dict) -> int:
+def _back_steps(h, stood: int, states: dict, kept: dict, bases: dict) -> int:
     """h was played to its end in memory (states): a step of its own leads from there back to where it stood (kept), whole and
-    from the states alone, so that the change after it is an ordinary step. 0: it can't be told apart (Multires, a change of mesh)."""
+    from the states alone, so that the change after it is an ordinary step. bases: the Multires
+    meshes there. 0: it can't be told apart (Multires added or applied on the way, a change of mesh)."""
     name, number, group = _BACK[0]
-    if any(multires.MR_KEY in x.light or m in multires._BASE for m, (x, *_) in kept.items()) or states.keys() != kept.keys():
+    if states.keys() != kept.keys() or any((bases[m] is None) != (m not in multires._BASE) for m in kept):
         return 0
     steps = []
     for m, (st, snap, values) in kept.items():
@@ -3869,8 +3870,12 @@ def _back_steps(h, stood: int, states: dict, kept: dict) -> int:
             return 0
         made = Step(seq=0, label=name, mode="OBJECT", target=m, time=time.time(), kind=DATA, records=[], extra={})
         end = st.to_snapshot()
-        if end.counts or snap.counts:
-            keys = [*snap.arrays, *(k for k in end.arrays if k not in snap.arrays)]
+        if bases[m] and bases[m][0] != multires._BASE[m][0]:        # the whole mesh, as a visit's step has it
+            made.kind, made.extra["multires"] = TOPO, 1
+            made.before, made.after = (Snapshot(dict(x.counts), {multires.MR_KEY: b[1]})
+                                       for x, b in ((end, multires._BASE[m]), (snap, bases[m])))
+        elif end.counts or snap.counts:
+            keys = [k for k in {**snap.arrays, **end.arrays} if k != multires.MR_KEY]
             pairs = [(k, end.arrays.get(k), snap.arrays.get(k)) for k in keys]
             differ = [(k, a, b) for k, a, b in pairs if a is not b and (a is None or b is None or a.size != b.size or a.dtype != b.dtype
                       or not np.array_equal(view_bits(a), view_bits(b)))]
@@ -3908,10 +3913,12 @@ def _back_steps(h, stood: int, states: dict, kept: dict) -> int:
     for m, (st, snap, values) in kept.items():
         st.set_snapshot(snap)
         st.values = dict(values)
+        if bases[m]:
+            multires._BASE[m] = bases[m]
     return max(1, len(steps))
 
 
-def after_recovered(h, label: str | None = None, force: bool = False, back: str = globaltl.BACK_LABEL) -> int:
+def after_recovered(h, label: str | None = None, force: bool = False) -> int:
     """#496: a script in the background changed h's objects while the steps that came back after a crash are ahead: the
     change goes after them. With global history all of them go to their end, like a change made without Hindsight."""
     def changed(x):
@@ -3923,11 +3930,11 @@ def after_recovered(h, label: str | None = None, force: bool = False, back: str 
     hists.sort(key=lambda x: (x is h, not datarec.is_scene_state(x.members[0])))
     was = OP_GROUP[0]
     going, _GOING[0] = _GOING[0], True
-    was_back, _BACK[0] = _BACK[0], (*_back_to(h), [None]) if back == BACK_LABEL else None
+    was_back, _BACK[0] = _BACK[0], (*_back_to(h), [None])
     OP_GROUP[0] = was or [None]     # one global position: the change, and the others as they were on screen with it
     try:
         for x in hists:
-            name = (label or "Change") if x is h or changed(x) else back      # before the branch: it moves what changed() compares with
+            name = (label or "Change") if x is h or changed(x) else BACK_LABEL      # before the branch: it moves what changed() compares with
             if x.branch is not None:
                 branch_in_memory(x)
             n += commit_paused(x, name, True)
@@ -3982,6 +3989,7 @@ def _commit_paused(h, label, always, waits) -> int:
         from . import joinsep
         states = {**{m: ensure_state(o) for m, o in found.items()}, **{m: _STATES[m] for m in others}}
         was, kept = h.cursor, {m: (st, st.to_snapshot(), dict(st.values)) for m, st in states.items()}
+        bases = {m: multires._BASE.get(m) for m in kept}
 
         def back():
             h.cursor = was
@@ -4031,7 +4039,7 @@ def _commit_paused(h, label, always, waits) -> int:
             if multires.MR_KEY in st.light:
                 multires.rebase(m, st.light[multires.MR_KEY])
         if _BACK[0] is not None:
-            n += _back_steps(h, was, states, kept)
+            n += _back_steps(h, was, states, kept, bases)
         n += joinsep.record_members(h, found, states, label)
         for m in [m for m in kept if m not in found and m in states]:       # deleted, and a linked copy has its mesh now: that
             o, snap = find_object(datarec._MESH_OWNER.get(datarec._MESH_OF.get(m)) or ""), kept[m][1]       # one stays as on screen
