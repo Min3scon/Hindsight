@@ -915,6 +915,8 @@ def tick(flush: bool = False) -> None:
     the object an update); otherwise only those that changed, once changes settle. flush (before a
     jump, which runs suspended): changes are recorded without waiting for them to settle."""
     rt = _rt()
+    if rt._LOOK_AGAIN[0]:
+        rt._after_native_undo()
     keyed.look()
     if not flush and (rt._SUSPEND[0] or _operation_running()):
         return
@@ -2415,6 +2417,7 @@ def _on_undo(direction: str):
     _SHOWN.clear()
     # #1018: with Global Undo off Blender's undo reads every mesh again, at another address: it is the mesh its state is of
     was, at = dict(*rt._IN_UNDO[1:]), {me.session_uid: me.as_pointer() for me in bpy.data.meshes}
+    del rt._IN_UNDO[1:]        # the addresses are of now: a second look must not turn them again
     _MESH_OF.update({u: at.get(was.get(p), p) for u, p in _MESH_OF.items()})
     _MESH_OWNER.update({at[was[p]]: u for p, u in list(_MESH_OWNER.items()) if was.get(p) in at})
     left, queued = _left_crossed(direction), set(_SWITCHES)
