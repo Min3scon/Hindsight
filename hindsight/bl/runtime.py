@@ -195,6 +195,7 @@ _PENDING_TRUNCATE: dict = {}  # object uid -> number of future steps awaiting co
 missing_message = [None]      # history folder missing for this file, set by persistence
 load_notes = []               # [(severity, text)] problems found while loading this file
 
+read_first = None             # persistence sets, until the open file's history is read: fn()
 journal_hook = None           # persistence sets: fn(rtype: str, header: dict, payload_fn or None)
 packer = None
 
@@ -1524,6 +1525,8 @@ def on_depsgraph(scene, depsgraph=None) -> None:
 def _on_depsgraph(scene, depsgraph=None) -> None:
     if _SUSPEND[0] or depsgraph is None:
         return
+    if read_first:
+        read_first()
     guard.mark_ok("recorder")
     try:
         datarec.on_update(depsgraph)

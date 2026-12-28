@@ -1,7 +1,9 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Hindsight: scrubbable per-object sculpt history for Blender."""
 import contextlib
-import importlib
+import importlib.metadata
+import pathlib
+import sys
 import traceback
 
 # Registered in this order, unregistered in reverse. A module that fails to register is reported
@@ -14,6 +16,24 @@ _MODULES = (
 )
 _loaded = []
 _errors = []       # [(module name, short error, full traceback)]
+
+
+def _drop_old_code():
+    """Blender clears an add-on's old code at an update only when the add-on is on. Updated while it was off, the old code
+    went on, and its first save wrote the open file's history away. It stays only while it holds this file's steps: True."""
+    with contextlib.suppress(Exception):        # nothing an old version lacks may stop the start: then its code goes
+        old, data = sys.modules[f"{__name__}.bl.persistence"], sys.modules["bpy"].data
+        if hasattr(old, "_OFF_IN"):
+            here = old._OFF_IN[0] & {s.session_uid for s in data.scenes}
+        else:       # beta 2: a saved file is read again, with its journal
+            here = not data.filepath
+        if here and old.has_data():
+            return True
+    for name in [n for n in sys.modules if n.startswith(f"{__name__}.")]:
+        del sys.modules[name]
+
+
+_restart = _drop_old_code()       # at the first import there is none
 
 
 def _report_failures():
@@ -30,7 +50,7 @@ def _report_failures():
             # without its engine nothing can be recorded: say that, not a list of parts
             col.label(text="Hindsight can't record: its engine didn't load.")
             col.label(text=engine.split(": ", 1)[-1][:160])
-            col.label(text="Reinstall the add-on. Details are in the system console.")
+            col.label(text="Close every Blender window and start it again. If this stays, reinstall the add-on.")
         else:
             col.label(text=f"These parts did not start: {names}.")
             col.label(text="The rest of Hindsight works. Details are in the system console.")
@@ -47,10 +67,25 @@ def _report_failures():
     return None
 
 
+def _mend_engine():
+    """Windows can't replace a loaded engine: an update while Blender runs leaves half of it or the old one (without its
+    .dist-info), and Blender's cache calls that complete, for good. Without the cache it unpacks the wheel again."""
+    with contextlib.suppress(Exception):
+        import addon_utils
+        import bpy
+        if __package__.startswith("bl_ext.") and not [*importlib.metadata.distributions(name="hindsight_native")]:
+            pathlib.Path(bpy.utils.user_resource('EXTENSIONS'), ".cache", "compat.dat").unlink(missing_ok=True)
+            if "hindsight_native" not in sys.modules:       # else the next start does it
+                addon_utils.extensions_refresh()
+                importlib.invalidate_caches()
+            return "hindsight_native" in sys.modules
+
+
 def register():
     from .bl import guard, log
     _loaded.clear()
     _errors.clear()
+    restart = _mend_engine() or _restart
     for name in _MODULES:
         try:
             mod = importlib.import_module(f".bl.{name}", __package__)
@@ -66,6 +101,10 @@ def register():
             guard.fail("registration", exc, name)
             continue
         _loaded.append(mod)
+    if restart:
+        with contextlib.suppress(Exception):
+            from .bl import runtime
+            runtime.load_notes.append(("WARNING", "Save your file and restart Blender to finish the update"))
     try:
         from .bl import prefs
         prefs.sync_settings(prefs.get_prefs())

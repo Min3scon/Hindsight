@@ -401,12 +401,16 @@ def register():
     reg.register_classes(classes)
     if _on_load_post not in bpy.app.handlers.load_post:
         bpy.app.handlers.load_post.append(_on_load_post)
+    if not hasattr(bpy.data, "scenes"):     # closed in every register(): the next event does it
+        bpy.app.timers.register(_on_load_post, first_interval=0)
     with contextlib.suppress(Exception):     # bpy.data is restricted while Blender starts: load_post does it
         if _movie_mode_somewhere():
             start()
 
 
 def unregister():
+    if bpy.app.timers.is_registered(_on_load_post):
+        bpy.app.timers.unregister(_on_load_post)
     while _on_load_post in bpy.app.handlers.load_post:
         bpy.app.handlers.load_post.remove(_on_load_post)
     hl = bpy.app.handlers.frame_change_post

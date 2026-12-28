@@ -45,7 +45,7 @@ def _load():
     if api not in (13, API):    # 13 (loaded until Blender restarts after an update): LATER is off
         raise EngineMissing(
             f"Hindsight needs hindsight_native API {API}, found API {api} ({getattr(m, '__file__', '?')}). "
-            "Reinstall the add-on.")
+            "Close every Blender window, then start Blender again. If this stays, reinstall the add-on.")
     return m
 
 

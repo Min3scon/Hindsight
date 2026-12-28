@@ -44,7 +44,7 @@ DATA_BIN_PROP = "hindsight_data_bin"    # R061: the registry's bytes as they are
 SIDECAR_PROP = "sidecar"
 PARTS_PROP = "hindsight_parts"          # format 5: the index part and the step parts (dev/FORMAT5_LAYOUT.md)
 UNREADABLE_PARTS_PROP = "hindsight_parts_unreadable"
-MISSING_TEXT = "History folder missing. Keep '{folder}' next to the .blend to see this file's history"
+MISSING_TEXT = "History folder missing. Copy the original file's history folder next to this .blend and name it '{folder}'"
 NEWER_TEXT = ("This history was saved by a newer Hindsight (format {found}). Update Hindsight to see it. "
               "It is left untouched until then")
 UNREADABLE_TEXT = ("The saved history could not be read, so it was not loaded. Your .blend is fine. "
@@ -898,6 +898,8 @@ def on_save_pre(*args, turning_off=False) -> None:
         # The Text holds this save's build, so the file gets every step as it is; the outer save takes them back
         _NESTED[0] += 1
         return
+    if _unread(bpy.data.texts.get(TEXT_NAME), _PAST_IDS) and not has_data():
+        on_load_post()          # not read yet, or that failed: now
     runtime.multires.flush()          # a Multires visit that has just ended is a step before the save
     runtime.end_paused(now=True)      # D153: and a Dyntopo visit that paused recording
     if not (runtime._SUSPEND[0] or runtime.stroke_running() or runtime.datarec._operation_running(own=True)):   # half a drag is no step
@@ -916,6 +918,12 @@ def on_save_pre(*args, turning_off=False) -> None:
         _UNSAVED[:] = _default_ids_off()
         return
     reg = runtime.reg()
+    if _unread(text := bpy.data.texts.get(TEXT_NAME), _PAST_IDS):      # still not read, whatever the reason: it stays in the file
+        key = next(k for k in (PARTS_PROP, DATA_PROP, DATA_BIN_PROP) if k in text)
+        to = UNREADABLE_PARTS_PROP if key == PARTS_PROP else UNREADABLE_PROP
+        text.pop(to, None)
+        text[to] = text.pop(key)
+        _warn_once(UNREADABLE_EMBED_TEXT, "ERROR")
     try:
         _bridge_paused(reg)
     except Exception as e:
@@ -923,6 +931,7 @@ def on_save_pre(*args, turning_off=False) -> None:
     # Every save is a new state of the history: its id goes into the saved history, the .blend and the
     # SAVE record that starts the crash journal again, so recovery never replays a journal onto
     # another save of the file (core.persist.journal_belongs)
+    _PAST_IDS.add(getattr(reg, "save_id", None))
     reg.save_id = uuid.uuid4().hex
     try:
         reg.saved = runtime.saved_prints()          # D46
@@ -1073,6 +1082,19 @@ def _holds_history(text) -> bool:
     """The Text holds a saved history: format 5's parts, or a format 1 to 4 history (not format 5's stub)."""
     return (PARTS_PROP in text or DATA_BIN_PROP in text
             or (DATA_PROP in text and text[DATA_PROP] != persist.STUB))
+
+
+_PAST_IDS: set = set()      # this session's earlier save ids: Ctrl+Z brings back a Text of when Hindsight was off
+
+
+def _unread(text, past=()) -> bool:
+    """The Text holds a history that isn't in this session (one Hindsight put there has the session's save id)."""
+    if text is None or _PROTECT["embed"] or not _holds_history(text):
+        return False
+    g, sid = text.get(PARTS_PROP) or {}, None
+    with contextlib.suppress(Exception):
+        sid = (persist.index_doc(g.get("index"), g.get("index_copy")) or {}).get("save_id")
+    return sid not in past and (not sid or sid != getattr(runtime.reg(), "save_id", None))
 
 
 def _keep_last_saved(text) -> None:
@@ -1495,6 +1517,7 @@ def _load_registry(path: str, text):
             if key in text:
                 del text[key]
         text[DATA_PROP] = persist.STUB
+        _PAST_IDS.add(None)     # formats 1 to 4 have no save id: Ctrl+Z may bring this one back, it is read
     if reg is not None:
         _report_load(reg)
     return reg
@@ -1654,6 +1677,8 @@ def _offer_idle_work() -> None:
 @bpy.app.handlers.persistent
 @guard.guarded("loading")
 def on_load_post(*args) -> None:
+    runtime.read_first = None
+    _PAST_IDS.clear()
     _new_session()
     _J["unsaved"], _J["beside"], _J["bare"], _J["named"], _J["told"] = False, None, None, None, False
     runtime.set_registry(Registry())
@@ -1899,17 +1924,19 @@ def register() -> None:
         if fn not in hl:
             hl.append(fn)
     runtime.journal_hook = _on_journal
-    with contextlib.suppress(AttributeError):      # bpy.data is restricted while Blender starts
+    if not hasattr(bpy.data, "texts"):      # closed in every register() of an installed add-on, also after an update (#396)
+        runtime.read_first = register       # before the first step, at the next event at the latest
+        bpy.app.timers.register(lambda: runtime.read_first and runtime.read_first(), first_interval=0)
+        return
+    runtime.read_first = None
+    with contextlib.suppress(AttributeError):
         text = bpy.data.texts.get(TEXT_NAME)
         if not _OFF_IN[0] & {s.session_uid for s in bpy.data.scenes}:
             # #125: another file was opened while Hindsight was off (no load handler ran), or it was never on:
             # the session is that file's, never what is left of the one turned off in
             on_load_post()
         elif text is not None and PARTS_PROP in text and not _PROTECT["embed"]:
-            g, sid = text[PARTS_PROP], None
-            with contextlib.suppress(Exception):
-                sid = (persist.index_doc(g.get("index"), g.get("index_copy")) or {}).get("save_id")
-            if sid and sid == getattr(runtime.reg(), "save_id", None):
+            if not _unread(text):
                 _take_parts_back()  # #124: the session still holds the history unregister() put on the Text
             else:
                 on_load_post()      # #11 review 2: a file opened while Hindsight was off: its parts are read
@@ -1922,11 +1949,12 @@ def unregister() -> None:
     # #124: a save without Hindsight writes the Text as it is: the parts go back on it (a save's build, new save id)
     with contextlib.suppress(AttributeError):      # bpy.data is restricted while Blender starts
         _OFF_IN[0] = {s.session_uid for s in bpy.data.scenes}
-        if bpy.data.texts.get(TEXT_NAME) is not None:
+        if bpy.data.texts.get(TEXT_NAME) is not None or has_data():     # also steps no save has written yet
             on_save_pre(turning_off=True)
             j, sid = _J["journal"], getattr(runtime.reg(), "save_id", None)
             if j is not None and not j.closed and sid:
                 runtime._journal("META", {"parts": sid})      # the parts of save `sid` hold every step journaled so far
+    runtime.read_first = None
     _left()
     _stop_journal_writer()
     for name, fn in _HANDLERS:

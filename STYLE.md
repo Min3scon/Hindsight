@@ -91,8 +91,8 @@ unrivalled, effortless, synergy, paradigm, ecosystem.
 
 - Labels: two to four words, sentence case, verbs for buttons ("Run self-check").
 - Tooltips: one sentence that says what the control does. No "This button allows you to".
-- Errors: what happened, then what to do. "History folder missing. Keep 'scene_hindsight' next to
-  the .blend to see this file's history."
+- Errors: what happened, then what to do. "History folder missing. Copy the original file's history
+  folder next to this .blend and name it 'scene_hindsight'."
 - Never blame the user. Never say "oops".
 
 ## Sources
