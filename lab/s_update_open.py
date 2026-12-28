@@ -34,10 +34,12 @@ def run(d):
     yield 1.0
     C.dismiss_splash(d)
     yield 0.3
-    prefs = bpy.context.preferences.addons[C.PKG].preferences
-    if hasattr(prefs, "record_scope"):              # beta 2 records only sculpting until a person asks for more
-        prefs.record_scope = "EVERYTHING"
     C.fresh_sphere(d, segments=24, rings=12)
+    prefs = bpy.context.preferences.addons[C.PKG].preferences
+    if getattr(prefs, "record_scope", "EVERYTHING") != "EVERYTHING":
+        prefs.record_scope = "EVERYTHING"           # beta 2 records a move only after both of these switches
+        with d.override():
+            bpy.ops.hindsight.record_everything(on=True)
     C.frame_view(d)
     yield 0.5
     yield from C.warm_up(d)
