@@ -2841,6 +2841,39 @@ def _back_from_end(h, uid, st, c: int, snap, values) -> bool:
     return bool(_back_steps(h, c, {uid: st}, {uid: (st, snap, values)}, {uid: multires._BASE.get(uid)}))
 
 
+def _added_mesh(h, uid, fp, left) -> MeshState | None:
+    """As _saved_mesh, played from a scene's step that added or deleted the object: that one holds its whole mesh."""
+    for s in _REG.histories.values():
+        for i, e in enumerate(s.entries if s.members and datarec._is_scene_uid(s.members[0]) else ()):
+            snap = ((getattr(s.step(i), "extra", None) or {}).get("_snapshots") or {}).get(uid) if _take(left, [e]) else None
+            if snap is not None:
+                st = MeshState({}, {})
+                st.set_snapshot(snap)
+                _play_alone(h, uid, st, sum(x.seq < e.seq for x in h.entries), h.cursor)
+                if meshio.digest(st.counts, {k: (lambda a=a: a) for k, a in st.arrays.items()}, meshio.print_algo(fp)) == fp:
+                    return st
+    return None
+
+
+def _back_missing(h, uid, rec, left) -> None:
+    """An object that was deleted without Hindsight while the position was back: its Back too, from what was saved of it."""
+    c, n = h.cursor, len(h.entries)
+    if c == n or not isinstance(rec, dict) or not rec.get("values"):
+        return
+    try:
+        fp, st = rec.get("mesh"), MeshState({}, {})
+        if any(e.kind != DATA for e in h.entries[c:]):
+            st = (_saved_mesh(h, uid, fp, n, left) or _added_mesh(h, uid, fp, left)) if fp else None
+        if st is not None:
+            vals = _saved_or_dropped(rec, uid, left)
+            st.values, snap = dict(vals), st.to_snapshot()
+            h.goto(n, {uid: st})
+            if h.cursor == n:
+                _back_from_end(h, uid, st, c, snap, vals)
+    except Exception as e:
+        log.error_once(("outside_missing", str(e)), f"could not record where a deleted object was: {e}", e)
+
+
 def _outside_step(ob, uid, st, extras: bool) -> Step:
     """The step from st, the mesh as it was saved, to ob's mesh now: only the difference when the topology is the same.
     extras: weights and shape keys a stroke's step doesn't hold (D106) are in st, so the step holds both meshes whole."""
@@ -3778,15 +3811,17 @@ def check_outside_changes(saved: dict) -> None:
         h.enabled = True
     try:
         _check_each(saved, left, changed, copy, back, same, outside)
+        there = all(h.cursor == len(h.entries) for h in _REG.histories.values() if h.members and datarec._is_scene_uid(h.members[0]))
+        for h in back:
+            if there and idmap.find(h.members[0]) is None:      # not there at the end either
+                _back_missing(h, h.members[0], saved.get(h.members[0]), left)
+                h.cursor = len(h.entries)
     finally:
         _NAMED.clear()
         OP_GROUP[0], _GOING[0], _BACK[0] = was, going, was_back
         for h in paused:
             h.enabled = False
-    there = all(h.cursor == len(h.entries) for h in _REG.histories.values() if h.members and datarec._is_scene_uid(h.members[0]))
     for h in back:
-        if there and idmap.find(h.members[0]) is None:
-            h.cursor = len(h.entries)           # added and deleted ahead: not there at the end either
         outside.update(h.members)
     if outside:
         # D83: the file already holds these changes, so for crash recovery its state is the position

@@ -884,12 +884,15 @@ def test_global_weights_ahead_on_a_copy_with_its_own_mesh():
 def test_global_what_a_step_on_a_shared_mesh_leaves_out():
     """#497: as above, with shape keys: the step made at opening has neither weights nor shape keys where the copy came."""
     back, made = lambda: runtime.global_goto(C, where()[1] - 1), []         # noqa: E731
-    with swapped("_append_outside", lambda real: lambda h, step, *a: made.append(step) or real(h, step, *a)):
+    def taken_back(real):       # what the Back of an object that isn't in the file leads to
+        return lambda h, uid, st, c, snap, values: (
+            made.append(snap.arrays) if idmap.find(uid) is None else None, real(h, uid, st, c, snap, values))[1]
+    with swapped("_back_from_end", taken_back):
         weights_ahead_and_opened(lambda: (
             lambda: op(T.duplicate("A", linked=True)), lambda: painted("A", .3), lambda: op(T.delete(["A"])), back,
             lambda: painted("A", .9), lambda: painted("A", .6, "h"), lambda: op(T.delete(["A"]))), keys=True)
-    after = [s.after.arrays for s in made if s.kind == runtime.TOPO]
-    assert after and all(after), [s.kind for s in made]
+    after = [arrays for arrays in made if arrays]
+    assert after, made
     kept = [k for arrays in after for k in arrays if k.startswith((runtime.meshio.VG_PREFIX, runtime.meshio.SK_PREFIX))]
     assert not kept, kept
 
@@ -1225,6 +1228,7 @@ def test_global_a_crash_after_opening_loses_nothing():
     assert p.returncode == (15 if os.name == "nt" else -9), (p.returncode, p.stdout[-1500:])
     with open(path + ".states", "rb") as f:
         states, saved = pickle.load(f)
+    states.append(states[2])                # the change comes after a Back to position 2, which shows what 2 shows
     setup()
     SETTINGS.crash_recovery = "INTERRUPTED"
     bpy.ops.wm.open_mainfile(filepath=path)
