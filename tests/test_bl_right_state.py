@@ -120,7 +120,38 @@ def test_planted_state_made_anew():
     assert np.array_equal(shape(a), before) and h.cursor == at - 1 and WORDS
 
 
+def test_after_a_reopen():
+    """The checksums are saved with the steps: a real jump (ten million times larger) is shown, a wrong state is seen."""
+    import tempfile
+    a, = start("A")
+    stroke(a, 2)
+    tick()
+    small = shape(a)
+    a.data.vertices.foreach_set("co", small.ravel() * 1e7)
+    a.data.update()
+    L.tick_like("scale")
+    tick()
+    large, path = shape(a), os.path.join(tempfile.mkdtemp(), "a.blend")
+    bpy.ops.wm.save_as_mainfile(filepath=path)
+    bpy.ops.wm.open_mainfile(filepath=path)
+    tick()
+    a, WORDS[:] = D.objects["A"], []
+    uid = idmap.uid_of(a)
+    n = runtime.reg().history_for(uid).cursor
+    for to, want in ((n - 1, small), (n, large)):
+        runtime.goto(C, to)
+        tick()
+        assert shape(a).tobytes() == want.tobytes(), f"the shape at {to}"
+    assert not WORDS, f"a real jump was refused: {WORDS}"
+    st = runtime._STATES[uid]
+    st.arrays[runtime.POSITION_KEY] = st.arrays[runtime.POSITION_KEY] + 1
+    runtime.goto(C, n - 1)
+    assert runtime.reg().history_for(uid).wrong is not None, "the wrong state was not seen"
+    assert shape(a).tobytes() == large.tobytes(), "the mesh got a shape it never had"
+
+
 if __name__ == "__main__":
-    for t in (test_original_deleted_stroke_on_the_copy, test_planted_state_without_a_whole_mesh, test_planted_state_made_anew):
+    for t in (test_original_deleted_stroke_on_the_copy, test_planted_state_without_a_whole_mesh, test_planted_state_made_anew,
+              test_after_a_reopen):
         H.run(t)
     H.finish()
