@@ -960,12 +960,13 @@ def tick(flush: bool = False) -> None:
                 and marker[0] > 0)
     if marker is not None and _OPS["marker"] is None:
         _OPS["marker"] = marker
-    if not _DIRTY and not finished:
+    scene = "" if idle or finished else _scene_waits()
+    if not _DIRTY and not finished and not scene:
         return
     settled = bool(_DIRTY) and (flush or _now() - max(_DIRTY.values()) >= _settle_time())
     if finished and not settled and _DIRTY and _CLOCK["guest"] and not _CLOCK["own"]:
         return      # never seen running: the other add-on's operator may call it at every mouse move
-    if finished or settled:
+    if finished or settled or scene:
         prev = _OPS["marker"]
         _OPS["marker"] = marker
         if idle:
@@ -979,6 +980,8 @@ def tick(flush: bool = False) -> None:
         if finished:
             kind = _last_op_kind(prev)
             finish_operation(_last_label(), select_only=kind == "select", topology=kind != "transform")
+        elif scene:
+            finish_operation(scene)
         else:
             refresh_mesh_users()
             commit(label="Change", uids=None, mesh=True, settled=True)
@@ -1228,12 +1231,13 @@ def keep_shown() -> None:
     """Before the slider moves: what Blender's undo showed and no step holds becomes one step at the end."""
     rt = _rt()
     uids = [u for u in _SHOWN if (h := rt.reg().history_for(u)) is not None and h.cursor == len(h.entries)]
+    _MADE.update(filter(is_scene_state, uids))      # a scene Blender's undo brought back: that step is its making
     _SHOWN.clear()
     if uids:
         rt.OP_GROUP[0] = [None]
         try:
             for u, ob in zip(uids, map(idmap.find, uids)):
-                if getattr(ob, "mode", "OBJECT") != "OBJECT" or not uid_tracked(u):      # not tracked: Record "Sculpting only"
+                if isinstance(ob, bpy.types.Object) and (ob.mode != "OBJECT" or not uid_tracked(u)):      # not tracked: Record "Sculpting only"
                     rt.commit(ob, "Undo in Blender", full=True)
             _MESH_DIRTY.update(uids)
             commit("Undo in Blender", uids)
@@ -1391,7 +1395,8 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
         is_scene = gone or isinstance(idb, bpy.types.Scene)
         if is_scene and _BODY_DIRTY and not gone:
             refresh_bodies(idb, only=set(_BODY_DIRTY))
-        made = not st.values and uid in _MADE   # #110: made now: its first values are its making's step
+        # #110: made now, or brought back by Blender's undo over its recorded deletion: its first values are its making's step
+        made = not st.values and (uid in _MADE or is_scene and uid in _SHOWN)
         _MADE.discard(uid)
         if not st.values and not made:
             st.values = capture(idb)          # first sight: just a baseline, but what its mesh changed is a step (#643)
@@ -1515,7 +1520,7 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
                 extra["_snapshots"] = snaps
             _BODY_DIRTY.clear()
         if is_scene and (gone or made) and MISSING in by_adapter.get("scene", {}).get(adapters.SCENE_NAME, ()):
-            extra["scene"] = "deleted" if gone else "made"     # runtime: the history of a scene that can be gone
+            extra["scene"] = "made" if made else "deleted"     # runtime: the history of a scene that can be gone
         if "data" in by_adapter.get("rna", ()):
             was = by_adapter["rna"]["data"][0]
             me = idmap.find(was) if isinstance(was, str) else None
@@ -1607,6 +1612,7 @@ def _brings(changes: dict) -> bool:
 
 
 _SCENES_SEEN = [None]   # #110: the ids of the local scenes at the last commit (None: not read yet)
+_SCENES_QUIET = [None]  # Blender's own numbers of the scenes when _scene_waits last found none waiting (#972)
 _MADE: set = set()      # scenes made since, recorded from their making
 
 
@@ -1618,7 +1624,7 @@ def _scenes_made(targets: list) -> None:
     if not (known & ev if known is not None else _scene_uids_in(ev)):
         _SCENES_SEEN[0] = None
         return
-    now = {u for sc in bpy.data.scenes if sc.library is None and (u := idmap.claim(sc))}
+    now = _scenes_here()
     _SCENES_SEEN[0] = now
     reg = _rt().reg()
     for u in sorted(now - known) if known is not None else ():
@@ -1629,11 +1635,49 @@ def _scenes_made(targets: list) -> None:
             targets.append(u)
 
 
+def _scenes_here() -> set:
+    return {u for sc in bpy.data.scenes if sc.library is None and (u := idmap.claim(sc))}
+
+
+def _scene_waits() -> str:
+    """#972: a script made or deleted a scene since the last commit (no operator and no update tells of it): what to
+    call that step. A scene a jump made or removed is recorded already, or has no values."""
+    known, reg = _SCENES_SEEN[0], _rt().reg()
+    if not known:
+        return ""
+    now = [0] * len(bpy.data.scenes)
+    bpy.data.scenes.foreach_get("session_uid", now)
+    if now == _SCENES_QUIET[0]:      # every tick comes here: the ids are read only when a scene came or went
+        return ""
+    if (here := _scenes_here()) != known:
+        if not known & (ev := tracked_uids()):
+            return ""
+        if here - known - reg.everything - reg.disabled:
+            return "New Scene"
+        if any(map(is_scene_state, known & ev - here)):
+            return "Delete Scene"
+    _SCENES_QUIET[0] = now
+    return ""
+
+
+def _scenes_undone() -> None:
+    """#972: a scene Blender's undo brings is no new one: with no record yet it is recorded from here on, with no step."""
+    rt, known = _rt(), _SCENES_SEEN[0]
+    if not known or not known & tracked_uids():
+        return
+    reg, was = rt.reg(), dict(*rt._IN_UNDO[1:]).values()
+    for u in _scenes_here() - known - reg.everything - reg.disabled - set(rt._STATES):    # (one with a state was switched off)
+        if (sc := idmap.find(u)).session_uid not in was:    # (made by a script just before the undo: its step comes with the next tick)
+            reg.everything.add(u)
+            baseline(sc, u)
+            _journal_new(u)
+
+
 def is_scene_state(uid: str) -> bool:
-    """Is it a recorded scene whose values say it is there? With no such scene in the file it was deleted (a jump that
-    removed it leaves no values)."""
+    """Is it a recorded scene whose values, or what Blender's undo showed, say it is there? With no such scene in the
+    file it was deleted (a jump that removed it leaves no values)."""
     st = _rt()._STATES.get(uid)
-    return st is not None and ("scene", adapters.SCENE_NAME) in st.values
+    return st is not None and ("scene", adapters.SCENE_NAME) in _SHOWN.get(uid, (st.values,))[0]
 
 
 def _renders_by_name(idb) -> bool:
@@ -1664,8 +1708,7 @@ def scene_here(uid: str, sc, st):
                 for w in bpy.context.window_manager.windows if scs[1:] else ():
                     if w.scene == sc:             # Blender 4.2 looks after the window in use only, and crashes on one left with none
                         w.scene = scs[scs.index(sc) - 1 if scs.index(sc) else 1]   # the one Blender itself would take
-                idmap.unnote(sc)
-                bpy.data.scenes.remove(sc)        # (what only it held stays)
+                bpy.data.scenes.remove(sc)        # (what only it held stays; Blender's undo brings it back with its id)
             return None
         if sc is None:
             sc = bpy.data.scenes.new(name)
@@ -2497,7 +2540,10 @@ def on_undo(direction: str = "undo") -> None:
     idmap.forget()
     adapters.forget_materials()
     with idmap.frame():
-        return _on_undo(direction)
+        try:
+            return _on_undo(direction)
+        finally:
+            _scenes_undone()
 
 
 def _on_undo(direction: str):
