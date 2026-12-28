@@ -1,5 +1,5 @@
 import os, sys; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
-"""#396: an update (or switching on) in a running Blender: bpy.data is closed inside register(). The open file's history
+"""#1109, #396: an update (or switching on) in a running Blender: bpy.data is closed inside register(). The open file's history
 is read before the first step or save; one that can't be read stays in the file, beside the new steps; a half removed
 engine is unpacked again."""
 import pathlib
