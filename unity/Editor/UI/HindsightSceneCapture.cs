@@ -1842,7 +1842,7 @@ namespace Hindsight.Editor
         }
 
         // shortcut: elements an array lost that would fill half of the journal's 4 MiB payload are not recorded, the smaller array is:
-        // a payload past it stops the recording. Upgrade when a step can span records (#198).
+        // a payload past it is no step at all (#858). Upgrade when a step can span records (#198).
         private const int LostBytes = 2 << 20;
 
         private static Dictionary<string, string> ValuesBefore(UnityEngine.Object target, List<PropertyModification> previous, int room)

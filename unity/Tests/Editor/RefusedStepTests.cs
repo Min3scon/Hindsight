@@ -306,6 +306,47 @@ namespace Hindsight.Editor.Tests
             yield return NextIsRecorded();
         }
 
+        /// <summary>Needs #858 and #928 together: the click looks at the scene's own order, and a sibling that isn't recorded stands in it.</summary>
+        [UnityTest]
+        public IEnumerator ARefusedChangeOfPlaceGoesBackBesideAHiddenSibling()
+        {
+            Move(other, 1); yield return Quiet();
+            var hidden = new GameObject("HS_Hidden") { hideFlags = HideFlags.HideInHierarchy };
+            yield return Quiet();
+            Assert.AreEqual(2, hidden.transform.GetSiblingIndex(), "it is the last root object");
+            yield return Refused(() =>
+            {
+                Undo.IncrementCurrentGroup();
+                Undo.RecordObject(big, "Edit");
+                big.waypoints[0].label = Huge;
+                Undo.SetSiblingIndex(big.transform, 2, "Edit");
+                Undo.FlushUndoRecordObjects();
+            });
+            HindsightRestore.Instance.JumpTo(id, Writer.Position(id) - 1); yield return Quiet();
+            Assert.IsTrue(hidden != null, "the hidden object is still there");
+            Assert.AreEqual(1, big.waypoints[0].label.Length, "the text");
+            CollectionAssert.AreEqual(new[] { 0, 1, 2 }, new[] { big.transform, other, hidden.transform }.Select(t => t.GetSiblingIndex()), "the places");
+        }
+
+        /// <summary>Needs #858 and the writing of many values in one walk together: the checkpoint gives the 50,000 entries back.</summary>
+        [UnityTest]
+        public IEnumerator AListGrownByFiftyThousandGoesBackAndComesAgain()
+        {
+            int had = big.numbers.Count;
+            yield return Refused(() =>
+            {
+                Undo.IncrementCurrentGroup();
+                Undo.RecordObject(big, "Edit");
+                big.numbers.AddRange(Enumerable.Range(0, 50000));
+                Undo.FlushUndoRecordObjects();
+            });
+            yield return NextIsRecorded();
+            HindsightRestore.Instance.JumpTo(id, Steps - 1); yield return Quiet();
+            Assert.AreEqual(had, big.numbers.Count, "the list at the step before");
+            HindsightRestore.Instance.JumpTo(id, Steps); yield return Quiet();
+            CollectionAssert.AreEqual(Enumerable.Range(0, 50000), big.numbers.Skip(had), "the entries at the next step");
+        }
+
         [UnityTest]
         public IEnumerator AfterUndoOfTheNextChangeEveryPlaceShowsItsOwnValues([Values(0, 1, 2, 3)] int undos)
         {
