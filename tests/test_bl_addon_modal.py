@@ -226,7 +226,8 @@ def test_a_scene_switched_off_and_on_beside_it():
     with beside("HS_TEST_OT_beside"):
         got = made(lambda: bpy.data.scenes.new("A"), 5.0, 5.0)
         assert set(got) == {"New Scene"}, got       # (its own record and the first scene's: one place)
-        sc = bpy.data.scenes["A"]
+        sc = bpy.context.window.scene = bpy.data.scenes["A"]      # a person changes the scene the window shows; Blender reports nothing of another one
+        look(5.0)
         datarec.set_tracked(sc, False)
         assert made(lambda: setattr(sc, "frame_end", 99), 5.0, 5.0) == [], ("switched off", steps())
         got = made(lambda: datarec.set_tracked(sc, True), 5.0, 5.0)

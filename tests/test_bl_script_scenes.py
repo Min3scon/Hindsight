@@ -419,6 +419,7 @@ def test_a_scene_with_a_driver_after_a_jump_that_ran_drivers():
             if before:
                 scene()
             L.track_all()
+            datarec.set_file_tracked(True)      # track_all leaves a scene that is there already off
             datarec.finish_operation("set up")
             look()
             bpy.context.scene.hindsight.use_global = True
