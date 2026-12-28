@@ -460,9 +460,13 @@ def test_after_a_jump_that_could_not_put_a_value_back_recording_goes_on():
                 ob.constraints.new("LIMIT_SCALE")
             bpy.context.view_layer.update()
             assert len(datarec.commit("The person")) == 1, (change.__name__, "not recorded")
-            assert (len(h.entries), h.cursor) == (n, n), change.__name__
-            runtime.goto(bpy.context, n - 1)
+            assert (len(h.entries), h.cursor) == (n + 1, n + 1), (change.__name__, "not after the last step")
+            runtime.goto(bpy.context, n)
             assert (tuple(ob.location), len(ob.constraints)) == (was, there), (change.__name__, "undo goes further")
+            runtime.goto(bpy.context, n - 1)
+            assert (ob.location.x, len(ob.constraints)) == (0, int(change is removed)), (change.__name__, "the step before")
+            runtime.goto(bpy.context, n + 1)
+            assert ob.location.y == 3 if aid == "rna" else ob.constraints[-1].type == "LIMIT_SCALE", change.__name__
         finally:
             guard.reset()
             runtime._TOLD[:] = "", 0.0, False
@@ -472,10 +476,13 @@ def test_after_a_jump_that_could_not_put_a_value_back_recording_goes_on():
 def waiting(name, at):
     """The history of a new object with 5 steps; those after `at` wait, as after a crash."""
     ob = H.make_mesh(300, name=name)
+    everywhere = runtime.use_global(bpy.context)
+    runtime.set_global(bpy.context, False)      # or these strokes take the others that wait to their end
     T.strokes(ob, 5)
     h = runtime.history_of(ob)
     assert len(h.entries) == 5
     runtime._goto_history(h, at, True)
+    runtime.set_global(bpy.context, everywhere)
     h.waits = h.entries[at]
     return h
 

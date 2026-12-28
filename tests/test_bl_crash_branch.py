@@ -1,5 +1,6 @@
-"""#637: the slider goes back past the saved state, a new stroke replaces the steps ahead, and Blender closes unexpectedly.
-However often that happens, the file comes back as it was: the new stroke is there, the steps it replaced are not.
+"""#637: the slider goes back past the saved state, a new stroke is made, and Blender closes unexpectedly. However often that
+happens, the file comes back as it was: the new stroke is there as the last step, and so is every step that was ahead (Choice 19).
+"later" before a stroke is the record of a version before that, in which the stroke replaced them: it is read as it always was.
 Real processes: the children are the person's Blender and are killed; this one opens the file afterwards."""
 import os, sys; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import errno
@@ -28,7 +29,7 @@ def state():
 
 def child(path, ops):
     """ops, one word each: sA a stroke on A, 0 or 12 the slider, save, global, cut (killed before the step after it), full (no room
-    on the disk for the next cut), nostep (none for the next step), norec (none for
+    on the disk for the next cut), oldcut (killed as an older version was, between the cut and its new stroke), nostep (none for the next step), norec (none for
     anything) until room, later (Delete later steps), undo (Ctrl+Z), track (every object is recorded), made ("Undo in Blender" is the last step), leave (closed without saving; a script), close (the same by a person), new (File > New by a person)."""
     R.setup()
     known = {}
@@ -78,6 +79,9 @@ def child(path, ops):
             datarec.tick()
         elif op == "later":
             assert H.old_cut(runtime.history_of(bpy.data.objects["A"])), "nothing deleted"
+        elif op == "oldcut":
+            h = runtime.history_of(bpy.data.objects["A"])
+            runtime._journal("TRUNC", {"hist": h.uid, "keep": h.cursor})
         elif op == "past":
             assert runtime.delete_past(bpy.context, bpy.data.objects["A"]), "nothing deleted"
         elif op == "clearA":
@@ -188,7 +192,8 @@ def test_a_script_gets_the_file_as_saved_and_the_steps_wait():
     ob = lambda: bpy.data.objects["A"]
     bpy.ops.wm.open_mainfile(filepath=path)                 # in the background: a render
     H.assert_same(H.snapshot(ob()), known[3], "as saved")
-    assert state()["A"] == [1, 2, 3], state()
+    h = runtime.history_of(ob())
+    assert state()["A"] == [1, 2, 3, 4] and h.cursor == h.waits_at() == 3, (state(), h.cursor, h.waits_at())
     opened(path)                                            # then in a window
     assert state() == was, (state(), was)
     path = crashes("script_saves", "sA sA sA save 1 sA")
@@ -199,10 +204,10 @@ def test_a_script_gets_the_file_as_saved_and_the_steps_wait():
     H.assert_same(H.snapshot(ob()), known[3], "as saved, by the script")
     bpy.ops.wm.open_mainfile(filepath=path)
     h = runtime.history_of(ob())
-    assert state()["A"][:2] == was["A"] and h.cursor == len(h.entries) == 3, (state(), h.cursor)
+    assert state() == was and h.cursor == h.waits_at() == 3, f"a script's save makes no step: {state(), h.cursor, h.waits_at()}"
     H.assert_same(H.snapshot(ob()), known[3], "opened again")
-    runtime._goto_history(h, 2, True)
-    H.assert_same(H.snapshot(ob()), known[was["A"][1]], "the new stroke")
+    runtime._goto_history(h, 4, True)
+    H.assert_same(H.snapshot(ob()), known[4], "the new stroke")
 
 
 def test_a_history_a_script_cleared_after_a_crash_stays_cleared():
@@ -250,7 +255,7 @@ def test_a_stroke_after_the_slider_went_back():
 
 def test_opening_the_file_pushes_nothing_onto_blenders_undo():
     """With a file from the command line there is no undo stack yet while it loads: a push ends Blender."""
-    path = crashes("no_push", "sA sA save 0 sA")
+    path = crashes("no_push", "sA sA save 0 later sA")       # only an older version's cut makes it jump while it loads
     pushed, goto = [], runtime._goto_history
 
     def going(*a):
@@ -289,8 +294,9 @@ def test_a_save_after_the_new_stroke():
 def test_a_crash_between_the_cut_and_the_new_stroke():
     path = crashes("between", "sA sA sA save", "1 cut sA")
     recs = journal.headers(persistence.journal_path(path, False))
-    assert [r[0] for r in recs if r[0] in ("TRUNC", "STEP")] == ["TRUNC"], recs
+    assert [r[0] for r in recs if r[0] in ("TRUNC", "STEP")] == [], f"nothing is cut any more: {recs}"
     back(path, {"A": [1, 2, 3], "B": []})
+    back(crashes("between_old", "sA sA sA save", "1 oldcut"), {"A": [1, 2, 3], "B": []})
     path = crashes("between_unsaved", "sA save sA sA 1 cut sA")
     back(path, {"A": [1, 2, 3], "B": []})
 
@@ -339,7 +345,7 @@ def test_a_script_goes_back_among_the_files_steps_then_a_stroke():
     path = crashes("script_jump", "sA sA sA save 1 sA", "2 sA")
     with open(path + ".state", "rb") as fh:
         was = pickle.load(fh)[0]["A"]
-    assert was == [1, 4, 5], f"the stroke made before Blender crashed is gone or not in its place: {was}"
+    assert was == [1, 2, 3, 4, 5], f"a saved step or the stroke made before Blender crashed is gone or not in its place: {was}"
     back(path)
 
 
@@ -347,12 +353,15 @@ def test_the_steps_that_wait_begin_with_the_first_stroke_after_going_back():
     """A save writes that place down (persist, "waits"): one further on, or none, and a later change cuts off what waits."""
     bpy.ops.wm.open_mainfile(filepath=crashes("first_waits", "sA sA sA save 1 sA sA"))
     h = runtime.history_of(bpy.data.objects["A"])
+    assert state()["A"] == [1, 2, 3, 4, 5] and h.waits_at() == h.cursor == 3, (state(), h.waits_at(), h.cursor)
+    bpy.ops.wm.open_mainfile(filepath=crashes("first_waits_old", "sA sA sA save 1 later sA sA"))
+    h = runtime.history_of(bpy.data.objects["A"])
     runtime.branch_in_memory(h)
     assert state()["A"] == [1, 4, 5] and h.waits_at() == h.cursor == 1, (state(), h.waits_at(), h.cursor)
 
 
 def test_strokes_that_could_not_come_back_are_not_shown_as_back():
-    path = crashes("not_back", "sA sA sA save 1 sA")
+    path = crashes("not_back", "sA sA sA save 1 later sA")          # an older version's: its stroke needs a jump
     jump = runtime._goto_history
 
     def no_memory(*_a):
@@ -456,18 +465,22 @@ def test_closed_without_saving_stays_that_after_a_script_read_the_file():
 
 
 def test_closed_without_saving_opens_as_saved_with_the_slider_in_the_middle():
-    """#670: the saved steps ahead of the slider went for a stroke, or a deletion, that nobody saved."""
+    """#670: the saved steps ahead of the slider went for a stroke, or a deletion, that nobody saved. The file as saved, the
+    slider where it stood; a stroke that nobody saved waits after the last step, wherever the slider was (at_the_end)."""
     wrong, saved = [], "sA sA sA 1 save "
     for tag, want, *ops in (
-            ("plain", [1, 2, 3], ""), ("del", [1, 2, 3], "later"), ("stroke", [1, 2, 3], "sA"), ("two", [1, 2, 3], "2 sA 1 sA sA"),
-            ("below", [1, 2, 3], "2 sA 0 sA"), ("del_stroke", [1, 2, 3], "later sA"), ("at_the_end", [1, 2, 3, 4], "3 sA"),
-            ("both", [1, 2, 3], "global sB sA"), ("again", [1, 2, 3], "sA", "sA"), ("again_del", [1, 2, 3], "sA", "later"),
-            ("past", [1, 2, 3], "past"), ("past_ahead", [1, 2, 3], "3 past"), ("past_stroke", [1, 2, 3], "2 past sA"), ("clear", [1, 2, 3], "clearA"),
+            ("plain", [1, 2, 3], ""), ("del", [1, 2, 3], "later"), ("stroke", [1, 2, 3, 4], "sA"), ("two", [1, 2, 3, 4, 5, 6], "2 sA 1 sA sA"),
+            ("below", [1, 2, 3, 4, 5], "2 sA 0 sA"), ("del_stroke", [1, 2, 3], "later sA"), ("at_the_end", [1, 2, 3, 4], "3 sA"),
+            ("both", [1, 2, 3, 4, 6], "global sB sA"),               # 4: A stays as it is on screen while B gets its stroke
+            ("again", [1, 2, 3, 4, 5], "sA", "sA"), ("again_del", [1, 2, 3], "sA", "later"),
+            ("past", [1, 2, 3], "past"), ("past_ahead", [1, 2, 3], "3 past"), ("past_stroke", [1, 2, 3, 4], "2 past sA"), ("clear", [1, 2, 3], "clearA"),
             ("clear_stroke", [1, 2, 3], "clearA sA"), ("past_clear", [1, 2, 3], "past clearA sA"), ("again_past", [1, 2, 3], "past", "clearA sA")):
         for how in ("leave", "close", "new"):
             path = crashes(f"mid_{tag}_{how}", *(f"{saved if not n else ''}{o} {how}" for n, o in enumerate(ops)))
             shown = opened(path)
             h = runtime.history_of(bpy.data.objects["A"])
+            if (tag, how) == ("again_del", "leave"):
+                want = [1, 2, 3, 4]                  # a script takes back only what it went on with itself
             if state()["A"] != want or h.cursor != 1 or shown:
                 wrong.append((tag, how, state(), h.cursor, shown))
             with open(path + ".state", "rb") as fh:
@@ -484,12 +497,12 @@ def test_closed_without_saving_two_objects_the_slider_at_0_and_a_join():
     """#670: what the file was saved with, of every object; after a kill the deletion counts."""
     wrong = []
     for tag, want, at, ops in (
-            ("two", {"A": [1, 2, 3], "B": [4, 5]}, 1, "sA sA sA sB sB pickA 1 save sA past clear close"),
-            ("zero", {"A": [1, 2, 3]}, 0, "sA sA sA 0 save sA close"), ("zero_del", {"A": [1, 2, 3]}, 0, "sA sA sA 0 save later sA sA close"),
+            ("two", {"A": [1, 2, 3, 6], "B": [4, 5]}, 1, "sA sA sA sB sB pickA 1 save sA past clear close"),
+            ("zero", {"A": [1, 2, 3, 4]}, 0, "sA sA sA 0 save sA close"), ("zero_del", {"A": [1, 2, 3]}, 0, "sA sA sA 0 save later sA sA close"),
             ("join_end", {"A": [1, 2], "B": [3, 4]}, 2, "sA sA sB sB pickA save joinA close"),
             ("join", {"A": [1, 2], "B": [3, 4]}, 1, "sA sA sB sB pickA 1 save joinA close"),
             ("join_clear", {"A": [1, 2], "B": [3, 4]}, 1, "sA sA sB sB pickA 1 save joinA clearA close"), ("join_script", {"A": [1, 2], "B": [3, 4]}, 1, "sA sA sB sB pickA 1 save joinA clearA leave"),
-            ("killed", {"A": [2, 3, 5]}, 0, "sA sA sA sA 1 save 3 past sA")):
+            ("killed", {"A": [2, 3, 4, 5]}, 0, "sA sA sA sA 1 save 3 past sA")):
         path = crashes("asfile_" + tag, ops)
         opened(path)
         h, now = runtime.history_of(bpy.data.objects["A"]), state()
@@ -502,17 +515,21 @@ def test_closed_without_saving_two_objects_the_slider_at_0_and_a_join():
 def test_a_crash_after_closing_without_saving_with_the_slider_in_the_middle():
     wrong = []
     for tag, want, *ops in (
-            ("crash", [1, 4], "sA"), ("crash_del", [1], "later"), ("then_b", [1, 2, 3], "sA close", "sB"),
-            ("then_a", [1, 2, 3, 5], "sA close", "3 sA"), ("then_mid", [1, 5], "sA close", "sA"),
-            ("script_after", [1, 4, 5], "sA", "sA leave"),
-            ("past_then_0", [4], "3 past close", "0 sA"),
-            ("past_then_a", [1, 2, 3, 5], "past sA close", "3 sA"), ("crash_past", [2, 3], "past")):       # the last: a script ends only what it went on with itself
+            ("crash", [1, 2, 3, 4], "sA"), ("crash_del", [1], "later"), ("then_b", [1, 2, 3, 4], "sA close", "sB"),
+            ("then_a", [1, 2, 3, 4, 5], "sA close", "3 sA"), ("then_mid", [1, 2, 3, 4, 5], "sA close", "sA"),
+            ("script_after", [1, 2, 3, 4, 5], "sA", "sA leave"),
+            ("past_then_0", [1, 2, 3, 4], "3 past close", "0 sA"),
+            ("past_then_a", [1, 2, 3, 4, 5], "past sA close", "3 sA"), ("crash_past", [2, 3], "past")):       # the last: a script ends only what it went on with itself
         path = crashes(f"mid_{tag}", "sA sA sA 1 save " + ops[0], *ops[1:])
         with open(path + ".state", "rb") as fh:
-            was = pickle.load(fh)[0]["A"]
+            was, known = pickle.load(fh)
         opened(path)
         if state()["A"] != want:
-            wrong.append((tag, state(), was))
+            wrong.append((tag, state(), was["A"]))
+        h = runtime.history_of(bpy.data.objects["A"])
+        for i, e in enumerate(h.entries, 1):
+            runtime._goto_history(h, i, True)
+            H.assert_same(H.snapshot(bpy.data.objects["A"]), known[e.seq], f"{tag}: place {i}")
     print("RESULT crash after: wrong", len(wrong), "of 9", wrong)
     assert not wrong, wrong
 
@@ -520,15 +537,15 @@ def test_a_crash_after_closing_without_saving_with_the_slider_in_the_middle():
 def test_a_branch_closed_without_saving_stays_away_after_a_later_crash():
     path = crashes("left_then_crash", "sB sA sA sA save 1 sA leave", "sB")      # the crash: work on B only
     opened(path)
-    assert state()["A"] == [2, 3, 4], f"A's saved steps went for one the person didn't save: {state()}"
+    assert state()["A"] == [2, 3, 4, 5], f"A's saved steps, or the stroke after them, went for one the person didn't save: {state()}"
 
 
 def test_no_room_on_the_disk_for_the_new_stroke():
     for n, (ops, want) in enumerate((
             ("sA sA sA save 1 nostep sA sA", [1, 2, 3]), ("sA sA sA save 1 norec sA room sA", [1, 2, 3]),
-            ("sA sA sA save 1 sA norec sA room sA", [1, 4]), ("sA sA save nostep sA sA", [1, 2]),          # the last: #644
+            ("sA sA sA save 1 sA norec sA room sA", [1, 2, 3, 4]), ("sA sA save nostep sA sA", [1, 2]),          # the last: #644
             ("sA save sA sA 1 norec sA room sA", [1, 2, 3]), ("sA sA sA save 1 norec sA room sB", [1, 2, 3]),
-            ("sA sA sA save 1 norec sA room 0 sA", [5]))):       # replaces the lost one too: nothing is missing
+            ("sA sA sA save 1 norec sA room 0 sA", [1, 2, 3]))):       # comes after the lost one as well
         path = crashes(f"no_step{n}", ops)
         with open(path + ".state", "rb") as fh:
             known = pickle.load(fh)[1]
@@ -539,7 +556,7 @@ def test_no_room_on_the_disk_for_the_new_stroke():
         for i in range(len(h.entries), 0, -1):
             runtime._goto_history(h, i, True)
             H.assert_same(H.snapshot(ob), known[h.entries[i - 1].seq], f"{ops}: step {h.entries[i - 1].seq}")
-        assert bool(R.notes()) == (want != [5]), f"{ops}: a stroke is missing and nothing says so ({R.notes()})"
+        assert R.notes(), f"{ops}: a stroke is missing and nothing says so ({R.notes()})"
 
 
 def test_no_room_on_the_disk_for_the_record_that_the_branch_was_taken():

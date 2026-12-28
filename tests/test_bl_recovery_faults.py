@@ -32,7 +32,7 @@ def setup(recovery="INTERRUPTED"):
 
 
 class Book:
-    """The mesh after and before every step, by step number."""
+    """The mesh after and before every step, by step number. Made after going back, a step begins with the last one's shape."""
 
     def __init__(self):
         self.after = {}
@@ -41,7 +41,8 @@ class Book:
     def stroke(self, ob, seed):
         if ob.mode != "SCULPT":
             H.enter(ob, "SCULPT")
-        before = H.snapshot(ob)
+        h = runtime.history_of(ob)
+        before = self.after.get(h.entries[-1].seq) if h is not None and h.future_count() else H.snapshot(ob)
         H.fake_stroke(ob, seed, n=40)
         step = H.commit(ob)
         runtime.history_of(ob)
