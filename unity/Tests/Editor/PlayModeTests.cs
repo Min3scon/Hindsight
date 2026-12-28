@@ -269,9 +269,9 @@ namespace Hindsight.Editor.Tests
             Assert.AreEqual(before, Steps(sceneId), "the steps");
             yield return Edit("Move", () => { Transform t = GameObject.Find("Main Camera").transform; Undo.RecordObject(t, "Move"); t.localPosition = new Vector3(4, 5, 6); });
             int count = Own.StepCount(sceneId);
-            Assert.IsTrue(EditorSceneManager.SaveScene(SceneManager.GetActiveScene(), ScenePath));
+            EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
             yield return Quiet(Own, UntitledOrSaved);
-            Assert.AreEqual(count + 1, Own.StepCount(UntitledOrSaved), "saving is a step: " + Steps(UntitledOrSaved));
+            Assert.AreEqual(count + 1, Own.StepCount(sceneId), "closing the scene is a step: " + Steps(sceneId));
         }
 
         public enum Around { SecondSceneNeverSaved, RecordOffThroughPlay, UndoAfterStop }
@@ -336,7 +336,13 @@ namespace Hindsight.Editor.Tests
             yield return new EnterPlayMode(reload == Reload.DomainAndScene);
             GameObject.Find("Main Camera").transform.position = new Vector3(9, 9, 9);
             yield return Settled0();
-            void Change(PlayModeStateChange change) { if (change == PlayModeStateChange.EnteredEditMode) GameObject.Find("Main Camera").transform.localPosition = new Vector3(0, 3, 0); }
+            void Change(PlayModeStateChange change)
+            {
+                if (change != PlayModeStateChange.EnteredEditMode) return;
+                Transform camera = GameObject.Find("Main Camera").transform;
+                camera.localPosition = new Vector3(0, 3, 0);
+                EditorUtility.SetDirty(camera); // without it Unity itself tells nobody, and would not save it either
+            }
             if (changer == Changer.EditorScript) EditorApplication.playModeStateChanged += Change;
             yield return new ExitPlayMode();
             EditorApplication.playModeStateChanged -= Change;
