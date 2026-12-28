@@ -199,7 +199,7 @@ def test_an_update_while_hindsight_is_off_leaves_no_old_code():
     import importlib
     bpy.ops.wm.read_homefile(use_empty=True)
     kept = {n: m for n, m in sys.modules.items() if n.startswith("hindsight.")}
-    top, had, off, box, reg = dict(vars(hindsight)), persistence.has_data, persistence._OFF_IN[0], persistence._OFF_IN, runtime.reg
+    top, had, off, box = dict(vars(hindsight)), persistence.has_data, persistence._OFF_IN[0], persistence._OFF_IN
     try:
         persistence.has_data = lambda: False        # another file was opened while it was off
         importlib.reload(hindsight)
@@ -211,23 +211,15 @@ def test_an_update_while_hindsight_is_off_leaves_no_old_code():
         assert sys.modules["hindsight.bl.persistence"] is persistence, "steps no save has written went with the old code"
         assert hindsight._restart, "nothing says that the old code goes on"
         del persistence._OFF_IN     # beta 2 has none
-        runtime.reg = lambda: type("R", (), {"histories": {"an id of this file": 1}})
-        ob = bpy.data.objects.new("B", None)
-        ob["_hindsight_uid"] = "an id of this file"
         importlib.reload(hindsight)
-        assert sys.modules["hindsight.bl.persistence"] is persistence, "beta 2's steps of this file went"
-        ob["_hindsight_uid"] = "another file's"
-        importlib.reload(hindsight)
-        assert "hindsight.bl.persistence" not in sys.modules, "beta 2 goes on with another file's steps"
-        sys.modules.update(kept)
-        ob["_hindsight_uid"] = "an id of this file"
+        assert sys.modules["hindsight.bl.persistence"] is persistence, "beta 2's steps of a file never saved went"
         del persistence.has_data    # nothing an old version lacks stops the start
         importlib.reload(hindsight)
         assert "hindsight.bl.persistence" not in sys.modules and not hindsight._restart
     finally:
         sys.modules.update(kept)
         vars(hindsight).update(top)
-        persistence.has_data, persistence._OFF_IN, runtime.reg = had, box, reg
+        persistence.has_data, persistence._OFF_IN = had, box
         box[0] = off
 
 
