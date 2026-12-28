@@ -3934,6 +3934,11 @@ def _commit_paused(h, label, always, waits) -> int:
             if multires.MR_KEY in st.light:
                 multires.rebase(m, st.light[multires.MR_KEY])
         n += joinsep.record_members(h, found, states, label)
+        for m in [m for m in kept if m not in found and m in states]:       # deleted, and a linked copy has its mesh now: that
+            o, snap = find_object(datarec._MESH_OWNER.get(datarec._MESH_OF.get(m)) or ""), kept[m][1]       # one stays as on screen
+            if o is not None and snap.counts and _observe(o, MeshState(snap.counts, dict(snap.arrays), {}), True, "", o.mode) is None:
+                ensure_state(o).set_snapshot(states[m].to_snapshot())
+                found[obj_uid(o)] = o
     for m, o in found.items():
         s = None
         _NATIVE_PENDING.discard(m)     # a Ctrl+Z made while paused is part of what changed, never a move in the history

@@ -126,7 +126,7 @@ def test_undo_past_a_slider_move_while_it_was_away():
 
 def test_a_linked_copy_shows_the_same_at_every_visit():
     """X is deleted with the slider back, its linked copy Y stays and gets a stroke: nothing is noted or played on for
-    X's mesh, so each place shows Y as it did the visit before."""
+    X's mesh, and X's later stroke stays at its place only: each place shows Y as it was made there, at every visit."""
     L.fresh_scene()
     bpy.context.scene.hindsight.use_global = True
     L.track_all(); look()
@@ -146,18 +146,20 @@ def test_a_linked_copy_shows_the_same_at_every_visit():
     bpy.ops.object.duplicate(linked=True)
     bpy.context.object.name = "Y"
     L.tick_like("copy"); look(); stroke("X", 5, 6)
+    made = {4: shown()}
     n = len(runtime._groups(frozenset(runtime._visible_uids())))
     runtime.global_goto(bpy.context, n - 1, True); look()
     bpy.ops.object.select_all(action="DESELECT")
     bpy.data.objects["X"].select_set(True)
     bpy.ops.object.delete(); L.tick_like("delete"); look()
-    stroke("Y", 10, 8)
+    made[5] = shown(); stroke("Y", 10, 8); made[6] = shown()
     n, seen = len(runtime._groups(frozenset(runtime._visible_uids()))), {}
     for g in (*range(n, -1, -1), *range(n + 1), *range(n, -1, -1)):
         runtime.global_goto(bpy.context, g, True); look()
         seen.setdefault(g, []).append(shown())
     assert n >= 5 and seen[n][0][0] is None and seen[n][0][1], (n, seen[n][0])
     assert all(v == v[:1] * len(v) for v in seen.values()), [g for g, v in seen.items() if v != v[:1] * len(v)]
+    assert {g: seen[g][0] for g in made} == made, [g for g in made if seen[g][0] != made[g]]
     notes = [o.get("at") for h in runtime.reg().histories.values() for i in range(len(h.entries)) for r in h.step(i).records
              for k, (o, _) in r.changes.items() if k.startswith("body:") and isinstance(o, dict)]
     assert notes == [None], notes
