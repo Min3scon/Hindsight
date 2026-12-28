@@ -61,6 +61,7 @@ _LOOSE = (*adapters.keys.LOOSE_PREFIXES, adapters.INV_LOOSE, adapters.INV_GROUPS
 _DIRTY: dict = {}            # uid -> time of the last update seen
 _BODIES: dict = {}           # object uid -> its latest body, packed (see _body): to bring it back if deleted
 _MARKED: set = set()         # #1021: uids of what may have changed since its last look, with Blender naming nobody (on_update, look)
+_BACK: set = set()           # #1021: those an undo met before their look: a redo can bring their change again
 _BODY_DIRTY: set = set()     # object uids whose body must be read again
 _OPS = {"marker": None}      # (count, pointer of the newest) of window_manager.operators
 _JUMPS: list = []            # Hindsight jumps pushed onto Blender's undo stack (see on_undo)
@@ -719,6 +720,7 @@ def look_now() -> None:
     look()
     if new := _DIRTY.keys() - had:
         commit(uids=new)
+    _BACK.update(_MARKED)
 
 
 _SCENE_UIDS: set = set()
@@ -2553,6 +2555,9 @@ def _on_undo(direction: str):
                 if h.entries:
                     _SHOWN[uid] = vals, mesh_step
                     continue            # #1018: the state stays the slider's place's, the next change holds what differs
+        if uid in (_BACK if direction == "redo" else _MARKED) and diff and mesh_step is None and not (h and h.entries) and not isinstance(idb, bpy.types.Scene):
+            _MARKED.add(uid)            # #1021: the look before the undo didn't get to it: still to be looked at
+            continue
         st.values = vals
         if mesh_step is not None:
             rt._apply_to_state(st, mesh_step)
@@ -2782,6 +2787,7 @@ def make_mesh(name: str, mu, snap, rest, me=None):
 def forget() -> None:
     _DIRTY.clear()
     _MARKED.clear()
+    _BACK.clear()
     _WALKS.clear()
     _SWITCHES.clear()
     _RECENT.clear()

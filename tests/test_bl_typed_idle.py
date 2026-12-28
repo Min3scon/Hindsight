@@ -289,6 +289,122 @@ def test_a_mark_outlives_what_a_person_does_next():
     assert not bad, bad
 
 
+def test_what_the_look_before_an_undo_had_no_time_for_is_still_a_step():
+    """#1021: of many marked objects without a step the look before Ctrl+Z reaches some: the undo takes over none of the rest, whatever
+    comes next, and each number is one step in the end."""
+    bad, real, n = [], datarec.time, 9
+
+    class Slow:                                 # a look's second is over after two datablocks
+        at = 0.0
+
+        def __getattr__(self, k):
+            return getattr(real, k)
+
+        def perf_counter(self):
+            self.at += .4
+            return self.at
+
+    def undo(op=O.ed.undo):
+        datarec.time = Slow()
+        try:
+            op()
+        finally:
+            datarec.time = real
+        done()
+
+    for act in ("undo", "twice", "redo", "jump", "open", "typed after", "again"):
+        H.fresh()
+        C.preferences.edit.use_global_undo = True
+        prefs.FORCE["record_scope"] = "EVERYTHING"
+        C.scene.hindsight.use_global = True
+        datarec.set_file_tracked(True)
+        O.mesh.primitive_cube_add()
+        C.object.name = "Box"
+        for i in range(n):
+            ob = D.objects.new(f"K{i}", None)
+            C.collection.objects.link(ob)
+            ob.hide_viewport = True
+        ob = D.objects.new("Lamp", D.lights.new("L", "POINT"))
+        C.collection.objects.link(ob)
+        ob.hide_viewport = True
+        C.view_layer.objects.active = D.objects["Box"]
+        done("Start")
+        C.collection.objects.link(D.objects.new("New", None))       # (a step of the scene's: a jump over it compares every object)
+        done("Add")
+        for i in range(3):                      # (these have a step of their own)
+            D.objects[f"K{i}"].location.y = 1
+        done("Old")
+        O.wm.save_as_mainfile(filepath=FILE)
+        O.ed.undo_push(message="Start")
+        before = steps()
+
+        def kinds():
+            return [D.objects[f"K{i}"] for i in range(n)]
+
+        def typed(v):
+            for ob in kinds():
+                ob.location.x = v
+            D.lights["L"].energy = v * 16
+            done()
+
+        if act != "typed after":
+            typed(9)
+            O.ed.undo_push(message="K")
+        for x in (2, 3):
+            D.objects["Box"].location.x = x
+            done()
+            runtime.commit_waiting()
+            if act == "typed after" and x == 2:
+                typed(9)
+            O.ed.undo_push(message="Box")
+        if act == "typed after":                # (the first undo keeps them, the second takes them back, the redo brings them)
+            for op in (O.ed.undo, O.ed.undo, O.ed.redo):
+                undo(op)
+        else:
+            undo()
+        left = len(datarec._MARKED)
+        if act == "twice":
+            undo()
+        elif act == "redo":
+            undo(O.ed.redo)
+        elif act == "jump":
+            for _ in range(2):                  # (the first makes steps)
+                goto(1)
+                goto(len(runtime._groups(runtime._visible_uids())))
+        elif act == "open":
+            datarec.time = Slow()
+            try:
+                O.wm.save_as_mainfile(filepath=FILE)
+            finally:
+                datarec.time = real
+            O.wm.open_mainfile(filepath=FILE)
+            prefs.FORCE["record_scope"] = "EVERYTHING"
+            done()
+        elif act == "again":
+            typed(9.5)
+        want = 9.5 if act == "again" else 9
+        O.wm.save_as_mainfile(filepath=FILE)
+        now = steps()
+        made = [v for k, v in now.items() if k not in before]
+        held = sum(str(float(want)) in v for v in made), sum(str(want * 16.0) in v for v in made)
+        got = [ob.location.x for ob in kinds()] + [D.lights["L"].energy / 16]
+        if not left or got != [want] * (n + 1) or held != (n, 1) or before.items() - now.items():
+            bad.append((act, left, held, got))
+        typed(11)                               # and on
+        D.objects["Box"].location.y = 4.25
+        done()
+        O.wm.save_as_mainfile(filepath=FILE)
+        now, end = steps(), len(runtime._groups(runtime._visible_uids()))
+        on = [sum(x in v for v in now.values()) for x in ("11.0", "4.25")]
+        if on != [n, 1]:
+            bad.append((act, "not recorded any more", on))
+        for at in (end, 1, end):
+            goto(at)
+        if [ob.location.x for ob in kinds()] != [11] * n or steps() != now:
+            bad.append((act, "the slider", len(steps()), len(now)))
+    assert not bad, bad
+
+
 if __name__ == "__main__":
     if os.environ.get("TYPED_TREE"):            # the table beside another tree
         import hindsight
@@ -300,4 +416,5 @@ if __name__ == "__main__":
     H.run(test_hidden_objects_are_marked_and_compared_when_a_jump_or_a_save_meets_them)
     H.run(test_a_save_that_ran_out_of_time_leaves_the_rest_marked)
     H.run(test_a_mark_outlives_what_a_person_does_next)
+    H.run(test_what_the_look_before_an_undo_had_no_time_for_is_still_a_step)
     H.finish()
