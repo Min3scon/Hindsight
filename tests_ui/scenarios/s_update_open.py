@@ -3,7 +3,8 @@
 --zip is the OLD add-on, --arg new=PATH the new one (none: no update, the control). At once after the install a move and
 Ctrl+S, one more move, Ctrl+Z, a move, Ctrl+S, all by real key events; the file opened again holds every step, old and
 new, at its place, and is worked on. --arg way=offon: Hindsight is switched off and on again BEFORE the update, and
-Ctrl+Z goes back past that moment.
+Ctrl+Z goes back past that moment. way=off: it is off at the update, and the file was opened while it was off.
+way=render: the update comes while a render window runs.
 """
 import json
 import os
@@ -73,13 +74,33 @@ def run(d):
         yield from move()
         yield 0.6
         places.append(_place())
+    if way == "render":
+        sc = bpy.context.scene
+        sc.render.engine, sc.cycles.samples, sc.frame_end = "CYCLES", 64, 8
+        sc.render.filepath = os.path.join(os.path.dirname(path), "r_")
+        yield 0.6
     yield from key("S")
     old = _steps()
     out["old"] = len(old)
     d.check("the old add-on recorded ten steps", len(old) >= 10, len(old))
+    if way == "off":
+        with d.override():
+            bpy.ops.preferences.addon_disable(module=C.PKG)
+            bpy.ops.wm.open_mainfile(filepath=path)
+        yield 0.8
+        reg = d.view3d()[2]
+    if way == "render":
+        with d.override():
+            bpy.ops.render.render("INVOKE_DEFAULT", animation=True)
+        yield 1.5
+        d.check("the render runs at the update", bpy.app.is_job_running("RENDER"))
     if new != "none":
         with d.override():
             out["install"] = str(C.install_like_user(d, new))
+    for _ in range(240):
+        if not bpy.app.is_job_running("RENDER"):
+            break
+        yield 0.5
     yield from move()                               # at once
     yield from key("S")
     places.append(_place())
