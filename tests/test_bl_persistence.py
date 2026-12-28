@@ -272,7 +272,7 @@ def test_a_save_in_the_middle_of_a_drag_makes_no_step():
 
         def ask(own=False):
             with mock.patch.object(datarec, "bpy", fake):
-                assert real(), f"{name}: the timer must wait for it"
+                assert real() or hasattr(bpy.types, name), f"{name}: the timer must wait for it"
                 return real(own)
         return mock.patch.object(datarec, "_operation_running", ask)
     bpy.utils.register_class(HS_TEST_OT_session)

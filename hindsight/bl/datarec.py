@@ -26,7 +26,7 @@ from .adapters import keyed
 
 SETTLE = 0.3
 CONTINUE = 1.5               # a "Change" step is continued, not followed by another, if the next update comes this soon
-_CLOCK = {"last": None, "gap": 0.0, "batch": None, "next": None}    # time of the last update that made something dirty, the
+_CLOCK = {"last": None, "gap": 0.0, "batch": None, "next": None, "guest": False}    # time of the last update that made something dirty, the
                                                       # gap before it, when the changes now waiting began,
                                                       # and the next step's number after the last commit
 _RECENT: dict = {}           # uid -> (seq, time) of its newest settle-committed "Change" step
@@ -49,7 +49,9 @@ def _note_update(now: float) -> None:
 
 
 def _settle_time() -> float:
-    return max(SETTLE, 1.5 * _CLOCK["gap"])
+    # beside another add-on's running operator, what changed again and again may be its drag: it must rest for a second
+    drag = _CLOCK["guest"] and _CLOCK["batch"] is not None and _CLOCK["last"] - _CLOCK["batch"] > 0.05
+    return max(1.0 if drag else SETTLE, 1.5 * _CLOCK["gap"])
 # Modal operators that don't change data: navigation and UI. Anything else running means an
 # operation is still in progress (transform, knife, a sculpt stroke, ...).
 _PASSIVE_PREFIXES = ("VIEW3D_OT_rotate", "VIEW3D_OT_move", "VIEW3D_OT_zoom", "VIEW3D_OT_navigate",
@@ -802,15 +804,21 @@ def _mesh_rest(me, snap, through, st=None) -> list:
 
 
 def _operation_running(own: bool = False) -> bool:
-    """own: only Blender's own operators count; an add-on's can run for the whole session."""
+    """Another add-on's operator can run for the whole session: it holds nothing back (_settle_time knows of it).
+    own: Hindsight's don't count either."""
+    guest = False
     try:  # runs every timer tick: a try costs nothing, suppress costs a context manager
         for win in bpy.context.window_manager.windows:
             for op in getattr(win, "modal_operators", ()):
-                if not op.bl_idname.startswith(_PASSIVE_PREFIXES) and not (
-                        own and hasattr(bpy.types, op.bl_idname)):      # bpy.types has only those made in Python
+                name = op.bl_idname
+                if name.startswith(_PASSIVE_PREFIXES):
+                    continue
+                if not hasattr(bpy.types, name) or not own and name.startswith("HINDSIGHT_OT_"):    # bpy.types has only those made in Python
                     return True
+                guest = True
     except Exception:
         pass
+    _CLOCK["guest"] = guest
     return False
 
 
