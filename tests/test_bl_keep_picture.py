@@ -171,6 +171,52 @@ def test_a_failed_join_leaves_no_step():
         assert picture() == shown[pos], pos
 
 
+def contents():
+    return {e.seq: (e.meta["label"], str([(r.adapter, sorted(r.changes)) for r in getattr(h.step(i), "records", None) or ()]))
+            for h in runtime.reg().all() for i, e in enumerate(h.entries)}
+
+
+def materials():
+    return {o.name: [m.name if m else None for m in o.data.materials] for o in bpy.data.objects if o.type == "MESH"}
+
+
+def test_the_slider_over_a_join_makes_no_step():        # #609
+    (a, b, c), shown = scene(None)
+    apart = materials()
+    join(a, b, c)
+    for _ in range(3):
+        tick()
+    joined, had, end = materials(), contents(), runtime.scrub_info(C)["len"]
+    for pos in (end - 1, end - 2, end - 1, end, end - 2, end, 0, end, end - 1, end):
+        go(pos)
+        tick()
+        assert contents() == had, (pos, sorted(contents().items() ^ had.items()))
+        assert pos not in (end - 2, end) or materials() == (joined if pos == end else apart), (pos, materials())
+    go(end - 2)
+    before, had = picture(), ids()
+    bpy.data.objects["C"].location.x += 1.0             # go on working in what came back
+    C.view_layer.update()
+    for _ in range(3):
+        tick()
+    assert had < ids() and picture() != before
+    after, n = picture(), runtime.scrub_info(C)["len"]
+    go(end - 2)
+    assert picture() == before
+    go(n)
+    assert picture() == after and materials() == apart, materials()
+
+
+def test_a_commit_with_500_histories_costs_nothing_more():
+    import timeit
+    (a, b, c), _ = scene(None)
+    R = runtime.reg()
+    for i in range(500):
+        R.create(f"none{i}")
+    was = min(timeit.repeat(runtime.others_behind, number=20, repeat=9)) / 20 * 1000
+    print(f"RESULT others_behind with {len(R.all())} histories: {was:.3f} ms")
+    assert was < 0.3, was
+
+
 if __name__ == "__main__":
     for _name, _test in list(globals().items()):
         if _name.startswith("test_"):

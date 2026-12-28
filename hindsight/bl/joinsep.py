@@ -19,7 +19,8 @@ from mathutils import Matrix
 from ..core.history import MeshState, TOPO_MARK
 from ..core.step import SNAPSHOTS_KEY
 from ..core.types import JOIN, Step, split_key
-from . import log, meshio, runtime
+from . import idmap, log, meshio, runtime
+from .adapters.materials import write_material
 
 MAP_ATTR = "_hs_src"
 CONFIRM_MESSAGE = "Join these objects and merge their histories?"
@@ -287,7 +288,19 @@ def _link(ob, names) -> None:
         bpy.context.scene.collection.objects.link(ob)
 
 
-def _recreate(info, snap):
+def _material(name, target):
+    """A material of the absorbed object. The step after the join has it as new to the target: undone, it takes it out of the file."""
+    if (m := bpy.data.materials.get(name)) is None and (h := runtime.reg().history_for(target)) is not None:
+        for i in range(len(h.entries) - 1, -1, -1):
+            for r in getattr(h.step(i), "records", None) or ():
+                for p, (_, v) in r.changes.items():
+                    if p.startswith("@mat:") and isinstance(v, dict) and v["values"].get("name") == name:
+                        write_material(p[5:], v, make="materials")
+                        return idmap.find(p[5:])
+    return m
+
+
+def _recreate(info, snap, target):
     uid = info["uid"]
     ob = runtime.find_object(uid)
     if ob is not None:            # still there (e.g. restored by native undo): just reset its mesh
@@ -297,7 +310,7 @@ def _recreate(info, snap):
     me = bpy.data.meshes.new(info.get("mesh_name") or info.get("name") or "Mesh")
     meshio.write_snapshot(me, snap)
     for n in info.get("materials") or ():
-        me.materials.append(bpy.data.materials.get(n) if n else None)
+        me.materials.append(_material(n, target) if n else None)
     ob = bpy.data.objects.new(info.get("name") or me.name, me)
     _link(ob, info.get("collections"))
     m = info.get("matrix")
@@ -390,11 +403,13 @@ def record_members(h, found, states, label) -> int:
 
 def join_hook(step, forward, states) -> dict:
     """History.goto hook for JOIN steps: unmerge (backward) / re-merge (forward)."""
+    from . import datarec
     target = step.target
     extra = step.extra or {}
     a = runtime.find_object(target)
     join_states(step, forward, states)
-    if a is not None:
+    # forward they come with the next step, if values are recorded: the list of this one is a change to what is recorded here
+    if a is not None and not (forward and target in states and ("object", "slots") in states[target].values):
         _set_materials(a.data, extra.get("target_materials_after" if forward else "target_materials"))
     with runtime.suspended():
         for info in extra.get("members") or ():
@@ -403,11 +418,17 @@ def join_hook(step, forward, states) -> dict:
                 _remove(uid, target)
                 runtime._STATES.pop(uid, None)
             elif uid in (extra.get(SNAPSHOTS_KEY) or {}):
-                _recreate(info, extra[SNAPSHOTS_KEY][uid])
+                _recreate(info, extra[SNAPSHOTS_KEY][uid], target)
                 runtime._STATES[uid] = states[uid]
-                from . import datarec       # the join keeps no values: as it comes back is no change of a person's
+                # the join keeps no values: as it comes back is no change of a person's
                 if (o := runtime.find_object(uid)) is not None and datarec.is_tracked(o):
                     states[uid].values = datarec.capture(o)
+    mine, key = {i["uid"] for i in extra.get("members") or ()}, ("scene", "objects")
+    for sc in bpy.data.scenes:      # the scene's own step (the next one) may be back already: its list has them as they are now
+        st = runtime._STATES.get(idmap.uid_of(sc))
+        if st is not None and isinstance(st.values.get(key), (list, tuple)):
+            here = {u for u in mine if (o := runtime.find_object(u)) is not None and sc.objects.get(o.name) == o}
+            st.values[key] = sorted({*st.values[key]} - mine | here)
     return {target: {TOPO_MARK}}
 
 
