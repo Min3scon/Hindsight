@@ -8,7 +8,7 @@ history, every position is a real state of the shared mesh, and both objects sho
 import os, sys; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import bpy
 import tests.harness as H
-from hindsight.bl import runtime
+from hindsight.bl import datarec, runtime
 
 C = bpy.context
 
@@ -96,8 +96,24 @@ def test_make_single_user_leaves_the_shared_history():
     check_every_position(a, states)
 
 
+def test_each_object_keeps_its_own_values():
+    """#500: after a stroke through the copy both objects had one table of values, so the next step of each took the
+    other's name, and the slider renamed them: the first object looked deleted."""
+    H.fresh()
+    a = H.make_mesh(1500, name="A")
+    stroke(a, 1, [])
+    b = linked_dup(a)
+    for ob in (a, b):
+        datarec.baseline(ob, refresh=True)
+    for k, ob in enumerate((b, a, b)):
+        stroke(ob, 2 + k, [])
+        for o in (a, b):
+            got = runtime._STATES[runtime.obj_uid(o)].values[("rna", "name")]
+            assert got == o.name, f"after a stroke on {ob.name}, {o.name} is recorded as {got}"
+
+
 if __name__ == "__main__":
     for t in (test_strokes_on_both_are_one_history, test_b_sculpted_first,
-              test_make_single_user_leaves_the_shared_history):
+              test_make_single_user_leaves_the_shared_history, test_each_object_keeps_its_own_values):
         H.run(t)
     H.finish()
