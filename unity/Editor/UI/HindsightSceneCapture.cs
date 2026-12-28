@@ -225,6 +225,12 @@ namespace Hindsight.Editor
             EditorApplication.playModeStateChanged += change =>
             {
                 SessionState.SetBool(PlayModeChangeKey, change != PlayModeStateChange.EnteredEditMode);
+                // A script can cancel Play in this very event; Unity then never says EnteredEditMode (#370).
+                if (change == PlayModeStateChange.ExitingEditMode)
+                    EditorApplication.delayCall += () =>
+                    {
+                        if (!EditorApplication.isPlayingOrWillChangePlaymode && !EditorApplication.isPlaying) SessionState.EraseBool(PlayModeChangeKey);
+                    };
                 // Without a domain reload (the default from Unity 6000.7) nothing else closes a preview before Play Mode.
                 if (change == PlayModeStateChange.ExitingEditMode && HindsightTimelineReplay.IsPreviewing) HindsightTimelineReplay.EndPreview();
             };

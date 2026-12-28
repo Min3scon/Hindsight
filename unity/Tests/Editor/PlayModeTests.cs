@@ -251,6 +251,106 @@ namespace Hindsight.Editor.Tests
             Assert.AreEqual(new Vector3(0, 1, -10), GameObject.Find("Main Camera").transform.localPosition, "one step back: the value before Play");
         }
 
+        /// <summary>A script cancels Play as it begins: Unity stays in Edit Mode, and the scene's steps go on (#370).</summary>
+        [UnityTest]
+        public IEnumerator ACancelledPlayLosesNoStep([Values] bool saved)
+        {
+            yield return EightSteps(saved);
+            string sceneId = UntitledOrSaved, before = Steps(sceneId);
+            void Cancel(PlayModeStateChange change) { if (change == PlayModeStateChange.ExitingEditMode) EditorApplication.isPlaying = false; }
+            EditorApplication.playModeStateChanged += Cancel;
+            try
+            {
+                EditorApplication.isPlaying = true;
+                yield return Settled();
+            }
+            finally { EditorApplication.playModeStateChanged -= Cancel; }
+            Assert.IsFalse(EditorApplication.isPlaying, "Play was cancelled");
+            Assert.AreEqual(before, Steps(sceneId), "the steps");
+            yield return Edit("Move", () => { Transform t = GameObject.Find("Main Camera").transform; Undo.RecordObject(t, "Move"); t.localPosition = new Vector3(4, 5, 6); });
+            int count = Own.StepCount(sceneId);
+            Assert.IsTrue(EditorSceneManager.SaveScene(SceneManager.GetActiveScene(), ScenePath));
+            yield return Quiet(Own, UntitledOrSaved);
+            Assert.AreEqual(count + 1, Own.StepCount(UntitledOrSaved), "saving is a step: " + Steps(UntitledOrSaved));
+        }
+
+        public enum Around { SecondSceneNeverSaved, RecordOffThroughPlay, UndoAfterStop }
+
+        /// <summary>Two scenes, Record off all through Play, Undo after Stop: the same steps, and the scene is where the slider is (#553).</summary>
+        [UnityTest]
+        public IEnumerator AroundPlayEveryStepStays([Values] Reload reload, [Values] Around around)
+        {
+            yield return EightSteps(true);
+            if (around == Around.SecondSceneNeverSaved)
+            {
+                SceneManager.SetActiveScene(EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Additive));
+                yield return Quiet(Own, UntitledOrSaved);
+                yield return Edit("Create Sphere", () => Undo.RegisterCreatedObjectUndo(GameObject.CreatePrimitive(PrimitiveType.Sphere), "Create Sphere"));
+                Jumps.JumpTo(IdAt(0), Own.StepCount(IdAt(0)) - 1);
+                yield return Settled();
+            }
+            EditorSettings.enterPlayModeOptionsEnabled = reload != Reload.DomainAndScene;
+            EditorSettings.enterPlayModeOptions = reload == Reload.Nothing ? EnterPlayModeOptions.DisableDomainReload | EnterPlayModeOptions.DisableSceneReload : EnterPlayModeOptions.DisableDomainReload;
+            SessionState.SetString(KeptScene, AllIds());
+            SessionState.SetString(KeptSteps, AllSteps());
+            if (around == Around.RecordOffThroughPlay) HindsightHelp.SetRecording(false);
+            yield return new EnterPlayMode(reload == Reload.DomainAndScene);
+            GameObject.Find("Main Camera").transform.position = new Vector3(9, 9, 9);
+            new GameObject("HS_played");
+            yield return Settled0();
+            yield return new ExitPlayMode();
+            if (around == Around.RecordOffThroughPlay) { yield return Settled0(); HindsightHelp.SetRecording(true); }
+            yield return Settled();
+            Assert.AreEqual(SessionState.GetString(KeptScene, ""), AllIds(), "the scenes' histories");
+            Assert.AreEqual(SessionState.GetString(KeptSteps, ""), AllSteps(), "the steps");
+            if (around == Around.UndoAfterStop)
+            {
+                string line = Steps(UntitledOrSaved);
+                Undo.PerformUndo();
+                yield return Settled();
+                string after = Steps(UntitledOrSaved);
+                Assert.AreEqual(line.Substring(line.IndexOf('\n')), after.Substring(after.IndexOf('\n')), "the steps after Undo");
+            }
+            for (int i = 0; i < SceneManager.sceneCount; i++)
+                AssertSame(Own.StateAt(IdAt(i), Own.Position(IdAt(i)), out _), Live(SceneManager.GetSceneAt(i)), "the recorded state of scene " + i);
+        }
+
+        private static string IdAt(int i) => HindsightSceneCapture.GetSceneIdForHistory(SceneManager.GetSceneAt(i));
+        private static string AllIds() { string t = ""; for (int i = 0; i < SceneManager.sceneCount; i++) t += IdAt(i) + "\n"; return t; }
+        private static string AllSteps() { string t = ""; for (int i = 0; i < SceneManager.sceneCount; i++) t += Steps(IdAt(i)) + "\n"; return t; }
+
+        public enum Changer { ScriptInTheScene, EditorScript }
+
+        /// <summary>A script that changes the scene as Play ends, in Edit Mode: no step from before is cut or changed, at most one is new, and it holds the scene (#553).</summary>
+        [UnityTest]
+        public IEnumerator AScriptThatChangesTheSceneAfterStopIsOneStepAtMost([Values] Reload reload, [Values] Changer changer)
+        {
+            yield return EightSteps(true);
+            if (changer == Changer.ScriptInTheScene) yield return Edit("Script", () => Undo.AddComponent<Hindsight.Tests.Fixtures.HindsightAlwaysFixture>(GameObject.Find("Cube (1)")));
+            yield return Settled();
+            EditorSettings.enterPlayModeOptionsEnabled = reload != Reload.DomainAndScene;
+            EditorSettings.enterPlayModeOptions = reload == Reload.Nothing ? EnterPlayModeOptions.DisableDomainReload | EnterPlayModeOptions.DisableSceneReload : EnterPlayModeOptions.DisableDomainReload;
+            string steps = Steps(UntitledOrSaved);
+            SessionState.SetString(KeptSteps, steps.Substring(steps.IndexOf('\n')));
+            SessionState.SetInt(KeptRound, Own.StepCount(UntitledOrSaved));
+            yield return new EnterPlayMode(reload == Reload.DomainAndScene);
+            GameObject.Find("Main Camera").transform.position = new Vector3(9, 9, 9);
+            yield return Settled0();
+            void Change(PlayModeStateChange change) { if (change == PlayModeStateChange.EnteredEditMode) GameObject.Find("Main Camera").transform.localPosition = new Vector3(0, 3, 0); }
+            if (changer == Changer.EditorScript) EditorApplication.playModeStateChanged += Change;
+            yield return new ExitPlayMode();
+            EditorApplication.playModeStateChanged -= Change;
+            yield return Settled();
+            string now = Steps(UntitledOrSaved), kept = SessionState.GetString(KeptSteps, "");
+            TestContext.WriteLine("HSPROBE " + reload + " " + changer + " new steps " + (Own.StepCount(UntitledOrSaved) - SessionState.GetInt(KeptRound, 0)));
+            StringAssert.StartsWith(kept, now.Substring(now.IndexOf('\n')), "the steps from before");
+            string added = now.Substring(now.IndexOf('\n') + kept.Length);
+            TestContext.WriteLine("HSPROBE " + (added.Length > 400 ? added.Substring(0, 400) : added));
+            Assert.LessOrEqual(Own.StepCount(UntitledOrSaved) - SessionState.GetInt(KeptRound, 0), 1, added);
+            StringAssert.DoesNotContain("HS_played", added);
+            AssertSame(Own.StateAt(UntitledOrSaved, Own.Position(UntitledOrSaved), out _), Live(SceneManager.GetActiveScene()), "the recorded state");
+        }
+
         private static IEnumerator Settled0()
         {
             double until = EditorApplication.timeSinceStartup + 1;
