@@ -64,12 +64,15 @@ def write_bones(ob, rec) -> None:
             if b is None:
                 continue
             set_struct_values(b, w.get("values") or {})
-            colls = w.get("colls") or ()
-            if {c.name for c in b.collections} != set(colls):
-                for c in arm.collections_all:       # all again, in the armature's order: a set's differs with every start
+            have = {c.name for c in b.collections}
+            for cn in set(w.get("colls") or ()) - have:
+                c = arm.collections_all.get(cn)
+                if c is not None:
+                    c.assign(b)
+            for cn in have - set(w.get("colls") or ()):
+                c = arm.collections_all.get(cn)
+                if c is not None:
                     c.unassign(b)
-                    if c.name in colls:
-                        c.assign(b)
     except Exception as e:
         refused(("bones", str(e)), f"could not restore the bones of {ob.name}: {e}", e)
     _BONES_CACHE.pop(arm.session_uid, None)

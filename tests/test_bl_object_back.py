@@ -343,7 +343,7 @@ def test_a_deleted_mesh_is_read_when_the_state_is_not_of_it():
         else:
             a.data.vertices.add(1)
         with datarec._through_object() as through:
-            snap, _rest = datarec._mesh_snapshot(uid, dict(datarec._body(uid), data=idmap.uid_of(a.data)), through, {})
+            snap, _rest = datarec._mesh_snapshot(uid, dict(datarec._body(uid), data=idmap.uid_of(a.data)), through)
         weights = next(v for k, v in snap.arrays.items() if k.startswith("vg:g"))
         assert len(weights) == len(a.data.vertices), change
         assert round(float(weights[0]), 4) == (0.75 if change == "another mesh" else 0.25), change

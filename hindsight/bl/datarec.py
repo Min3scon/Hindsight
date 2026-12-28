@@ -754,30 +754,13 @@ def _body(uid):
     return b
 
 
-def _mesh_snapshot(uid, body, through, by_mesh):
-    """(a snapshot of the mesh behind a body, _mesh_rest of it) while the mesh datablock still exists. by_mesh: {} for
-    a whole look, filled here once: the uid of a mesh -> the objects that have it."""
+def _mesh_snapshot(uid, body, through):
+    """(a snapshot of the mesh behind a body, _mesh_rest of it) while the mesh datablock still exists."""
     if not isinstance(body, dict) or body.get("type") != "MESH" or not body.get("data"):
         return None
     me = idmap.find(body["data"])
     if me is None:
-        # #360: the mesh was deleted, and its objects with it: as the object that records it last read it. Only an
-        # owner has a _MESH_OF; of two (one deleted before, and its successor) the one with the newest step of a mesh
-        def newest(u):
-            h = _rt().reg().history_for(u)
-            return next((e.meta.get("seq") or 0 for e in reversed(h.entries[:h.cursor])
-                         if e.target == u and e.meta.get("kind") != DATA), -1) if h is not None else -1
-        if not by_mesh:
-            for u, s in _rt()._STATES.items():
-                if s.counts:
-                    by_mesh.setdefault(s.values.get(("rna", "data")), []).append(u)
-        have = [(u in _MESH_OF, newest(u), u) for u in by_mesh.get(body["data"], ())]
-        if not have:
-            return None
-        s = _state(max(have)[2])        # False: it had more than a snapshot holds, only finish_remade can give it back
-        return s.to_snapshot(), False if any(
-            v for (_a, p), v in s.values.items() if p == "shapekeys" or p != adapters.DATA_PREFIX + adapters.DATA_VALUES
-            and p.startswith((adapters.DATA_PREFIX, adapters.SK_PREFIX))) else None
+        return None
     from . import meshio
     snap = meshio.read_snapshot(me)
     st = _rt()._STATES.get(uid) if uid not in _MESH_DIRTY and _MESH_OF.get(uid) == me.as_pointer() else None
@@ -1466,7 +1449,7 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
             for ou in sorted(new_set - old_set):
                 _track_new(ou)
             tracked = tracked_uids()
-            snaps, read, by_mesh, linked = {}, {}, {}, linked_meshes()
+            snaps, read, linked = {}, {}, linked_meshes()
             with _through_object() as through:
                 for ou in sorted(old_set ^ new_set):
                     body = _body(ou)
@@ -1477,7 +1460,7 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
                     else:
                         mu = body.get("data") if isinstance(body, dict) else None
                         if mu not in read:                  # once for all objects of one mesh
-                            read[mu] = _mesh_snapshot(ou, body, through, by_mesh)
+                            read[mu] = _mesh_snapshot(ou, body, through)
                         if read[mu] is not None:
                             snaps[ou], rest = read[mu]
                             body = dict(body, mesh=rest)    # #497: Blender doesn't save a mesh nothing uses
@@ -1999,7 +1982,6 @@ def bring_back(uid: str):
         if par is not None:
             ob.parent = par
             ob.matrix_parent_inverse = adapters.to_rna(body["parent_inverse"])
-    adapters.finish_remade([ob])
     idmap.forget()
     finish_operation(BROUGHT_BACK)            # the scene records it coming back; references resolve
     resolve_missing_refs()
@@ -2168,7 +2150,6 @@ def resolve_missing_refs() -> None:
     let_drivers_run()
     resolve_taken_names()
     _sync_hidden_keys()
-    adapters.objects._REMADE.clear()    # not after each scene: one may hold the object that records the data
     while adapters.objects.AGAIN:       # #901: made again with its paths as recorded, not as Blender turned them at the opening
         u = adapters.objects.AGAIN.pop()
         ob, st = idmap.find(u), _rt()._STATES.get(u)
