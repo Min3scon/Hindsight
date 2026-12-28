@@ -260,11 +260,44 @@ def test_a_deletion_ctrl_z_took_back():
             u.close()
 
 
+def test_sculpting_only_after_ctrl_z():
+    """#1112: what Ctrl+Z showed of a scene, then Record "Sculpting only": the slider moves, and on again all goes on"""
+    def frame_end(name, v):
+        bpy.data.scenes[name].frame_end = v
+        datarec.finish_operation("Frame End")
+
+    for name in ("A", "Scene"):
+        start()
+        u = RealUndo()
+        try:
+            if name == "A":
+                act(lambda: (bpy.data.scenes.new("A"), bpy.ops.ed.undo_push(message="A")))
+            else:
+                act(lambda: (frame_end(name, 10), bpy.ops.ed.undo_push(message="10")))
+            bpy.ops.ed.undo_push(message="X")
+            for v in (20, 30):
+                act(lambda: frame_end(name, v))
+            if name == "A":
+                act(lambda: bpy.data.scenes.remove(bpy.data.scenes["A"]))
+            check("Ctrl+Z: no step", act(bpy.ops.ed.undo) == ([], 0) and bpy.data.scenes[name].frame_end in (10, 250))
+            prefs.FORCE["record_scope"] = "SCULPT"
+            check(f"{name}: the slider makes and cuts nothing", act(lambda: bar([length(), 0, length()])) == ([], 0))
+            prefs.FORCE["record_scope"] = "EVERYTHING"
+            look()
+            for v in (77, 88):
+                check(f"{name} {v}: one step", act(lambda: frame_end(name, v)) == (["Frame End"], 0))
+            check(f"{name}: there and back", act(lambda: (bar([length(), 0]), look(), bar([0, length()]))) == ([], 0))
+            check(f"{name}: its value", bpy.data.scenes[name].frame_end == 88)
+        finally:
+            u.close()
+
+
 if __name__ == "__main__":
     datarec._now = lambda: CLOCK[0]
     for t in (test_every_kind_is_one_step_at_once, test_forward_over_the_making, test_a_scene_blenders_undo_brings_is_no_new_one,
               test_two_scenes_are_two_steps, test_deleted_by_a_script, test_ctrl_z_makes_no_step,
               test_made_while_the_slider_stands_in_the_past, test_save_and_open_and_a_scene_at_once, test_switched_off_and_on,
-              test_work_in_a_scene_ctrl_z_brought_back, test_work_in_a_scene_from_before_recording, test_a_deletion_ctrl_z_took_back):
+              test_work_in_a_scene_ctrl_z_brought_back, test_work_in_a_scene_from_before_recording, test_a_deletion_ctrl_z_took_back,
+              test_sculpting_only_after_ctrl_z):
         H.run(t)
     H.finish()

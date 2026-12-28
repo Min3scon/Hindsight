@@ -1203,7 +1203,7 @@ def keep_shown() -> None:
         rt.OP_GROUP[0] = [None]
         try:
             for u, ob in zip(uids, map(idmap.find, uids)):
-                if getattr(ob, "mode", "OBJECT") != "OBJECT" or not uid_tracked(u):      # not tracked: Record "Sculpting only"
+                if isinstance(ob, bpy.types.Object) and (ob.mode != "OBJECT" or not uid_tracked(u)):      # not tracked: Record "Sculpting only"
                     rt.commit(ob, "Undo in Blender", full=True)
             _MESH_DIRTY.update(uids)
             commit("Undo in Blender", uids)
@@ -1631,15 +1631,12 @@ def _scenes_undone() -> None:
     rt, known = _rt(), _SCENES_SEEN[0]
     if not known or not known & tracked_uids():
         return
-    reg, was, here = rt.reg(), dict(*rt._IN_UNDO[1:]).values(), _scenes_here()
-    for u in here - known - reg.everything - reg.disabled - set(rt._STATES):    # (one with a state was switched off)
-        if (sc := idmap.find(u)).session_uid in was:
-            here.discard(u)         # a script made it just before the undo: its step comes with the next tick
-        else:
+    reg, was = rt.reg(), dict(*rt._IN_UNDO[1:]).values()
+    for u in _scenes_here() - known - reg.everything - reg.disabled - set(rt._STATES):    # (one with a state was switched off)
+        if (sc := idmap.find(u)).session_uid not in was:    # (made by a script just before the undo: its step comes with the next tick)
             reg.everything.add(u)
             baseline(sc, u)
             _journal_new(u)
-    _SCENES_SEEN[0] = here
 
 
 def is_scene_state(uid: str) -> bool:
