@@ -3,13 +3,14 @@ undo and redo: the screen is what Blender shows, the slider stands at a place th
 
 Run: blender -b --factory-startup --python tests/test_bl_back_place.py (or tests/run_tests.py).
 """
-import os, sys; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+import os, sys, tempfile; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 import bpy
 
 import tests.harness as H
 from tests import t1_gate_lib as L
-from hindsight.bl import datarec, runtime
+from hindsight.bl import datarec, meshio, runtime
+from hindsight.core import globaltl
 
 C = bpy.context
 datarec.PUSH_IN_BACKGROUND[0] = True
@@ -113,5 +114,66 @@ def test_a_change_while_back_gets_a_back_place_before_it():
     assert not bad, bad
 
 
+def sculpted(glob, cancel=False):
+    """1 2 3, back to 1, 4; at the Back once more, 5. cancel: 3 takes 2 away again. What each place shows."""
+    H.fresh(); C.scene.hindsight.use_global = glob
+    ob = H.make_mesh(400, name="A"); H.enter(ob, "SCULPT")
+    shown = [H.snapshot(ob)]
+
+    def stroke(seed):
+        if cancel and seed == 3: meshio.write_changes(ob.data, shown[1], ["position|POINT|FLOAT_VECTOR"])
+        else: H.fake_stroke(ob, seed, n=60)
+        assert runtime.commit(ob) is not None
+        shown.append(H.snapshot(ob))
+    for s in (1, 2, 3): stroke(s)
+    runtime.goto(C, 1, final=True); tick()
+    shown.append(shown[1]); stroke(4)
+    return ob, shown, stroke
+
+
+def places(shown, tag):
+    was, h = steps(), runtime.history_of(C.object)
+    for p in [*range(len(shown)), *range(len(shown) - 1, -1, -1), len(shown) - 1]:
+        runtime.goto(C, p, final=True); tick()
+        H.assert_same(H.snapshot(C.object), shown[p], f"{tag}: place {p}")
+    assert steps() == was and len(h.entries) == len(shown) - 1, (tag, "the slider made or changed a step")
+
+
+def test_step_back_a_change_at_a_back_and_an_empty_back():
+    for glob in (False, True):
+        for cancel in (False, True):
+            ob, shown, stroke = sculpted(glob, cancel)
+            tag, came = (glob, cancel), [info()[0]]
+            for op in ("back", "back", "forward", "forward", "back"):
+                assert getattr(bpy.ops.hindsight, "step_" + op)() == {"FINISHED"}, (tag, op, came)
+                tick(); came.append(info()[0])
+                H.assert_same(H.snapshot(ob), shown[came[-1]], f"{tag} step_{op} {came}")
+            assert came == [5, 4, 0, 1, 5, 4], (tag, came)
+            shown.append(shown[1]); stroke(5)          # at the Back: the next one is a Back to the same step
+            h = runtime.history_of(ob)
+            assert [e.meta["label"] for e in h.entries if globaltl.back_number(e) is not None] == ["Back to step 1"] * 2, (tag, h.entries)
+            assert globaltl.back_number(h.entries[3]) == globaltl.back_number(h.entries[5]) == h.entries[0].seq, tag
+            places(shown, tag)
+
+
+def test_a_back_is_the_same_after_a_reopen():
+    for glob in (False, True):
+        ob, shown, _ = sculpted(glob)
+        was, f = steps(), os.path.join(tempfile.mkdtemp(), "back.blend")
+        bpy.ops.wm.save_as_mainfile(filepath=f); bpy.ops.wm.open_mainfile(filepath=f); tick()
+        assert steps() == was, (glob, was, steps())
+        places(shown, f"reopened, global {glob}")
+        ob = C.object
+        for op, at in (("back", 4), ("back", 0), ("forward", 1), ("forward", 5), ("back", 4)):
+            getattr(bpy.ops.hindsight, "step_" + op)(); tick()
+            assert info()[0] == at, (glob, op, at, info())
+        if ob.mode != "SCULPT": H.enter(ob, "SCULPT")
+        H.fake_stroke(ob, 6, n=60); assert runtime.commit(ob) is not None
+        shown += [shown[1], H.snapshot(ob)]
+        places(shown, f"reopened and gone on, global {glob}")
+
+
 H.run(test_a_change_while_back_gets_a_back_place_before_it)
+H.run(test_step_back_a_change_at_a_back_and_an_empty_back)
+H.run(test_a_back_is_the_same_after_a_reopen)
 H.finish()
