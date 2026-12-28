@@ -1,4 +1,4 @@
-"""#1095: a datablock Blender's undo of a jump brings back keeps the record it had. On 4.2 an action nothing uses comes back
+"""#1095: a datablock Blender's undo of a jump brings back keeps the record it had. On 4.2 to 5.0 an action nothing uses comes back
 with other bytes and the same content: read as another one, the jump wasn't seen as undone, and the next jump made a step."""
 import os
 import sys
