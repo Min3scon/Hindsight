@@ -394,7 +394,11 @@ class History:
             if not e.sums:
                 return None             # saved by an older version: nobody can say (a guess would refuse real jumps)
             if e.sums[forward] is not None:
-                return None if p is None or crc32(p) == e.sums[forward] else e
+                if p is None or crc32(p) == e.sums[forward]:
+                    return None
+                # shortcut: across a change of mesh whose points are read after the jump (D230) nobody can say
+                return None if any(x.target == target and (x.meta.get("extra") or {}).get("mesh") == "read"
+                                   for x in self.entries[min(cur, pos):max(cur, pos)]) else e
         return None
 
     def _from_own(self, target: str, cur: int, pos: int, st) -> bool:
