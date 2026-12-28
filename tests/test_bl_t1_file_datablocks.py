@@ -468,6 +468,18 @@ def test_digest_reads_a_pointer_to_data_not_written_as_null():
     assert loose._digest(bytes(raw), blocks, info) != before, "a changed data word kept the digest"
 
 
+def test_every_snapshot_has_the_same_dna():
+    """Blender 5.x writes the DNA block with an address that depends on the datablock before it: two
+    collections kept a DNA each, and a changed one could bring another."""
+    from hindsight.bl.adapters import snapdigest
+    _fake("collections")
+    b = D.collections.new("Other")
+    b.use_fake_user = True
+    b.objects.link(D.objects.new("InOther", None))
+    ids = {snapdigest._dna_of(r, multires.blend_blocks(r))[1] for r in map(multires.snapshot_bytes, D.collections)}
+    assert len(D.collections) >= 2 and len(ids) == 1, ids
+
+
 def test_digest_leaves_out_what_custom_properties_hold():
     """Custom property blocks are left out of the digest (the D151 writer puts them back), and so is the data
     they point to: 4.2 writes a text property's buffer with its byte after the end left as it was in memory."""
@@ -849,6 +861,7 @@ if __name__ == "__main__":
                       test_a_linked_duplicate_waits_for_both_materials_its_owner_makes_again,
                       test_going_back_over_keying_takes_its_action_away,
                       test_going_back_over_a_slot_takes_the_material_it_made_away,
+                      test_every_snapshot_has_the_same_dna,
                       test_digest_leaves_out_what_custom_properties_hold,
                       test_going_back_over_a_duplicate_takes_its_action_away,
                       test_digest_leaves_out_the_runtime_fields_of_an_id,

@@ -168,7 +168,8 @@ def _digest(raw: bytes, blocks: list, info: tuple = ((), {})) -> Digest:
 def _dna_of(raw: bytes, blocks: list) -> tuple:
     """(DNA block, its id, its _dna_info, read once per DNA) of a snapshot written with its DNA."""
     mv = memoryview(raw)
-    dna = b"".join(mv[p:p + n] for p, c, n in blocks if c == b"DNA1")
+    # (without its address, which 5.x counts on from the datablock written before it: each snapshot kept a DNA of its own)
+    dna = b"".join(b"".join((mv[p:p + 8], bytes(8), mv[p + 16:p + n])) for p, c, n in blocks if c == b"DNA1")
     if dna != _LAST[0]:             # (comparing takes a tenth of hashing)
         _LAST[:] = dna, hashlib.blake2b(dna, digest_size=8).hexdigest()
     dna, did = _LAST[0], _LAST[1] if blocks else ""
