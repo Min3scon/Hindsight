@@ -37,10 +37,12 @@ _waits: dict = {}        # uid -> the session_uids given() couldn't hand it out 
 _carry: Counter = Counter()      # uid -> how many carry it in _session
 _agreed: dict = {}       # a scene's session_uid -> objects.holds_others's last look that agreed, while no object changes its id
 _owns: dict = {}         # _owner with the session_uid in place of the pointer
+_gone: set = set()       # ids nothing in the file carries, while a jump makes them again (set_gone)
 
 
 def note(idb, u) -> None:
     """Remember which id this datablock carries in this session."""
+    _gone.discard(u)
     with contextlib.suppress(Exception):
         s = idb.session_uid
         if _session.get(s) != u:
@@ -173,6 +175,19 @@ def _objects_index():
                 continue
         idx = _IDX[0] = (names, first)
     return idx
+
+
+def set_gone(uids) -> None:
+    """One walk through the file for all these ids: find() walks it for each one that is gone. Until the next call it
+    knows them; note() takes out what is made again."""
+    _gone.clear()
+    if uids:
+        with contextlib.suppress(Exception):      # then find() searches as usual
+            _gone.update({*uids}.difference(
+                [x.get(UID_PROP) for c in COLLECTIONS for x in getattr(bpy.data, c, ())],
+                [t.get(UID_PROP) for t in _own_trees()]))
+        for u in _gone:
+            _owner.pop(u, None)      # or _claim() walks the file for each to see that its owner is gone
 
 
 def unnote(idb) -> None:
@@ -351,7 +366,7 @@ def find(uid: str):
     """The local datablock with this id, or None (searches bpy.data; cached). Data linked from
     another file is never returned: it can't be changed, and a linked copy of an appended object
     carries the same id (D28)."""
-    if not uid:
+    if not uid or uid in _gone:
         return None
     if uid.startswith(LIB_PREFIX):
         return _find_linked(uid)

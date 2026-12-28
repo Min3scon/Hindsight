@@ -335,7 +335,8 @@ def test_kept_as_long_as_one_step_names_it():
 
 
 def test_data_that_is_gone_is_said_in_the_sidebar():
-    low, top, _was = begin("armature")
+    low, top, _was = begin("probe plane")       # a kind that is not made again
+    name = C.object.name
     go(low)
     D.orphans_purge()
     runtime._TOLD[0] = ""
@@ -344,7 +345,7 @@ def test_data_that_is_gone_is_said_in_the_sidebar():
         assert length() == top, f"the slider made a step: {length()} for {top}"
         assert not look(), look()
     said = [t for _sev, t in runtime.load_notes if "its data is gone" in t]
-    assert said == ["Armature can't be brought back: its data is gone"], said
+    assert said == [name + " can't be brought back: its data is gone"], said
     assert "Could not show" not in runtime._TOLD[0], runtime._TOLD[0]       # one message, the one with its name
 
 
