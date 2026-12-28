@@ -355,7 +355,7 @@ class History:
         return [i for i, e in enumerate(self.entries) if e.target == target]
 
     # ------------------------------------------------------------------ goto
-    def goto(self, pos: int, states: dict, join_hook=None) -> dict:
+    def goto(self, pos: int, states: dict, join_hook=None, check: bool = True) -> dict:
         lo, hi = self.reach()
         pos = max(lo, min(int(pos), hi))
         changed: dict = {}
@@ -365,7 +365,7 @@ class History:
             forward = pos > cur
             n = self.cross(range(cur, pos) if forward else range(cur - 1, pos - 1, -1), states, join_hook, changed)
             pos = cur + n if forward else cur - n       # short of pos: beside a step that can't be read (step)
-            for t in [t for t in changed if t in states]:
+            for t in [t for t in changed if check and t in states]:     # (not check: a change waits to be recorded, it is never refused)
                 e = self._not_its(t, cur, pos, states[t])
                 if e is None or self._from_own(t, cur, pos, states[t]):
                     continue
@@ -386,10 +386,10 @@ class History:
         forward = pos > cur
         for e in reversed(self.entries[cur:pos]) if forward else self.entries[pos:cur]:
             kind = e.meta.get("kind", DELTA)
-            if e.target != target or kind == DATA:
+            if kind == DATA or e.target != target and kind != JOIN:
                 continue
             if kind != DELTA:
-                return None             # a whole mesh: whatever was there before it
+                return None             # a whole mesh, or a join that may have taken target in: whatever was there before it
             p = st.light.get(POSITION_KEY)
             if not e.sums:
                 return None             # saved by an older version: nobody can say (a guess would refuse real jumps)

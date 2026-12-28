@@ -1719,7 +1719,7 @@ def to_end(h) -> bool:
     held, so the next change cuts no step and holds what differs. False: nothing done, it is there or a change of mesh lies between"""
     if h.cursor >= len(h.entries) or any(datarec.is_switch(e.meta) for e in h.entries[h.cursor:]):
         return False
-    h.goto(len(h.entries), {m: _STATES[m] for m in h.members if m in _STATES})
+    h.goto(len(h.entries), {m: _STATES[m] for m in h.members if m in _STATES}, check=False)
     _journal("CURSOR", {"hist": h.uid, "cursor": h.cursor})
     UNDO_MOVES[0] += 1
     tag_redraw_all()
@@ -3837,7 +3837,7 @@ def branch_in_memory(h) -> None:
     states = {m: ensure_state(o) for m in h.members if (o := find_object(m)) is not None}
     was, kept = h.cursor, {m: (st.to_snapshot(), dict(st.values)) for m, st in states.items()}
     try:
-        h.goto(h.branch[0], states, join_hook=joinsep.join_states)
+        h.goto(h.branch[0], states, join_hook=joinsep.join_states, check=False)
         if h.cursor != h.branch[0]:
             raise MemoryError(NO_MEMORY_TEXT.format(n=h.cursor))
     except Exception:
@@ -3887,7 +3887,7 @@ def _commit_paused(h, label, always, waits) -> int:
         stuck, h.stuck, h._span = h.stuck, None, None       # #628: what can't be shown can mostly still be played in memory
         try:
             try:
-                h.goto(h.reach()[1], states, join_hook=joinsep.join_states)
+                h.goto(h.reach()[1], states, join_hook=joinsep.join_states, check=False)
                 short = h.cursor < h.reach()[1]     # it stopped at a step with nothing wrong: there was no memory for it
             except Exception as e:
                 if not waits:
