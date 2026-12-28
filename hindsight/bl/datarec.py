@@ -1805,6 +1805,10 @@ def let_drivers_run() -> None:
         if trees:       # #912: the keyframes play now, not after the jump
             with contextlib.suppress(Exception):
                 bpy.context.view_layer.update()
+            for g in [g for g in bpy.data.node_groups if getattr(g.animation_data, "action", None) and g.users <= g.use_fake_user and g.session_uid not in keyed._IDLE]:
+                adapters.material_changed(g)    # #1073: played too, and nobody was told: left_behind takes what it is now, or its recorded number is back
+                k = ("scene", adapters.keys.NG_PREFIX + (idmap.uid_of(g) or ""))
+                trees += [(u, v, k, g, _rt().reg().history_for(u)) for s in bpy.data.scenes if (u := idmap.uid_of(s)) and k in (v := _state(u).values or {})]
         for uid, (st, driver) in played:
             if driver and not ran:      # (only then: else 4.2 plays the keyframes over them)
                 ran = True
@@ -1994,10 +1998,25 @@ def ref_label(ref) -> str:
     return adapters.REF_NAMES.get(ref) or "an object"
 
 
+def _note_lost_groups(idb, st: MeshState, data_keys: dict) -> None:
+    """#1073: a node of a material or group this jump wrote, whose own node group isn't in the file (now): it waits for it as D60's references do."""
+    kinds = tuple(getattr(adapters.keys, n) for n in ("MAT_PREFIX", "NG_PREFIX", "LMAT_PREFIX", "WORLD_PREFIX", "LWORLD_PREFIX"))
+    ou = idmap.uid_of(idb)
+    for aid, p in [(aid, p) for aid, ps in data_keys.items() for p in ps if p.startswith(kinds)]:
+        for path in [x for x in adapters.MISSING_REFS.get(ou, ()) if x.startswith(p + "|")]:
+            adapters.core._note_ref(idb, path, None, None, aid, p)      # (written again: what it waited for is old)
+        rec = st.values.get((aid, p))
+        for n, node in ((rec.get("tree") or {}).get("node") or {}).items() if isinstance(rec, dict) else ():
+            ref = (node.get("props") or {}).get("node_tree")
+            if isinstance(ref, dict) and ref.get("ref"):
+                adapters.core._note_ref(idb, f"{p}|{n}", ref["ref"], idmap.find(ref["ref"]), aid, p)
+
+
 def sync_missing_refs(idb, st: MeshState, data_keys: dict) -> None:
     """D60: a reference that couldn't be put back (the object it points to is deleted now): the
     recorded value waits with the note (resolve_missing_refs puts it in when that object is back) and
     the state is what Blender has, so the next operation doesn't record the difference as a change."""
+    _note_lost_groups(idb, st, data_keys)
     ou = idmap.uid_of(idb)
     d = adapters.MISSING_REFS.get(ou)
     if not d:
@@ -2221,6 +2240,9 @@ def left_behind(moves, first=None, gone=()):
                 if len(bpy.data.scenes) > 1 and A.holds_others(idb, was.get(objs, ())):
                     now[objs] = [x for o in idb.objects if o.library is None and not rigmark.is_rig(o) and (x := uid(o))]
                 keys |= {(i, x) for i in (*invs, objs) if i in now and i in was for x in {*now[i]} ^ {*was[i]}}
+                # #1073: a group's keys count as its own or not by who else plays them: only that they came or went, how it plays them is the same
+                keys |= {k for k, v in now.items() if k[1].startswith(adapters.keys.NGA_PREFIX) and v and (a := was.get(k)) and a.keys() != v.keys()
+                         and all(a[x] == v[x] for x in a.keys() & v.keys())}
             if mine is None and not thing:       # a held drag goes there and back before it settles
                 adapters.loose._KEPT.update({k[1][len(adapters.keys.META_PREFIX):]: True for k, v in was.items() if k[1].startswith(adapters.keys.META_PREFIX) and v[0] == "lm" and v[2]})
             keys = {k for k in keys if k[1].rpartition(":")[2] not in gone}
