@@ -106,8 +106,8 @@ The same for every format:
 - **A folder file opened without its folder** saves with no history for those objects, and still points at the
   folder (`sidecar` stays True, #8's rule, `METADATA.md`): once it is back, opening the file gives its histories to
   every object the parts have none for. A newer Hindsight's folder stays pointed at the same way, and protected.
-  V2's missing-folder note says: "History folder missing. Keep '{folder}' next to the .blend to see this file's
-  history".
+  V2's missing-folder note says: "History folder missing. Copy the original file's history
+  folder next to this .blend and name it '{folder}'".
 
 ## V1 steps keep their own encoding
 

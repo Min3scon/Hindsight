@@ -44,7 +44,7 @@ DATA_BIN_PROP = "hindsight_data_bin"    # R061: the registry's bytes as they are
 SIDECAR_PROP = "sidecar"
 PARTS_PROP = "hindsight_parts"          # format 5: the index part and the step parts (dev/FORMAT5_LAYOUT.md)
 UNREADABLE_PARTS_PROP = "hindsight_parts_unreadable"
-MISSING_TEXT = "History folder missing. Keep '{folder}' next to the .blend to see this file's history"
+MISSING_TEXT = "History folder missing. Copy the original file's history folder next to this .blend and name it '{folder}'"
 NEWER_TEXT = ("This history was saved by a newer Hindsight (format {found}). Update Hindsight to see it. "
               "It is left untouched until then")
 UNREADABLE_TEXT = ("The saved history could not be read, so it was not loaded. Your .blend is fine. "
