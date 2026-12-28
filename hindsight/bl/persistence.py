@@ -887,6 +887,7 @@ def on_save_pre(*args, turning_off=False) -> None:
             bpy.context.view_layer.update()     # Ctrl+S in the moment a stroke ends: its update hasn't come yet
             runtime.put_back_now()              # #619: the right mesh, when the timer hasn't put it back yet
             runtime.datarec.keep_shown()        # #1018: what Blender's undo showed: the file holds the scene it's in
+            runtime.datarec.look()              # #1021: the file takes every value as known
             runtime.commit_waiting()
         except Exception as e:
             guard.fail("saving", e, "could not record the last change before saving")

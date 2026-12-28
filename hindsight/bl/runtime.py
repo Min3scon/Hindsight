@@ -2185,6 +2185,11 @@ def goto(context, pos: int, final: bool = True, compared: bool | list = False, f
     drag = isinstance(compared, list)        # the bar's drag: what its own jumps did is told at their end, so what is told here
     if drag or context.mode == "OBJECT" and not (compared or IN_HANDLER[0]):
         context.view_layer.update()          # #1091: what a script set right before it is told now, or the jump writes over it unseen
+    if marked := set(datarec._MARKED):       # #1021: what this jump writes is compared first
+        g = _groups(vis := _visible_uids())
+        moves = [(_REG.histories.get(x), c) for x, c in globaltl.transition(_REG, pos, vis, g, _plan_index(g))] if use_global(context) else [(h, pos)]
+        datarec.look([m for m in moves if m[0] is not None])
+        marked &= datarec._MARKED
     if drag:                                 # is somebody else's (an add-on's timer): recorded as ever, then read anew (#793)
         had, there = dict(*compared[1:]), _untold()
         if datarec._DIRTY and any(compared[:1]) or compared[1:] and had.keys() != there.keys():
@@ -2225,6 +2230,7 @@ def goto(context, pos: int, final: bool = True, compared: bool | list = False, f
         context.view_layer.update()
         datarec._DIRTY.clear()
         compared[1:] = [_untold()]
+        datarec._MARKED.intersection_update(marked)     # (our own writes)
     tag_redraw_all()
 
 
@@ -3152,7 +3158,7 @@ def saved_prints() -> dict:
             if isinstance(ob, bpy.types.Object) and ob.type == "MESH" and ob.data is not None:
                 rec["mesh"] = mesh_fingerprint(ob)
             if u in tracked:
-                rec["values"] = [[a, p, v] for (a, p), v in sorted({**datarec.capture(ob), **datarec.kept(u)}.items())]
+                rec["values"] = [[a, p, v] for (a, p), v in sorted({**(_STATES[u].values if u in datarec._MARKED and u in _STATES else datarec.capture(ob)), **datarec.kept(u)}.items())]     # (#1021)
                 # D57: references still waiting for a deleted object to come back
                 miss = [[path, ref, a, ap, adapters.WANTED[(u, a, ap)], datarec.ref_label(ref)]
                         for path, (ref, a, ap) in sorted((adapters.MISSING_REFS.get(u) or {}).items())

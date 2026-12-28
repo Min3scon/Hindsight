@@ -109,6 +109,7 @@ def play(kind, place, act):
         done("Value")
     else:
         runtime.goto(C, end - 1)
+        O.wm.save_as_mainfile(filepath=FILE)        # (what is neither active nor selected is a step when a jump writes it, or at a save)
     done()
     now = steps()
     made = now.keys() - before.keys()
@@ -146,6 +147,76 @@ def test_a_number_typed_where_blender_does_not_look_is_a_step_and_stays():
     assert not bad, bad
 
 
+def test_hidden_objects_are_marked_and_compared_when_a_jump_or_a_save_meets_them():
+    """#1021: an update that names nobody compares what a person can have edited, not every hidden object (5,000: 2 to 3.5 s)."""
+    H.fresh()
+    prefs.FORCE["record_scope"] = "EVERYTHING"
+    C.scene.hindsight.use_global = True
+    datarec.set_file_tracked(True)
+    done("Start")
+    obs = [D.objects.new(f"K{i}", None) for i in range(300)]
+    for ob in obs:
+        C.collection.objects.link(ob)
+        ob.hide_viewport = True
+    C.view_layer.objects.active = a = obs[0]
+    b, c = obs[1:3]
+    done("Add")
+    b.location.x = 1
+    done("Move")
+    end, before, seen, real = len(runtime._groups(runtime._visible_uids())), steps(), [], datarec.capture
+
+    def new():
+        return [v for k, v in steps().items() if k not in before]
+
+    datarec.capture = lambda idb, *x, **k: seen.append(idb.name) or real(idb, *x, **k)
+    try:
+        a.location.x, b.location.x, c.location.x = 5, 7, 9
+        done()
+        runtime.commit_waiting()                    # (the pause is over)
+        assert len(seen) < 10, len(seen)
+        assert len(new()) == 1 and "5.0" in new()[0], new()
+        runtime.goto(C, end - 1)                    # writes b
+        assert len(seen) < 30, len(seen)
+    finally:
+        datarec.capture = real
+    done()
+    assert len(new()) == 2 and any("7.0" in s for s in new()), new()
+    O.wm.save_as_mainfile(filepath=FILE)
+    now = steps()
+    assert len(new()) == 3 and any("9.0" in s for s in new()) and before.items() <= now.items(), new()
+    end = len(runtime._groups(runtime._visible_uids()))
+    for at in (end, 1, end):
+        goto(at)
+    assert (a.location.x, b.location.x, c.location.x) == (5, 7, 9) and steps() == now, [o.location.x for o in (a, b, c)]
+
+
+def test_a_save_that_ran_out_of_time_leaves_the_rest_marked():
+    """#1021: what a save had no time for isn't known in the file: opened again, the change is still found."""
+    H.fresh()
+    prefs.FORCE["record_scope"] = "EVERYTHING"
+    C.scene.hindsight.use_global = True
+    datarec.set_file_tracked(True)
+    done("Start")
+    ob = D.objects.new("K", None)
+    C.collection.objects.link(ob)
+    ob.hide_viewport = True
+    done("Add")
+    before, look = steps(), datarec.look
+    ob.location.x = 9
+    done()
+    datarec.look = lambda moves=None: None
+    try:
+        O.wm.save_as_mainfile(filepath=FILE)
+    finally:
+        datarec.look = look
+    assert datarec._MARKED and steps() == before
+    O.wm.open_mainfile(filepath=FILE)
+    prefs.FORCE["record_scope"] = "EVERYTHING"
+    done()
+    now = steps()
+    assert len(now) == len(before) + 1 and any("9.0" in now[k] for k in now.keys() - before.keys()), now.keys() - before.keys()
+
+
 if __name__ == "__main__":
     if os.environ.get("TYPED_TREE"):            # the table beside another tree
         import hindsight
@@ -154,4 +225,6 @@ if __name__ == "__main__":
             print("RESULT", *c, flush=True)
         os._exit(0)
     H.run(test_a_number_typed_where_blender_does_not_look_is_a_step_and_stays)
+    H.run(test_hidden_objects_are_marked_and_compared_when_a_jump_or_a_save_meets_them)
+    H.run(test_a_save_that_ran_out_of_time_leaves_the_rest_marked)
     H.finish()

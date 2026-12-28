@@ -39,7 +39,7 @@ def material_changed(idb) -> str | None:
     return _MAT_OWNER_OF.get(k)
 
 
-def forget_materials() -> None:
+def forget_materials(owners: bool = True) -> None:
     _EXT_CACHE.clear()
     _EXT_DEPS.clear()
     _OBMAT_CACHE.clear()
@@ -49,8 +49,8 @@ def forget_materials() -> None:
     _GEOM_CACHE.clear()
     _ACT_CACHE.clear()
     _MAT_CACHE.clear()
-    _MAT_OWNER_OF.clear()
-    _TREE_MAT.clear()
+    for d in (_MAT_OWNER_OF, _TREE_MAT) if owners else ():
+        d.clear()
 _IFACE_SKIP = frozenset(_UI_PROPS | {"name", "socket_type", "select", "bl_socket_idname", "identifier",
                                      "item_type", "in_out", "index", "position", "parent", "is_panel_toggle"})
 

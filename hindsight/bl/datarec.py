@@ -60,7 +60,7 @@ _PASSIVE_PREFIXES = ("VIEW3D_OT_rotate", "VIEW3D_OT_move", "VIEW3D_OT_zoom", "VI
 _LOOSE = (*adapters.keys.LOOSE_PREFIXES, adapters.INV_LOOSE, adapters.INV_GROUPS, adapters.keys.NG_PREFIX, adapters.keys.NGA_PREFIX, "@lx:", adapters.keys.SNAP_PREFIX, adapters.keys.DNA_PREFIX)
 _DIRTY: dict = {}            # uid -> time of the last update seen
 _BODIES: dict = {}           # object uid -> its latest body, packed (see _body): to bring it back if deleted
-_IDLE: dict = {}             # uids (in order) of what Blender doesn't evaluate, as the last update without a name found them (on_update)
+_MARKED: set = set()         # #1021: uids of what may have changed since its last look, with Blender naming nobody (on_update, look)
 _BODY_DIRTY: set = set()     # object uids whose body must be read again
 _OPS = {"marker": None}      # (count, pointer of the newest) of window_manager.operators
 _JUMPS: list = []            # Hindsight jumps pushed onto Blender's undo stack (see on_undo)
@@ -682,17 +682,35 @@ def on_update(depsgraph) -> None:
                 _DIRTY[su] = now
             if isinstance(orig, bpy.types.Object) and uid is not None:
                 _BODY_DIRTY.add(uid)
-    if len(depsgraph.updates):
-        _IDLE.clear()                       # (what is evaluated may be another now)
-    else:                                   # #1021: Blender names nothing it doesn't evaluate (hidden, excluded, another scene's),
-        adapters.forget_materials()         # but it doesn't call this for no change at all: one of those changed
-        if not _IDLE or not _DIRTY.keys() >= _IDLE.keys():     # once per step, not per update of a drag (5,000 objects: 40 ms)
-            _IDLE.clear()
-            idle = (idmap.uid_of(ob) for ob in bpy.data.objects if not ob.evaluated_get(depsgraph).is_evaluated)
-            _IDLE.update((ou, now) for ou in (*scenes, *idle) if ou in uids)
-        _DIRTY.update(dict.fromkeys(_IDLE, now))
+    if not len(depsgraph.updates):          # #1021: Blender names nothing it doesn't evaluate (hidden, excluded, another scene's), but it
+        adapters.forget_materials(owners=False)     # doesn't call this for no change at all: what a person can have edited is compared now
+        _MARKED.update(uids)                # the rest before a jump writes it, or at a save (look)
+        _DIRTY.update((ou, now) for ou in (*scenes, *_at_hand()) if ou in uids)
     if _DIRTY and max(_DIRTY.values()) == now:
         _note_update(now)
+
+
+def _at_hand() -> set:
+    """#1021: what a person can have edited: each window's active and selected objects, what its editors show or have pinned."""
+    ids = [d for w in bpy.context.window_manager.windows for d in (w.view_layer.objects.active, *[o for o in w.view_layer.objects if o.select_get(view_layer=w.view_layer)][:50],
+           *(getattr(a.spaces.active, k, None) for a in w.screen.areas for k in ("pin_id", "id", "id_from", "node_tree", "edit_tree")))] + [bpy.context.view_layer.objects.active]
+    return {u for d in ids if d for u in (idmap.uid_of(d), adapters.material_changed(d))}
+
+
+def look(moves=None) -> None:
+    """#1021: of what is _MARKED, what a jump of these (history, position) writes (None, a save: all, for a second at most) waits to be a step if it changed."""
+    end, ids = time.perf_counter() + 1, {m for h, _p in moves or () for m in h.members}
+    steps = [h.entries[i].step or h.step(i) for h, p in moves or () if _MARKED for i in range(len(h.entries))[min(h.cursor, p):max(h.cursor, p)]]
+    for x in {k.split(":")[1].split("|")[0] for s in steps if s for r in s.records for k in getattr(r, "changes", ()) if ":" in k}:     # a body's, a material's id
+        ids |= {x, adapters.material_changed(idmap.find(x))}
+    with idmap.frame():
+        for u in sorted(_MARKED if moves is None else _MARKED & ids):
+            if moves is None and time.perf_counter() > end:
+                break
+            _MARKED.discard(u)
+            idb, st = idmap.find(u), _rt()._STATES.get(u)
+            if idb is not None and st is not None and not _same_values(st.values, new := capture(idb)) and _diff(st.values, new):
+                _DIRTY[u] = _now()
 
 
 _SCENE_UIDS: set = set()
@@ -1293,6 +1311,7 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
     targets = list(uids) if uids is not None else list(_DIRTY)
     for u in targets:
         _DIRTY.pop(u, None)
+    _MARKED.difference_update(targets)
     began = _CLOCK["batch"]          # when the changes recorded now began (D147)
     _CLOCK["batch"] = None
     _scenes_made(targets)
@@ -2754,6 +2773,7 @@ def make_mesh(name: str, mu, snap, rest, me=None):
 
 def forget() -> None:
     _DIRTY.clear()
+    _MARKED.clear()
     _WALKS.clear()
     _SWITCHES.clear()
     _RECENT.clear()
