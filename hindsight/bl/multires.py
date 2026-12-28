@@ -15,6 +15,7 @@ Preference "Record Multires" (off by default until a real-window check). Off: re
 Multires object as before.
 """
 import contextlib
+import hashlib
 import os
 import tempfile
 
@@ -23,6 +24,7 @@ import numpy as np
 
 from ..core import codec
 from ..core.types import TOPO, Snapshot, Step, make_key
+from . import idmap
 from .prefs import value as _pref
 
 MR_KEY = make_key("multires:blob", "POINT", "INT8")
@@ -57,6 +59,19 @@ def _tmp_path() -> str:
     return path
 
 
+def every() -> list:
+    return [d for k in dir(bpy.data) if isinstance(c := getattr(bpy.data, k), bpy.types.bpy_prop_collection) for d in c]
+
+
+def unnamed(ids) -> None:
+    """Blender's append notes in what it loads the path of the file it came from: not one of _tmp_path's (#1067)."""
+    for d in ids:
+        w = getattr(d, "library_weak_reference", None)
+        if w is not None and "hindsight_mr_" in w.filepath:
+            w.filepath = "_" * len(os.fsencode(w.filepath))     # (else "" leaves the rest of the path behind it)
+            w.filepath = ""
+
+
 @contextlib.contextmanager
 def guests():
     """What this block loads into the open file goes again at its end, also after an error. (Never Blender's temporary
@@ -80,10 +95,32 @@ def snapshot_bytes(me) -> bytes:
     try:
         bpy.data.libraries.write(path, {me}, fake_user=False)
         with open(path, "rb") as fh:
-            return fh.read()
+            raw = fh.read()
+        from . import paths
+        return paths.each(raw, paths.spelled)
     finally:
         with contextlib.suppress(OSError):
             os.remove(path)
+
+
+def read_again(rec, raw: bytes) -> bytes:
+    """The digest of rec's datablock in the snapshot raw once this Blender has read it."""
+    from . import paths
+    from .adapters.snapdigest import _dna_digest
+    path = _tmp_path()
+    try:
+        with open(path, "wb") as fh:
+            fh.write(shown(raw))
+        with guests():
+            with bpy.data.libraries.load(path, link=False) as (_src, dst):
+                setattr(dst, rec[0], [rec[3]])
+            unnamed(getattr(dst, rec[0]))
+            paths.named_again(getattr(dst, rec[0]))
+            w = snapshot_bytes(getattr(dst, rec[0])[0])
+    finally:
+        with contextlib.suppress(OSError):
+            os.remove(path)
+    return _dna_digest(w, blend_blocks(w))[2]
 
 
 def _mesh_bytes(obj) -> bytes:
@@ -91,6 +128,12 @@ def _mesh_bytes(obj) -> bytes:
     Blender's next evaluation sets it again, so a mesh nobody changed looked changed: reading the value sets it now."""
     tuple(obj.data.texspace_location)
     return snapshot_bytes(obj.data)
+
+
+def shown(raw: bytes, ask=False) -> bytes:
+    """A snapshot as this PC reads it: with whole paths in it (ask: paths.show)."""
+    from . import paths
+    return paths.each(raw, lambda p: paths.loaded(p, ask))
 
 
 def pack(raw: bytes) -> np.ndarray:
@@ -118,16 +161,19 @@ def restore(obj, arr) -> None:
     name = old.name
     uid = old.get(idmap.UID_PROP)
     mats = list(old.materials)
-    before = {c: set(getattr(bpy.data, c)) for c in ("materials", "images", "meshes", "shape_keys")}
+    from . import paths
+    before = set(every())
     path = _tmp_path()
     try:
         with open(path, "wb") as fh:
-            fh.write(raw)
+            fh.write(shown(raw, True))
         with bpy.data.libraries.load(path) as (src, dst):
             dst.meshes = list(src.meshes)
     finally:
         with contextlib.suppress(OSError):
             os.remove(path)
+    unnamed(x for x in every() if x not in before)
+    paths.named_again(x for x in every() if x not in before)
     new = dst.meshes[0]
     for i, m in enumerate(mats):                  # the load made copies of the materials: use the originals
         if i < len(new.materials):
@@ -137,10 +183,8 @@ def restore(obj, arr) -> None:
     new.name = name
     if uid is not None:     # #104: and its id (one from an older snapshot is another mesh to Record everything)
         new[idmap.UID_PROP] = uid
-    for cat in ("materials", "images", "shape_keys"):
-        coll = getattr(bpy.data, cat)
-        for idb in [x for x in coll if x not in before[cat] and x.users == 0]:
-            coll.remove(idb)
+    while left := [x for x in every() if x not in before and x != new and x.users == x.use_fake_user]:     # (users counts it)
+        bpy.data.batch_remove(left)
 
 
 _OWN_IDS = (b"ME\x00\x00", b"KE\x00\x00")    # the mesh and its shape keys; DATA blocks follow their owner
@@ -222,8 +266,9 @@ def hash_of(raw: bytes) -> bytes:
     cut = np.flatnonzero(pos[1:] != end[:-1]) + 1                       # the own blocks' runs in the file
     for a, z in zip(pos[np.r_[0, cut]], end[np.r_[cut - 1, len(keep) - 1]]):
         h.update(out[a:z])
-    h.update(snapdigest._digest(raw, structs, snapdigest._dna_of(raw, blocks)[2]))
-    return h.digest()
+    d = snapdigest._digest(raw, structs, snapdigest._dna_of(raw, blocks)[2])
+    h.update(d[0])
+    return snapdigest.Digest((h.digest(), d[1]))
 
 
 def begin_visit(obj) -> None:

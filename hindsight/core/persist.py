@@ -221,6 +221,7 @@ def _registry_doc(reg, fmt: int, hjson: list) -> bytes:
         "disabled": sorted(getattr(reg, "disabled", ()) or ()),
         "everything": sorted(getattr(reg, "everything", ()) or ()),
         "saved": getattr(reg, "saved", None) or {},
+        "files": getattr(reg, "files_out", {}),
         "histories": hjson,
     }
     if getattr(reg, "everything_chosen", False):
@@ -431,10 +432,11 @@ NEWER_STEP_LABEL = "Saved by a newer Hindsight"     # an unknown step whose meta
 def index_doc(index, index_copy):
     """The index part's JSON as a dict (`index_copy`'s when `index` is damaged), None when neither can be read."""
     from .native import ENGINE
+    from .step import text_of
     for b in (index, index_copy):
         js = ENGINE.index_read(b) if b is not None else None
         if js is not None:
-            return json.loads(bytes(js).decode("utf-8"))
+            return json.loads(text_of(js))
     return None
 
 
@@ -556,7 +558,8 @@ def registry_from_bytes(b):
     if pos > len(mv):
         raise ValueError("truncated Hindsight registry blob (header)")
     try:
-        doc = json.loads(bytes(mv[8:pos]).decode("utf-8"))
+        from .step import text_of
+        doc = json.loads(text_of(mv[8:pos]))
     except (UnicodeDecodeError, json.JSONDecodeError) as exc:
         raise ValueError(f"damaged Hindsight registry header: {exc}") from exc
     found = int(doc.get("format", doc.get("version", 1)) or 1)
@@ -613,6 +616,9 @@ def _settings_from_doc(reg, doc, found) -> dict:
     reg.preserve_modes = bool(doc.get("preserve_modes", True))
     reg.by_object = dict(doc.get("by_object", {}))
     saved = doc.get("saved")
+    files = doc.get("files")            # damaged, it costs at most the names
+    reg.files = {t: q for t, q in files.items() if t.startswith("hs:") and isinstance(q, str) and "\0" not in q} if isinstance(files, dict) else {}
+    reg.whole_paths = "files" not in doc
     # notes that can't be read: one that can't be read for every object, so none counts as unchanged
     reg.saved = dict(saved) if isinstance(saved, dict) else {} if saved is None else dict.fromkeys(reg.by_object)
     reg.unnoted = {u: "saved" not in doc for u in reg.by_object if u not in reg.saved}

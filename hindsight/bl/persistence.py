@@ -942,6 +942,8 @@ def on_save_pre(*args, turning_off=False) -> None:
         if not _PROTECT["embed"]:          # else: history from a newer Hindsight, kept exactly as it was
             # Format 5 (dev/FORMAT5_LAYOUT.md): the stub, and the parts, which on_save_post takes back. Anything
             # that can go wrong in building them happens here, before the stored copy is touched.
+            from . import paths
+            reg.files_out = paths.for_file(reg, _handler_path(args))
             index, parts = persist.registry_to_format5(reg, _codec())
             runtime.load_notes[:] = [x for x in runtime.load_notes if not x[1].startswith(NOT_ENCODED_TEXT.split("{")[0])]
             if persist.NOT_ENCODED:     # said by every save that leaves one out
@@ -1162,11 +1164,17 @@ def on_save_post(*args) -> None:
         return
     kept = _FALLBACK["kept"]
     _FALLBACK["kept"] = False
+    from . import paths
+    if not kept:
+        paths.note(runtime.reg(), path)
     if current and not _same_path(path, current):
         _take_parts_back()
         return   # "Save Copy": the session file itself did not change
     _folder_message(path)
     _end_beside(path)
+    reg = runtime.reg()
+    if isinstance(reg.files_out, dict) and (ids := {t: q for t, q in reg.files_out.items() if str(q).startswith("bpy.data.")}):
+        paths.opened(reg, ids)              # saved into another folder
     if kept:
         # The .blend still holds the save before this one, and the journal goes with that save: keep it
         # (on a Save As, at the new path)
@@ -1803,6 +1811,10 @@ def on_load_post(*args) -> None:
                 if hasattr(p, "preserve_modes"):
                     reg.preserve_modes = bool(p.preserve_modes)
         runtime.set_registry(reg)
+        from . import paths
+        paths.opened(reg, reg.files)
+        if reg.whole_paths or back:         # (a crash journal can be an older Hindsight's)
+            paths.clean_old(reg)
         try:
             runtime.restamp_overrides(getattr(reg, "saved", None))        # D109
         except Exception as e:

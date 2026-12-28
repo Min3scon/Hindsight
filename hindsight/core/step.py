@@ -134,9 +134,19 @@ def records_to_bytes(records: list) -> bytes:
     return json.dumps(out, separators=(",", ":"), allow_nan=True).encode("utf-8")
 
 
+_LIB = re.compile(r'(?<!\\)"lib:(?:[^"\\]|\\.)*"')
+read_ref = str       # bl/idmap.py: a reference to data from another file, as this build writes it
+
+
+def text_of(b) -> str:
+    """JSON as text. A reference recorded before #1067 holds a whole path: never compared with a token as another file."""
+    s = bytes(b).decode("utf-8")
+    return _LIB.sub(lambda m: json.dumps(read_ref(json.loads(m[0]))), s) if '"lib:' in s else s
+
+
 def records_from_bytes(b) -> list:
     out = []
-    for adapter, target, changes in json.loads(bytes(b).decode("utf-8")):
+    for adapter, target, changes in json.loads(text_of(b)):
         if not isinstance(adapter, str) or not isinstance(target, str):
             raise ValueError("records: bad adapter or target")
         out.append(DataChange(adapter, target, {str(p): (_dec_value(o), _dec_value(n)) for p, o, n in changes}))
@@ -331,14 +341,17 @@ def step_from_bytes(b) -> Step:
                 before=before, after=after, extra=extra, records=records)
 
 
+def packed_records(b) -> bytes:
+    """The records in a packed step as they stand in it (b"": none; a mesh step isn't unpacked for this)."""
+    return (_decoded(b)[13] or b"") if _N.step_info(_plain(b))[-1] else b""
+
+
 def ids_in(e) -> set:
     """The ids of data in the records of an entry's step, a packed one's not read: a save may ask it of all steps."""
     s = e.step                  # first: the packer sets the blob, then takes the step
-    if s is None and not _N.step_info(_plain(e.blob))[-1]:
-        return set()            # no records: a mesh step isn't unpacked for this
-    b = records_to_bytes(s.records or []) if s is not None else _decoded(e.blob)[13] or b""
-    ids = {x for x in set(b.decode().split('"')) if len(x) == 16}      # (and other texts that long, harmless)
-    return ids.union(map(json.loads, re.findall(r'"lib:(?:[^"\\]|\\.)*"', b.decode())))        # data from another file
+    b = text_of(records_to_bytes(s.records or []) if s is not None else packed_records(e.blob))
+    ids = {x for x in set(b.split('"')) if len(x) == 16}      # (and other texts that long, harmless)
+    return ids.union(map(json.loads, _LIB.findall(b)))        # data from another file
 
 
 def version_of(b) -> int:

@@ -11,6 +11,7 @@ from collections import Counter
 
 import bpy
 
+from ..core import step
 from ..core.registry import new_uid
 
 UID_PROP = "_hindsight_uid"
@@ -326,9 +327,19 @@ def lib_path(lib) -> str:
     file is saved and relative ("//lib.blend") after, which made the same reference look changed."""
     try:
         import os
-        return os.path.normcase(os.path.abspath(bpy.path.abspath(lib.filepath, library=lib.library)))
+        from . import paths     # (#1067: its token)
+        return paths.hide(os.path.normcase(os.path.abspath(bpy.path.abspath(lib.filepath, library=lib.library))))
     except Exception:
         return lib.filepath
+
+
+def _read_ref(ref: str) -> str:
+    from . import paths
+    coll, *rest = ref.split(_LIB_SEP, 2)
+    return _LIB_SEP.join((coll, paths.hide(rest[0]), rest[1])) if len(rest) == 2 else ref
+
+
+step.read_ref = _read_ref
 
 
 def _find_linked(ref: str):
