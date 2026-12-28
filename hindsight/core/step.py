@@ -32,6 +32,7 @@ import json
 import os
 import re
 import struct
+from dataclasses import replace
 
 import numpy as np
 
@@ -210,6 +211,11 @@ def step_to_bytes(step: Step, codec: str = "auto", effort: int = NORMAL, strong:
     if VERIFY and not same_step(step, step_from_bytes(blob)):
         raise AssertionError(f"step {step.seq}: written blob does not read back the same")
     return Made(blob) if later else blob
+
+
+def bare(step: Step, codec: str) -> bytes:
+    """In place of a step that can't be encoded: its name and place, and no jump crosses it."""
+    return with_encoding(step_to_bytes(replace(step, deltas=[], before=None, after=None, extra={}, records=[]), codec, 0), WALL)
 
 
 def _long_parts(extra: bytes, records, snaps) -> bytes:

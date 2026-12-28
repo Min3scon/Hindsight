@@ -111,16 +111,23 @@ def test_a_step_that_cannot_be_encoded_takes_no_other_with_it():
         for i, name in enumerate(("One", "Bad", "Two", "Three")):
             D.objects["Mine"].location.x = i + 1
             O.ed.undo_push(message=name); L.tick_like(name); look()
-        was = steps()
+        was, copy = steps(), path + ".crash.blend"
+        assert runtime.UNWRITTEN["why"]          # the next tick says it
+        shutil.copyfile(path, copy)
+        persistence.drain_journal_writer()
+        shutil.copyfile(persistence.journal_path(path, False), persistence.journal_path(copy, False))
         O.wm.save_mainfile()
         assert steps() == was and any("Bad" in x[1] and x[0] == "ERROR" for x in runtime.load_notes), runtime.load_notes
         for _ in "12":
             O.wm.save_mainfile()
-    opened(path)
-    assert {x[:2] for x in steps()} == {x[:2] for x in was}, (was, steps())
-    D.objects["Mine"].location.x = 9
-    O.ed.undo_push(message="Move"); L.tick_like("Move"); look()
-    assert len(steps()) == len(was) + 1
+    for f, what in ((path, "saved file"), (copy, "crash record")):
+        opened(f)
+        assert {x[:2] for x in steps()} == {x[:2] for x in was}, (what, was, steps(), runtime.load_notes)
+        D.objects["Mine"].location.x = 9
+        O.ed.undo_push(message="Move"); L.tick_like("Move"); look()
+        # after a crash the scene is the last save's: no jump crosses the step, and the wall says so
+        new = [x[1] for x in sorted(steps())][len(was):]
+        assert new == ["Move"] or f == copy and new == [runtime.OUTSIDE_WALL_LABEL, "Move"], (what, new)
 
 
 if __name__ == "__main__":

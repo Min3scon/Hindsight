@@ -43,7 +43,6 @@ import struct
 import time
 import traceback
 import weakref
-from dataclasses import replace
 from itertools import accumulate
 from math import inf
 from .crc import crc32
@@ -132,10 +131,12 @@ def _encoded(e, codec: str) -> bytes:
     """The bytes of the raw step `e`; when it can't be encoded, a step with its name that no jump crosses: the others are saved."""
     try:
         return e.to_bytes(codec, 0)
-    except (ValueError, TypeError, OverflowError, struct.error):
-        from .step import WALL, step_to_bytes, with_encoding
+    except MemoryError:                 # the save says it, and the file keeps the last one's history
+        raise
+    except Exception:
+        from .step import bare
         NOT_ENCODED.append(e.step.label)
-        return with_encoding(step_to_bytes(replace(e.step, deltas=[], before=None, after=None, extra={}, records=[]), codec, 0), WALL)
+        return bare(e.step, codec)
 
 
 def _encode_raw(raw, codec: str) -> dict:
@@ -348,7 +349,7 @@ def registry_to_format5(reg, codec: str = "auto"):
     NOT_ENCODED.clear()
     try:
         done = _encode_raw(raw, codec)
-    except (ValueError, TypeError, OverflowError, struct.error):       # one by one, then
+    except Exception:                   # one by one, then
         done = {}
 
     def step_bytes(e, loc):
