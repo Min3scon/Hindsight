@@ -174,7 +174,7 @@ def case(kind, where, removed, first):
 
     back("session")
     bpy.ops.wm.save_as_mainfile(filepath=f, compress=False)
-    table = where == "below" or removed or not own          # (else our table of files names it, as the .blend itself does)
+    table = removed or not own          # (else our table of files names it, as the .blend itself does: a volume given whole stays whole)
     if ours := {x for x in raw_names(f) - own if table or x[0] != b"DATA"}:
         bad.append(f"raw bytes named {sorted(ours)[:3]}")
     if n := stored(f, table):
@@ -184,7 +184,7 @@ def case(kind, where, removed, first):
     opened("reopened", f)
     bpy.ops.wm.save_as_mainfile(filepath=f"{t}/q/g.blend", compress=False)
     back("elsewhere")
-    if where == "below":
+    if where == "below" and table:         # (a path Blender keeps whole isn't found in a moved folder, with or without us)
         shutil.move(f"{t}/p", f"{t}/moved")
         opened("moved", f"{t}/moved/f.blend")
     print("RESULT", "BAD" if bad else "ok ", kind, where, "removed" if removed else "kept", "saved first" if first else "unsaved", bad or "", flush=True)
@@ -544,7 +544,7 @@ def retyped(t, f, texts, key="filepath"):
         assert pic().filepath == q and length() == n + k, ("typed", q, pic().filepath, length() - n)
         said.append(q)
     was = ents()
-    for k in (0, len(texts), 1, 2, 0, len(texts)):
+    for k in (0, len(texts), 1, min(2, len(texts)), 0, len(texts)):
         runtime.global_goto(C, n + k)
         look()
         assert pic().filepath == said[k] and ents() == was, ("slider", said[k], pic().filepath)

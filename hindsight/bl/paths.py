@@ -142,7 +142,7 @@ def each(raw: bytes, f, info=None) -> bytes:
     hs, so = _heads(raw)
     for p, c, n in blocks:
         size, _p, _r, txt = info[1].get(int.from_bytes(raw[p + so:p + so + 4], "little"), (0, (), (), ()))
-        for at in (x for a, m in txt if m >= 1023 and size for x in range(p + hs + int(a), p + n - 1023, size) if m > 1023 or raw[x - 8] in (1, 2)):      # (a socket's text: only a file's or folder's)
+        for at in (x for a, m in txt if m >= 1022 and size for x in range(p + hs + int(a), p + n - 1023, size) if m != 1023 or raw[x - 8] in (1, 2)):      # (a socket's text: only a file's or folder's)
             s = raw[at:raw.index(b"\0", at)].decode("utf-8", "surrogateescape")
             if s:
                 out[at:at + 1024] = (f(s) if c != b"GLOB" else "").encode("utf-8", "surrogateescape")[:1023].ljust(1024, b"\0")

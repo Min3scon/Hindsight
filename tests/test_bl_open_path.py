@@ -92,11 +92,11 @@ def case(kind, path, first, last, change="", seen=False):
 SAME = [("image", "{t}/p/a.png", "", "p/f.blend"), ("image", "//a.png", "p/f.blend", "q/f.blend"), ("image", "{t}/p\\tex/a.png" if os.name == "nt" else "{t}/p/tex/a.png", "", "p/f.blend"),
         ("image", "//tex\\a.png" if os.name == "nt" else "//tex/a.png", "p/f.blend", "q/f.blend"), ("image", "{t}/up/a.png", "", "p/f.blend"),
         ("image", "//../up/a.png", "p/f.blend", "f.blend"), ("image", "{t}/p/none.png", "", "p/f.blend"), ("image", "//none.png", "p/f.blend", "q/f.blend"),
-        ("packed", "{t}/p/a.png", "", "p/f.blend"), ("packed", "//a.png", "p/f.blend", "q/f.blend"), ("image", "//a.png", "p/f.blend", "p/f.blend"),
-        ("image", "{t}/p/a.png", "", "p/f.blend", "{t}/p/a.png")] + [("image", "Z:" + "/none/a.png", "", "p/f.blend")] * (os.name == "nt")
+        ("packed", "{t}/p/a.png", "", "p/f.blend"), ("packed", "//a.png", "p/f.blend", "q/f.blend"), ("image", "//a.png", "p/f.blend", "p/f.blend")] + [("image", "Z:" + "/none/a.png", "", "p/f.blend")] * (os.name == "nt")
 OTHERS = [(k, p, a, b) for k in ("texture", "sound", "clip", "volume") for p, a, b in (("{t}/p/a.png", "", "p/f.blend"), ("//a.png", "p/f.blend", "q/f.blend"))]
+# (the last: the save made "//a.png" of it, a person wrote it whole again)
 CHANGED = [("texture", "{t}/p/a.png", "", "p/f.blend", "//b.png"), ("image", "{t}/p/a.png", "", "p/f.blend", "//b.png"), ("image", "{t}/p/a.png", "", "p/f.blend", "//tex/a.png"), ("image", "//a.png", "p/f.blend", "q/f.blend", "//b.png"),
-           ("image", "//a.png", "p/f.blend", "p/f.blend", "//../q/a.png"), ("sound", "{t}/p/a.png", "", "p/f.blend", "//tex/a.wav"), ("clip", "{t}/p/a.png", "", "p/f.blend", "//tex/a.png")]
+           ("image", "//a.png", "p/f.blend", "p/f.blend", "//../q/a.png"), ("sound", "{t}/p/a.png", "", "p/f.blend", "//tex/a.wav"), ("clip", "{t}/p/a.png", "", "p/f.blend", "//tex/a.png"), ("image", "{t}/p/a.png", "", "p/f.blend", "{t}/p/a.png")]
 
 
 def test_the_same_file_is_no_step():

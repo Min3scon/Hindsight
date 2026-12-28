@@ -28,6 +28,7 @@ class Digest(tuple):
     def __eq__(self, o):
         from .. import paths
         return tuple.__eq__(self, o) is True or self[0] == o[0] and len(self[1]) == len(o[1]) and all(map(paths.same, self[1], o[1]))
+    __ne__ = lambda self, o: not self == o         # (tuple's own compares letter for letter)
     __hash__ = tuple.__hash__
 
 
@@ -83,7 +84,7 @@ def _dna_info(raw: bytes, blocks: list) -> tuple:
                 if (types[t] == b"ID" and nm in _ID_RUNTIME) or nm.startswith(b"_pad"):
                     run += range(at, at + tlen[ft] * dims)
                 elif types[ft] == b"char" and nm.count(b"[") == 1 and dims >= _TEXT_MIN:
-                    txt.append((at, dims - (types[t] == b"bNodeSocketValueString")))      # (a person's text, no path: paths.each)
+                    txt.append((at, dims - {b"bNodeSocketValueString": 1, b"ImagePackedFile": 2}.get(types[t], 0)))      # (1023: a person's text, 1022: Blender's own note)
                 if ft in strc:
                     sub = ptr_offsets(ft)
                     out += [at + e * tlen[ft] + o for e in range(dims) for o in sub[0]]
@@ -114,6 +115,7 @@ def _digest(raw: bytes, blocks: list, info: tuple = ((), {})) -> Digest:
     it as null; 5.0 writes an image's runtime pointer as an address from the blocks' counter). info
     (_dna_info): the blocks of _LEFT_OUT and the data they point to are left out (an empty group where
     there was none is the same; the D151 writer puts them back; 4.2 leaves a text's byte after its end)."""
+    from .. import paths
     if not blocks:
         return Digest((hashlib.blake2b(raw, digest_size=16).digest(), ()))
     hs, so = _heads(raw)
@@ -150,9 +152,9 @@ def _digest(raw: bytes, blocks: list, info: tuple = ((), {})) -> Digest:
             r = r[r[:, -1] < 8 * k]
             u8 = words.view(np.uint8)
             u8[r[np.cumsum(u8[r] == 0, axis=1) > 0]] = 0
-            for x in r if m >= 1023 else ():
-                if (q := u8[x].tobytes().rstrip(b"\0").decode("utf-8", "surrogateescape")).lstrip("/").startswith("hs:") or m > 1023 and q[:2] == "//":
-                    named.append(q)
+            for x in r if m >= 1022 else ():
+                if (q := u8[x].tobytes().rstrip(b"\0").decode("utf-8", "surrogateescape")).lstrip("/").startswith("hs:") or m != 1023 and q[:2] == "//":
+                    named.append("//" + paths._plain(q.lstrip("/")) if m == 1022 and "hs:" in q[:5] else q)      # (nobody spells a packed file's)
                     u8[x] = 0
         body = words.tobytes() + raw[pos + hs + 8 * k:pos + n]
         z = raw.find(b"\0", pos + hs, pos + n) if code == b"DATA" and s == 0 else -1

@@ -266,8 +266,9 @@ def hash_of(raw: bytes) -> bytes:
     cut = np.flatnonzero(pos[1:] != end[:-1]) + 1                       # the own blocks' runs in the file
     for a, z in zip(pos[np.r_[0, cut]], end[np.r_[cut - 1, len(keep) - 1]]):
         h.update(out[a:z])
-    h.update(snapdigest._digest(raw, structs, snapdigest._dna_of(raw, blocks)[2]))
-    return h.digest()
+    d = snapdigest._digest(raw, structs, snapdigest._dna_of(raw, blocks)[2])
+    h.update(d[0])
+    return snapdigest.Digest((h.digest(), d[1]))
 
 
 def begin_visit(obj) -> None:
