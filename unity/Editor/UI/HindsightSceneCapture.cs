@@ -234,6 +234,12 @@ namespace Hindsight.Editor
             EditorApplication.playModeStateChanged += change =>
             {
                 SessionState.SetBool(PlayModeChangeKey, change != PlayModeStateChange.EnteredEditMode);
+                // A script can cancel Play in this very event; Unity then never says EnteredEditMode (#370).
+                if (change == PlayModeStateChange.ExitingEditMode)
+                    EditorApplication.delayCall += () =>
+                    {
+                        if (!EditorApplication.isPlayingOrWillChangePlaymode && !EditorApplication.isPlaying) SessionState.EraseBool(PlayModeChangeKey);
+                    };
                 // Without a domain reload (the default from Unity 6000.7) nothing else closes a preview before Play Mode.
                 if (change == PlayModeStateChange.ExitingEditMode && HindsightTimelineReplay.IsPreviewing) HindsightTimelineReplay.EndPreview();
             };
@@ -300,12 +306,7 @@ namespace Hindsight.Editor
                 snapshot = null;
                 defaultWriter = new EngineStepWriter(EngineJournalPath, OnStepWritten, OldJournalPath);
 
-                // Play Mode's scenes are no edits: adopted as before, with no step.
-                catchUpName = PlayModeChanging || EditorApplication.isPlayingOrWillChangePlaymode ? null
-                    : SessionState.GetBool(RecordOffKey, false) ? ChangesWhileOff : ChangesOutside;
-                try { SeedLoadedScenes(); }
-                finally { catchUpName = ChangesOutside; }
-                SessionState.EraseBool(RecordOffKey);
+                AdoptLoadedScenes();
                 initialized = true;
                 ObjectChangeEvents.changesPublished += OnChangesPublished;
                 Undo.postprocessModifications += OnPostprocessModifications;
@@ -335,7 +336,8 @@ namespace Hindsight.Editor
         }
 
         private static bool Active => initialized && LastError == null && !HindsightTimelineReplay.IsPreviewing
-            && !Suspended && !EditorApplication.isPlayingOrWillChangePlaymode;
+            // From Stop until the scene is back only isPlaying is still true: Play Mode's values are no step (#553).
+            && !Suspended && !EditorApplication.isPlayingOrWillChangePlaymode && !EditorApplication.isPlaying;
 
         // ---- Jumps (#179): a restore writes the past into the scene; that is not a user step.
 
@@ -528,6 +530,16 @@ namespace Hindsight.Editor
 
         // ---- Baselines: a scene is adopted, without steps, when it is created, opened or saved under a new ID.
 
+        /// <summary>Not while it plays: Play Mode's values are no edits, so the scenes are adopted after Stop (#553).</summary>
+        private static void AdoptLoadedScenes()
+        {
+            if (EditorApplication.isPlayingOrWillChangePlaymode || EditorApplication.isPlaying) return;
+            catchUpName = SessionState.GetBool(RecordOffKey, false) ? ChangesWhileOff : ChangesOutside;
+            try { SeedLoadedScenes(); }
+            finally { catchUpName = ChangesOutside; }
+            SessionState.EraseBool(RecordOffKey);
+        }
+
         private static void SeedLoadedScenes()
         {
             knownObjects.Clear();
@@ -561,7 +573,7 @@ namespace Hindsight.Editor
             {
                 // The fingerprint sits in front of #269's compare, but only describes a scene as loaded: edits made while
                 // Record was off without Undo leave it clean, so then it is read and compared.
-                string file = catchUpName != ChangesWhileOff && !scene.isDirty && !string.IsNullOrEmpty(scene.path) ? SceneFileFingerprint(scene.path) : null;
+                string file = catchUpName != ChangesWhileOff && !readClean && !scene.isDirty && !string.IsNullOrEmpty(scene.path) ? SceneFileFingerprint(scene.path) : null;
                 state = checkpoints.Reopened(sceneId, file);
                 if (state == null)
                 {
@@ -861,8 +873,22 @@ namespace Hindsight.Editor
         // the edit-mode values now, not with Play Mode's once it settles (#225).
         private static void OnPlayModeStateChanged(PlayModeStateChange change)
         {
+            // Unity loads the scene again after Play Mode with the same instance IDs: no other objects, so they keep their IDs (#553).
+            if (change == PlayModeStateChange.ExitingPlayMode) ephemeralIdentities.Clear();
             if (change == PlayModeStateChange.ExitingEditMode && initialized && LastError == null) Timed(CommitPending);
+            if (change != PlayModeStateChange.EnteredEditMode || !initialized || LastError != null) return;
+            if (knownSceneIds.Count == 0) Timed(AdoptLoadedScenes);
+            EditorApplication.delayCall += AdoptAgain;
         }
+        /// <summary>A tick after Stop: what other scripts changed in that same event, reported or not, is a step too; an edit made since is committed first, as its own (#553).</summary>
+        private static void AdoptAgain()
+        {
+            if (!Active || PlayModeChanging) return;
+            readClean = true;
+            try { Timed(() => { CommitPending(); AdoptLoadedScenes(); }); }
+            finally { readClean = false; }
+        }
+        private static bool readClean; // a script can change a scene and leave it clean
         private const string PlayModeChangeKey = "Hindsight.PlayModeChange";
         private const string RecordOffKey = "Hindsight.RecordOff";
         // The name of the step a scene gets when capture adopts it changed (#269): a scene opened, or Record turned on.
@@ -2276,7 +2302,7 @@ namespace Hindsight.Editor
                 objectId = "session-object:" + Guid.NewGuid().ToString("N");
                 SessionState.SetString(key, objectId);
             }
-            ephemeralIdentities[instanceId] = new EphemeralIdentity(gameObject, objectId);
+            if (!EditorApplication.isPlaying) ephemeralIdentities[instanceId] = new EphemeralIdentity(gameObject, objectId);
             return objectId;
         }
 
