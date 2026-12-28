@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include: [{"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 0, "args": ""}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 0, "args": ""}, {"version": "5.1.2", "bpy": "5.1.2", "py": "3.13", "n": 0, "args": ""}]
+        include: [{"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 0, "args": "0/8"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 1, "args": "1/8"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 2, "args": "2/8"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 3, "args": "3/8"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 4, "args": "4/8"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 5, "args": "5/8"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 6, "args": "6/8"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 7, "args": "7/8"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 0, "args": "0/8"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 1, "args": "1/8"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 2, "args": "2/8"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 3, "args": "3/8"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 4, "args": "4/8"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 5, "args": "5/8"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 6, "args": "6/8"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 7, "args": "7/8"}]
     env:
       PIP_DISABLE_PIP_VERSION_CHECK: "1"
       PYTHONHASHSEED: "${{ github.run_number }}${{ strategy.job-index }}"  # another order in every job (0 hid the rig fault from 84 repeats, 27 Dec)
@@ -43,7 +43,7 @@ jobs:
           unzip -q base/hindsight/wheels/*manylinux*x86_64.whl -d base-eng
       - name: The part
         env:
-          SCRIPT: "upda_win.py"
+          SCRIPT: "upda_suite_n.py"
           ARGS: ${{ matrix.args }}
           PYTHONPATH: ${{ github.workspace }}/product:${{ github.workspace }}/eng
         run: |
