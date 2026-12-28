@@ -83,6 +83,11 @@ namespace Hindsight.Editor
             if (walkedBack.Count > 0) target = target.With(walkedBack);
             HashSet<string> between = writer.ObjectsBetween(sceneId, fromBranch, from, branch, step);
             between.UnionWith(stays);
+            if (HindsightSceneCapture.refused.TryGetValue(sceneId, out HashSet<string> unheld)) // their change is in the scene, but not in the state clicked (#858)
+            {
+                current = current.WithLive(unheld, id => HindsightSceneCapture.FindLive(id, scene), HindsightSceneCapture.GetObjectIdForHistory);
+                between.UnionWith(unheld);
+            }
             HashSet<string> touched = LeaveOut(between, scene);
             var jump = new Jump { scene = sceneId, fromBranch = fromBranch, from = from, toBranch = branch, to = step };
             var made = new Dictionary<string, GameObject>(StringComparer.Ordinal);
@@ -318,7 +323,7 @@ namespace Hindsight.Editor
             int now = writer.Position(jump.scene);
             HindsightAssetHistory.Restore(writer.AssetsBetween(jump.scene, nowBranch, now, branch, step), false, null,
                 jump.scene, () => writer.AssetsBetween(jump.scene, branch, step, nowBranch, now));
-            writer.MoveCursor(jump.scene, branch, step);
+            writer.MoveCursor(jump.scene, branch, step, true);
             Instance.Changed?.Invoke();
             return true;
         }

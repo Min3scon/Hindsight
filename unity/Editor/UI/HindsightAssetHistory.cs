@@ -481,6 +481,9 @@ namespace Hindsight.Editor
             return true;
         }
 
+        /// <summary>No step has these versions: the next change of each starts from the last one that a step has.</summary>
+        internal static void NotInAnyStep(List<AssetChange> assets) => assets.ForEach(asset => known[asset.guid] = (asset.before == "" ? null : asset.before, asset.metaBefore));
+
         /// <summary>The assets changed since the last step, as they are now; called by the scene capture as it commits. What a file
         /// held that was changed outside Unity too becomes a step of <paramref name="sceneId"/> before it.</summary>
         internal static List<AssetChange> Collect(string sceneId = null)
@@ -522,6 +525,7 @@ namespace Hindsight.Editor
                     });
                 }
             }
+            catch { NotInAnyStep(result); throw; }
             finally
             {
                 busy = false;
@@ -1209,7 +1213,7 @@ namespace Hindsight.Editor
             return instances;
         }
 
-        private static string Names(List<string> names)
+        internal static string Names(List<string> names)
             => string.Join(", ", names.Count > 8 ? names.GetRange(0, 8) : names) + (names.Count > 8 ? " and " + (names.Count - 8) + " more" : "");
 
         // Characters that can't be seen, or that turn the direction of a name, are written out, and so are spaces in a row. A line break stays.
