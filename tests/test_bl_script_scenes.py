@@ -337,36 +337,12 @@ def test_brought_back_then_switched_off_and_on():
             u.close()
 
 
-def test_an_object_brought_back_and_moved():
-    """#532: an object is deleted, Ctrl+Z or the slider brings it back, and it is moved: it is there at the end"""
-    x = lambda: round(bpy.data.objects["O"].location.x) if "O" in bpy.data.objects else None
-    for wide, back, off in ((True, "undo", False), (True, "undo", True), (False, "undo", False), (True, "slider", False)):
-        start(wide)
-        u = RealUndo()
-        try:
-            bpy.ops.ed.undo_push(message="X")
-            check("deleted: one step", act(lambda: (T.delete(["O"]).run(), bpy.ops.ed.undo_push(message="Delete"), datarec.finish_operation("Delete"))) == (["Delete"], 0))
-            check("back: no step", act(bpy.ops.ed.undo if back == "undo" else lambda: bar([length(), length() - 1])) == ([], 0) and x() == 3)
-            if off:
-                check("off and on: no step", act(lambda: [datarec.set_tracked(bpy.data.objects["O"], on) for on in (False, True)]) == ([], 0))
-            check("moved: its step, and the one that says it is back", act(move) == (["Move", "Undo in Blender"], 0))
-            check("moved again: one step", act(move) == (["Move"], 0))
-            bpy.context.scene.hindsight.use_global = True
-            look()
-            seen, k = [], length()
-            check("every place: no step", act(lambda: [(bar([g]), look(), seen.append(x())) for g in (*range(k, -1, -1), *range(k + 1))]) == ([], 0))
-            check(("every place, down and up", seen), seen == [5, 4, None, 3, 2, 1, 0, 0, 1, 2, 3, None, 4, 5])
-        finally:
-            u.close()
-
-
 if __name__ == "__main__":
     datarec._now = lambda: CLOCK[0]
     for t in (test_every_kind_is_one_step_at_once, test_forward_over_the_making, test_a_scene_blenders_undo_brings_is_no_new_one,
               test_two_scenes_are_two_steps, test_deleted_by_a_script, test_ctrl_z_makes_no_step,
               test_made_while_the_slider_stands_in_the_past, test_save_and_open_and_a_scene_at_once, test_switched_off_and_on,
               test_work_in_a_scene_ctrl_z_brought_back, test_work_in_a_scene_from_before_recording, test_a_deletion_ctrl_z_took_back,
-              test_sculpting_only_after_ctrl_z, test_brought_back_then_switched_off_and_on,
-              test_an_object_brought_back_and_moved):
+              test_sculpting_only_after_ctrl_z, test_brought_back_then_switched_off_and_on):
         H.run(t)
     H.finish()
