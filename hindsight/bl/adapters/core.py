@@ -558,7 +558,8 @@ def set_struct_values(st, values: dict, owner=None, prefix: str = "", apath: str
     """Set recorded values back on a struct: ID pointers first (other values may depend on them),
     curves last (the view's curve is there once its switch is on). owner and prefix: the object the struct belongs to and its path there (for D37); apath: the object's
     recorded path that writes them again once a missing datablock is back."""
-    items = sorted(values.items(), key=lambda kv: (0 if "ref" in kv[1] else 2) if isinstance(kv[1], dict) else 1)
+    # (a mode before the other values: Blender empties the path of an IES or Script node as its mode is set)
+    items = sorted(values.items(), key=lambda kv: (0 if "ref" in kv[1] else 3) if isinstance(kv[1], dict) else 1 if kv[0] == "mode" else 2)
 
     def put(item):
         ident, v = item

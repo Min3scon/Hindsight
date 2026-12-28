@@ -14,10 +14,16 @@ def ob(name):
     return D.objects[name]
 
 
+def real(p):
+    return os.path.normcase(os.path.realpath(bpy.path.abspath(p))).replace(os.path.normcase(os.path.realpath(tempfile.gettempdir())), "TMP")
+
+
 def tree(nt):
     act = nt.animation_data and nt.animation_data.action
     return {n.name: [getattr(n, "node_tree", None) and n.node_tree.name] for n in nt.nodes if n.type in ("GROUP", "VALUE")} | {
         "number " + n.name: round(n.outputs[0].default_value, 3) for n in nt.nodes if n.type == "VALUE" and not act} | {
+        "picture " + n.name: n.image and (real(n.image.filepath), n.image.size[0]) for n in nt.nodes if n.type == "TEX_IMAGE"} | {
+        "file " + n.name: real(n.filepath) for n in nt.nodes if n.type == "TEX_IES"} | {
         "keys": [[round(x, 3) for k in f.keyframe_points for x in k.co] for f in action_fcurves(nt.animation_data)] if act else []}
 
 
@@ -80,6 +86,20 @@ def key(name, v, frame):
     return f"Key {name} {frame}", go
 
 
+def pictures(name, folder):
+    """A picture, and a node that holds a path itself."""
+    def go():
+        os.makedirs(folder)
+        i = D.images.new("made", 4, 4)
+        i.filepath_raw, i.file_format = folder + "/pic.png", "PNG"
+        i.save(); D.images.remove(i)
+        ns = D.node_groups[name].nodes
+        ns.new("ShaderNodeTexImage").image = D.images.load(folder + "/pic.png")
+        n = ns.new("ShaderNodeTexIES")
+        n.mode, n.filepath = "EXTERNAL", folder + "/lamp.ies"
+    return f"Pictures in {name}", go
+
+
 def move(x, name="Z"):
     return f"Move {name}", lambda: setattr(ob(name).location, "x", x)
 
@@ -122,7 +142,7 @@ def pairs(seen, what, left=()):
     return bad
 
 
-def play(name, *ops, left=()):
+def play(name, *ops, left=(), saves=1):
     L.fresh_scene()
     for o in list(D.objects):
         D.objects.remove(o)
@@ -137,11 +157,12 @@ def play(name, *ops, left=()):
     if os.environ.get("HS_PROBE"):
         return seen
     bad = pairs(seen, name, left)
-    path = os.path.join(tempfile.mkdtemp(), "again.blend")
-    bpy.ops.wm.save_as_mainfile(filepath=path)
-    bpy.ops.wm.open_mainfile(filepath=path)
-    tick()
-    bad += pairs(seen, name + ", reopened", left)
+    for i in range(saves):      # each into another folder
+        path = os.path.join(tempfile.mkdtemp(), "again.blend")
+        bpy.ops.wm.save_as_mainfile(filepath=path)
+        bpy.ops.wm.open_mainfile(filepath=path)
+        tick()
+        bad += pairs(seen, f"{name}, reopened {i}", left)
     for x in (8.0, 9.0):        # a person goes on: one step each
         n = len(steps())
         did(*move(x))
@@ -171,6 +192,12 @@ def test_group_in_a_group():
 
 def test_geometry_nodes_beside_an_unused_group():
     play("geometry", ("Geometry", geometry), group("U", fake=True), move(6), left={"group Geometry Nodes"})     # (unused at the start, as after walking there: no step holds it)
+
+
+def test_group_with_a_picture_from_a_folder():
+    """A group made again straight out of the steps has the path of its picture and of a node that holds one itself (mode first)."""
+    folder = os.path.join(tempfile.mkdtemp(), "zz-testperson").replace("\\", "/")
+    play("picture", paint("M"), group("G"), pictures("G", folder), put("M", "G"), move(6), saves=2)
 
 
 if __name__ == "__main__":
