@@ -86,7 +86,11 @@ def test_a_stroke_after_going_back_branches_like_other_modes():
     assert weights(ob) == states[1]
     ob.vertex_groups["Arm"].add([200, 201], 0.33, "REPLACE")
     assert H.commit(ob) is not None
-    assert len(h.entries) == 3 and h.cursor == 3          # the undone step stays, the new one comes after it
+    assert len(h.entries) == 4 and h.cursor == 4          # the undone step stays, then the Back to step 1 and the new one
+    now = weights(ob)
+    for i, want in ((3, states[1]), (2, states[2]), (3, states[1]), (4, now), (1, states[1])):
+        runtime.goto(C, i)
+        assert weights(ob) == want, i
     print("PASS test_a_stroke_after_going_back_branches_like_other_modes")
 
 

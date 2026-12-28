@@ -139,17 +139,19 @@ def test_branch_silent_and_keep():
     runtime.goto(C, 4)            # 2 later steps: kept, like any number of them
     H.fake_stroke(ob, 99)
     assert H.commit(ob) is not None
-    assert len(h.entries) == 7 and h.cursor == 7
+    assert len(h.entries) == 8 and h.cursor == 8          # 6, the Back to step 4, the stroke
     states = []
-    for i in range(8):
+    for i in range(9):
         runtime.goto(C, i)
         states.append(H.snapshot(ob))
-    runtime.goto(C, 1)            # 6 later steps: all kept, the stroke comes after them
+    H.assert_same(states[7], states[4], "the Back shows step 4")
+    runtime.goto(C, 1)            # 7 later steps: all kept, the stroke comes after them
+    states.append(states[1])      # the Back to step 1
     H.fake_stroke(ob, 98)
     states.append(H.snapshot(ob))
     assert H.commit(ob) is not None
-    assert len(h.entries) == 8 and h.cursor == 8
-    for i in (8, 7, 0, 1, 2, 3, 4, 5, 6, 7, 8):
+    assert len(h.entries) == 10 and h.cursor == 10
+    for i in (10, 9, 8, 7, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10):
         runtime.goto(C, i)
         H.assert_same(H.snapshot(ob), states[i], f"position {i}")
 
@@ -168,7 +170,9 @@ def test_native_undo_sync_and_a_stroke_after_it():
     # a stroke after Blender's own undo: the undone step stays, the stroke comes after it (F9: test_bl_keep_all.test_f9)
     H.fake_stroke(ob, 77)
     assert H.commit(ob) is not None
-    assert len(h.entries) == 4 and h.cursor == 4
+    assert len(h.entries) == 5 and h.cursor == 5
+    runtime.goto(C, 4)                        # the Back between them shows what the undo showed
+    H.assert_same(H.snapshot(ob), st[2], "the Back place")
 
 
 def test_edit_mode_grouping():

@@ -488,8 +488,8 @@ def test_a_deleted_node_in_a_file_from_before_727():
     was = ramp()
     do(lambda: setattr(node("Ramp").color_ramp.elements[1], "position", 0.4))
     at, now = hist().cursor, ramp()
-    assert at == first + 2, (at, first)
-    for i, want in ((first, was), (at, now)) * 2:
+    assert at == first + 3, (at, first)             # the removal, a Back to where the slider stood, the value
+    for i, want in ((first, was), (first + 2, was), (at, now)) * 2:
         runtime._goto_history(hist(), first + 1, True)
         assert "Ramp" not in D.materials["M"].node_tree.nodes
         runtime._goto_history(hist(), i, True)

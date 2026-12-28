@@ -654,11 +654,14 @@ def global_back_and_opened_again(make, p, change, new=True, lost=(), **k):
         bpy.context.view_layer.update()
         saved.update(scene_states())
     save_and_change_outside(path, changed, **k)
-    end = (n + 1, n + 1) if new else (p, n)
+    if new and p < n:                       # the change comes after a Back to position p, which shows what p shows
+        states.append(states[p])
+    m = len(states) - 1
+    end = (m + 1, m + 1) if new else (p, n)
     for again in (False, True):
         assert scene_states() == saved, "opening the file changes nothing in it"
         assert where() == end, f"the slider is at {where()}, not {end}; {runtime.load_notes}; {positions()}"
-        for g in (n, *range(n, -1, -1), end[0], 0, *range(n + 1), end[0]):
+        for g in (n, *range(m, -1, -1), end[0], 0, *range(m + 1), end[0]):
             runtime.global_goto(C, g)
             is_as(saved if g == end[0] else states[g], g, lost)
         if not again:

@@ -62,8 +62,8 @@ def test_strokes_on_both_are_one_history():
     H.enter(a, "SCULPT")
     H.fake_stroke(a, 9, n=60)
     assert runtime.commit(a) is not None
-    assert [e.seq for e in ha.entries[:-1]] == kept and len(ha.entries) == ha.cursor == 5, (len(ha.entries), ha.cursor)
-    states.append(H.snapshot(a))
+    assert [e.seq for e in ha.entries[:-2]] == kept and len(ha.entries) == ha.cursor == 6, (len(ha.entries), ha.cursor)
+    states += [states[2], H.snapshot(a)]        # the Back to step 2, the stroke
     for ob in (a, b):
         H.enter(ob, "OBJECT")
         C.view_layer.objects.active = ob

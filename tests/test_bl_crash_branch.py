@@ -566,9 +566,8 @@ def test_closed_without_saving_opens_as_saved_with_the_slider_in_the_middle():
             path = crashes(f"mid_{tag}_{how}", *(f"{saved if not n else ''}{o} {how}" for n, o in enumerate(ops)))
             shown = opened(path)
             h = runtime.history_of(bpy.data.objects["A"])
-            if (tag, how) == ("again_del", "leave"):
-                want = [1, 2, 3, 4, 5]               # a script takes back only what it went on with itself
-            if state()["A"] != want or h.cursor != 1 or shown:
+            # a script takes back only what it went on with itself
+            if state()["A"] != ([1, 2, 3, 4, 5] if (tag, how) == ("again_del", "leave") else want) or h.cursor != 1 or shown:
                 wrong.append((tag, how, state(), h.cursor, shown))
             with open(path + ".state", "rb") as fh:
                 known = pickle.load(fh)[1]
