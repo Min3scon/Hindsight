@@ -800,7 +800,7 @@ def numbers(uid):
 
 
 def test_work_on_the_others_cuts_nothing_of_the_one_that_cannot_be_shown():
-    """#628, global history: a new object, a step on B, the slider back over it, another one (which replaces it), and A
+    """#628, global history: a new object, a step on B, the slider back over it, another one (which comes after it), and A
     deleted. A's 4 steps stay in memory, in the file and after a second crash, and once the error is gone they are shown."""
     for saved in (False, True):
         for deleted in (False, True):
@@ -819,8 +819,8 @@ def test_work_on_the_others_cuts_nothing_of_the_one_that_cannot_be_shown():
                 was = numbers(ub)
                 runtime.goto(bpy.context, len(runtime._groups(runtime._visible_uids())) - 1)
                 assert len(was) == 5 and steps("B") == (4, 5), (why, steps("B"))
-                strokes(b, 1)
-                assert len(numbers(ub)) == 5 and numbers(ub)[:4] == was[:4] and numbers(ub) != was, (why, was, numbers(ub))
+                R.stroke(b, 40, {})         # not the seed of the step ahead: that would be its shape again, and no step
+                assert len(numbers(ub)) == 6 and numbers(ub)[:5] == was, (why, was, numbers(ub))
                 assert numbers(ua) == live, (why, "a step on B")
                 if deleted:
                     bpy.data.objects.remove(a)

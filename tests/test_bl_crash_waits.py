@@ -73,14 +73,12 @@ def played(role, bad, ops, opened, after=lambda: None):
         ob = bpy.data.objects.get(other if op == "b" else bad[0])
         if ob is not None:
             bpy.context.view_layer.objects.active = ob
-        # with global history a stroke cuts what was undone before it, as ever, but nothing that waits; and what waits
-        # goes to its end with the first stroke, by a step of its own
-        cut, ended = set(), set()
+        # with global history whoever has later steps, waiting or not, goes to its end with the first stroke, by a step
+        # of its own; nothing is cut
+        ended = set()
         if op in "ab" and runtime.use_global():
             for h in runtime.reg().all():
-                if not h.waits:
-                    cut.update(e.seq for e in h.entries[h.cursor:])
-                else:
+                if h.waits or h.future_count():
                     ended.add(tuple(h.members))
         touched = runtime.obj_uid(ob) if ob is not None and op in "abr" else None
         if op in "ab":
@@ -114,14 +112,14 @@ def played(role, bad, ops, opened, after=lambda: None):
         now = by_object()
         for m, seqs in before.items():
             here = now.get(m, [])
-            gone, new = set(seqs) - set(here) - cut, set(here) - set(seqs)
+            gone, new = set(seqs) - set(here), set(here) - set(seqs)
             if gone:
                 out.append(f"'{op}' lost {len(gone)} of {'the failed one' if mine in m else 'another one'}")
             if last + op == "us" and m != (mine,):      # #1018: the save first keeps what Ctrl+Z showed, in one step
                 labels = [e.meta.get("label") for h in runtime.reg().all() for e in h.entries if e.seq in new]
                 if labels not in ([], ["Undo in Blender"]):
                     out.append(f"'s' after Ctrl+Z made {labels}")
-            elif new and touched not in m and op != "r" and m not in ended:
+            elif new and touched not in m and op != "r" and len(new) > (m in ended):
                 out.append(f"'{op}' made {len(new)} on {'the failed one' if mine in m else 'another one'}")
         before = now
     return "; ".join(out)

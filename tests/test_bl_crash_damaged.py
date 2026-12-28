@@ -200,8 +200,8 @@ def test_a_stroke_below_the_save_and_a_step_that_cannot_be_played():
         a, note = bpy.data.objects["A"], sayings()
         h = runtime.history_of(a)
         print("SAY", why, B.state()["A"], h.cursor, note, flush=True)
-        assert B.state()["A"] == was["A"] and h.cursor == 2, (why, B.state(), was, h.cursor)
-        H.assert_same(H.snapshot(a), known[was["A"][1]], why + ": the last one that can be played")
+        assert B.state()["A"] == was["A"] == [1, 2, 3, 4, 5, 6] and h.cursor == 4, (why, B.state(), was, h.cursor)
+        H.assert_same(H.snapshot(a), known[was["A"][3]], why + ": the last one that can be played")
         assert "1 unsaved step was brought back" in note and "2 unsaved steps of 'A' were kept on the disk, but can't be shown" in note, (why, note)
         # saved so; then a stroke below that save, with the damaged one still ahead: after them all, and a second crash
         bpy.ops.wm.save_mainfile()
@@ -211,7 +211,8 @@ def test_a_stroke_below_the_save_and_a_step_that_cannot_be_played():
         runtime._TOLD[:] = "", 0.0, False
         stroke(a)
         now = B.state()["A"]
-        assert now[:4] == was["A"] and "recorded after them" in runtime._TOLD[0], (why, now, was, runtime._TOLD)
+        # two steps: behind one that can't be played the mesh as it was on screen is kept first, then the stroke
+        assert now[:6] == was["A"] and len(now) == 8 and "recorded after them" in runtime._TOLD[0], (why, now, was, runtime._TOLD)
         persistence.current_journal().flush()
         opened(path)
         a, note = bpy.data.objects["A"], sayings()
@@ -220,6 +221,9 @@ def test_a_stroke_below_the_save_and_a_step_that_cannot_be_played():
         assert B.state()["A"] == now, (why, "a second crash cut", B.state(), now)
         assert "1 unsaved step of 'A' was kept" in note and "can't be shown" in note and "brought back" not in note, (why, note)
         H.assert_same(H.snapshot(a), saved, why + ": as saved")
+        for at in (1, 2, 3, 4):
+            runtime.goto(bpy.context, at)
+            H.assert_same(H.snapshot(a), known[was["A"][at - 1]], f"{why}: place {at}")
         # on two objects: B has the stroke below the save, A the damaged step
         path, why = B.crashes(f"meet_two_{kind}", "sA sA sB sB sB save 1 sB sB sA sA"), kind + ", two objects"
         with open(path + ".state", "rb") as fh:
@@ -229,7 +233,7 @@ def test_a_stroke_below_the_save_and_a_step_that_cannot_be_played():
         note = sayings()
         print("SAY", why, B.state(), note, flush=True)
         assert B.state() == was, (why, B.state(), was)
-        for name, at in (("A", 2), ("B", 3)):
+        for name, at in (("A", 2), ("B", 5)):
             assert runtime.history_of(bpy.data.objects[name]).cursor == at, (why, name, at)
             H.assert_same(H.snapshot(bpy.data.objects[name]), known[was[name][at - 1]], f"{why}: {name}")
         assert "2 unsaved steps were brought back" in note and "2 unsaved steps of 'A' were kept on the disk, but can't be shown" in note, (why, note)

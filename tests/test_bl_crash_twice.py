@@ -145,10 +145,13 @@ def test_an_error_in_the_scenes_own_steps():
             now = by_object()
             assert all(set(seqs) <= set(now[m]) for m, seqs in was.items()), (role, now, was)
             h = scene_history()
-            assert len(h.entries) == at + 2, (role, h, at)
-            for pos, name in ((at, "B"), (at + 1, "D"), (at + 2, "E")):       # forward, each step is played: D is added, then E
+            # with global history B's stroke took the scene to its end: a step of its own leads back to what was on screen
+            back = role == "scene global"
+            assert len(h.entries) == at + 2 + back, (role, h, at)
+            for pos, name in ((at, "B"), (at + 1, "D"), (at + 2 + back, "E")):       # forward, each step is played: D is added, then E
                 runtime._goto_history(h, pos, True)
                 assert name in bpy.data.objects, (role, h, pos, list(bpy.data.objects.keys()))
+                print("SAY", role, pos - at, sorted(bpy.data.objects.keys()), flush=True)
 
 
 def test_a_history_shared_by_a_join():

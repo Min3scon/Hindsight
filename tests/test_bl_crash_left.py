@@ -144,14 +144,16 @@ def test_each_object_stands_where_it_stood_at_the_crash():
     #680), one the slider was moved onto is shown, and what a script made and didn't save stays ahead."""
     wrong = []
     for case, (everyone, order, works, want) in enumerate((
-            (False, "LC", "B/A", {"A": ([1, 6], 2), "B": ([4, 5], 1)}),                  # #671
-            (False, "LC", "B/+A", {"A": ([1, 6], 2), "B": ([4, 5], 2)}),
-            (False, "LCS", "B/A/", {"A": ([1, 6], 2), "B": ([4, 5], 1)}),
-            (False, "CC", "B/A", {"A": ([1, 6], 2), "B": ([4, 5], 2)}),
+            (False, "LC", "B/A", {"A": ([1, 2, 3, 6], 4), "B": ([4, 5], 1)}),            # #671
+            (False, "LC", "B/+A", {"A": ([1, 2, 3, 6], 4), "B": ([4, 5], 2)}),
+            (False, "LCS", "B/A/", {"A": ([1, 2, 3, 6], 4), "B": ([4, 5], 1)}),
+            (False, "CC", "B/A", {"A": ([1, 2, 3, 6], 4), "B": ([4, 5], 2)}),
             (False, "C", "BB-", {"A": ([1, 2, 3], 3), "B": ([4, 5, 6], 2)}),             # between two steps nobody saved
-            (True, "VC", "A/A", {"A": ([1, 6], 2), "B": ([4], 0)}),                      # #680
-            (True, "LCS", "B/A/", {"A": ([1, 6], 2), "B": ([4, 5], 0)}),
-            (True, "CS", "A/B", {"A": ([1, 5], 2), "B": ([4, 6], 0)}))):
+            # global: A's stroke after going back takes B to its end, by a step that leads back to what was on screen
+            (True, "VC", "A/A", {"A": ([1, 2, 3, 6, 7], 5), "B": ([4, 5], 2)}),          # #680
+            (True, "LCS", "B/A/", {"A": ([1, 2, 3, 7], 4), "B": ([4, 5, 6], 3)}),
+            # a script ended since the crash: as saved, everything after it waits ahead
+            (True, "CS", "A/B", {"A": ([1, 2, 3, 6, 7], 3), "B": ([4, 5, 8], 1)}))):
         path, known = first(f"left_place{case}")
         runtime._scene_props(bpy.context).use_global = everyone
         bpy.ops.wm.save_mainfile()
@@ -182,7 +184,7 @@ def test_each_object_stands_where_it_stood_at_the_crash():
                     wrong.append(f"global {everyone} {order} {works} again {again}: {got}, not {want}")
                     continue
                 for n, h in hs.items():
-                    H.assert_same(H.snapshot(bpy.data.objects[n]), known[h.entries[h.cursor - 1].seq] if h.cursor else known[0][n], f"{order} {n}")
+                    H.assert_same(H.snapshot(bpy.data.objects[n]), known.get(h.entries[h.cursor - 1].seq, known[0][n]) if h.cursor else known[0][n], f"{order} {n}")
                 end(path, "C")
         finally:
             persistence.bpy = bpy
