@@ -43,6 +43,7 @@ import struct
 import time
 import traceback
 import weakref
+from dataclasses import replace
 from itertools import accumulate
 from math import inf
 from .crc import crc32
@@ -124,6 +125,19 @@ PYTHON_THREADS = [True]         # False up to Blender 5.0 (#481): the engine's o
 ENCODED_ON_THREADS = [0]        # tests: raw steps the last save encoded on threads
 
 
+NOT_ENCODED: list = []          # the names of steps the last save could not encode
+
+
+def _encoded(e, codec: str) -> bytes:
+    """The bytes of the raw step `e`; when it can't be encoded, a step with its name that no jump crosses: the others are saved."""
+    try:
+        return e.to_bytes(codec, 0)
+    except (ValueError, TypeError, OverflowError, struct.error):
+        from .step import WALL, step_to_bytes, with_encoding
+        NOT_ENCODED.append(e.step.label)
+        return with_encoding(step_to_bytes(replace(e.step, deltas=[], before=None, after=None, extra={}, records=[]), codec, 0), WALL)
+
+
 def _encode_raw(raw, codec: str) -> dict:
     """{id(entry): (bytes, crc)} of the raw steps `raw`, encoded on threads; {} when one thread is the better
     choice (then the save encodes them in place, as it always did). The bytes are the same."""
@@ -140,7 +154,7 @@ def _encode_raw(raw, codec: str) -> dict:
     from concurrent.futures import ThreadPoolExecutor
 
     def enc(e):
-        b = e.to_bytes(codec, 0)
+        b = _encoded(e, codec)
         return b, crc32(b) & 0xFFFFFFFF
     with ThreadPoolExecutor(max_workers=min(_ENCODE_THREADS, len(raw))) as pool:
         done = list(pool.map(enc, raw))
@@ -331,7 +345,11 @@ def registry_to_format5(reg, codec: str = "auto"):
     locs = {h.uid: _located(old.get(h.uid, ())) for h in hists}
     raw = [e for h in hists for e in h.entries if e.step is not None and id(e) not in locs[h.uid]]
     SAVE_WORK.update(encoded=len(raw), built=0)
-    done = _encode_raw(raw, codec)
+    NOT_ENCODED.clear()
+    try:
+        done = _encode_raw(raw, codec)
+    except (ValueError, TypeError, OverflowError, struct.error):       # one by one, then
+        done = {}
 
     def step_bytes(e, loc):
         b, c = e._bc                    # R046: packed steps carry their CRC-32
@@ -343,7 +361,7 @@ def registry_to_format5(reg, codec: str = "auto"):
             return memoryview(p.bytes)[p.offs[k]:p.offs[k] + p.lens[k]], p.crcs[k]
         hit = done.get(id(e))
         if hit is None:
-            b = e.to_bytes(codec, 0)    # raw steps: the quick form (main thread)
+            b = _encoded(e, codec)      # raw steps: the quick form (main thread)
             hit = done[id(e)] = (b, crc32(b) & 0xFFFFFFFF)
         return hit
 

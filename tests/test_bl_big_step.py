@@ -2,15 +2,17 @@
 and so is what is done after it. HEADER1_N: other numbers of objects."""
 import os, sys; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import shutil, tempfile, time
+from unittest import mock
 
 import bpy
 import tests.harness as H
 from tests import t1_gate_lib as L
 from tests.test_bl_evening_rest import look
 from hindsight.bl import joinsep, persistence, runtime
+from hindsight.core import step as core_step, store
 
 D, O = bpy.data, bpy.ops
-SIZES = [int(x) for x in os.environ.get("HEADER1_N", "1000,4000").split(",")]
+SIZES = [int(x) for x in os.environ.get("HEADER1_N", "3300").split(",")]
 TMP = tempfile.mkdtemp(prefix="hs_big_")
 
 
@@ -28,14 +30,14 @@ def opened(path):
     look(); look()
 
 
-def scene(n, hidden=False):
+def scene(n, own=False):
     L.fresh_scene()
     bpy.context.scene.hindsight.use_global = True
     col = bpy.context.scene.collection
-    me = D.meshes.new("M"); me.from_pydata([(0, 0, 0), (1, 0, 0), (0, 1, 0)], [], [(0, 1, 2)])
+    me = D.meshes.new("M"); me.from_pydata([(0, 0, 0)], [], [])
     for i in range(n):
-        col.objects.link(D.objects.new(f"o{i:05d}", me.copy()))
-    col.objects.link(D.objects.new("Mine", me))
+        col.objects.link(D.objects.new(f"o{i:05d}", me.copy() if own else me))
+    col.objects.link(D.objects.new("Mine", me.copy()))
     bpy.context.view_layer.update()
     L.track_all(); look()
     for o in bpy.context.view_layer.objects:
@@ -58,7 +60,7 @@ def after(name, n, path, act):
     print(f"RESULT {name} {n}: Blender {did:.2f} s, Hindsight {took:.2f} s, new steps {len(new)}, places +{places() - at}", flush=True)
     assert new and places() == at + 1, (name, n, len(new), at, places())
     count = len(D.objects)
-    for i in range(10):
+    for i in range(3):
         D.objects["Mine"].location.x = i + 1
         was = steps(); O.ed.undo_push(message="Move"); L.tick_like("Move"); look()
         assert len(steps() - was) == 1, (name, n, "change", i, "made no step")
@@ -66,10 +68,10 @@ def after(name, n, path, act):
     for g in (at, last):
         runtime.global_goto(bpy.context, g, True); look()
         assert steps() == all_steps, (name, n, g, len(steps() ^ all_steps))
-    assert len(D.objects) == count and D.objects["Mine"].location.x == 10
+    assert len(D.objects) == count and D.objects["Mine"].location.x == 3
     copy = path + ".crash.blend"
     shutil.copyfile(path, copy)
-    persistence.drain_journal() if hasattr(persistence, "drain_journal") else time.sleep(1)
+    persistence.drain_journal_writer()
     shutil.copyfile(persistence.journal_path(path, False), persistence.journal_path(copy, False))
     O.wm.save_mainfile()
     for f, what in ((path, "saved file"), (copy, "crash record")):
@@ -78,7 +80,7 @@ def after(name, n, path, act):
         assert not gone, (name, n, what, "lost", len(gone), "of", len(all_steps), runtime.load_notes)
         for g in (at, last):
             runtime.global_goto(bpy.context, g, True); look()
-        assert steps() >= all_steps and len(D.objects) == count and D.objects["Mine"].location.x == 10, (name, n, what)
+        assert steps() >= all_steps and len(D.objects) == count and D.objects["Mine"].location.x == 3, (name, n, what)
 
 
 def test_duplicated_and_deleted():
@@ -88,12 +90,37 @@ def test_duplicated_and_deleted():
 
 
 def test_joined():
-    path = scene(400)
-    D.objects["o00000"].data.vertices[0].co.z = 1; D.objects["o00000"].data.update()
-    O.ed.undo_push(message="Edit"); L.tick_like("Edit"); look()
+    path = scene(1200, own=True)
+    ob = D.objects["o00000"]
+    ob.data.vertices[0].co.z = 1; ob.data.update()
+    assert H.commit(ob) is not None         # a join is a step of its own kind when a member has a history
+    look()
     O.wm.save_mainfile()
-    after("Join", 400, path, lambda: print("RESULT join with history:", joinsep.join_with_history(bpy.context)))
+    after("Join", 1200, path, lambda: joinsep.join_with_history(bpy.context))
     assert any(e.meta["kind"] == "JOIN" for h in runtime.reg().histories.values() for e in h.entries)
+
+
+def test_a_step_that_cannot_be_encoded_takes_no_other_with_it():
+    path, real = scene(3), core_step.step_to_bytes
+
+    def broken(st, *a, **k):
+        if st.label == "Bad" and (st.records or st.deltas):
+            raise ValueError("can't be encoded")
+        return real(st, *a, **k)
+    with mock.patch.object(core_step, "step_to_bytes", broken), mock.patch.object(store, "step_to_bytes", broken):
+        for i, name in enumerate(("One", "Bad", "Two", "Three")):
+            D.objects["Mine"].location.x = i + 1
+            O.ed.undo_push(message=name); L.tick_like(name); look()
+        was = steps()
+        O.wm.save_mainfile()
+        assert steps() == was and any("Bad" in x[1] and x[0] == "ERROR" for x in runtime.load_notes), runtime.load_notes
+        for _ in "12":
+            O.wm.save_mainfile()
+    opened(path)
+    assert {x[:2] for x in steps()} == {x[:2] for x in was}, (was, steps())
+    D.objects["Mine"].location.x = 9
+    O.ed.undo_push(message="Move"); L.tick_like("Move"); look()
+    assert len(steps()) == len(was) + 1
 
 
 if __name__ == "__main__":

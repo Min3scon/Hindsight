@@ -77,6 +77,8 @@ KEPT_LAST_SAVE_TEXT = ("The history could not be stored, so the .blend keeps the
                        "memory and save again to keep your history")
 NOT_STORED_TEXT = ("The history could not be stored in the .blend. Free some memory and save again to keep "
                    "your history")
+NOT_ENCODED_TEXT = ("A step could not be stored in the .blend: {}. The file keeps its name and place, and every other "
+                    "step. Once the file is opened again, the slider can't cross it")
 _SAVE_NOTES = (KEPT_LAST_SAVE_TEXT, NOT_STORED_TEXT)      # what a save says; the next save replaces it
 _KEPT = "They are kept on this computer and come back when {} is put back under this file's name"
 # in the status bar, whole in a window 1000 px wide: the end says how the steps come back
@@ -925,6 +927,8 @@ def on_save_pre(*args, turning_off=False) -> None:
             # Format 5 (dev/FORMAT5_LAYOUT.md): the stub, and the parts, which on_save_post takes back. Anything
             # that can go wrong in building them happens here, before the stored copy is touched.
             index, parts = persist.registry_to_format5(reg, _codec())
+            if persist.NOT_ENCODED:
+                _note("ERROR", NOT_ENCODED_TEXT.format(", ".join(dict.fromkeys(persist.NOT_ENCODED))))
             group = {"index": index, "index_copy": index}
             group.update({uid: {} for uid in parts})
             del index                   # #125: the step parts go over one at a time (hand_over)
