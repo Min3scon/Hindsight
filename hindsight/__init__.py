@@ -20,15 +20,20 @@ _errors = []       # [(module name, short error, full traceback)]
 
 def _drop_old_code():
     """Blender clears an add-on's old code at an update only when the add-on is on. Updated while it was off, the old code
-    went on, and its first save wrote the open file's history away. It stays only while it holds this file's steps."""
-    old = sys.modules.get(f"{__name__}.bl.persistence")
-    here = {s.session_uid for s in getattr(sys.modules["bpy"].data, "scenes", ())} if old else set()
-    if not (old and old.has_data() and here & getattr(old, "_OFF_IN", [here])[0]):      # beta 2 has no _OFF_IN
-        for name in [n for n in sys.modules if n.startswith(f"{__name__}.")]:
-            del sys.modules[name]
+    went on, and its first save wrote the open file's history away. It stays only while it holds this file's steps: True."""
+    with contextlib.suppress(Exception):        # nothing an old version lacks may stop the start: then its code goes
+        old, data = sys.modules[f"{__name__}.bl.persistence"], sys.modules["bpy"].data
+        if hasattr(old, "_OFF_IN"):
+            here = old._OFF_IN[0] & {s.session_uid for s in data.scenes}
+        else:       # beta 2: another file's objects have other ids
+            here = {o.get("_hindsight_uid") for o in data.objects} & set(old.runtime.reg().histories)
+        if here and old.has_data():
+            return True
+    for name in [n for n in sys.modules if n.startswith(f"{__name__}.")]:
+        del sys.modules[name]
 
 
-_drop_old_code()       # at the first import there is none
+_restart = _drop_old_code()       # at the first import there is none
 
 
 def _report_failures():
@@ -73,13 +78,14 @@ def _mend_engine():
             if "hindsight_native" not in sys.modules:       # else the next start does it
                 addon_utils.extensions_refresh()
                 importlib.invalidate_caches()
+            return "hindsight_native" in sys.modules
 
 
 def register():
     from .bl import guard, log
     _loaded.clear()
     _errors.clear()
-    _mend_engine()
+    restart = _mend_engine() or _restart
     for name in _MODULES:
         try:
             mod = importlib.import_module(f".bl.{name}", __package__)
@@ -95,6 +101,10 @@ def register():
             guard.fail("registration", exc, name)
             continue
         _loaded.append(mod)
+    if restart:
+        with contextlib.suppress(Exception):
+            from .bl import runtime
+            runtime.load_notes.append(("WARNING", "Save your file and restart Blender to finish the update"))
     try:
         from .bl import prefs
         prefs.sync_settings(prefs.get_prefs())
