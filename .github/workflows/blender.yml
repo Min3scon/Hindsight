@@ -300,6 +300,20 @@ jobs:
           xvfb-run -a -s "-screen 0 1600x900x24 +extension GLX" \
             python tests_ui/hs_ui.py run sculpt_after_back,far_undo --blender "${{ matrix.version }}" \
             --fresh --geometry 0,0,1600,900 --timeout 600
+      - name: Another add-on's running operator beside a person's work
+        if: success() || failure()
+        env:
+          LIBGL_ALWAYS_SOFTWARE: "1"
+          GALLIUM_DRIVER: llvmpipe
+          MESA_GL_VERSION_OVERRIDE: "4.5"
+          MESA_GLSL_VERSION_OVERRIDE: "450"
+          HS_UI_XSHOT: "1"
+          HS_MODAL_KINDS: none timer again
+          HS_MODAL_TOOLS: drag_undo drag_macro drag_calls
+        run: |
+          xvfb-run -a -s "-screen 0 1600x900x24 +extension GLX" \
+            python tests_ui/hs_ui.py run addon_modal --blender "${{ matrix.version }}" \
+            --fresh --geometry 0,0,1600,900 --timeout 850
       - name: The number of steps changes while the slider is shown, dragged and typed in
         if: success() || failure()
         env:
