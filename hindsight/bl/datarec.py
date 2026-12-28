@@ -26,7 +26,7 @@ from .adapters import keyed
 
 SETTLE = 0.3
 CONTINUE = 1.5               # a "Change" step is continued, not followed by another, if the next update comes this soon
-_CLOCK = {"last": None, "gap": 0.0, "batch": None, "next": None, "guest": False}    # time of the last update that made something dirty, the
+_CLOCK = {"last": None, "gap": 0.0, "batch": None, "next": None, "guest": set(), "new": False}    # time of the last update that made something dirty, the
                                                       # gap before it, when the changes now waiting began,
                                                       # and the next step's number after the last commit
 _RECENT: dict = {}           # uid -> (seq, time) of its newest settle-committed "Change" step
@@ -49,8 +49,9 @@ def _note_update(now: float) -> None:
 
 
 def _settle_time() -> float:
-    # beside another add-on's running operator, what changed again and again may be its drag: it must rest for a second
-    drag = _CLOCK["guest"] and _CLOCK["batch"] is not None and _CLOCK["last"] - _CLOCK["batch"] > 0.05
+    # beside another add-on's running operator, what changed again and again, or first since it began, may be its drag:
+    # it must rest for a second (a slow redraw after the first change is no rest)
+    drag = _CLOCK["guest"] and _CLOCK["batch"] is not None and (_CLOCK["new"] or _CLOCK["last"] - _CLOCK["batch"] > 0.05)
     return max(1.0 if drag else SETTLE, 1.5 * _CLOCK["gap"])
 # Modal operators that don't change data: navigation and UI. Anything else running means an
 # operation is still in progress (transform, knife, a sculpt stroke, ...).
@@ -806,7 +807,7 @@ def _mesh_rest(me, snap, through, st=None) -> list:
 def _operation_running(own: bool = False) -> bool:
     """Another add-on's operator can run for the whole session: it holds nothing back (_settle_time knows of it).
     own: Hindsight's don't count either."""
-    guest = False
+    guest = set()
     try:  # runs every timer tick: a try costs nothing, suppress costs a context manager
         for win in bpy.context.window_manager.windows:
             for op in getattr(win, "modal_operators", ()):
@@ -815,10 +816,10 @@ def _operation_running(own: bool = False) -> bool:
                     continue
                 if not hasattr(bpy.types, name) or not own and name.startswith("HINDSIGHT_OT_"):    # bpy.types has only those made in Python
                     return True
-                guest = True
+                guest.add(op.as_pointer())
     except Exception:
         pass
-    _CLOCK["guest"] = guest
+    _CLOCK.update(guest=guest, new=_CLOCK["new"] or bool(guest - _CLOCK["guest"]))
     return False
 
 
@@ -1292,7 +1293,7 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
     for u in targets:
         _DIRTY.pop(u, None)
     began = _CLOCK["batch"]          # when the changes recorded now began (D147)
-    _CLOCK["batch"] = None
+    _CLOCK.update(batch=None, new=False)
     _scenes_made(targets)
     # the scene first: a collection or object it brings back gets the lower step number, so it
     # exists before an object's own step from the same operation is replayed (and is removed last);

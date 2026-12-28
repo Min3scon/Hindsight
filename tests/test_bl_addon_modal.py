@@ -26,7 +26,7 @@ def steps():
 def beside(*names):
     """The product's timer sees these modal operators, and T as its time."""
     real = datarec._operation_running
-    fake = NS(types=bpy.types, context=NS(window_manager=NS(windows=[NS(modal_operators=[NS(bl_idname=n) for n in names])])))
+    fake = NS(types=bpy.types, context=NS(window_manager=NS(windows=[NS(modal_operators=[NS(bl_idname=n, as_pointer=lambda n=n: hash(n)) for n in names])])))
 
     def ask(own=False):
         with mock.patch.object(datarec, "bpy", fake):
@@ -56,14 +56,19 @@ def test_what_a_person_changes_beside_it_is_a_step_at_once():
         assert all(hasattr(bpy.types, n) for n in names if n[0] == "H"), names
         with beside():
             ob = start()
+        with beside(*names):
+            look(0.1)
+        with beside(*names[:1] if more else ()):
+            ob.location.y += 1      # the first step since the add-on's operator began
+            look(5.0)
         for i in range(3):
             T[0] += 5.0             # a change soon after a step continues that step
             was = steps()
             with beside(*names):
                 ob.location.x += 1
-                look(0.4)
+                look(0.4 if more else 1.5)
                 assert len(steps()) - len(was) == more, (names, i, steps())
-            with beside():
+            with beside(*names[:1] if more else ()):       # it still runs: the same operator
                 look(5.0)
             assert len(steps()) - len(was) == 1, (names, i, "once in all")
 
@@ -73,6 +78,10 @@ def test_its_drag_is_one_step_when_it_rests():
         ob = start()
     was = steps()
     with beside("HS_TEST_OT_beside"):
+        look(5.0)                   # it runs, the hand hasn't moved yet
+        ob.location.x += 0.1
+        look(0.6)                   # a slow redraw after the first change
+        assert steps() == was, "half a drag is no step"
         for i in range(30):
             ob.location.x += 0.1
             look(0.1)
@@ -87,7 +96,26 @@ def test_its_drag_is_one_step_when_it_rests():
         assert len(steps()) - len(was) == 2, "the next change is its own step, at once"
 
 
+def test_its_cancelled_drag_leaves_no_step():
+    with beside():
+        ob = start()
+    was, x = steps(), ob.location.x
+    with beside("HS_TEST_OT_beside"):
+        for i in range(10):
+            ob.location.x += 0.1
+            look(0.1)
+        ob.location.x = x
+        look(0.1)
+    with beside():
+        look(5.0)
+        assert steps() == was, steps()
+        ob.location.x += 1
+        look(0.4)
+        assert len(steps()) - len(was) == 1, "the work goes on"
+
+
 bpy.utils.register_class(HS_TEST_OT_beside)
-for f in [test_what_a_person_changes_beside_it_is_a_step_at_once, test_its_drag_is_one_step_when_it_rests]:
+for f in [test_what_a_person_changes_beside_it_is_a_step_at_once, test_its_drag_is_one_step_when_it_rests,
+          test_its_cancelled_drag_leaves_no_step]:
     H.run(f)
 H.finish()
