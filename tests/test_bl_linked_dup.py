@@ -212,10 +212,61 @@ def test_a_change_before_the_copys_first_stroke_is_recorded():
     assert a.data.attributes["mark"].data[3].value == 5.0, "the end lost the change"
 
 
+def test_linked_again_the_way_back_shows_the_shapes_from_before():
+    """The copy is made single user, both get strokes, then they are linked again: two histories, one mesh. The one that records
+    the mesh stays the same. When the copy took it over, a jump back took strokes off a state that had not followed the
+    mesh, and every place from before, down to the start, showed a shape nobody made."""
+    prefs.FORCE["record_scope"] = "EVERYTHING"
+    H.fresh()
+    a = H.make_mesh(1500, name="O")
+    b = linked_dup(a)
+    L.track_all()
+    datarec.finish_operation("Duplicate Linked")
+    places = lambda: len(runtime._groups(runtime._visible_uids()))
+    was = {places(): (H.snapshot(a), H.snapshot(b))}
+
+    def draw(o, seed):
+        C.view_layer.objects.active = o
+        stroke(o, seed, [])
+        H.enter(o, "OBJECT")
+        done("Sculpt")
+
+    def link(me, name):
+        b.data = me
+        done(name)
+
+    def done(name):
+        C.view_layer.update()
+        datarec.finish_operation(name)
+        was[places()] = H.snapshot(a), H.snapshot(b)
+
+    draw(b, 1)
+    link(b.data.copy(), "Make Single User")
+    draw(a, 2)
+    link(a.data, "Link Object Data")
+    before = places()
+    draw(b, 3)
+    draw(a, 4)
+    link(b.data.copy(), "Make Single User")
+    draw(b, 5)
+    draw(a, 6)
+    steps = lambda: [(h.uid, e.seq) for h in runtime.reg().histories.values() for e in h.entries]
+    all_steps = steps()
+    for i in range(places() - 1, -1, -1):
+        runtime.global_goto(C, i)
+        runtime._tick_once()
+        datarec.tick()
+        assert steps() == all_steps, f"the slider at place {i} made or cut a step"
+        if i <= before and i in was:
+            for o, shape in zip((a, b), was[i]):
+                H.assert_same(H.snapshot(o), shape, f"place {i}: {o.name} isn't the mesh that was there")
+
+
 if __name__ == "__main__":
     for t in (test_strokes_on_both_are_one_history, test_b_sculpted_first,
               test_make_single_user_leaves_the_shared_history, test_each_object_keeps_its_own_values, test_a_jump_leaves_another_mesh_alone,
               test_the_copy_takes_its_owners_mesh_and_keeps_its_own_values, test_a_first_stroke_on_the_copy_is_recorded_once,
-              test_a_change_before_the_copys_first_stroke_is_recorded):
+              test_a_change_before_the_copys_first_stroke_is_recorded,
+              test_linked_again_the_way_back_shows_the_shapes_from_before):
         H.run(t)
     H.finish()

@@ -585,8 +585,9 @@ def takes_over(ob, uid: str, step):
     and going back takes it off twice: a shape nobody made. Returns the state the step goes on, if it is another one now."""
     ptr, states = ob.data.as_pointer(), _rt()._STATES
     was = _MESH_OWNER.get(ptr)
-    if was in (None, uid):
-        return None
+    h = _rt()._REG.history_for(was)
+    if was in (None, uid) or h is not None and any(e.target == was and e.meta.get("kind") != DATA for e in h.entries):
+        return None     # with strokes of its own (made single user, linked again) its state is the one a jump goes on from
     if was in _MESH_DIRTY:
         # what else changed on the mesh is only missing in the old owner's state (uid's was read again on entering the mode)
         mine, old = states[uid], states.get(was)
