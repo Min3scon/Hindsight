@@ -1908,6 +1908,12 @@ def _owner_merge(ob, target: str, st: MeshState, keys, was) -> MeshState | None 
             or not now[k].shape == old[k].shape == theirs[k].shape for k in keys):    # "__TOPO__", topology keys
         for k in keys:
             i = np.flatnonzero(old[k] != now[k])
+            if k == POSITION_KEY:
+                if not np.array_equal(theirs[k][i], old[k][i]):
+                    continue            # that object moved these points since: put on them, it's a shape nobody made
+                oh = _REG.history_for(owner)
+                if oh is not None and (ost.own is None or ost.own[0] != oh.cursor):
+                    ost.own = oh.cursor, theirs[k].copy()
             ost._ensure(k)[i] = now[k][i]       # its own copy where a step holds the array (#497)
         return ost
     h = _REG.history_for(owner)
@@ -1928,6 +1934,11 @@ def _crossings(h, pos: int, states: dict, movers, at: dict):
     es, fwd = h.entries, pos > h.cursor
 
     def cross(to):
+        for m in movers:                # linked to this mesh again: its steps go on from it, not from the one it left
+            ob, st = find_object(m), states[m]
+            ost = _STATES.get(datarec._MESH_OWNER.get(ob.data.as_pointer())) if ob is not None else None
+            if ost not in (None, st) and ost.counts == st.counts and datarec._goes_on(h, ost, st):
+                st.arrays[POSITION_KEY] = ost.light[POSITION_KEY].copy()
         at.update(cursor=h.cursor, states=states, held={m: states[m].to_snapshot() for m in movers})
         return at["cursor"], h.goto(to, states, join_hook=_join_hook)
     sw = [i for i in range(min(h.cursor, pos), max(h.cursor, pos)) if datarec.is_switch(es[i].meta)]

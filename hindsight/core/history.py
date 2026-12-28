@@ -65,7 +65,7 @@ class MeshState:
     """Current recorded state of ONE datablock (the baseline shown at the cursor): mesh channels
     for meshes, plus the values data adapters record ((adapter, path) -> value)."""
 
-    __slots__ = ("counts", "_arrays", "removed", "values", "snaps", "_topo")
+    __slots__ = ("counts", "_arrays", "removed", "values", "snaps", "_topo", "own")
 
     def __init__(self, counts: dict, arrays: dict, values: dict | None = None):
         self.counts = dict(counts)
@@ -74,6 +74,7 @@ class MeshState:
         self.removed = set()          # keys whose attribute must be deleted from the mesh
         self.values = dict(values or {})   # (adapter, path) -> value; absent = MISSING
         self.snaps = {}               # uid -> Snapshot carried by crossed data steps (objects to recreate)
+        self.own = None               # (cursor, points) before another object's steps were put on this shared mesh
 
     # ------------------------------------------------------------------ arrays (R069)
     @property
@@ -366,7 +367,7 @@ class History:
             pos = cur + n if forward else cur - n       # short of pos: beside a step that can't be read (step)
             for t in [t for t in changed if t in states]:
                 e = self._not_its(t, cur, pos, states[t])
-                if e is None:
+                if e is None or self._from_own(t, cur, pos, states[t]):
                     continue
                 new = self._anew(t, pos)
                 self.wrong = e.seq, new is not None
@@ -395,6 +396,19 @@ class History:
             if e.sums[forward] is not None:
                 return None if p is None or crc32(p) == e.sums[forward] else e
         return None
+
+    def _from_own(self, target: str, cur: int, pos: int, st) -> bool:
+        """st held another object's steps on the shared mesh: the jump starts from the points it had before them."""
+        if st.own is None or st.own[0] != cur:
+            return False
+        mine = MeshState({}, {})
+        mine.set_snapshot(st.to_snapshot())
+        mine.arrays[POSITION_KEY] = st.own[1].copy()
+        self.cross(range(cur, pos) if pos > cur else range(cur - 1, pos - 1, -1), {target: mine}, None, {})
+        if self._not_its(target, cur, pos, mine) is not None:
+            return False
+        st.arrays[POSITION_KEY] = mine.arrays[POSITION_KEY]
+        return True
 
     def _anew(self, target: str, pos: int):
         """target's mesh at pos from the nearest whole one in this history; None: there is none, or it isn't right either."""
