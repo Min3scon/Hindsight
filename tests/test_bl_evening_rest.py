@@ -423,11 +423,25 @@ def group_on_s():
     D.objects["S"].modifiers.new("G", "NODES").node_group = D.node_groups["Ng"]
 
 
+def test_hidden_after_a_scene_came_back():
+    """The jump that brings a scene back gives every object's Hidden its view layer: no step; hiding one right after is one."""
+    for name in ("O", "S"):
+        run(material, scene, how="press", seeds=(1,), tls=("own",))
+        for k in (0, 1):
+            goto("own", k)
+        had = {u: list(v) for u, v in steps().items()}
+        D.objects[name].hide_set(True)
+        datarec.finish_operation("Hide")
+        look()
+        now, u = steps(), runtime.reg().history_for(idmap.uid_of(D.objects[name])).uid
+        assert len(now[u]) == len(had[u]) + 1 and all(now[x] == v for x, v in had.items() if x != u) and now[u][:len(had[u])] == had[u], (name, had, now)
+
+
 if __name__ == "__main__":
     datarec._now = lambda: CLOCK[0]
     for t in (test_unused_material, test_unused_text, test_dragged, test_there_and_back, test_escape, test_press_without_a_move,
               test_rename_after_a_slider_move, test_object_alone, test_move_reads_nothing, test_drag_over_moves_reads_nothing,
               test_node_group_of_an_object_taken_away, test_node_group_in_a_material, test_changed_by_somebody_else_during_a_drag, test_made_at_the_release_then_walked,
-              test_group_changed_between_two_drags):
+              test_group_changed_between_two_drags, test_hidden_after_a_scene_came_back):
         H.run(t)
     H.finish()
