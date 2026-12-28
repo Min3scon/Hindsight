@@ -1308,6 +1308,13 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
 
     def place(h, step):
         nonlocal op_first, behind
+        if behind:           # Global: the others stay as they are on screen, at the place before this one (runtime.after_later)
+            behind, was_group, rt.OP_GROUP[0] = False, rt.OP_GROUP[0], (own := group or [op_first])
+            try:
+                rt.after_later(None, idmap.find(step.target), step.label)
+            finally:
+                rt.OP_GROUP[0] = was_group
+            op_first, step.seq = own[0], rt.reg().new_seq()
         if op_first is None:
             op_first = step.seq
             _RECENT.clear()  # #731: a new place in Global: no step before it is continued
@@ -1315,12 +1322,6 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
                 group[0] = op_first
         else:
             step.extra = dict(step.extra or {}, op=op_first)
-        if behind:           # Global: the others stay as they are on screen, in this place (runtime.after_later)
-            behind, was_group, rt.OP_GROUP[0] = False, rt.OP_GROUP[0], [op_first]
-            try:
-                rt.after_later(None, idmap.find(step.target), step.label)
-            finally:
-                rt.OP_GROUP[0] = was_group
         at = h.cursor
         if not h.push(step):
             steps.append(h.step(len(h.entries) - 1))
@@ -2500,15 +2501,14 @@ def _on_undo(direction: str):
         if (diff or mesh_step is not None) and h is not None and h.uid not in moved and not kept:
             # the direction Blender went first: after a step that returned to an earlier state,
             # both neighbours can match
-            order = ((h.cursor, False), (h.cursor - 1, True)) if direction == "redo" or framed else \
-                ((h.cursor - 1, True), (h.cursor, False))
-            for idx, inverse in order:
+            for idx, inverse in globaltl.beside(h, direction == "redo" or framed):
                 d = -1 if inverse else 1
                 if _switch_of(h, idx, idx + d):
                     idx += d            # D231: the switch its operation recorded with it is crossed with it
                 near = h.step(idx)
                 if near is not None and _step_matches(near, uid, diff, mesh_step, st, inverse):
-                    h.cursor = idx if inverse else idx + 1
+                    stood, h.cursor = h.cursor, idx if inverse else idx + 1
+                    globaltl.take_along(rt.reg(), h, stood)
                     if _switch_of(h, h.cursor - inverse, idx):
                         h.cursor += d
                     moved.add(h.uid)

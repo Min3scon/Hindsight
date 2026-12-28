@@ -18,7 +18,7 @@ from ..core.registry import Registry, new_uid
 from ..core.step import SNAPSHOTS_KEY, WALL, is_unknown, is_wall, old_size, step_to_bytes, unpacked_size, with_encoding
 from ..core.store import Packer
 from ..core.types import (
-    DataChange, JOURNAL_CODEC, SETTINGS, Entry, Snapshot, Step, DATA, DELTA, JOIN, TOPO, CHANNEL_TYPES, split_key, key_width,
+    DataChange, JOURNAL_CODEC, MISSING, SETTINGS, Entry, Snapshot, Step, DATA, DELTA, JOIN, TOPO, CHANNEL_TYPES, split_key, key_width,
     key_dtype, MASK_KEY,
 )
 from . import adapters, datarec, filtering, guard, idmap, log, meshio, multires, rigmark
@@ -1163,14 +1163,14 @@ def commit(obj, label: str | None = None, mode: str | None = None, full: bool = 
         # Native undo / redo / F9 redo moved the mesh onto a neighbouring recorded state. The
         # direction Blender went is tried first: after a step that returned to an earlier state,
         # both neighbours can match.
-        prev, nxt = (h.cursor - 1, True, -1), (h.cursor, False, 1)
-        for idx, inverse, move in ((nxt, prev) if UNDO_DIRECTION[0] == "redo" else (prev, nxt)):
+        for idx, inverse in globaltl.beside(h, UNDO_DIRECTION[0] == "redo"):
             near = h.step(idx)
             if near is not None and _inverse_matches(step, near, st, inverse):
-                h.cursor += move
+                stood, h.cursor = h.cursor, idx if inverse else idx + 1
                 UNDO_MOVES[0] += 1
                 _apply_to_state(st, step)
-                _journal("CURSOR", {"hist": h.uid, "cursor": h.cursor})
+                for x in (h, *globaltl.take_along(_REG, h, stood)):
+                    _journal("CURSOR", {"hist": x.uid, "cursor": x.cursor})
                 tag_redraw_all()
                 return None
         if uid in _WROTE and mode in RECORD_MODES:
@@ -2630,6 +2630,29 @@ def step_list(context, around: int = 12) -> list:
     return out
 
 
+_CAME: dict = {}        # place N -> the "Back to step N" step_back left it from: step_forward goes on after that one
+
+
+def _beside_place(context, info, delta: int) -> int:
+    """The place step_back and step_forward go to: as globaltl.beside has it for Blender's own undo."""
+    pos, h = info["pos"], history_of(_ctx_active(context))
+    if _CAME.get("seq") != _REG.next_seq:
+        _CAME.clear()
+        _CAME["seq"] = _REG.next_seq
+    if delta > 0:
+        return _CAME.get(pos, pos) + delta
+    if not pos:
+        return -1
+    groups = _groups(_visible_uids()) if info["global"] else [[(e.seq, h.uid, i)] for i, e in enumerate(h.entries)]
+    entry = lambda g: _REG.histories[g[0][1]].entries[g[0][2]]
+    back = globaltl.back_number(entry(groups[pos - 1]))
+    if back is None:
+        return pos + delta
+    n = sum(globaltl._group_key(entry(g)) <= back for g in groups[:pos - 1])
+    _CAME[n] = pos
+    return n + delta
+
+
 def step(context, delta: int) -> bool:
     if not stroke_running() and not _movie_locked(context):    # goto makes these steps first: one back counts from them
         end_paused(now=True)
@@ -2637,7 +2660,7 @@ def step(context, delta: int) -> bool:
     info = scrub_info(context)
     if info is None or info["locked"]:
         return False
-    new = info["pos"] + delta
+    new = _beside_place(context, info, delta)
     if new < 0 or new > info["len"]:
         return False
     goto(context, new, final=True)
@@ -3815,6 +3838,78 @@ def turn_off(context, obj) -> None:
 BACK_LABEL = globaltl.BACK_LABEL
 
 
+_BACK = [None]          # while after_recovered runs: (the name of the Back steps, place N's number, their OP_GROUP)
+
+
+def _back_to(h) -> tuple:
+    """The name and the number of the place on screen. A Back is the place it went back to."""
+    if use_global(bpy.context):
+        groups = _groups(vis := _visible_uids())
+        pos = _position(vis, groups)
+        e = _REG.histories[groups[pos - 1][0][1]].entries[groups[pos - 1][0][2]] if pos else None
+    else:
+        pos = h.cursor
+        e = h.entries[pos - 1] if pos else None
+    if e is not None and (back := globaltl.back_number(e)) is not None:
+        return e.meta.get("label"), back
+    return f"Back to step {pos}", globaltl._group_key(e) if e is not None else 0
+
+
+def _back_steps(h, stood: int, states: dict, kept: dict) -> int:
+    """h was played to its end in memory (states): a step of its own leads from there back to where it stood (kept), whole and
+    from the states alone, so that the change after it is an ordinary step. 0: it can't be told apart (Multires, a change of mesh)."""
+    name, number, group = _BACK[0]
+    if any(multires.MR_KEY in x.light or m in multires._BASE for m, (x, *_) in kept.items()) or states.keys() != kept.keys():
+        return 0
+    steps = []
+    for m, (st, snap, values) in kept.items():
+        changes = datarec._diff(st.values, values)
+        if ("rna", "data") in changes or MISSING in changes.get(("scene", datarec.adapters.SCENE_NAME), ()):
+            return 0
+        made = Step(seq=0, label=name, mode="OBJECT", target=m, time=time.time(), kind=DATA, records=[], extra={})
+        end = st.to_snapshot()
+        if end.counts or snap.counts:
+            keys = [*snap.arrays, *(k for k in end.arrays if k not in snap.arrays)]
+            pairs = [(k, end.arrays.get(k), snap.arrays.get(k)) for k in keys]
+            differ = [(k, a, b) for k, a, b in pairs if a is not b and (a is None or b is None or a.size != b.size or a.dtype != b.dtype
+                      or not np.array_equal(view_bits(a), view_bits(b)))]
+            if end.counts != snap.counts or any(k in meshio.TOPO_KEYS or a is not None and b is not None and a.size != b.size for k, a, b in differ):
+                made.kind, made.before, made.after = TOPO, end, snap
+            elif differ:
+                made.kind = DELTA
+                made.deltas = [d for k, a, b in differ if (d := D.diff(k, np.zeros_like(b) if a is None else a, np.zeros_like(a) if b is None else b,
+                                                                      (a is not None, b is not None))) is not None]
+        by: dict = {}
+        for (a, path), ch in changes.items():
+            by.setdefault(a, {})[path] = ch
+        made.records = [datarec.DataChange(a, m, ch) for a, ch in sorted(by.items())]
+        was, now = ((x if isinstance(x, (list, tuple)) else ()) for x in changes.get(("scene", "objects"), ((), ())))
+        if snaps := {o: st.snaps[o] for o in sorted(set(was) ^ set(now)) if o in st.snaps}:
+            made.extra["_snapshots"] = snaps
+        if made.kind != DATA or made.records:
+            steps.append(made)
+    # nothing differs (the later steps undid each other): the place is there all the same, with its number
+    for made in steps or [Step(seq=0, label=name, mode="OBJECT", target=h.members[0], time=time.time(), kind=DATA, records=[], extra={})]:
+        own = h.entries[stood - 1] if stood else None
+        here = globaltl.back_number(own) if own is not None else 0
+        if here != number and globaltl.cursor_at(h, number) != stood:      # moved on its own: its own place
+            made.extra["back"] = globaltl._group_key(own) if here is None else here
+        else:
+            made.extra["back"] = number
+        was_group, OP_GROUP[0] = OP_GROUP[0], group
+        try:
+            _number(made)
+        finally:
+            OP_GROUP[0] = was_group
+        at = h.cursor
+        h.push(made)
+        _journal("STEP", {"hist": h.uid, "at": at}, step_payload(h.entries[-1]))
+    for m, (st, snap, values) in kept.items():
+        st.set_snapshot(snap)
+        st.values = dict(values)
+    return max(1, len(steps))
+
+
 def after_recovered(h, label: str | None = None, force: bool = False, back: str = globaltl.BACK_LABEL) -> int:
     """#496: a script in the background changed h's objects while the steps that came back after a crash are ahead: the
     change goes after them. With global history all of them go to their end, like a change made without Hindsight."""
@@ -3827,6 +3922,7 @@ def after_recovered(h, label: str | None = None, force: bool = False, back: str 
     hists.sort(key=lambda x: (x is h, not datarec.is_scene_state(x.members[0])))
     was = OP_GROUP[0]
     going, _GOING[0] = _GOING[0], True
+    was_back, _BACK[0] = _BACK[0], (*_back_to(h), [None]) if back == BACK_LABEL else None
     OP_GROUP[0] = was or [None]     # one global position: the change, and the others as they were on screen with it
     try:
         for x in hists:
@@ -3835,7 +3931,7 @@ def after_recovered(h, label: str | None = None, force: bool = False, back: str 
                 branch_in_memory(x)
             n += commit_paused(x, name, True)
     finally:
-        OP_GROUP[0], _GOING[0] = was, going
+        OP_GROUP[0], _GOING[0], _BACK[0] = was, going, was_back
     return n
 
 
@@ -3933,6 +4029,8 @@ def _commit_paused(h, label, always, waits) -> int:
         for m, st in states.items():
             if multires.MR_KEY in st.light:
                 multires.rebase(m, st.light[multires.MR_KEY])
+        if _BACK[0] is not None:
+            n += _back_steps(h, was, states, kept)
         n += joinsep.record_members(h, found, states, label)
         for m in [m for m in kept if m not in found and m in states]:       # deleted, and a linked copy has its mesh now: that
             o, snap = find_object(datarec._MESH_OWNER.get(datarec._MESH_OF.get(m)) or ""), kept[m][1]       # one stays as on screen

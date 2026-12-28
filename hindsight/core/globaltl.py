@@ -25,6 +25,46 @@ def _group_key(e) -> int:
     return int(op) if op is not None else e.seq
 
 
+def back_number(e):
+    """A "Back to step N" says in extra["back"] which place N was: the number of its operation (0: the start). Else None."""
+    extra = e.meta.get("extra") if isinstance(e.meta, dict) else None
+    return extra.get("back") if isinstance(extra, dict) else None
+
+
+def cursor_at(h, number, end=None) -> int:
+    """h's cursor at that place: how many of its steps (before end) were made up to then."""
+    return sum(_group_key(e) <= number for e in h.entries[:end])
+
+
+def beside(h, redo: bool) -> list:
+    """(index, inverse) of the steps Blender's undo or redo may have crossed from here, the likely one first. A Back stands where N
+    does: an undo there goes on from N, and a redo at N comes to the change after a Back to it."""
+    c, back = h.cursor, back_number(h.entries[h.cursor - 1]) if h.cursor else None
+    prev, nxt = [(c - 1, True)], [(c, False)]
+    if back is not None and (n := cursor_at(h, back, c - 1)):
+        prev.append((n - 1, True))
+    nxt += [(i + 1, False) for i in range(len(h.entries) - 2, c - 1, -1) if (k := back_number(h.entries[i])) is not None
+            and back_number(h.entries[i + 1]) is None and cursor_at(h, k, i) == c]
+    return nxt + prev if redo else prev + nxt
+
+
+def take_along(reg, h, was: int) -> list:
+    """Blender's undo or redo took h from cursor was over a Back to place N, or from N over it: who has a Back of the same
+    operation goes with it (it looks the same at both), or the slider would stand at neither. Returns them."""
+    lo, hi = sorted((was, h.cursor))
+    if hi - lo < 2 or (at := next((i for i in (hi - 1, hi - 2) if back_number(h.entries[i]) is not None), None)) is None:
+        return []
+    key, went = _group_key(h.entries[at]), []
+    for x in reg.histories.values():
+        j = next((i for i, e in enumerate(x.entries) if _group_key(e) == key and back_number(e) is not None), None) if x is not h else None
+        if j is not None:
+            n = cursor_at(x, back_number(x.entries[j]), j)
+            if x.cursor == (j + 1 if h.cursor < was else n):
+                x.cursor = n if h.cursor < was else j + 1
+                went.append(x)
+    return went
+
+
 _FIRST = operator.itemgetter(0)
 
 
