@@ -112,7 +112,7 @@ def restore(obj, arr) -> None:
     """Put the snapshot's mesh on the object: libraries.load, then user_remap. The object keeps its
     mesh's name, its materials (the load brings copies of them: they are put back and dropped) and its
     modifiers. Not in Sculpt Mode (the caller leaves it first)."""
-    from . import idmap
+    from . import datarec, idmap
     raw = unpack(arr)
     old = obj.data
     name = old.name
@@ -132,8 +132,13 @@ def restore(obj, arr) -> None:
     for i, m in enumerate(mats):                  # the load made copies of the materials: use the originals
         if i < len(new.materials):
             new.materials[i] = m
+    was, now = old.as_pointer(), new.as_pointer()
     old.user_remap(new)
     bpy.data.meshes.remove(old)
+    # the same mesh at another address: taken for another one, its next change was read into the state and made no step
+    datarec._MESH_OF.update({u: now for u, at in datarec._MESH_OF.items() if at == was})
+    if was in datarec._MESH_OWNER:
+        datarec._MESH_OWNER[now] = datarec._MESH_OWNER.pop(was)
     new.name = name
     if uid is not None:     # #104: and its id (one from an older snapshot is another mesh to Record everything)
         new[idmap.UID_PROP] = uid

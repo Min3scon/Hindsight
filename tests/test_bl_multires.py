@@ -386,6 +386,35 @@ def test_record_everything_keeps_an_object_mode_change():
     print("PASS test_record_everything_keeps_an_object_mode_change")
 
 
+def test_a_change_after_a_jump_over_a_visit_is_a_step():
+    """A jump over a visit's step puts the mesh in a new datablock. That was taken for another mesh: the next change in
+    Object Mode was read into the baseline and made no step."""
+    from hindsight.bl import datarec
+    for way in ([0], [0, 1], [0, 2]):
+        ob, states = start()
+        states.append(visit(ob, 1))
+        settle(ob)
+        states.append(move(ob, 1.0))
+        for pos in way:
+            runtime.goto(C, pos)
+            runtime._tick_once()
+            datarec.tick()          # the timer alone: nothing marks the object as changed
+        n = way[-1]
+        states[n + 1:] = [move(ob, x) for x in (-0.5, 0.25, 0.125)]
+        want = ["Multires Sculpt", "Change"][:n] + ["Change"] * 3
+        assert labels(ob) == want, (way, labels(ob))
+        order = [*range(n + 3, -1, -1), *range(1, n + 4)]
+        check_positions(ob, states, order)
+        path = os.path.join(TMP, "after.blend")
+        bpy.ops.wm.save_as_mainfile(filepath=path)
+        bpy.ops.wm.open_mainfile(filepath=path)
+        prefs.FORCE["record_multires"] = True
+        ob = bpy.data.objects[NAME]
+        assert labels(ob) == want, (way, labels(ob))
+        check_positions(ob, states, order)
+    print("PASS test_a_change_after_a_jump_over_a_visit_is_a_step")
+
+
 def test_a_jump_ends_before_a_damaged_multires_step():
     """#309: a Multires step with a mesh beside its snapshot that doesn't add up can't be crossed. The jump stops there:
     its stop just past that step is never got to, and the jump called itself until Python gave up."""
@@ -590,7 +619,8 @@ if __name__ == "__main__":
               test_stroke_before_the_baseline_settles_stays_in_the_step, test_a_jump_keeps_the_meshs_id,
               test_record_everything_takes_no_mesh_step_after_a_visit, test_record_everything_keeps_an_object_mode_change,
               test_a_jump_ends_before_a_damaged_multires_step,
-              test_a_long_jump_restores_one_snapshot, test_jumps_in_sculpt_mode_over_an_object_mode_change):
+              test_a_long_jump_restores_one_snapshot, test_jumps_in_sculpt_mode_over_an_object_mode_change,
+              test_a_change_after_a_jump_over_a_visit_is_a_step):
         H.run(t)
     prefs.FORCE["record_multires"] = None
     H.finish()
