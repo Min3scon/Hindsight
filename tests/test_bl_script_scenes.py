@@ -233,6 +233,7 @@ if __name__ == "__main__":
     datarec._now = lambda: CLOCK[0]
     for t in (test_every_kind_is_one_step_at_once, test_forward_over_the_making, test_a_scene_blenders_undo_brings_is_no_new_one,
               test_two_scenes_are_two_steps, test_deleted_by_a_script, test_ctrl_z_makes_no_step,
-              test_made_while_the_slider_stands_in_the_past, test_save_and_open_and_a_scene_at_once, test_switched_off_and_on):
+              test_made_while_the_slider_stands_in_the_past, test_save_and_open_and_a_scene_at_once, test_switched_off_and_on,
+              test_work_in_a_scene_ctrl_z_brought_back, test_work_in_a_scene_from_before_recording):
         H.run(t)
     H.finish()
