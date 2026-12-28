@@ -59,7 +59,7 @@ def drop_second_copies(imported=None) -> None:
         return bool(own)
     if imported is None:
         text = bpy.data.texts.get(persistence.TEXT_NAME)
-        held = text is not None and drop(text, persistence.OWN_PROPS)
+        held = text is not None and drop(text, (*persistence.OWN_PROPS, *persistence._aside(text)))
         if not held and tuple(bpy.data.version) >= (5, 0, 0):
             return          # not from Blender 4, and no build without this saved it: no pass over every datablock
         imported = (idb for c in idmap.COLLECTIONS for idb in getattr(bpy.data, c, ()))

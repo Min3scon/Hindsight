@@ -51,6 +51,7 @@ UNREADABLE_TEXT = ("The saved history could not be read, so it was not loaded. Y
                    "The unreadable copy was kept as '{name}'")
 UNREADABLE_EMBED_TEXT = ("The history stored in this .blend could not be read, so it was not loaded. "
                          "It is kept in the file in case it can be recovered")
+ASIDE_TEXT = "Older steps of '{obj}' are kept in this file, but they can't be shown beside its newer ones"
 DAMAGED_TEXT = "{lost} damaged step{s} of '{obj}' could not be loaded. The {kept} steps before them are fine"
 DAMAGED_PART_TEXT = ("{lost} step{s} of '{obj}' could not be kept because part of its history is damaged. "
                      "The {kept} steps next to where it was saved are fine")
@@ -902,9 +903,7 @@ def on_save_pre(*args, turning_off=False) -> None:
     reg = runtime.reg()
     if _unread(text := bpy.data.texts.get(TEXT_NAME)):      # still not read, whatever the reason: it stays in the file
         key = next(k for k in (PARTS_PROP, DATA_PROP, DATA_BIN_PROP) if k in text)
-        to = UNREADABLE_PARTS_PROP if key == PARTS_PROP else UNREADABLE_PROP
-        text.pop(to, None)
-        text[to] = text.pop(key)
+        _set_aside(text, key)
         _warn_once(UNREADABLE_EMBED_TEXT, "ERROR")
     try:
         _bridge_paused(reg)
@@ -1055,6 +1054,43 @@ def _holds_history(text) -> bool:
     """The Text holds a saved history: format 5's parts, or a format 1 to 4 history (not format 5's stub)."""
     return (PARTS_PROP in text or DATA_BIN_PROP in text
             or (DATA_PROP in text and text[DATA_PROP] != persist.STUB))
+
+
+def _aside(text) -> list:
+    return [k for k in text.keys() if k.startswith((UNREADABLE_PARTS_PROP, UNREADABLE_PROP))]
+
+
+def _set_aside(text, key) -> None:
+    """Under a name of its own: an unreadable history never replaces another one."""
+    to = UNREADABLE_PARTS_PROP if key == PARTS_PROP else UNREADABLE_PROP
+    text[next(n for n in itertools.chain([to], (f"{to}_{i}" for i in itertools.count(2))) if n not in text)] = text.pop(key)
+
+
+def _aside_back(text, reg, keys):
+    """The histories earlier openings couldn't read, where they can be read now, for every object without newer steps.
+    Old and new steps of one object are never joined: nothing says that its shape between them is the same."""
+    for key in keys:
+        v = text[key]
+        try:
+            old = (persist.registry_from_format5(v.get("index"), v.get("index_copy"), lambda u, i, v=v: (v.get(u) or {}).get(str(i)))
+                   if key.startswith(UNREADABLE_PARTS_PROP) else
+                   persist.registry_from_bytes(binascii.a2b_base64(v) if isinstance(v, str) else v))
+        except Exception:
+            continue            # not by this version either: it stays
+        old.histories = {u: h for u, h in old.histories.items() if h.entries}       # (without those taken from it before)
+        if reg is None:
+            reg = old
+        else:
+            _take_folder_histories(reg, old)
+        left = [h for h in old.all() if reg.histories.get(h.uid) is not h]
+        if not left:
+            del text[key]
+            continue
+        _note("WARNING", ASIDE_TEXT.format(obj=_obj_name(left[0].members)))
+        if hasattr(v, "keys"):      # shortcut: format 4's bytes stay whole, so a reset object gets its old steps back there
+            for u in old.histories.keys() - {h.uid for h in left}:
+                del v[u]
+    return reg
 
 
 def _unread(text) -> bool:
@@ -1384,12 +1420,7 @@ def _load_registry(path: str, text):
         except Exception as e:
             runtime.log.error_once(("embed_unreadable", str(e)), f"embedded history unreadable: {e}", e)
             with contextlib.suppress(Exception):
-                v = text[key]
-                if UNREADABLE_PROP in text:
-                    # Blender cuts bytes at the first zero when it replaces a bytes property: a new one only
-                    del text[UNREADABLE_PROP]
-                text[UNREADABLE_PROP] = v           # keep the data, out of the way
-                del v, text[key]
+                _set_aside(text, key)       # keep the data, out of the way
             _note("ERROR", UNREADABLE_EMBED_TEXT)
         return None
 
@@ -1435,9 +1466,7 @@ def _load_registry(path: str, text):
                 for g, k, b in taken:
                     g[k] = b
             with contextlib.suppress(Exception):
-                if UNREADABLE_PARTS_PROP in text:
-                    del text[UNREADABLE_PARTS_PROP]
-                text[UNREADABLE_PARTS_PROP] = text.pop(PARTS_PROP)      # kept, out of the way of the next save
+                _set_aside(text, PARTS_PROP)        # kept, out of the way of the next save
             _note("ERROR", UNREADABLE_EMBED_TEXT)
             return None
         _UNLISTED[0] = any(hasattr(g, "keys") and g.keys() for g in group.values())
@@ -1663,7 +1692,13 @@ def on_load_post(*args) -> None:
     older_copy = _may_be_older_copy(text, bpy.app.version, tuple(bpy.data.version))
     older_there = older_copy or _may_be_older_copy(text, (4,), tuple(bpy.data.version))      # when Blender 4.5 opens it
     _UNLISTED[0] = False
+    aside = _aside(text) if text is not None and _same_path(_handler_path(args), path) else ()      # (not in an autosave)
     reg = _load_registry(path, text)
+    if aside and not _PROTECT["embed"] and (back := _aside_back(text, reg, aside)) is not reg:
+        reg, _J["unsaved"] = back, False
+        runtime.load_notes[:] = [n for n in runtime.load_notes if n[1] != NO_PARTS_TEXT]
+    if reg is None and text is not None and _aside(text):
+        runtime.reg().next_seq = int(time.time())       # new steps lie behind those nobody could read, if they come back
     if text is not None and not _PROTECT["embed"]:
         text.pop(KEPT_PROP, None)
     if older_copy:

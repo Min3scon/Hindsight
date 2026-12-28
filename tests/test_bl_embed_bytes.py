@@ -125,13 +125,13 @@ def test_damaged_bytes_are_kept_aside(older=None):
     bpy.ops.wm.open_mainfile(filepath=p)
     text = bpy.data.texts[persistence.TEXT_NAME]
     assert runtime.history_of(bpy.data.objects["E"]) is None
-    assert persistence.UNREADABLE_PROP in text and bytes(text[persistence.UNREADABLE_PROP]) == bytes(raw)
+    kept = [bytes(text[k]) for k in persistence._aside(text)]
+    assert kept == ([older] if older is not None else []) + [bytes(raw)], [len(b) for b in kept]
     assert persistence.DATA_BIN_PROP not in text
 
 
-def test_damaged_bytes_replace_an_older_unreadable_copy_whole():
-    # a copy kept aside earlier is replaced by the new one in full (Blender would cut a replaced bytes
-    # property at its first zero byte)
+def test_damaged_bytes_never_replace_an_older_unreadable_copy():
+    # a copy kept aside earlier stays, and the new one is kept whole beside it (#1109)
     test_damaged_bytes_are_kept_aside(older=b"old\x00copy")
 
 
@@ -146,6 +146,6 @@ def test_file_is_smaller():
 
 if __name__ == "__main__":
     for t in (test_saved_as_bytes_and_read_back, test_older_builds_text_still_opens, test_text_wins_when_both_are_there,
-              test_damaged_bytes_are_kept_aside, test_damaged_bytes_replace_an_older_unreadable_copy_whole, test_file_is_smaller):
+              test_damaged_bytes_are_kept_aside, test_damaged_bytes_never_replace_an_older_unreadable_copy, test_file_is_smaller):
         H.run(t)
     H.finish()

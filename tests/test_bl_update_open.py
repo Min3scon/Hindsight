@@ -95,6 +95,78 @@ def test_a_history_that_cant_be_read_stays_in_the_file():
     assert {e.seq: e.kind for h in reg.all() for e in h.entries} == old
 
 
+def unreadable_once(path):
+    """The file is opened by a version that can't read the history in it."""
+    real = persistence.persist.registry_from_format5
+
+    def fail(*_a):
+        raise ValueError("planted")
+    persistence.persist.registry_from_format5 = fail
+    try:
+        bpy.ops.wm.open_mainfile(filepath=path)
+    finally:
+        persistence.persist.registry_from_format5 = real
+    assert not steps() and ("ERROR", persistence.UNREADABLE_EMBED_TEXT) in runtime.load_notes, runtime.load_notes
+
+
+def strokes_on(name, *seeds):
+    ob = bpy.data.objects.get(name) or H.make_mesh(500, name=name)
+    H.enter(ob, "SCULPT")
+    for i in seeds:
+        H.fake_stroke(ob, i)
+        H.commit(ob)
+    H.enter(ob, "OBJECT")
+
+
+
+def test_an_unreadable_history_comes_back_at_the_next_opening():
+    """Nothing done meanwhile; saved; then a version that can read it: every step is back, and what is made then too."""
+    _ob, path, old = off_and_closed_on("again")
+    unreadable_once(path)
+    bpy.ops.wm.save_mainfile()
+    assert in_file(path) == old and not persistence._aside(bpy.data.texts[persistence.TEXT_NAME]), (old, steps())
+    assert not [t for s, t in runtime.load_notes if s != "INFO"], runtime.load_notes
+    strokes_on("S", 30, 31)
+    now = steps()
+    assert old.items() < now.items()
+    bpy.ops.wm.save_mainfile()
+    assert in_file(path) == now
+
+
+def test_an_unreadable_history_comes_back_beside_newer_steps():
+    """Another object was worked on meanwhile: both histories are there, the old numbers lie before the new ones."""
+    _ob, path, old = off_and_closed_on("beside")
+    unreadable_once(path)
+    strokes_on("T", 40, 41)
+    new = steps()
+    bpy.ops.wm.save_mainfile()
+    assert min(new) > max(old), (old, new)
+    assert old.items() <= in_file(path).items() and new.items() <= steps().items(), (old, new, steps())
+    strokes_on("T", 42)
+    now = steps()
+    bpy.ops.wm.save_mainfile()
+    assert in_file(path) == now
+
+
+def test_two_unreadable_histories_are_both_kept():
+    """The same object went on both times: its newest steps stay, the two older histories stay in the file, and it is said."""
+    _ob, path, old = off_and_closed_on("two")
+    for seed in (50, 60):
+        unreadable_once(path)
+        strokes_on("S", seed, seed + 1)
+        new = steps()
+        bpy.ops.wm.save_mainfile()
+    for _again in range(2):
+        assert in_file(path) == new, (new, steps())
+        assert ("WARNING", persistence.ASIDE_TEXT.format(obj="S")) in runtime.load_notes, runtime.load_notes
+        text = bpy.data.texts[persistence.TEXT_NAME]
+        kept = [text[k] for k in persistence._aside(text)]
+        regs = [persistence.persist.registry_from_format5(g.get("index"), g.get("index_copy"), lambda u, i, g=g: g[u].get(str(i)))
+                for g in kept]
+        assert len(regs) == 2 and {e.seq: e.kind for h in regs[0].all() for e in h.entries} == old, len(regs)
+        bpy.ops.wm.save_mainfile()
+
+
 def test_turning_off_a_file_never_saved_keeps_its_steps():
     H.fresh()
     ob = H.make_mesh(500, name="S")
