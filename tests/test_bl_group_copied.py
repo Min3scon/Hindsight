@@ -282,11 +282,11 @@ TYPED = {
 
 def typed_stays(name):
     """What a person types into a keyed group nobody uses is a step of its own (#1021), and no jump writes the recorded number over it:
-    one place back, over that step, the number is the one before; only typed where the slider stands back, it stays through the jump."""
+    one place back, over that step, the number is the one before, also when it was typed where the slider stands back."""
     got = typed_there(41, **TYPED[name])
     if name == "jump_leaves_it_unused":     # (in the file its curve plays)
         got[3] = 0.77
-    assert got == [0.77 if name == "second_jump" else 1.0, 0.77, 0.77, 0.77, True, 0], got
+    assert got == [1.0, 0.77, 0.77, 0.77, True, 0], got
 
 
 for _n in TYPED:

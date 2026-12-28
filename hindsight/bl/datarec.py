@@ -711,14 +711,15 @@ def marked() -> set:
     return set(_MARKED)
 
 
-def look(moves=None) -> None:
-    """#1021: of what is _MARKED, what a jump of these (history, position) writes (None, a save: all, for a second at most) waits to be a step if it changed."""
-    end, ids = time.perf_counter() + 1, {m for h, _p in moves or () for m in h.members}
+def look(moves=None, most=1) -> None:
+    """#1021: of what is _MARKED, what a jump of these (history, position) writes (None: all, what is at hand first, for so many seconds at most) waits to be a step if it changed."""
+    end, ids = time.perf_counter() + most, {m for h, _p in moves or () for m in h.members}
     steps = [h.entries[i].step or h.step(i) for h, p in moves or () if _MARKED for i in range(len(h.entries))[min(h.cursor, p):max(h.cursor, p)]]
     for x in {k.split(":")[1].split("|")[0] for s in steps if s for r in s.records for k in getattr(r, "changes", ()) if ":" in k}:     # a body's, a material's id
         ids |= {x, adapters.material_changed(idmap.find(x))}
     with idmap.frame():
-        for u in sorted(marked() if moves is None else marked() & ids):
+        hand = _at_hand() if moves is None else ()
+        for u in sorted(marked() if moves is None else marked() & ids, key=lambda u: (u not in hand, u)):
             if moves is None and time.perf_counter() > end:
                 break
             _MARKED.discard(u)
@@ -730,7 +731,7 @@ def look(moves=None) -> None:
 def look_now() -> None:
     """#1021: before Blender's undo, which takes every value over as known: what is _MARKED and changed is a step first."""
     had = set(_DIRTY)
-    look()
+    look(most=0.05)         # the rest stays marked: a step later (_on_undo)
     if new := _DIRTY.keys() - had:
         commit(uids=new)
     _BACK.update(_MARKED)
