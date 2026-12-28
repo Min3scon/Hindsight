@@ -1445,6 +1445,14 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
             if is_scene:
                 _BODY_DIRTY.clear()
             return
+        for sc in _scene_uids_in(tracked) if isinstance(idb, bpy.types.Object) else ():
+            # #532: its undone deletion is still ahead in the list, yet it is there and goes on: a step says so first
+            hs = rt.reg().history_for(sc)
+            if hs is not None and any(r.changes.get(f"body:{uid}", (0, 0))[1] is MISSING for i in range(hs.cursor, len(hs.entries))
+                                      for r in getattr(hs.step(i), "records", None) or ()) and rt.to_end(hs):
+                was, label = label, "Undo in Blender"
+                one(sc)
+                label = was
         by_adapter: dict = {}
         for (a, path), ch in changes.items():
             by_adapter.setdefault(a, {})[path] = ch
