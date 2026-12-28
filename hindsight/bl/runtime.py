@@ -3141,6 +3141,11 @@ def saved_prints() -> dict:
     for h in _REG.histories.values():
         if h.entries:
             uids.update(h.members)
+    with idmap.frame():
+        return _saved_prints(uids, tracked)
+
+
+def _saved_prints(uids, tracked) -> dict:
     out = {}
     for u in sorted(uids):
         ob = idmap.find(u) or find_object(u)

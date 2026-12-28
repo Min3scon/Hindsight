@@ -298,7 +298,8 @@ def note_unheld(gen) -> None:
     ids = np.empty(len(bpy.data.objects), dtype=np.intc)
     bpy.data.objects.foreach_get("session_uid", ids)
     if (top := int(ids.max(initial=0))) > _UNHELD_TOP[0]:
-        _UNHELD.update(o.session_uid for o in bpy.data.objects if o.session_uid > _UNHELD_TOP[0] and not o.users_collection)
+        with idmap.frame():
+            _UNHELD.update(o.session_uid for o in bpy.data.objects if o.session_uid > _UNHELD_TOP[0] and not users_collection(o))
         _UNHELD_TOP[0] = top
 
 
@@ -358,8 +359,9 @@ def _link_recorded(scene, ob, body, others=None) -> None:
 AGAIN: set = set()       # the objects this jump made again (#901: datarec.resolve_missing_refs)
 
 
-def _recreate_object(scene, uid, body, snap, others=None):
-    ob = idmap.find(uid)
+def _recreate_object(scene, uid, body, snap, others=None, here=True):
+    """here: whether an object of the file can carry uid (False saves the walk through the whole file)"""
+    ob = idmap.find(uid) if here else None
     if isinstance(ob, bpy.types.Object):    # #110: still in the file (a deleted scene left it): linked again
         _link_recorded(scene, ob, body, others)
         return ob
@@ -400,6 +402,7 @@ def _recreate_object(scene, uid, body, snap, others=None):
             datarec._MESH_OF[uid] = data.as_pointer()
     _MADE.add(uid)
     idmap.note(ob, uid)
+    idmap._own(uid, ob, ob.as_pointer())        # none carries it (above): claim needn't look for the owner that is gone
     AGAIN.add(uid)
     note_name(ob, body.get("name") or "Object")
     _link_recorded(scene, ob, body, others)

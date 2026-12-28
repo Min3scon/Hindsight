@@ -101,8 +101,9 @@ class SceneAdapter(Adapter):
             _queue_left_action(have[uid], recorded)
             _leave_scene(have[uid], own, unheld)
         made, others = [], _other_colls(idb) if want - set(have) else ()
+        here = {o.get(idmap.UID_PROP) for o in bpy.data.objects} if want - set(have) else ()
         for uid in sorted(want - set(have)):
-            ob = _recreate_object(idb, uid, recorded(f"body:{uid}"), recorded(f"snapshot:{uid}"), others)
+            ob = _recreate_object(idb, uid, recorded(f"body:{uid}"), recorded(f"snapshot:{uid}"), others, uid in here)
             if ob is not None:
                 made.append((ob, recorded(f"body:{uid}")))
         for ob, body in made:                       # parents after every object exists

@@ -221,22 +221,22 @@ def _journal_new(uid: str) -> None:
     rt._journal("META_EVERYTHING", {"uid": uid, "on": True, **({"default": True} if rt.reg().file_default else {})})
 
 
-def _track_new(uid: str) -> None:
+def _track_new(uid: str) -> bool:
     """D36: an object added or duplicated while the scene is recorded is recorded fully from the
     start. Otherwise its later changes were lost when the global history took it away and brought
-    it back (it came back as it was when added)."""
+    it back (it came back as it was when added). True: refresh_mesh_users has to follow, once for all of them."""
     rt = _rt()
     ob = idmap.find(uid)
     if ob is None or is_linked(ob) or not isinstance(ob, bpy.types.Object):
-        return
+        return False
     if rigmark.is_rig(ob):
-        return
+        return False
     if uid in rt.reg().everything or uid in rt.reg().disabled:
-        return
+        return False
     rt.reg().everything.add(uid)
     baseline(ob, uid, refresh=True)
     _journal_new(uid)
-    refresh_mesh_users()
+    return True
 
 
 CHANGES_WHILE_OFF = "Changes While Not Recorded"
@@ -397,7 +397,7 @@ def take_shown(obj, st, step) -> None:
 _KEYS: dict = {}
 
 
-def refresh_mesh_users() -> None:
+def refresh_mesh_users(new=()) -> None:
     """Which tracked object records each mesh (to see Object Mode changes to it). D39: a mesh shared
     by linked duplicates (Alt+D) is recorded once, by its owner: the object that recorded it first
     (kept while it uses the mesh, but given back to one whose steps are before its cursor, D187),
@@ -405,7 +405,7 @@ def refresh_mesh_users() -> None:
     only its own object data, and an object that becomes the owner starts from its mesh as it is (as
     the owner recorded it when the owner is gone, D189)."""
     with idmap.frame():
-        _refresh_mesh_users()
+        _refresh_mesh_users(new=new)
 
 
 # uid -> [(history, cursor, steps, newest step number), up to its cursor, also after]: _mesh_steps of a history,
@@ -479,9 +479,10 @@ def next_switch(h, uid: str, i: int):
     return None
 
 
-def _refresh_mesh_users(read=None, kept=()) -> None:
+def _refresh_mesh_users(read=None, kept=(), new=()) -> None:
     """read: a set that gets the uid of every object whose mesh state this read again. kept: objects whose mesh state
-    is of the mesh they use now (D206: Blender's undo of their "left" step), which it doesn't read again."""
+    is of the mesh they use now (D206: Blender's undo of their "left" step), which it doesn't read again. new: objects
+    this operation added: of those that share a new mesh the first by id owns it."""
     users = {}
     for uid in tracked_uids():
         ob = idmap.find(uid)
@@ -513,7 +514,7 @@ def _refresh_mesh_users(read=None, kept=()) -> None:
         # kept (while it uses the mesh), then (D45) the one whose history holds any, then the first by name. So an
         # owner that took over at a delete gives the mesh back when Blender's undo of the delete brings the object
         # that recorded it back (its own steps undone first). Read lazily: each walk is users x steps (#156)
-        us = sorted(us, key=lambda t: (t[1] != keep, t[0]))
+        us = sorted(us, key=lambda t: (t[1] != keep, t[1] if t[1] in new else "", t[0]))
         for _n, u, _o in us:
             if records_mesh(u, True, ptr):
                 return u
@@ -1446,8 +1447,8 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
             new_set = set(new_objs) if new_objs is not MISSING else set()
             if not gone:
                 refresh_bodies(idb, only=new_set - old_set)
-            for ou in sorted(new_set - old_set):
-                _track_new(ou)
+            if added := {ou for ou in sorted(new_set - old_set) if _track_new(ou)}:
+                refresh_mesh_users(added)       # once for all: it walks every object
             tracked = tracked_uids()
             snaps, read, linked = {}, {}, linked_meshes()
             with _through_object() as through:

@@ -266,7 +266,8 @@ def _claim(idb, ptr):
     if owner is None or owner == ptr:
         _own(u, idb, ptr)
         return u
-    if any(x.as_pointer() == owner for x in _all_with(u)) or any(
+    o = find(u)         # nearly always the owner: _all_with walks the whole file for each copy
+    if o is not None and o.as_pointer() == owner or any(x.as_pointer() == owner for x in _all_with(u)) or any(
             t.as_pointer() == owner and t.get(UID_PROP) == u for t in _own_trees()):    # (Blender uses an address again)
         nu = new_uid()
         idb[UID_PROP] = nu
