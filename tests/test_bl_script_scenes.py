@@ -229,11 +229,42 @@ def test_switched_off_and_on():
     check("the next one is a step", act(lambda: bpy.data.scenes.new("B"))[0] == ["New Scene"])
 
 
+def test_a_deletion_ctrl_z_took_back():
+    """the deletion is a step already; the scene Ctrl+Z brings back over it stays, with what is done in it"""
+    def frame_end(v):
+        bpy.data.scenes["A"].frame_end = v
+        datarec.finish_operation("Frame End")
+
+    for then in ("two edits", "nothing", "deleted again"):
+        start()
+        u = RealUndo()
+        try:
+            act(lambda: (bpy.data.scenes.new("A"), bpy.ops.ed.undo_push(message="A")))
+            bpy.ops.ed.undo_push(message="X")
+            check("no push of its own: Ctrl+Z goes past it", act(lambda: frame_end(99)) == (["Frame End"], 0))
+            check("one step", act(lambda: bpy.data.scenes.remove(bpy.data.scenes["A"])) == (["Delete Scene"], 0))
+            check("Ctrl+Z: no step", act(lambda: bpy.ops.ed.undo()) == ([], 0) and "A" in bpy.data.scenes)
+            if then == "two edits":
+                for v in (77, 88):
+                    check(f"{v}: one step", act(lambda: frame_end(v)) == (["Frame End"], 0))
+            elif then == "deleted again":
+                check("deleted again: a step", "Delete Scene" in act(lambda: bpy.data.scenes.remove(bpy.data.scenes["A"]))[0])
+                check("what the undo showed is its making", any(
+                    [(e.meta.get("extra") or {}).get("scene") for e in h.entries][-2:] == ["made", "deleted"] for h in runtime.reg().histories.values() if len(h.entries) > 2))
+            bar([length(), 0])      # (nothing done: what the undo showed becomes its step here, as for an object, #1018)
+            look()
+            check(f"{then}: the end, no step made or cut", act(lambda: bar([0, length()])) == ([], 0))
+            check(f"{then}: the scene", ("A" in bpy.data.scenes) == (then != "deleted again"))
+            check(f"{then}: its value", then != "two edits" or bpy.data.scenes["A"].frame_end == 88)
+        finally:
+            u.close()
+
+
 if __name__ == "__main__":
     datarec._now = lambda: CLOCK[0]
     for t in (test_every_kind_is_one_step_at_once, test_forward_over_the_making, test_a_scene_blenders_undo_brings_is_no_new_one,
               test_two_scenes_are_two_steps, test_deleted_by_a_script, test_ctrl_z_makes_no_step,
               test_made_while_the_slider_stands_in_the_past, test_save_and_open_and_a_scene_at_once, test_switched_off_and_on,
-              test_work_in_a_scene_ctrl_z_brought_back, test_work_in_a_scene_from_before_recording):
+              test_work_in_a_scene_ctrl_z_brought_back, test_work_in_a_scene_from_before_recording, test_a_deletion_ctrl_z_took_back):
         H.run(t)
     H.finish()

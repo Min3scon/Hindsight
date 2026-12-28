@@ -1197,6 +1197,7 @@ def keep_shown() -> None:
     """Before the slider moves: what Blender's undo showed and no step holds becomes one step at the end."""
     rt = _rt()
     uids = [u for u in _SHOWN if (h := rt.reg().history_for(u)) is not None and h.cursor == len(h.entries)]
+    _MADE.update(filter(is_scene_state, uids))      # a scene Blender's undo brought back: that step is its making
     _SHOWN.clear()
     if uids:
         rt.OP_GROUP[0] = [None]
@@ -1360,7 +1361,8 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
         is_scene = gone or isinstance(idb, bpy.types.Scene)
         if is_scene and _BODY_DIRTY and not gone:
             refresh_bodies(idb, only=set(_BODY_DIRTY))
-        made = not st.values and uid in _MADE   # #110: made now: its first values are its making's step
+        # #110: made now, or brought back by Blender's undo over its recorded deletion: its first values are its making's step
+        made = not st.values and (uid in _MADE or is_scene and uid in _SHOWN)
         _MADE.discard(uid)
         if not st.values and not made:
             st.values = capture(idb)          # first sight: just a baseline, but what its mesh changed is a step (#643)
@@ -1484,7 +1486,7 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
                 extra["_snapshots"] = snaps
             _BODY_DIRTY.clear()
         if is_scene and (gone or made) and MISSING in by_adapter.get("scene", {}).get(adapters.SCENE_NAME, ()):
-            extra["scene"] = "deleted" if gone else "made"     # runtime: the history of a scene that can be gone
+            extra["scene"] = "made" if made else "deleted"     # runtime: the history of a scene that can be gone
         if "data" in by_adapter.get("rna", ()):
             was = by_adapter["rna"]["data"][0]
             me = idmap.find(was) if isinstance(was, str) else None
@@ -1641,10 +1643,10 @@ def _scenes_undone() -> None:
 
 
 def is_scene_state(uid: str) -> bool:
-    """Is it a recorded scene whose values say it is there? With no such scene in the file it was deleted (a jump that
-    removed it leaves no values)."""
+    """Is it a recorded scene whose values, or what Blender's undo showed, say it is there? With no such scene in the
+    file it was deleted (a jump that removed it leaves no values)."""
     st = _rt()._STATES.get(uid)
-    return st is not None and ("scene", adapters.SCENE_NAME) in st.values
+    return st is not None and ("scene", adapters.SCENE_NAME) in _SHOWN.get(uid, (st.values,))[0]
 
 
 def _renders_by_name(idb) -> bool:
