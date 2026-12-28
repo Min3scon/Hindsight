@@ -205,6 +205,10 @@ def reg() -> Registry:
 def set_registry(r: Registry) -> None:
     global _REG
     _REG = r
+    for h in r.histories.values():              # made after Delete Earlier Steps, and the file still has those steps
+        for i, e in enumerate(h.entries):
+            if e.meta.get("label") == "Back to the start" and (n := globaltl.cursor_at(h, globaltl.back_number(e) or 0, i)):
+                e.meta["label"] = f"Back to step {n}"
     MEMORY.update(estimate=0, over=False, warned=False)
     _GEN[0] += 1
     _STATES.clear()
@@ -3853,7 +3857,7 @@ def _back_to(h) -> tuple:
         e = h.entries[pos - 1] if pos else None
     if e is not None and (back := globaltl.back_number(e)) is not None:
         return e.meta.get("label"), back
-    return f"Back to step {pos}" if pos else "Back to the start", globaltl._group_key(e) if e is not None else 0
+    return f"Back to step {pos}" if pos else "Back to the start", globaltl._group_key(e) if e is not None else globaltl.start_number(h)
 
 
 def _back_steps(h, stood: int, states: dict, kept: dict, bases: dict) -> int:
@@ -3897,8 +3901,8 @@ def _back_steps(h, stood: int, states: dict, kept: dict, bases: dict) -> int:
     # nothing differs (the later steps undid each other): the place is there all the same, with its number
     for made in steps or [Step(seq=0, label=name, mode="OBJECT", target=h.members[0], time=time.time(), kind=DATA, records=[], extra={})]:
         own = h.entries[stood - 1] if stood else None
-        here = globaltl.back_number(own) if own is not None else 0
-        if here != number and globaltl.cursor_at(h, number) != stood:      # moved on its own: its own place
+        here = globaltl.back_number(own) if own is not None else globaltl.start_number(h)
+        if here != number and (globaltl.cursor_at(h, number) != stood or h.gone and not stood):      # moved on its own: its own place
             made.extra["back"] = globaltl._group_key(own) if here is None else here
         else:
             made.extra["back"] = number

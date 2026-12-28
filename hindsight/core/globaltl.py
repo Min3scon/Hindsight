@@ -31,6 +31,11 @@ def back_number(e):
     return extra.get("back") if isinstance(extra, dict) else None
 
 
+def start_number(h) -> int:
+    """The number of the place before h's first step. Not 0 after Delete Earlier Steps: a file closed without saving still has those."""
+    return _group_key(h.entries[0]) - 1 if h.gone and h.entries else 0
+
+
 def cursor_at(h, number, end=None) -> int:
     """h's cursor at that place: how many of its steps (before end) were made up to then."""
     return sum(_group_key(e) <= number for e in h.entries[:end])

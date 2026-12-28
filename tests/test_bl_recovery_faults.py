@@ -17,7 +17,7 @@ import tempfile
 import bpy
 import tests.harness as H
 from hindsight.bl import runtime, persistence, joinsep
-from hindsight.core import persist
+from hindsight.core import globaltl, persist
 from hindsight.core.journal import Journal, _records, _scan
 from hindsight.core.types import SETTINGS
 
@@ -32,7 +32,7 @@ def setup(recovery="INTERRUPTED"):
 
 
 class Book:
-    """The mesh after and before every step, by step number. Made after going back, a step begins with the last one's shape."""
+    """The mesh after and before every step, by step number."""
 
     def __init__(self):
         self.after = {}
@@ -41,13 +41,16 @@ class Book:
     def stroke(self, ob, seed):
         if ob.mode != "SCULPT":
             H.enter(ob, "SCULPT")
-        h = runtime.history_of(ob)
-        before = self.after.get(h.entries[-1].seq) if h is not None and h.future_count() else H.snapshot(ob)
+        before, h = H.snapshot(ob), runtime.history_of(ob)
+        n = len(h.entries) if h is not None else 0
         H.fake_stroke(ob, seed, n=40)
         step = H.commit(ob)
-        runtime.history_of(ob)
+        h = runtime.history_of(ob)
         if step is None:
             return None
+        for e in h.entries[n:-1]:               # made after going back: a Back to what was on screen comes first
+            assert globaltl.back_number(e) is not None, e.meta
+            self.after[e.seq], self.before[e.seq] = before, self.after.get(h.entries[n - 1].seq)
         self.after[step.seq] = H.snapshot(ob)
         self.before[step.seq] = before
         return step

@@ -269,6 +269,11 @@ def every_step():
     return {e.seq: (e.meta.get("label"), e.kind) for h in runtime.reg().all() for e in h.entries}
 
 
+def backs_of(h):
+    """The name of every Back and the place its number leads to."""
+    return [(e.meta["label"], globaltl.cursor_at(h, k, i)) for i, e in enumerate(h.entries) if (k := globaltl.back_number(e)) is not None]
+
+
 def walked(known, tag):
     """Every step shows its shape, a "Back to step N" the one of N, and going there changes no step. How many Backs were seen."""
     was, backs = every_step(), 0
@@ -592,12 +597,13 @@ def test_closed_without_saving_two_objects_the_slider_at_0_and_a_join():
             wrong.append((tag, now, h.cursor))
         with open(path + ".state", "rb") as fh:
             known = pickle.load(fh)[1]
-        if tag in ("two", "zero"):              # the stroke came after going back: one Back before it
+        if tag in ("two", "zero", "killed"):    # the stroke came after going back: one Back before it
             assert walked(known, tag) == 2, tag
         if tag == "killed":                     # the slider stood at step 3: its Back shows that one, also with steps 2 to 4 there again
             for i, k in enumerate((2, 3, 4, 3, 6), 1):
                 runtime._goto_history(h, i, True)
                 H.assert_same(H.snapshot(bpy.data.objects["A"]), known[k], f"killed: place {i}")
+            assert backs_of(h) == [("Back to step 2", 2)], backs_of(h)
     print("RESULT as in the file: wrong", len(wrong), "of 8", wrong)
     assert not wrong, wrong
 
@@ -621,7 +627,8 @@ def test_a_crash_after_closing_without_saving_with_the_slider_in_the_middle():
             for i, k in enumerate((1, 2, 3, 1, 5, 3, 7), 1):
                 runtime._goto_history(runtime.history_of(bpy.data.objects["A"]), i, True)
                 H.assert_same(H.snapshot(bpy.data.objects["A"]), known[k], f"{tag}: place {i}")
-            continue
+            got = backs_of(runtime.history_of(bpy.data.objects["A"]))
+            assert got == [("Back to step 1", 1), ("Back to step 3", 3)], got
         assert (n := walked(known, tag)) == 2 * backs, (tag, n)
     print("RESULT crash after: wrong", len(wrong), "of 9", wrong)
     assert not wrong, wrong
