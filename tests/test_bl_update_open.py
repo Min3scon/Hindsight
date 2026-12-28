@@ -124,6 +124,36 @@ def test_undo_to_a_moment_hindsight_was_off_is_no_unreadable_history():
     assert old and len(now) > len(old) and old.items() <= now.items() and in_file(path) == now, (old, now)
 
 
+def test_undo_to_an_old_format_already_read_is_no_unreadable_history():
+    H.fresh()
+    ob = H.make_mesh(500, name="S")
+    H.enter(ob, "SCULPT")
+    H.fake_stroke(ob, 1)
+    H.commit(ob)
+    H.enter(ob, "OBJECT")
+    path = os.path.join(TMP, "old_format.blend")
+    bpy.ops.wm.save_as_mainfile(filepath=path)
+    text, old = bpy.data.texts[persistence.TEXT_NAME], steps()
+    text.pop(persistence.DATA_PROP, None)
+    text[persistence.DATA_BIN_PROP] = persistence.persist.registry_to_bytes(runtime.reg())      # as formats 1 to 4: no save id
+    bpy.ops.ed.undo_push(message="old version")
+    persistence.on_load_post()
+    assert steps() == old
+    bpy.ops.ed.undo_push(message="read")
+    bpy.ops.ed.undo()
+    text = bpy.data.texts[persistence.TEXT_NAME]
+    assert persistence.DATA_BIN_PROP in text, "the undo didn't bring the moment back"
+    ob = bpy.data.objects["S"]
+    H.enter(ob, "SCULPT")
+    H.fake_stroke(ob, 2)
+    H.commit(ob)
+    now = steps()
+    bpy.ops.wm.save_mainfile()
+    text = bpy.data.texts[persistence.TEXT_NAME]
+    assert not runtime.load_notes and persistence.UNREADABLE_PROP not in text, runtime.load_notes
+    assert old and len(now) > len(old) and old.items() <= now.items() and in_file(path) == now, (old, now)
+
+
 def test_turning_off_a_file_never_saved_keeps_its_steps():
     H.fresh()
     ob = H.make_mesh(500, name="S")

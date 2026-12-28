@@ -21,7 +21,8 @@ def _steps():
 
 def _said():
     rt, text = C.mod("runtime"), bpy.data.texts.get(C.mod("persistence").TEXT_NAME)
-    notes = [t for _s, t in rt.load_notes] + [t for t in rt.missing_message if t]
+    notes = [t for _s, t in rt.load_notes if not t.startswith("The history is now inside the .blend.")]     # wanted after beta 2
+    notes += [t for t in rt.missing_message if t]
     return notes, [k for k in text.keys() if "unreadable" in k] if text else []
 
 

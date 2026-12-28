@@ -1068,7 +1068,7 @@ def _unread(text, past=()) -> bool:
     g, sid = text.get(PARTS_PROP) or {}, None
     with contextlib.suppress(Exception):
         sid = (persist.index_doc(g.get("index"), g.get("index_copy")) or {}).get("save_id")
-    return not sid or (sid != getattr(runtime.reg(), "save_id", None) and sid not in past)
+    return sid not in past and (not sid or sid != getattr(runtime.reg(), "save_id", None))
 
 
 def _keep_last_saved(text) -> None:
@@ -1485,6 +1485,7 @@ def _load_registry(path: str, text):
             if key in text:
                 del text[key]
         text[DATA_PROP] = persist.STUB
+        _PAST_IDS.add(None)     # formats 1 to 4 have no save id: Ctrl+Z may bring this one back, it is read
     if reg is not None:
         _report_load(reg)
     return reg
