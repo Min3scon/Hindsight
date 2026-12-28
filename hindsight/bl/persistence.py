@@ -112,7 +112,7 @@ MOVED_IN_TEXT = "The history is now inside the .blend. The folder '{folder}' bes
 _PROTECT = {"sidecar": False, "embed": False}
 
 # The scenes of the file Hindsight was turned off in (session_uid is new for every file opened): see register()
-_OFF_IN = [set(), False]
+_OFF_IN = [set()]
 
 _ROOT_PACKAGE = (__package__ or "hindsight").rsplit(".bl", 1)[0]
 
@@ -880,6 +880,8 @@ def on_save_pre(*args, turning_off=False) -> None:
         # The Text holds this save's build, so the file gets every step as it is; the outer save takes them back
         _NESTED[0] += 1
         return
+    if _unread(bpy.data.texts.get(TEXT_NAME)) and not has_data():
+        on_load_post()          # not read yet, or that failed: now
     runtime.multires.flush()          # a Multires visit that has just ended is a step before the save
     runtime.end_paused(now=True)      # D153: and a Dyntopo visit that paused recording
     if not (runtime._SUSPEND[0] or runtime.stroke_running() or runtime.datarec._operation_running(own=True)):   # half a drag is no step
@@ -898,6 +900,12 @@ def on_save_pre(*args, turning_off=False) -> None:
         _UNSAVED[:] = _default_ids_off()
         return
     reg = runtime.reg()
+    if _unread(text := bpy.data.texts.get(TEXT_NAME)):      # still not read, whatever the reason: it stays in the file
+        key = next(k for k in (PARTS_PROP, DATA_PROP, DATA_BIN_PROP) if k in text)
+        to = UNREADABLE_PARTS_PROP if key == PARTS_PROP else UNREADABLE_PROP
+        text.pop(to, None)
+        text[to] = text.pop(key)
+        _warn_once(UNREADABLE_EMBED_TEXT, "ERROR")
     try:
         _bridge_paused(reg)
     except Exception as e:
@@ -1047,6 +1055,16 @@ def _holds_history(text) -> bool:
     """The Text holds a saved history: format 5's parts, or a format 1 to 4 history (not format 5's stub)."""
     return (PARTS_PROP in text or DATA_BIN_PROP in text
             or (DATA_PROP in text and text[DATA_PROP] != persist.STUB))
+
+
+def _unread(text) -> bool:
+    """The Text holds a history that isn't in this session (one Hindsight put there has the session's save id)."""
+    if text is None or _PROTECT["embed"] or not _holds_history(text):
+        return False
+    g, sid = text.get(PARTS_PROP) or {}, None
+    with contextlib.suppress(Exception):
+        sid = (persist.index_doc(g.get("index"), g.get("index_copy")) or {}).get("save_id")
+    return not sid or sid != getattr(runtime.reg(), "save_id", None)
 
 
 def _keep_last_saved(text) -> None:
@@ -1622,7 +1640,7 @@ def _offer_idle_work() -> None:
 @bpy.app.handlers.persistent
 @guard.guarded("loading")
 def on_load_post(*args) -> None:
-    _OFF_IN[1] = False
+    runtime.read_first = None
     _new_session()
     _J["unsaved"], _J["beside"], _J["bare"], _J["named"], _J["told"] = False, None, None, None, False
     runtime.set_registry(Registry())
@@ -1864,18 +1882,11 @@ def register() -> None:
         if fn not in hl:
             hl.append(fn)
     runtime.journal_hook = _on_journal
-    _OFF_IN[1] = True
-    if hasattr(bpy.data, "texts"):
-        _resume()
-    else:       # closed in every register() of an installed add-on, at Blender's start and after an update
-        bpy.app.timers.register(_resume, first_interval=0.0)
-
-
-def _resume() -> None:
-    """The open file's history, unless a file was loaded by now: without it the next save leaves its steps out."""
-    if not _OFF_IN[1]:
+    if not hasattr(bpy.data, "texts"):      # closed in every register() of an installed add-on, also after an update (#396)
+        runtime.read_first = register       # before the first step, at the next event at the latest
+        bpy.app.timers.register(lambda: runtime.read_first and runtime.read_first(), first_interval=0)
         return
-    _OFF_IN[1] = False
+    runtime.read_first = None
     with contextlib.suppress(AttributeError):
         text = bpy.data.texts.get(TEXT_NAME)
         if not _OFF_IN[0] & {s.session_uid for s in bpy.data.scenes}:
@@ -1883,10 +1894,7 @@ def _resume() -> None:
             # the session is that file's, never what is left of the one turned off in
             on_load_post()
         elif text is not None and PARTS_PROP in text and not _PROTECT["embed"]:
-            g, sid = text[PARTS_PROP], None
-            with contextlib.suppress(Exception):
-                sid = (persist.index_doc(g.get("index"), g.get("index_copy")) or {}).get("save_id")
-            if sid and sid == getattr(runtime.reg(), "save_id", None):
+            if not _unread(text):
                 _take_parts_back()  # #124: the session still holds the history unregister() put on the Text
             else:
                 on_load_post()      # #11 review 2: a file opened while Hindsight was off: its parts are read
@@ -1896,15 +1904,15 @@ def _resume() -> None:
 
 
 def unregister() -> None:
-    _OFF_IN[1] = False
     # #124: a save without Hindsight writes the Text as it is: the parts go back on it (a save's build, new save id)
     with contextlib.suppress(AttributeError):      # bpy.data is restricted while Blender starts
         _OFF_IN[0] = {s.session_uid for s in bpy.data.scenes}
-        if bpy.data.texts.get(TEXT_NAME) is not None:
+        if bpy.data.texts.get(TEXT_NAME) is not None or has_data():     # also steps no save has written yet
             on_save_pre(turning_off=True)
             j, sid = _J["journal"], getattr(runtime.reg(), "save_id", None)
             if j is not None and not j.closed and sid:
                 runtime._journal("META", {"parts": sid})      # the parts of save `sid` hold every step journaled so far
+    runtime.read_first = None
     _left()
     _stop_journal_writer()
     for name, fn in _HANDLERS:

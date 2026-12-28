@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Hindsight: scrubbable per-object sculpt history for Blender."""
 import contextlib
-import importlib
+import importlib.metadata
 import pathlib
 import sys
 import traceback
@@ -50,19 +50,16 @@ def _report_failures():
 
 
 def _mend_engine():
-    """Windows can't replace a loaded engine: an update while Blender runs leaves half of it, for good, as Blender's
-    cache calls that complete. Without the cache Blender unpacks the add-on's wheel again."""
-    try:
-        from .core import native  # noqa: F401
-    except ImportError:
+    """Windows can't replace a loaded engine: an update while Blender runs leaves half of it or the old one (without its
+    .dist-info), and Blender's cache calls that complete, for good. Without the cache it unpacks the wheel again."""
+    with contextlib.suppress(Exception):
         import addon_utils
         import bpy
-        if getattr(sys.modules.get("hindsight_native"), "__file__", None) is None:      # else loaded, only too old
-            sys.modules.pop("hindsight_native", None)
-            with contextlib.suppress(Exception):
-                pathlib.Path(bpy.utils.user_resource('EXTENSIONS'), ".cache", "compat.dat").unlink(missing_ok=True)
+        if __package__.startswith("bl_ext.") and not [*importlib.metadata.distributions(name="hindsight_native")]:
+            pathlib.Path(bpy.utils.user_resource('EXTENSIONS'), ".cache", "compat.dat").unlink(missing_ok=True)
+            if "hindsight_native" not in sys.modules:       # else the next start does it
                 addon_utils.extensions_refresh()
-            importlib.invalidate_caches()
+                importlib.invalidate_caches()
 
 
 def register():
