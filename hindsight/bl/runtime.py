@@ -213,7 +213,8 @@ def set_registry(r: Registry) -> None:
     multires._BASE.clear()
     datarec._SHOWN.clear()
     multires._PLAIN.clear()
-    from . import movie
+    from . import morph, movie
+    morph.forget()
     for kept in (movie._SHOWN, _GROUPS, _HIST_BYTES):       # they name the registry by id(): this one can stand where the last one stood
         kept.clear()
     _DIRTY.clear()
@@ -1541,6 +1542,9 @@ def _on_depsgraph(scene, depsgraph=None) -> None:
 @guard.guarded("recorder")
 def _tick_once() -> bool:
     _IN_UNDO[0] = False        # no timer runs inside an undo: one that never ended stops nothing
+    from . import morph
+    if morph._SESSION and not stroke_running():
+        morph.end_left()
     check_mode_transition()
     painting = _watch_image_paint()
     multires.flush()

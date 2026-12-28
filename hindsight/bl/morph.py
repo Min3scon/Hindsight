@@ -110,7 +110,6 @@ def begin(obj) -> bool:
     if hidden is not None and (hidden.size != nv or not hidden.any()):
         hidden = None
     susp = runtime.suspended()
-    susp.__enter__()   # keep the recorder from splitting the stroke into several steps
     target = np.ascontiguousarray(target, dtype=np.float32)          # the engine's types (R083)
     if mask is not None:
         mask = np.ascontiguousarray(mask, dtype=np.float32)
@@ -118,6 +117,7 @@ def begin(obj) -> bool:
         hidden = np.ascontiguousarray(hidden, dtype=np.bool_)
     _SESSION[uid] = {"target": target, "start": np.array(start, dtype=np.float32), "acc": np.zeros(nv, np.float64),
                      "mask": mask, "hidden": hidden, "susp": susp, "moved": False}
+    susp.__enter__()   # keep the recorder from splitting the stroke into several steps; last: an error above suspends nothing
     return True
 
 
@@ -169,6 +169,20 @@ def end(obj, commit: bool = True):
             bpy.ops.ed.undo_push(message=STROKE_LABEL)
     runtime.tag_redraw_all()
     return step
+
+
+def forget() -> None:
+    """The strokes of a file that is gone end without a step."""
+    while _SESSION:
+        _SESSION.popitem()[1]["susp"].__exit__(None, None, None)
+
+
+def end_left() -> None:
+    """The timer, when no stroke runs: one whose operator is gone (an error, a renamed object) kept recording suspended."""
+    for ob in map(runtime.find_object, list(_SESSION)):
+        if ob is not None:
+            end(ob)
+    forget()
 
 
 def active() -> bool:
@@ -363,12 +377,7 @@ def register():
 
 def unregister():
     _TARGETS.clear()
-    for uid in list(_SESSION):
-        s = _SESSION.pop(uid)
-        try:
-            s["susp"].__exit__(None, None, None)
-        except Exception:
-            pass
+    forget()
     if _tool_registered[0]:
         with contextlib.suppress(Exception):
             bpy.utils.unregister_tool(HINDSIGHT_TOOL_morph_history)
