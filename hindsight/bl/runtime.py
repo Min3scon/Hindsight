@@ -2186,7 +2186,7 @@ def goto(context, pos: int, final: bool = True, compared: bool | list = False, f
     drag = isinstance(compared, list)        # the bar's drag: what its own jumps did is told at their end, so what is told here
     if drag or context.mode == "OBJECT" and not (compared or IN_HANDLER[0]):
         context.view_layer.update()          # #1091: what a script set right before it is told now, or the jump writes over it unseen
-    if marked := set(datarec._MARKED):       # #1021: what this jump writes is compared first
+    if marked := datarec.marked():       # #1021: what this jump writes is compared first
         g = _groups(vis := _visible_uids())
         moves = [(_REG.histories.get(x), c) for x, c in globaltl.transition(_REG, pos, vis, g, _plan_index(g))] if use_global(context) else [(h, pos)]
         datarec.look([m for m in moves if m[0] is not None])

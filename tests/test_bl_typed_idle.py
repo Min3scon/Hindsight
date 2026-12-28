@@ -405,6 +405,53 @@ def test_what_the_look_before_an_undo_had_no_time_for_is_still_a_step():
     assert not bad, bad
 
 
+def test_a_hidden_object_changed_along_with_a_visible_one_is_a_step():
+    """A script, or Alt+Enter, sets a visible and a hidden object before one update: Blender names only the visible one."""
+    bad = []
+    for act in ("save", "jump", "undo"):
+        for active in ("Hid", "Vis"):
+            H.fresh()
+            prefs.FORCE["record_scope"] = "EVERYTHING"
+            C.scene.hindsight.use_global = True
+            datarec.set_file_tracked(True)
+            for n in ("Vis", "Hid"):
+                O.mesh.primitive_cube_add()
+                C.object.name = n
+            D.objects["Hid"].hide_viewport = True
+            C.view_layer.objects.active = D.objects[active]
+            done("Start")
+            done()
+            O.ed.undo_push(message="Start")
+            first = steps()
+            for k, x in enumerate((7.25, 8.5, 9.75)):       # (the act comes after the first: the next ones go on from there)
+                for n in ("Vis", "Hid"):
+                    D.objects[n].location.x = x
+                done("Value" if act == "undo" else None)
+                O.ed.undo_push(message="Value")
+                end = len(runtime._groups(runtime._visible_uids()))
+                if act == "undo" and not k:
+                    O.ed.undo()
+                    done()
+                    O.ed.redo()
+                    done()
+                elif act == "jump":
+                    goto(0)
+                    goto(len(runtime._groups(runtime._visible_uids())))
+                else:
+                    O.wm.save_as_mainfile(filepath=FILE)
+                    done()
+                got = {n: (D.objects[n].location.x, sum(str(x) in v for (h, _s), v in steps().items() if h == getattr(runtime.reg().history_for(datarec.idmap.uid_of(D.objects[n])), "uid", 0)))
+                       for n in ("Vis", "Hid")}
+                if got != {n: (x, 1) for n in got} or first.keys() - steps().keys():
+                    bad.append((act, active, k, got))
+            now = steps()
+            for at in (0, end, 1, end + 1):
+                goto(at)
+            if steps() != now or [D.objects[n].location.x for n in ("Vis", "Hid")] != [9.75] * 2:
+                bad.append((act, active, "the slider", len(now), len(steps())))
+    assert not bad, bad
+
+
 if __name__ == "__main__":
     if os.environ.get("TYPED_TREE"):            # the table beside another tree
         import hindsight
@@ -416,5 +463,6 @@ if __name__ == "__main__":
     H.run(test_hidden_objects_are_marked_and_compared_when_a_jump_or_a_save_meets_them)
     H.run(test_a_save_that_ran_out_of_time_leaves_the_rest_marked)
     H.run(test_a_mark_outlives_what_a_person_does_next)
+    H.run(test_a_hidden_object_changed_along_with_a_visible_one_is_a_step)
     H.run(test_what_the_look_before_an_undo_had_no_time_for_is_still_a_step)
     H.finish()

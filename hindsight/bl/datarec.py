@@ -687,6 +687,8 @@ def on_update(depsgraph) -> None:
         adapters.forget_materials(owners=False)     # doesn't call this for no change at all: what a person can have edited is compared now
         _MARKED.update(uids)                # the rest before a jump writes it, or at a save (look)
         _DIRTY.update((ou, now) for ou in (*scenes, *_at_hand()) if ou in uids)
+    else:
+        _MARKED.add(None)       # and with somebody named, a script or Alt+Enter can have changed such a one too (marked)
     if _DIRTY and max(_DIRTY.values()) == now:
         _note_update(now)
 
@@ -698,6 +700,17 @@ def _at_hand() -> set:
     return {u for d in ids if d for u in (idmap.uid_of(d), adapters.material_changed(d))}
 
 
+def marked() -> set:
+    """#1021: what is _MARKED now, a copy; None in there stands for all that Blender doesn't evaluate, looked for only when it's asked for."""
+    if None in _MARKED:
+        _MARKED.remove(None)
+        adapters.forget_materials(owners=False)
+        with idmap.frame():
+            dg = bpy.context.view_layer.depsgraph
+            _MARKED.update(u for u in tracked_uids() if (x := idmap.find(u)) and not (dg and x.evaluated_get(dg).is_evaluated))
+    return set(_MARKED)
+
+
 def look(moves=None) -> None:
     """#1021: of what is _MARKED, what a jump of these (history, position) writes (None, a save: all, for a second at most) waits to be a step if it changed."""
     end, ids = time.perf_counter() + 1, {m for h, _p in moves or () for m in h.members}
@@ -705,7 +718,7 @@ def look(moves=None) -> None:
     for x in {k.split(":")[1].split("|")[0] for s in steps if s for r in s.records for k in getattr(r, "changes", ()) if ":" in k}:     # a body's, a material's id
         ids |= {x, adapters.material_changed(idmap.find(x))}
     with idmap.frame():
-        for u in sorted(_MARKED if moves is None else _MARKED & ids):
+        for u in sorted(marked() if moves is None else marked() & ids):
             if moves is None and time.perf_counter() > end:
                 break
             _MARKED.discard(u)
