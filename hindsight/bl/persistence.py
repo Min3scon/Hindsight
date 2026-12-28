@@ -880,7 +880,7 @@ def on_save_pre(*args, turning_off=False) -> None:
         # The Text holds this save's build, so the file gets every step as it is; the outer save takes them back
         _NESTED[0] += 1
         return
-    if _unread(bpy.data.texts.get(TEXT_NAME)) and not has_data():
+    if _unread(bpy.data.texts.get(TEXT_NAME), _PAST_IDS) and not has_data():
         on_load_post()          # not read yet, or that failed: now
     runtime.multires.flush()          # a Multires visit that has just ended is a step before the save
     runtime.end_paused(now=True)      # D153: and a Dyntopo visit that paused recording
@@ -900,7 +900,7 @@ def on_save_pre(*args, turning_off=False) -> None:
         _UNSAVED[:] = _default_ids_off()
         return
     reg = runtime.reg()
-    if _unread(text := bpy.data.texts.get(TEXT_NAME)):      # still not read, whatever the reason: it stays in the file
+    if _unread(text := bpy.data.texts.get(TEXT_NAME), _PAST_IDS):      # still not read, whatever the reason: it stays in the file
         key = next(k for k in (PARTS_PROP, DATA_PROP, DATA_BIN_PROP) if k in text)
         to = UNREADABLE_PARTS_PROP if key == PARTS_PROP else UNREADABLE_PROP
         text.pop(to, None)
@@ -913,6 +913,7 @@ def on_save_pre(*args, turning_off=False) -> None:
     # Every save is a new state of the history: its id goes into the saved history, the .blend and the
     # SAVE record that starts the crash journal again, so recovery never replays a journal onto
     # another save of the file (core.persist.journal_belongs)
+    _PAST_IDS.add(getattr(reg, "save_id", None))
     reg.save_id = uuid.uuid4().hex
     try:
         reg.saved = runtime.saved_prints()          # D46
@@ -1057,14 +1058,17 @@ def _holds_history(text) -> bool:
             or (DATA_PROP in text and text[DATA_PROP] != persist.STUB))
 
 
-def _unread(text) -> bool:
+_PAST_IDS: set = set()      # this session's earlier save ids: Ctrl+Z brings back a Text of when Hindsight was off
+
+
+def _unread(text, past=()) -> bool:
     """The Text holds a history that isn't in this session (one Hindsight put there has the session's save id)."""
     if text is None or _PROTECT["embed"] or not _holds_history(text):
         return False
     g, sid = text.get(PARTS_PROP) or {}, None
     with contextlib.suppress(Exception):
         sid = (persist.index_doc(g.get("index"), g.get("index_copy")) or {}).get("save_id")
-    return not sid or sid != getattr(runtime.reg(), "save_id", None)
+    return not sid or (sid != getattr(runtime.reg(), "save_id", None) and sid not in past)
 
 
 def _keep_last_saved(text) -> None:
@@ -1641,6 +1645,7 @@ def _offer_idle_work() -> None:
 @guard.guarded("loading")
 def on_load_post(*args) -> None:
     runtime.read_first = None
+    _PAST_IDS.clear()
     _new_session()
     _J["unsaved"], _J["beside"], _J["bare"], _J["named"], _J["told"] = False, None, None, None, False
     runtime.set_registry(Registry())

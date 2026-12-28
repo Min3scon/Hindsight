@@ -95,6 +95,35 @@ def test_a_history_that_cant_be_read_stays_in_the_file():
     assert {e.seq: e.kind for h in reg.all() for e in h.entries} == old
 
 
+def test_undo_to_a_moment_hindsight_was_off_is_no_unreadable_history():
+    H.fresh()
+    ob = H.make_mesh(500, name="S")
+    bpy.ops.ed.undo_push(message="start")
+    H.enter(ob, "SCULPT")
+    H.fake_stroke(ob, 1)
+    H.commit(ob)
+    H.enter(ob, "OBJECT")
+    path = os.path.join(TMP, "undo.blend")
+    bpy.ops.wm.save_as_mainfile(filepath=path)
+    persistence.unregister()
+    bpy.ops.ed.undo_push(message="off")         # the Text holds the history here
+    persistence.register()
+    bpy.ops.wm.save_mainfile()
+    bpy.ops.ed.undo_push(message="on")
+    old = steps()
+    bpy.ops.ed.undo()
+    text = bpy.data.texts[persistence.TEXT_NAME]
+    assert persistence.PARTS_PROP in text, "the undo didn't bring the moment back"
+    ob = bpy.data.objects["S"]
+    H.enter(ob, "SCULPT")
+    H.fake_stroke(ob, 2)
+    H.commit(ob)
+    now = steps()
+    bpy.ops.wm.save_mainfile()
+    assert not runtime.load_notes and persistence.UNREADABLE_PARTS_PROP not in text, runtime.load_notes
+    assert old and len(now) > len(old) and old.items() <= now.items() and in_file(path) == now, (old, now)
+
+
 def test_turning_off_a_file_never_saved_keeps_its_steps():
     H.fresh()
     ob = H.make_mesh(500, name="S")
