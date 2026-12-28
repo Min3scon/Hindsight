@@ -31,7 +31,7 @@ A join (Ctrl+J) that Blender refuses no longer removes the later steps of the se
 
 A change of a light, camera, curve, text, armature or other object data that several objects use (Alt+D) is recorded, once, with the first of them by name: before, it was not a step (a mesh's settings only when they were changed on the object that records the mesh). With thousands of objects on one datablock this costs time: with 4,000 of them, switching recording on takes about 0.13 s and a step back about 0.16 s (#780).
 
-Going back over 10 or more steps and then sculpting, painting or changing the mesh in Edit Mode no longer takes the change away: it is recorded after the later steps, and all of them stay. With Global history on, Ctrl+Z after it stays in the same mode with the same object, and redo brings the change back.
+A change made after going back never replaces a step: it is recorded after the last one, and all later steps stay. With Global history on, Ctrl+Z after it stays in the same mode with the same object, and redo brings the change back.
 
 An object with Geometry Nodes, or with a node group in its material, comes back when the Global slider goes to a place before the object was added and forward again. It was lost, with every step after that place.
 

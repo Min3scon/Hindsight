@@ -540,8 +540,8 @@ Checklist items that were checked and are NOT the cause:
    "Changes While Off" (so earlier steps stay reachable and the current mesh is the new start).
 7. **Reset Undo History** keeps the scrubber visible at 0 steps.
 8. **Edit Mode does not start a history** (only a sculpt or vertex paint stroke does).
-9. **Global history + branching**: sculpting after scrubbing back on the global timeline truncates the
-   future of the object being sculpted (per-object branch).
+9. **Global history + branching**: no step is ever replaced. A change made after scrubbing back is recorded after
+   the last step; the other objects stay as they are on screen, in the same place.
 10. **Global position** = number of applied steps; moving on the global timeline snaps every object to
     the global prefix.
 11. **Preserve Modes** default on. When on, the object owning the step reached becomes active and enters

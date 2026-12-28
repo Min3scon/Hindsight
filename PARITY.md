@@ -34,7 +34,7 @@ DECISIONS.md "Manual UI checks"). Status: [x] implemented + tested, [~] implemen
 | 19 | Works alongside Blender's native undo | ops_core fallback to ed.undo; native undo detected and synced | test_native_undo_sync_and_f9_replace | [x] |
 | 20 | Ctrl+Z step back (Cmd+Z on Mac) | ops_core keymaps (Sculpt, Vertex Paint; ctrl + oskey) | test_step_back_forward_ops; real key press **MANUAL** | [x] |
 | 21 | Ctrl+Shift+Z step forward (Cmd+Shift+Z) | ops_core keymaps | test_step_back_forward_ops | [x] |
-| 22 | Step back then sculpt starts a new branch | History.push truncates | test_branch_silent_and_keep | [x] |
+| 22 | Step back then sculpt keeps the later steps | runtime.after_later | test_bl_keep_picture | [x] |
 | 23 | With >= threshold later steps nothing is lost: they are kept and the stroke comes after them (was: a question) | runtime.commit, commit_paused | test_branch_silent_and_keep | [x] |
 | 24 | Below threshold future steps dropped silently | runtime.commit | test_branch_silent_and_keep | [x] |
 | 25 | The stroke never has to be repeated (was: put back, then a question) | runtime.commit | test_branch_silent_and_keep | [x] |

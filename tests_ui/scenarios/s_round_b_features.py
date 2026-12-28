@@ -1,7 +1,7 @@
 """Round B, features: each one exercised through the real interface with hard checks.
 
 Morph History brush, Movie Mode playback, Join (and scrubbing back past it), Separate, Collection
-Filtering, and a stroke after going back over 10 or more steps, which are kept.
+Filtering, and a stroke after going back: the later steps are kept.
 """
 import hashlib
 
