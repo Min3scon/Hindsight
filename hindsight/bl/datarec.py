@@ -524,6 +524,8 @@ def _refresh_mesh_users(read=None, kept=()) -> None:
         return next((u for _n, u, _o in us if records_mesh(u, False, ptr)), us[0][1])
     for ptr, us in users.items():
         keep = _MESH_OWNER.get(ptr)
+        if len(us) > 1:         # #1100: one that is in no scene any more records nothing: going back and forth deletes it
+            us = [t for t in us if t[2].users_scene] or us
         uid = us[0][1] if len(us) == 1 else owner(ptr, us, keep)
         ob = next(o for _n, u, o in us if u == uid)
         mine, h = rt._STATES.get(uid), rt.reg().history_for(uid)
@@ -593,10 +595,13 @@ def _goes_on(h, old, mine) -> bool:
 
 
 def take_over(ob) -> None:
-    """#1100: a jump that took the object that records ob's mesh away crosses ob's own steps next, before the timer:
-    they are of the mesh as that object left it."""
+    """#1100: a jump that took the object that records ob's mesh away (or gave it another mesh) crosses ob's own steps
+    next, before the timer: they are of the mesh as that object left it."""
     owner = _MESH_OWNER.get(ob.data.as_pointer()) if ob.type == "MESH" else None
-    if owner is not None and idmap.find(owner) is None:
+    o = idmap.find(owner) if owner is not None else ob
+    if getattr(o, "data", None) != ob.data:
+        if o is not None:
+            _MESH_OF.pop(idmap.uid_of(ob), None)    # ob may be back by this jump: its state is from before (D190)
         refresh_mesh_users()
 
 

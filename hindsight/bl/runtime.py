@@ -996,14 +996,14 @@ def _shared_owner(obj, uid):
     h = _REG.history_for(uid)
     if h is not None and h.members and h.members[0] != uid:
         o = find_object(h.members[0])
-        if o is not None and o.data == me:
+        if o is not None and o.data == me and o.users_scene:
             return o, h.members[0]
     if h is not None and any(e.target == uid for e in h.entries):
         return None                       # obj records this mesh itself
     best = None
     for o in bpy.data.objects:
-        if o == obj or o.type != "MESH" or o.data != me or o.library is not None:
-            continue
+        if o == obj or o.type != "MESH" or o.data != me or o.library is not None or not o.users_scene:
+            continue                      # (#1100: in no scene: going back and forth deletes it, its steps with it)
         ou = obj_uid(o)
         ho = _REG.history_for(ou) if ou else None
         if ho is None or not ho.entries or ou in _REG.disabled:

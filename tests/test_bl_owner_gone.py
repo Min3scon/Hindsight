@@ -24,8 +24,6 @@ ACTS = {
     "saved and opened": "dup B|stroke A 2|dele A|reopen|stroke B 3|move Z",
 }
 SINGLE = [k for k in ACTS if "single" in k]
-# still wrong, played and printed but not asked for (#1100): take each out of here with its cure
-OPEN = ("the copy's stroke first", "only unlinked", "the original made single user")
 
 
 def look():
@@ -113,7 +111,7 @@ def check(names):
     for name in names:
         got[name] = play(ACTS[name])
         print("RESULT", name, "wrong", len(got[name][0]), "made", got[name][1], "cut", got[name][2], flush=True)
-    assert not (bad := {k: v for k, v in got.items() if v != ([], 0, 0) and k not in OPEN}), bad
+    assert not (bad := {k: v for k, v in got.items() if v != ([], 0, 0)}), bad
 
 
 def test_original_deleted():
