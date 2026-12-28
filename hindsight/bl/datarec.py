@@ -1624,6 +1624,22 @@ def _scene_waits() -> str:
     return ""
 
 
+def _scenes_undone() -> None:
+    """#972: a scene Blender's undo brings is no new one: with no record yet it is recorded from here on, with no step."""
+    rt, known = _rt(), _SCENES_SEEN[0]
+    if not known or not known & tracked_uids():
+        return
+    reg, was, here = rt.reg(), dict(*rt._IN_UNDO[1:]).values(), _scenes_here()
+    for u in here - known - reg.everything - reg.disabled - set(rt._STATES):    # (one with a state was switched off)
+        if (sc := idmap.find(u)).session_uid in was:
+            here.discard(u)         # a script made it just before the undo: its step comes with the next tick
+        else:
+            reg.everything.add(u)
+            baseline(sc, u)
+            _journal_new(u)
+    _SCENES_SEEN[0] = here
+
+
 def is_scene_state(uid: str) -> bool:
     """Is it a recorded scene whose values say it is there? With no such scene in the file it was deleted (a jump that
     removed it leaves no values)."""
@@ -1659,8 +1675,7 @@ def scene_here(uid: str, sc, st):
                 for w in bpy.context.window_manager.windows if scs[1:] else ():
                     if w.scene == sc:             # Blender 4.2 looks after the window in use only, and crashes on one left with none
                         w.scene = scs[scs.index(sc) - 1 if scs.index(sc) else 1]   # the one Blender itself would take
-                idmap.unnote(sc)
-                bpy.data.scenes.remove(sc)        # (what only it held stays)
+                bpy.data.scenes.remove(sc)        # (what only it held stays; Blender's undo brings it back with its id)
             return None
         if sc is None:
             sc = bpy.data.scenes.new(name)
@@ -2414,7 +2429,7 @@ def on_undo(direction: str = "undo") -> None:
         try:
             return _on_undo(direction)
         finally:
-            _SCENES_SEEN[0] = _SCENES_SEEN[0] and _scenes_here()    # #972: a scene Blender's undo brings is no new one
+            _scenes_undone()
 
 
 def _on_undo(direction: str):

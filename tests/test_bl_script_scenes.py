@@ -101,6 +101,68 @@ def test_a_scene_blenders_undo_brings_is_no_new_one():
         datarec._on_undo = real
 
 
+def goes_on(name):
+    """a person works on in that scene: two edits are two steps, the slider shows each, the scene is there once"""
+    for v in (77, 88):
+        made = act(lambda: (setattr(bpy.data.scenes[name], "frame_end", v), datarec.finish_operation("Frame End")))
+        check(("an edit in it is one step", v, made), made == (["Frame End"], 0))
+    k, seen = length(), []
+    for g in (k - 1, k):
+        runtime.global_goto(bpy.context, g, True)
+        look()
+        seen.append(bpy.data.scenes[name].frame_end)
+    check(("the slider shows both edits", seen), seen == [77, 88])
+    bar([k, 0, k])
+    check(("neither doubled nor lost", bpy.data.scenes.keys()), len(bpy.data.scenes) == 2 and name in bpy.data.scenes)
+
+
+def scene_op():
+    was = set(bpy.data.scenes.keys())
+    bpy.ops.scene.new(type="EMPTY")
+    bpy.ops.ed.undo_push(message="New Scene")
+    return (set(bpy.data.scenes.keys()) - was).pop()
+
+
+def test_work_in_a_scene_ctrl_z_brought_back():
+    start()
+    u = RealUndo()
+    try:
+        name = scene_op()
+        look()
+        bar([length(), length() - 1])
+        check("the slider took it away", name not in bpy.data.scenes)
+        made = act(bpy.ops.ed.undo)
+        check(("Ctrl+Z brings it, with no step", made), name in bpy.data.scenes and made == ([], 0))
+        goes_on(name)
+    finally:
+        u.close()
+
+
+def test_work_in_a_scene_from_before_recording():
+    H.fresh()
+    prefs.FORCE["record_scope"] = "EVERYTHING"
+    H.make_mesh(8, name="O")
+    u = RealUndo()
+    try:
+        name = scene_op()
+        bpy.data.scenes.remove(bpy.data.scenes[name])
+        bpy.ops.ed.undo_push(message="Delete Scene")
+        L.track_all()
+        datarec.finish_operation("set up")
+        look()
+        bpy.context.scene.hindsight.use_global = True
+        move()
+        bpy.ops.ed.undo_push(message="Move")
+        for _ in range(2):
+            made = act(bpy.ops.ed.undo)
+            check(("Ctrl+Z makes no step", made), made == ([], 0))
+        check("Ctrl+Z brings it", name in bpy.data.scenes)
+        bpy.context.scene.hindsight.use_global = True
+        goes_on(name)
+    finally:
+        u.close()
+
+
 def test_two_scenes_are_two_steps():
     start()
     n = length()
