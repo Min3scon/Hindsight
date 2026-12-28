@@ -2833,6 +2833,14 @@ def _append_outside(h, step) -> None:
     _journal("STEP", {"hist": h.uid, "at": at}, step_payload(h.entries[-1]))
 
 
+def _back_from_end(h, uid, st, c: int, snap, values) -> bool:
+    """While a changed file opens: st was played from c to h's end; a Back leads from there to c again (snap, values)."""
+    if _BACK[0] is None or c == len(h.entries):
+        return False
+    h.cursor = len(h.entries)
+    return bool(_back_steps(h, c, {uid: st}, {uid: (st, snap, values)}, {uid: multires._BASE.get(uid)}))
+
+
 def _outside_step(ob, uid, st, extras: bool) -> Step:
     """The step from st, the mesh as it was saved, to ob's mesh now: only the difference when the topology is the same.
     extras: weights and shape keys a stroke's step doesn't hold (D106) are in st, so the step holds both meshes whole."""
@@ -2934,8 +2942,9 @@ def _rebuild_from_history(ob, uid, h, fp, vals, left) -> dict | None:
         st = _saved_mesh(h, uid, fp, n, left)
         if st is None:
             return None
-        st.values = dict(vals)
+        st.values, snap = dict(vals), st.to_snapshot()
         _play_alone(h, uid, st, c, n)
+        _back_from_end(h, uid, st, c, snap, vals)
         step = _outside_step(ob, uid, st, False)
     except Exception as e:
         log.error_once(("outside_rebuild", str(e)), f"could not rebuild the saved mesh of {ob.name}: {e}", e)
@@ -3331,6 +3340,8 @@ def _bridge_from_backup(ob, uid, h, fp, vals, left, copy) -> dict | None:
         st.set_snapshot(snap)
         st.values = dict(vals)
         _play_alone(h, uid, st, c, n)
+        if _back_from_end(h, uid, st, c, snap, vals) and mesh_fingerprint(ob) == fp:
+            return st.values        # the mesh is as it was saved (_to_the_end)
         step = _outside_step(ob, uid, st, False)
         # Weights and shape keys the fingerprint doesn't cover can't be checked, so they are never written back; a step
         # that builds the mesh again would lose them
@@ -3416,7 +3427,7 @@ def _saved_or_dropped(rec, u, left) -> dict:
     return {k: adapters.as_in_file(ob, k[1], v) for k, v in old.items()}
 
 
-def _to_the_end(ob, u, h, st, left) -> bool:
+def _to_the_end(ob, u, h, st, left, back=()) -> bool:
     """#459: values were changed while the position was back. Takes the position and st.values, those that were saved, to
     the end of the history, in memory only, so the step for the change cuts none. False when that can't be done."""
     c, n = h.cursor, len(h.entries)
@@ -3432,10 +3443,14 @@ def _to_the_end(ob, u, h, st, left) -> bool:
         return True
     if not _take(left, h.entries[c:]):
         return False
+    snap, values = st.to_snapshot(), dict(st.values)
     h.goto(n, {u: st})
     if h.cursor < n:                        # a step that can't be read (History.step)
         h.goto(c, {u: st})
         return False
+    if back and isinstance(ob, bpy.types.Scene):
+        _take_back_missing(back, h, st, left)
+    _back_from_end(h, u, st, c, snap, values)
     return True
 
 
@@ -3627,20 +3642,17 @@ def _take_back(h, u, es, st, alone) -> None:
             for path, (a, b) in r.changes.items():
                 was.setdefault((r.adapter, path), a)
                 now[r.adapter, path] = b
-    by: dict = {}
-    for (a, path), v in now.items():
-        by.setdefault(a, {})[path] = (v, was[a, path])
-    step = Step(seq=0, label=OUTSIDE_LABEL, mode="OBJECT", target=u, time=time.time(), kind=DATA,
-                records=[DataChange(a, u, ch) for a, ch in sorted(by.items())])
+    c, end, snap = h.cursor, MeshState({}, {}, now), Snapshot({}, {})
     if any(e.kind != DATA for e in es):
-        end, snap = MeshState({}, {}), st.snaps[u]
+        snap = st.snaps[u]
         if not alone:
             snap = Snapshot(dict(snap.counts), {k: a for k, a in snap.arrays.items()
                                                 if not k.startswith((meshio.VG_PREFIX, meshio.SK_PREFIX))})
         end.set_snapshot(snap)
-        _play_alone(h, u, end, h.cursor, len(h.entries))
-        step.kind, step.before, step.after = TOPO, end.to_snapshot(), snap
-    _append_outside(h, _number(step))
+        _play_alone(h, u, end, c, len(h.entries))
+    if not _back_from_end(h, u, end, c, snap, was):
+        h.cursor = c
+        raise ValueError("no way back from its steps")
 
 
 def _wall_note(ob, u, h, text) -> None:
@@ -3710,7 +3722,7 @@ def _check_outside(ob, u, rec, left, changed, copy, back, same) -> bool:
             st.values = turned(st.values, now)
             changes = datarec._diff(st.values, now)
             datarec._owner_moves(st, changes, u)
-            if (changes or h in back) and not _to_the_end(ob, u, h, st, left):
+            if (changes or h in back) and not _to_the_end(ob, u, h, st, left, back):
                 st.values = dict(old)
                 if _after_all(h, left):
                     return True
@@ -3718,8 +3730,6 @@ def _check_outside(ob, u, rec, left, changed, copy, back, same) -> bool:
                     _wall_note(ob, u, h, OUTSIDE_MESH_TEXT)
                     datarec._state(u).values = now
                 return outside or bool(changes)     # not changed: it stays where it is, and nothing is lost
-            if back and isinstance(ob, bpy.types.Scene):
-                _take_back_missing(back, h, datarec._state(u), left)
         if old and h is not None and h.enabled and h.held() and _values_changed(old, datarec.capture(ob)):
             _wall_note(ob, u, h, OUTSIDE_MESH_TEXT)
             datarec._state(u).values = datarec.capture(ob)
@@ -3754,11 +3764,15 @@ def check_outside_changes(saved: dict) -> None:
         _settle_unused(saved)
     try:
         back = _back_together(saved, changed, left, same)
+        # as after_recovered: all of them get a Back to what is on screen, at one place before every outside step
+        to = (*_back_to(next(iter(back))), [_REG.new_seq()]) if back else None
     except Exception as e:
-        back = {}
+        back, to = {}, None
         same.clear()
         log.error_once(("outside_back", str(e)), f"could not compare the file with how it was saved: {e}", e)
     was, OP_GROUP[0] = OP_GROUP[0], [None]      # all that was changed is one global position
+    going, was_back = _GOING[0], _BACK[0]
+    _GOING[0], _BACK[0] = going or bool(back), to
     paused = [h for h in back if not h.enabled]
     for h in paused:                            # as bridge_paused: what was changed is recorded, the pause stays
         h.enabled = True
@@ -3766,7 +3780,7 @@ def check_outside_changes(saved: dict) -> None:
         _check_each(saved, left, changed, copy, back, same, outside)
     finally:
         _NAMED.clear()
-        OP_GROUP[0] = was
+        OP_GROUP[0], _GOING[0], _BACK[0] = was, going, was_back
         for h in paused:
             h.enabled = False
     there = all(h.cursor == len(h.entries) for h in _REG.histories.values() if h.members and datarec._is_scene_uid(h.members[0]))
