@@ -532,7 +532,7 @@ def _refresh_mesh_users(read=None, kept=()) -> None:
                            and mine.counts):
             _MESH_OF[uid] = ptr     # #643: in Edit Mode a baseline isn't read over: what changed since has no step yet
         elif (_MESH_OF.get(uid) != ptr or keep not in in_use and keep not in (None, uid) and _MESH_OF.get(keep) == ptr
-              and _fits(h, rt._STATES.get(keep)) and not _fits(h, mine)) and not waits:
+              and _goes_on(h, rt._STATES.get(keep), mine)) and not waits:
             # (#1100: or it recorded this mesh once, and its steps go on from the state the owner that is gone left)
             # #643: in Edit Mode too: the operator that leaves it may change the mesh before it is looked at again
             ahead = next_switch(h, uid, h.cursor) if h is not None and read is None else None
@@ -581,12 +581,14 @@ def _refresh_mesh_users(read=None, kept=()) -> None:
     _MESH_USERS.update({ptr: [uid] for ptr, uid in owners.items()})
 
 
-def _fits(h, st) -> bool:
-    """st has the points that h's steps beside its cursor were made on"""
-    if h is None or st is None or POSITION_KEY not in st.light:
-        return False
-    s = [e.sums[0] for e in h.entries[h.cursor:] if e.sums] + [e.sums[1] for e in reversed(h.entries[:h.cursor]) if e.sums]
-    return crc32(st.light[POSITION_KEY]) == next((x for x in s if x is not None), None)
+def _goes_on(h, old, mine) -> bool:
+    """h's mesh steps beside its cursor were made on old's points, not on mine's; or h has none: only old is recorded"""
+    es, at = (h.entries, h.cursor) if h is not None else ((), 0)
+    near = [e.sums[:1] for e in es[at:] if e.meta.get("kind") != DATA]
+    near += [e.sums[1:] for e in reversed(es[:at]) if e.meta.get("kind") != DATA]
+    want = next((s for s in near if s != [None]), None)     # (None: a step that moves no points; empty: not known)
+    is_, was = ([crc32(st.light[POSITION_KEY])] if st is not None and POSITION_KEY in st.light else None for st in (mine, old))
+    return was is not None and (not near or was == want != is_)
 
 
 def take_over(ob) -> None:
