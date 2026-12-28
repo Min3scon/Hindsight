@@ -14,12 +14,13 @@ import marshal
 import time
 
 import bpy
+import numpy as np
 
 from ..core import globaltl
 from ..core.history import DATA_MARK, MeshState, known
 from ..core.native import ENGINE as _ENGINE
 from ..core.step import SNAPSHOTS_KEY
-from ..core.types import DATA, MISSING, DataChange, Entry, Step
+from ..core.types import DATA, DELTA, MISSING, DataChange, Entry, Step
 from .prefs import value as _pref
 from . import adapters, guard, idmap, log, rigmark
 from .adapters import keyed
@@ -2399,7 +2400,6 @@ def _written(ob, written):
     return me if me is not None else ob.data
 
 
-@guard.guarded("datarec")
 def on_undo(direction: str = "undo") -> None:
     """After Blender's undo or redo: re-read tracked datablocks. If they now match the state before
     (undo) or after (redo) a Hindsight jump, the cursor follows; if they match a neighbouring step,
@@ -2428,7 +2428,7 @@ def _on_undo(direction: str):
             seen[uid] = {}        # #110: Blender's undo took a scene away (its making, or a jump's)
     if not seen:
         return set()
-    moved, unknown = set(), []
+    moved, unknown, lost = set(), [], set()
     # Blender's undo reaches the newest jump not undone yet, its redo the oldest undone one; it
     # counts only while the histories are where that jump left them and the data (values and
     # meshes) is exactly the state on its other side.
@@ -2498,12 +2498,10 @@ def _on_undo(direction: str):
         # a scene that came or went: everything comes or goes with it (no ownership moves, see _commit)
         diff = _diff(st.values, vals) if (key in st.values) != (key in vals) else _data_diff(st.values, vals)
         if (diff or mesh_step is not None) and h is not None and h.uid not in moved and not kept:
-            # the direction Blender went first: after a step that returned to an earlier state,
-            # both neighbours can match
-            order = ((h.cursor, False), (h.cursor - 1, True)) if direction == "redo" or framed else \
-                ((h.cursor - 1, True), (h.cursor, False))
-            for idx, inverse in order:
-                d = -1 if inverse else 1
+            # the direction Blender went first: after a step that returned to an earlier state, both neighbours can match.
+            # The step beside the slider is asked alone: that needs no walk (nearly every Ctrl+Z)
+            d = 1 if direction == "redo" or framed else -1
+            for idx, inverse in (((h.cursor, False),) if d > 0 else ((h.cursor - 1, True),)):
                 if _switch_of(h, idx, idx + d):
                     idx += d            # D231: the switch its operation recorded with it is crossed with it
                 near = h.step(idx)
@@ -2514,8 +2512,12 @@ def _on_undo(direction: str):
                     moved.add(h.uid)
                     break
             else:
+                if h.uid not in lost and stand_at(h, find_place(h, d, seen)):
+                    moved.add(h.uid)
+                    continue
+                lost.add(h.uid)
                 if h.cursor < len(h.entries):
-                    unknown.append((h, st, vals, mesh_step, uid))
+                    unknown.append((h, vals, uid))
                 if h.entries:
                     _SHOWN[uid] = vals, mesh_step
                     continue            # #1018: the state stays the slider's place's, the next change holds what differs
@@ -2524,17 +2526,10 @@ def _on_undo(direction: str):
             rt._apply_to_state(st, mesh_step)
     ended = {h.uid for h in {x[0].uid: x[0] for x in unknown}.values() if h.uid not in moved and rt.to_end(h)}
     moved |= walked
-    for h, st, vals, mesh_step, uid in unknown:
+    for h, vals, uid in unknown:
         if h.uid in ended:
             ob = idmap.find(uid)                # its state is the end's now
             _SHOWN[uid] = vals, _mesh_step(ob, uid, "") if getattr(ob, "type", "") == "MESH" and ob.mode == "OBJECT" else None
-        else:
-            _SHOWN.pop(uid, None)
-            st.values = vals
-            if mesh_step is not None:
-                rt._apply_to_state(st, mesh_step)
-            if h.uid not in moved:
-                h.cursor = len(h.entries)       # across a change of mesh: the scene's state, as before
     for uid in set(_SWITCHES) - queued:
         h = rt.reg().history_for(uid)
         if h is not None and h.uid in moved and not _of_another_mesh(h):
@@ -2545,6 +2540,70 @@ def _on_undo(direction: str):
     _MESH_DIRTY.clear()
     rt.tag_redraw_all()
     return moved
+
+
+def find_place(h, way: int, seen: dict):
+    """Where h holds what Blender's undo shows, for all its members, the nearest place the way Blender went first:
+    (place, the states there), or None: no place does. Walks on copies: no recorded state is touched."""
+    from . import joinsep
+    was, (lo, hi) = h.cursor, h.reach()
+    back, ahead = range(was - 1, lo - 1, -1), range(was + 1, hi + 1)
+    try:
+        for places in (back, ahead) if way < 0 else (ahead, back):
+            h.cursor, differs = was, {}
+            sts = {m: MeshState(st.counts, {k: a.copy() for k, a in st.arrays.items()}, dict(st.values))
+                   for m in h.members if (st := _rt()._STATES.get(m)) is not None}
+            for p in places:
+                h.goto(p, sts, joinsep.join_states)
+                if h.cursor != p:
+                    break                   # beside a step that can't be read
+                if all(_shows(m, st, seen.get(m, {}), differs) for m, st in sts.items()):
+                    return p, sts
+        return None
+    finally:
+        h.cursor = was
+
+
+def _shows(uid: str, st, vals: dict, differs: dict) -> bool:
+    """Is st what Blender shows of uid? differs: uid -> where its mesh differed at the last place compared in full, and
+    what it shows there: while a state differs there, the whole mesh isn't read again."""
+    rt, ob = _rt(), idmap.find(uid)
+    if _data_diff(st.values, vals):
+        return False
+    if getattr(ob, "type", "") != "MESH" or not st.counts or mesh_owned_elsewhere(ob):
+        return True
+    counts, at = differs.get(uid, (None, ()))
+    if counts == st.counts and any((a := st.arrays.get(k)) is None or not np.array_equal(a[i], v) for k, i, v in at):
+        return False
+    me = None
+    if ob.mode == "EDIT":
+        ob.update_from_editmode()
+        me = ob.data.copy()
+    try:
+        step = rt._observe(ob, st, True, "", "OBJECT" if me else ob.mode, me=me, deep=True)
+    finally:
+        if me is not None:
+            bpy.data.meshes.remove(me)
+    if step is not None and step.kind == DELTA:
+        at = []
+        for d in step.deltas:
+            if len(d.idx) and all(d.exists):
+                st.apply_delta(d, True)
+                at.append((d.key, d.idx, st.arrays[d.key][d.idx]))
+                st.apply_delta(d, False)
+        differs[uid] = dict(st.counts), at
+    return step is None
+
+
+def stand_at(h, found) -> bool:
+    """The slider goes to the place find_place found: its states are what Blender shows."""
+    if found is None:
+        return False
+    rt = _rt()
+    h.cursor = found[0]
+    rt._STATES.update(found[1])
+    rt._journal("CURSOR", {"hist": h.uid, "cursor": h.cursor})
+    return True
 
 
 def _left_crossed(direction: str) -> dict:

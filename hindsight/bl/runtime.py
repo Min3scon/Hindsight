@@ -1163,8 +1163,8 @@ def commit(obj, label: str | None = None, mode: str | None = None, full: bool = 
         # Native undo / redo / F9 redo moved the mesh onto a neighbouring recorded state. The
         # direction Blender went is tried first: after a step that returned to an earlier state,
         # both neighbours can match.
-        prev, nxt = (h.cursor - 1, True, -1), (h.cursor, False, 1)
-        for idx, inverse, move in ((nxt, prev) if UNDO_DIRECTION[0] == "redo" else (prev, nxt)):
+        way = 1 if UNDO_DIRECTION[0] == "redo" else -1
+        for idx, inverse, move in (((h.cursor, False, 1),) if way > 0 else ((h.cursor - 1, True, -1),)):
             near = h.step(idx)
             if near is not None and _inverse_matches(step, near, st, inverse):
                 h.cursor += move
@@ -1173,6 +1173,11 @@ def commit(obj, label: str | None = None, mode: str | None = None, full: bool = 
                 _journal("CURSOR", {"hist": h.uid, "cursor": h.cursor})
                 tag_redraw_all()
                 return None
+        seen = {m: datarec.capture(ob) for m in h.members if (ob := find_object(m)) is not None}
+        if datarec.stand_at(h, datarec.find_place(h, way, seen)):
+            UNDO_MOVES[0] += 1
+            tag_redraw_all()
+            return None
         if uid in _WROTE and mode in RECORD_MODES:
             # Blender's undo replayed stroke data recorded before a Hindsight jump: the result is
             # not a real state. Put the mesh back (never record it, never drop later steps).
@@ -1532,6 +1537,8 @@ def _on_depsgraph(scene, depsgraph=None) -> None:
 @guard.guarded("recorder")
 def _tick_once() -> bool:
     _IN_UNDO[0] = False        # no timer runs inside an undo: one that never ended stops nothing
+    if 0 < _LOOK_AGAIN[0] < 4:
+        _after_native_undo()                 # before anything is recorded: what Blender's undo showed is no change
     check_mode_transition()
     painting = _watch_image_paint()
     multires.flush()
@@ -1666,6 +1673,7 @@ def tick() -> float:
 OP_GROUP = [None]             # [first step number] while one operator's changes are recorded (D52)
 _IN_UNDO = [False]            # between undo_pre and undo_post: the scene is the new one, the slider not yet (check_mode_transition)
 UNDO_DIRECTION = ["undo"]      # which way Blender's last undo or redo went (see commit, datarec.on_undo)
+_LOOK_AGAIN = [0]              # looks in a row after Blender's undo that ended in an error: the next tick looks again, 3 times
 UNDO_MOVES = [0]               # histories moved by Blender's undo or redo: Movie Mode's Step value follows (#107)
 
 
@@ -1673,6 +1681,7 @@ UNDO_MOVES = [0]               # histories moved by Blender's undo or redo: Movi
 @guard.guarded("undo_sync")
 def before_undo(*_a) -> None:
     _IN_UNDO[:] = True, {me.as_pointer(): me.session_uid for me in bpy.data.meshes}
+    _LOOK_AGAIN[0] = 0
 
 
 @persistent
@@ -1765,9 +1774,14 @@ def _after_native_undo() -> None:
     # is where it belongs and isn't compared again (in Edit Mode that compare would undo the undo)
     moved = set()
     try:
-        moved = datarec.on_undo(UNDO_DIRECTION[0]) or set()
+        moved = set() if "datarec" in guard._FAILED else datarec.on_undo(UNDO_DIRECTION[0])
+        _LOOK_AGAIN[0] = 0
     except Exception as e:
-        log.error_once(("datarec_undo", str(e)), f"data recorder error after undo: {e}", e)
+        _LOOK_AGAIN[0] += 1
+        if _LOOK_AGAIN[0] < 4:
+            log.error_once(("datarec_undo", str(e)), f"data recorder error after undo: {e}", e)
+            return                           # nothing is compared or recorded before the next tick looked again
+        guard.fail("datarec", e, "on_undo")
     obj = _active()
     h = history_of(obj) if obj is not None else None
     if h is not None and h.uid in moved:
