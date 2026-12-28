@@ -292,12 +292,57 @@ def test_sculpting_only_after_ctrl_z():
             u.close()
 
 
+def test_brought_back_then_switched_off_and_on():
+    """A scene's deletion is recorded, Ctrl+Z brings it back, and it is switched off and on under Record: it stays"""
+    def frame_end(v):
+        bpy.data.scenes["A"].frame_end = v
+        datarec.finish_operation("Frame End")
+
+    def places():
+        """frame_end of A at every place, up and down"""
+        up, down = [], []
+        for out, way in ((down, range(length(), -1, -1)), (up, range(length() + 1))):
+            for i in way:
+                bar([i])
+                look()
+                out.append(bpy.data.scenes["A"].frame_end if "A" in bpy.data.scenes else None)
+        check("the same up and down", up == down[::-1])
+        return up
+
+    for slid in (True, False):
+        start()
+        u = RealUndo()
+        try:
+            act(lambda: (bpy.data.scenes.new("A"), bpy.ops.ed.undo_push(message="A")))
+            bpy.ops.ed.undo_push(message="X")
+            act(lambda: frame_end(99))
+            act(lambda: bpy.data.scenes.remove(bpy.data.scenes["A"]))
+            check("Ctrl+Z: no step", act(bpy.ops.ed.undo) == ([], 0) and "A" in bpy.data.scenes)
+            check("off: no step", act(lambda: datarec.set_tracked(bpy.data.scenes["A"], False)) == ([], 0))
+            if slid:
+                check("the slider: no step", act(lambda: bar([length(), 0, length()])) == ([], 0))
+            check("on: one step", act(lambda: datarec.set_tracked(bpy.data.scenes["A"], True)) == ([datarec.CHANGES_WHILE_OFF], 0))
+            for v in (77, 88):
+                check(f"{v}: one step", act(lambda: frame_end(v)) == (["Frame End"], 0))
+            seen = []
+            check("every place: no step", act(lambda: seen.append(places())) == ([], 0))
+            check("what it was before and after", seen[0][-6:] == [250, 99, None, 250, 77, 88])
+            path = os.path.join(tempfile.mkdtemp(), "a.blend")
+            bpy.ops.wm.save_as_mainfile(filepath=path)
+            bpy.ops.wm.open_mainfile(filepath=path)
+            look()
+            check("opened: the same places", act(lambda: seen.append(places())) == ([], 0) and seen[1] == seen[0])
+            check("a change after it: one step", act(lambda: frame_end(66)) == (["Frame End"], 0))
+        finally:
+            u.close()
+
+
 if __name__ == "__main__":
     datarec._now = lambda: CLOCK[0]
     for t in (test_every_kind_is_one_step_at_once, test_forward_over_the_making, test_a_scene_blenders_undo_brings_is_no_new_one,
               test_two_scenes_are_two_steps, test_deleted_by_a_script, test_ctrl_z_makes_no_step,
               test_made_while_the_slider_stands_in_the_past, test_save_and_open_and_a_scene_at_once, test_switched_off_and_on,
               test_work_in_a_scene_ctrl_z_brought_back, test_work_in_a_scene_from_before_recording, test_a_deletion_ctrl_z_took_back,
-              test_sculpting_only_after_ctrl_z):
+              test_sculpting_only_after_ctrl_z, test_brought_back_then_switched_off_and_on):
         H.run(t)
     H.finish()
