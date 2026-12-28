@@ -207,7 +207,11 @@ def set_tracked(idb, on: bool, _refresh: bool = True) -> None:
         was_on = uid in rt.reg().everything
         rt.reg().everything.add(uid)
         h = rt.reg().history_for(uid)
-        if not was_on and h is not None and h.entries and _state(uid).values:
+        if not was_on:
+            _SHOWN.pop(uid, None)       # what Ctrl+Z showed is part of that step
+            if isinstance(idb, bpy.types.Scene) and last_recorded(uid, "scene", adapters.SCENE_NAME) is MISSING:
+                _MADE.add(uid)          # its deletion is recorded, yet it is there: that step is its making
+        if not was_on and h is not None and h.entries and (_state(uid).values or uid in _MADE):
             # D46: switched on again: what changed while it was off becomes one step, so every
             # position of its history is a state that existed
             catch_up(idb)
@@ -275,7 +279,7 @@ def catch_up(idb, label: str = CHANGES_WHILE_OFF) -> list:
     """D46: record what changed on a recorded datablock while its history was paused, as one step
     (values and mesh)."""
     uid = idmap.uid_of(idb)
-    if uid is None or not uid_tracked(uid) or not _state(uid).values:
+    if uid is None or not uid_tracked(uid) or not (_state(uid).values or uid in _MADE):
         return []
     d = getattr(idb, "data", None)
     by = adapters._MAT_OWNER_OF.get(d.session_uid) if d is not None else None
