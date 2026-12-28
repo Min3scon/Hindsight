@@ -945,7 +945,7 @@ def on_save_pre(*args, turning_off=False) -> None:
             index, parts = persist.registry_to_format5(reg, _codec())
             runtime.load_notes[:] = [x for x in runtime.load_notes if not x[1].startswith(NOT_ENCODED_TEXT.split("{")[0])]
             if persist.NOT_ENCODED:     # said by every save that leaves one out
-                names = [n.encode("utf-8", "replace").decode() for n, _why in persist.NOT_ENCODED]
+                names = [(n or "").encode("utf-8", "replace").decode() for n, _why in persist.NOT_ENCODED]
                 _note("ERROR", NOT_ENCODED_TEXT.format(", ".join(dict.fromkeys(names))))
                 for n, why in persist.NOT_ENCODED:
                     log.error_once(("not encoded", n, why), f"save: step {n!r} could not be encoded: {why}")

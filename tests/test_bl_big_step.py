@@ -275,6 +275,64 @@ def test_the_reason_is_in_the_log_and_the_check_of_the_tests_is_not_hidden():
                 raise RuntimeError("the check of the tests was hidden")
 
 
+def test_a_late_step_never_stands_in_for_one_after_the_save():
+    path, real, bad = scene(3), core_step.step_to_bytes, [True]
+    replace = os.replace
+
+    def broken(st, *a, **k):
+        if bad[0] and st.label.startswith("Bad") and (st.records or st.deltas):
+            raise ValueError("not now")
+        return real(st, *a, **k)
+
+    def held(a, b):
+        if str(a).endswith(".hsj"):
+            raise PermissionError("another program holds it")
+        return replace(a, b)
+    with mock.patch.object(core_step, "step_to_bytes", broken), mock.patch.object(store.Packer, "submit", lambda *a: None):
+        change("Bad old", 1)
+        bad[0] = False
+        change("Two", 2); persistence.drain_journal_writer()
+        j = persistence._J["journal"]
+        j._hurt = 1                     # a damaged record that can't be renamed: the save goes behind the old steps
+        with mock.patch.object(os, "replace", held):
+            O.wm.save_mainfile()
+        j._hurt, bad[0] = 0, True
+        change("Bad new", 3); change("Three", 4)
+        persistence.drain_journal_writer()
+        was, copy = steps(), path + ".late.blend"
+        shutil.copyfile(path, copy)
+        shutil.copyfile(persistence.journal_path(path, False), persistence.journal_path(copy, False))
+        assert [h["no"] for t, h, _p in persistence._look(j.path) if t == "STEP"] == [1, 2, 1, 2]
+    opened(copy)
+    assert {x[:2] for x in steps()} == {x[:2] for x in was} and walls() == ["Bad new"], (walls(), steps() ^ was)
+    D.objects["Mine"].location.x = 9
+    O.ed.undo_push(message="Move"); L.tick_like("Move"); look()
+    for i in range(4):
+        change("Move", 10 + i)
+
+
+def test_the_step_in_its_place_can_always_be_written():
+    for field, value in (("mode", "\ud800"), ("target", "\ud800"), ("target", "x" * 70000), ("label", None)):
+        path, real, its = scene(3), core_step.step_to_bytes, []
+
+        def broken(st, *a, **k):
+            if st.label == "Bad" and (st.records or st.deltas) or any(st is s for s in its):
+                its.append(st); setattr(st, field, value)
+                raise ValueError("never")
+            return real(st, *a, **k)
+        with mock.patch.object(core_step, "step_to_bytes", broken), mock.patch.object(store.Packer, "submit", lambda *a: None):
+            for i, name in enumerate(("One", "Bad", "Two")):
+                change(name, i + 1)
+            persistence.drain_journal_writer()
+            O.wm.save_mainfile()
+            was = {x[0] for x in steps()}
+            assert len(persist.NOT_ENCODED) == 1, (field, persist.NOT_ENCODED)
+        opened(path)
+        assert {x[0] for x in steps()} == was and len(walls()) == 1, (field, was, steps(), walls())
+        for i in range(5):
+            change("Move", 10 + i)
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_") and name[5:] in os.environ.get("HEADER1_T", name[5:]).split(","):

@@ -219,7 +219,8 @@ def step_to_bytes(step: Step, codec: str = "auto", effort: int = NORMAL, strong:
 def bare(step: Step, codec: str) -> bytes:
     """In place of a step that can't be encoded: its name and place, and no jump crosses it."""
     op = {k: v for k, v in (step.extra or {}).items() if k == "op"}       # one place with the operation's other steps
-    return with_encoding(step_to_bytes(replace(step, deltas=[], before=None, after=None, extra=op, records=[]), codec, 0), WALL)
+    names = {k: str(getattr(step, k) or "").encode("utf-8", "replace")[:20000 if k == "label" else 255].decode("utf-8", "ignore") for k in ("label", "mode", "target")}
+    return with_encoding(step_to_bytes(replace(step, **names, deltas=[], before=None, after=None, extra=op, records=[]), codec, 0), WALL)
 
 
 def _long_parts(extra: bytes, records, snaps) -> bytes:

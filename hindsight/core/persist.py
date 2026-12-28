@@ -979,9 +979,12 @@ def replay(reg, records: list) -> int:
 
     records = [_proven(*r) for r in records]
     # a step that could not be encoded at first and was written whole later (bl.persistence._write) stands in its place
-    whole = {f"{h.get('s')} {h['whole']}": p for t, h, p in records if t == "META" and h and "whole" in h}
-    if whole:
-        records = [(t, h, whole.get(f"{h.get('s')} {h.get('no')}", p) if t == "STEP" and h and is_wall(p) else p) for t, h, p in records]
+    whole = {}
+    for i, (t, h, p) in reversed(list(enumerate(records))):     # from the end: numbers start again at a save, so it is the next one after it
+        if t == "META" and h and "whole" in h:
+            whole[f"{h.get('s')} {h['whole']}"] = p
+        elif t == "STEP" and h and is_wall(p):
+            records[i] = t, h, whole.pop(f"{h.get('s')} {h.get('no')}", p)
     strings = {}                     # label, mode, target and kind values shared between the steps
     start = _save_point(records, getattr(reg, "save_id", None), _save_ids(reg)) + 1
     owner = (records[start - 1][1] or {}).get("s") if start else None
