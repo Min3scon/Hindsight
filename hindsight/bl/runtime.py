@@ -3920,7 +3920,7 @@ def _back_to(h) -> tuple:
 def _back_steps(h, stood: int, states: dict, kept: dict, bases: dict) -> int:
     """h was played to its end in memory (states): a step of its own leads from there back to where it stood (kept), whole and
     from the states alone, so that the change after it is an ordinary step. bases: the Multires
-    meshes there. 0: it can't be told apart (Multires added or applied on the way, a change of mesh)."""
+    meshes there. 0: it can't be told apart (Multires added or applied on the way, two changes of mesh)."""
     name, number, group = _BACK[0]
     if states.keys() != kept.keys() or any((bases[m] is None) != (m not in multires._BASE) for m in kept):
         return 0
@@ -3930,7 +3930,7 @@ def _back_steps(h, stood: int, states: dict, kept: dict, bases: dict) -> int:
             continue
         seen.add(id(st))
         changes = datarec._diff(st.values, values)
-        if ("rna", "data") in changes or MISSING in changes.get(("scene", datarec.adapters.SCENE_NAME), ()):
+        if MISSING in changes.get(("scene", datarec.adapters.SCENE_NAME), ()):
             return 0
         was, now = ((x if isinstance(x, (list, tuple)) else ()) for x in changes.get(("scene", "objects"), ((), ())))
         for o in set(was) ^ set(now):       # #532: with its body, as the last step that added or deleted it has it, or it can't come back
@@ -3940,7 +3940,16 @@ def _back_steps(h, stood: int, states: dict, kept: dict, bases: dict) -> int:
             if body is not None:
                 changes["scene", k] = (body, MISSING) if o in was else (MISSING, body)
         made = Step(seq=0, label=name, mode="OBJECT", target=m, time=time.time(), kind=DATA, records=[], extra={})
-        end = st.to_snapshot()
+        end, lead = st.to_snapshot(), []
+        if ("rna", "data") in changes and (end.counts or snap.counts):      # another mesh: as datarec records it, a step with the values and one that
+            at = [i for i in range(stood, len(h.entries)) if h.entries[i].target == m and datarec.is_switch(h.entries[i].meta)]     # switches the state
+            sw = h.step(at[0]) if len(at) == 1 and not bases[m] else None
+            if sw is None:          # shortcut: one change of mesh on the way, no Multires; for more, find what each mesh was left as
+                return 0
+            left = sw.extra[SNAPSHOTS_KEY]["before"]
+            lead = [Step(seq=0, label=name, mode="OBJECT", target=m, time=time.time(), kind=DATA, records=[], extra=x)
+                    for x in ({}, {"mesh": "switched", SNAPSHOTS_KEY: {"before": end, "after": left}})]
+            end = left
         if bases[m] and bases[m][0] != multires._BASE[m][0]:        # the whole mesh, as a visit's step has it
             made.kind, made.extra["multires"] = TOPO, 1
             made.before, made.after = (Snapshot(dict(x.counts), {multires.MR_KEY: b[1]})
@@ -3962,8 +3971,9 @@ def _back_steps(h, stood: int, states: dict, kept: dict, bases: dict) -> int:
         made.records = [datarec.DataChange(a, m, ch) for a, ch in sorted(by.items())]
         if snaps := {o: st.snaps[o] for o in sorted(set(was) ^ set(now)) if o in st.snaps}:
             made.extra["_snapshots"] = snaps
-        if made.kind != DATA or made.records:
-            steps.append(made)
+        if lead:
+            lead[0].records, made.records = made.records, []
+        steps += lead + [made] * (made.kind != DATA or bool(made.records))
     # nothing differs (the later steps undid each other): the place is there all the same, with its number
     for made in steps or [Step(seq=0, label=name, mode="OBJECT", target=h.members[0], time=time.time(), kind=DATA, records=[], extra={})]:
         own = h.entries[stood - 1] if stood else None
