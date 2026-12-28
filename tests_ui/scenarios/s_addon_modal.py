@@ -32,7 +32,7 @@ class Show(bpy.types.Operator):
         if LIVE["stop"] or self.short and ran > 1:
             if self.timer:
                 context.window_manager.event_timer_remove(self.timer)
-            return {"CANCELLED"}
+            return {"CANCELLED", "PASS_THROUGH"}       # else it eats the key it ends on
         return {"PASS_THROUGH"}
 
 
@@ -195,7 +195,7 @@ def run(d):
                 bpy.ops.wm.window_new()
             with bpy.context.temp_override(window=bpy.context.window_manager.windows[-1]):
                 bpy.ops.sk.show_keys("INVOKE_DEFAULT", timed=True)
-        elif kind != "none":
+        elif kind not in ("none", "there", "file"):
             for _ in range(2 if kind == "two" else 1):
                 with d.override():
                     bpy.ops.sk.show_keys("INVOKE_DEFAULT", timed=kind != "plain", tracks=kind == "tracks")
@@ -221,6 +221,12 @@ def run(d):
         yield 1.5
     alone = None
     for kind in os.environ.get("HS_MODAL_KINDS", "none plain timer two window again tracks").split():
+        if kind == "file":          # another add-on's load_post handler starts its helper again
+            path = os.path.join(d.out, "again.blend")
+            with d.override():
+                bpy.ops.wm.save_as_mainfile(filepath=path)
+                bpy.ops.wm.open_mainfile(filepath=path)
+            yield 1.5
         yield from fresh()
         helper(kind)
         yield 1.0
