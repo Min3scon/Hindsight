@@ -1,6 +1,6 @@
 """c35h_suite.py k/n: every test file once on the product, a red one again on the base"""
 import glob, os, subprocess, sys
-E = os.environ; N, B = E["HS_W"], E["HS_BASE"]; ENG = {N: E["HS_ENG"], B: E["HS_BASE_ENG"]}
+E = os.environ; E["HS_PREVIEWS"] = "1"; N, B = E["HS_W"], E["HS_BASE"]; ENG = {N: E["HS_ENG"], B: E["HS_BASE_ENG"]}
 def one(tree, f):
     env = dict(E, PYTHONPATH=tree + ":" + ENG[tree], HINDSIGHT_VERIFY="1", HS_T=tree)
     try: r = subprocess.run([sys.executable, tree + "/tests/" + f], cwd=tree, env=env, capture_output=True, text=True, errors="replace", timeout=1200); rc, o = r.returncode, r.stdout + r.stderr
