@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import contextlib
+import math
+import bpy
 from .keys import ANIMATED
 
 
@@ -69,19 +71,62 @@ def with_current(v, cur):
     return [c if x == ANIMATED else x for x, c in zip(v, cur)] if isinstance(v, list) and ANIMATED in v else v
 
 
+BY_HAND: dict = {}           # session_uid of a datablock -> {(RNA path, index): what its F-curve gives there now}
+PLAIN = [False]              # read as if nothing stood changed by hand
+
+
+def _by_hand(idb, curves) -> dict:
+    """What stands changed by hand without a key (#944): not what its F-curve gave at the frame Blender last played."""
+    out = {}
+    with contextlib.suppress(Exception):
+        dg = bpy.context.view_layer.depsgraph
+        if idb.evaluated_get(dg).is_evaluated:          # (what is disabled or excluded isn't played: nobody changed it)
+            frame = dg.scene_eval.frame_current_final
+            for f in curves:
+                p, i, c = f.data_path, f.array_index, f.evaluate(frame)
+                v = idb.path_resolve(p)
+                v = v if type(v) in (float, int, bool, str) else v[i]
+                if type(v) is float and not math.isclose(v, c, rel_tol=1e-6, abs_tol=1e-6):
+                    owner, _dot, name = p.rpartition(".")
+                    r = (idb.path_resolve(owner) if owner else idb)
+                    lo, hi = ((r.slider_min, r.slider_max) if hasattr(r, "slider_max") else
+                              (r.bl_rna.properties[name].hard_min, r.bl_rna.properties[name].hard_max) if "[" not in name else (c, c))
+                    c = min(max(c, lo), hi)             # (Blender clamps what a curve plays)
+                    if not math.isclose(v, c, rel_tol=1e-6, abs_tol=1e-6):
+                        out[p, i] = c
+    return out
+
+
+def play(idb) -> None:
+    """What stands changed by hand gets what its F-curve gives."""
+    animated_slots(idb)
+    for (p, i), c in BY_HAND.get(idb.session_uid, {}).items():
+        owner, _dot, name = p.rpartition(".")
+        r = idb.path_resolve(owner) if owner else idb
+        v = getattr(r, name)
+        if type(v) is float:
+            setattr(r, name, c)
+        else:
+            v[i] = c
+
+
 def animated_slots(idb) -> dict:
     """RNA path -> the array indices an animation, an NLA strip or a driver sets on this datablock
-    (muted F-curves, groups, tracks and strips and muted or invalid drivers set nothing)."""
+    (muted F-curves, groups, tracks and strips and muted or invalid drivers set nothing), not what stands changed by hand."""
     ad = getattr(idb, "animation_data", None)
     if ad is None:
         return {}
     out = driven_slots(idb)
+    played = []
+    alone = getattr(ad, "action_influence", 1.0) == 1.0 and not ad.use_tweak_mode       # (else nobody knows what they give)
 
     def add(f):
         out.setdefault(f.data_path, set()).add(int(getattr(f, "array_index", 0)))
     if ad.action is not None and getattr(ad, "action_influence", 1.0) > 0.0:
         for f in _fcurves(ad.action, getattr(ad, "action_slot", None)):
             if _live(f):
+                if f.array_index not in out.get(f.data_path, ()) and not f.data_path.endswith(".outputs[0].default_value"):
+                    played.append(f)        # (Value nodes: keyed.py)
                 add(f)
     if getattr(ad, "use_nla", True):
         for track in ad.nla_tracks:
@@ -93,6 +138,14 @@ def animated_slots(idb) -> dict:
                 for f in _fcurves(strip.action, getattr(strip, "action_slot", None)):
                     if _live(f):
                         add(f)
+                        alone = False
+    BY_HAND.pop(idb.session_uid, None)
+    if alone and played and (hand := _by_hand(idb, played)):
+        BY_HAND[idb.session_uid] = hand
+        for p, i in () if PLAIN[0] else hand:
+            out[p].discard(i)
+            if not out[p]:
+                del out[p]
     return out
 
 

@@ -1137,6 +1137,63 @@ def _diff(old: dict, new: dict, hidden: dict | None = None) -> dict:
     return out
 
 
+_HELD: dict = {}      # datablock -> {key: the frame it was changed at by hand, over its keyframes (None: played away)}
+
+
+def _forget_read() -> None:
+    for c in (adapters._VAL_CACHE, adapters._MAT_CACHE, adapters._OBMAT_CACHE, adapters._EXT_CACHE, adapters._BONES_CACHE, adapters._GEOM_CACHE):
+        c.clear()
+
+
+def _blocks(idb) -> list:
+    """The datablocks whose values are recorded with this one."""
+    out = [idb, getattr(idb, "data", None), getattr(getattr(idb, "data", None), "shape_keys", None), getattr(idb, "node_tree", None)]
+    for s in getattr(idb, "material_slots", ()):
+        out += [s.material, getattr(s.material, "node_tree", None)]
+    return [x for x in out if getattr(x, "animation_data", None) is not None]
+
+
+def _typed(idb) -> dict:
+    """What stands changed by hand over its keyframes: key -> its record if it were played (#944)."""
+    if not any(x.session_uid in adapters.drivers.BY_HAND for x in _blocks(idb)):
+        return {}
+    _forget_read()
+    now, adapters.drivers.PLAIN[0] = capture(idb), True
+    try:
+        _forget_read()
+        was = capture(idb)
+    finally:
+        adapters.drivers.PLAIN[0] = False
+        _forget_read()
+    return {k: was[k] for k, v in now.items() if k in was and was[k] != v}
+
+
+def _masked(v, played):
+    """A record with what is ANIMATED in `played`."""
+    if isinstance(played, dict) and isinstance(v, dict):
+        return {k: _masked(x, played.get(k, x)) for k, x in v.items()}
+    if isinstance(played, list) and isinstance(v, list) and len(v) == len(played):
+        return list(map(_masked, v, played))
+    return played if played == adapters.ANIMATED or v == adapters.ANIMATED else v
+
+
+def _by_hand(uid, idb, st, new, changes, hidden) -> None:
+    """A keyed value changed by hand is a step, once (#944); what the animation plays over it is none, but the next step holds it."""
+    now, held, at = _typed(idb), _HELD.get(uid, {}), bpy.context.scene.frame_current_final
+    for k in [k for k in now if k in new]:
+        if held.get(k) != at or k in hidden:
+            a = st.values.get(k, now[k])
+            changes[k] = (a if k in held and a != new[k] else _masked(a, now[k]), new[k])
+            hidden.pop(k, None)
+    for k in [k for k in held if k not in now]:
+        if changes and k in hidden:
+            changes[k] = hidden.pop(k)
+    held = {**({} if changes else dict.fromkeys(held)), **dict.fromkeys(now, at)}
+    _HELD.pop(uid, None)
+    if held:
+        _HELD[uid] = held
+
+
 def _plays(path: str) -> bool:
     """A recorded value that says what is animated: the drivers and the action played, or an action's keys."""
     return path.startswith((adapters.ACT_PREFIX, adapters.WORLDP_PREFIX)) or adapters.assignment_path(path)
@@ -1411,6 +1468,8 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
             if (changes or keyed._NOTED) and keyed.take_curves(idb, uid, st.values, new):
                 hidden.clear()
                 changes = _diff(st.values, new, hidden)
+            if uid in _HELD or adapters.drivers.BY_HAND:
+                _by_hand(uid, idb, st, new, changes, hidden)
         was = _SHOWN.get(uid)
         if as_shown(uid, new, mesh_step, seen):
             return
@@ -1844,20 +1903,20 @@ def let_drivers_run() -> None:
                 k = ("scene", adapters.keys.NG_PREFIX + (idmap.uid_of(g) or ""))
                 trees += [(u, v, k, g, _rt().reg().history_for(u)) for s in bpy.data.scenes if (u := idmap.uid_of(s)) and k in (v := _state(u).values or {})]
         for uid, (st, driver) in played:
-            if driver and not ran:      # (only then: else 4.2 plays the keyframes over them)
+            held = {k for k, v in _HELD.get(uid, {}).items() if v is not None}
+            if (driver or held) and not ran:      # (only then: else 4.2 plays the keyframes over them)
                 ran = True
                 with contextlib.suppress(Exception):
                     bpy.context.view_layer.update()
-                for c in (adapters._VAL_CACHE, adapters._MAT_CACHE, adapters._OBMAT_CACHE, adapters._EXT_CACHE, adapters._BONES_CACHE, adapters._GEOM_CACHE):
-                    c.clear()       # (write() has read them since #729: 4.2 tells nobody what a broken driver wrote)
+                _forget_read()       # (write() has read them since #729: 4.2 tells nobody what a broken driver wrote)
             idb = idmap.find(uid)
             if idb is None:
                 continue
             back, left = {}, _LEFT.get(uid, {})
-            aids = {"rna", "object", *(k[0] for k in left)}
+            aids, hidden = {"rna", "object", *(k[0] for k in left), *(k[0] for k in held)}, {}
             new = capture(idb, aids)
             left.update((k, new.get(k) if adapters.ANIMATED in repr(st.values.get(k)) else adapters.ANIMATED) for k in left)
-            for (aid, p), (a, b) in _diff(st.values, new).items():
+            for (aid, p), (a, b) in [*_diff(st.values, new, hidden).items(), *((k, v) for k, v in hidden.items() if k in held)]:
                 if aid in aids and MISSING not in (a, b):
                     back.setdefault(aid, {})[p] = a
             for aid, vals in back.items():
@@ -1878,6 +1937,16 @@ def let_drivers_run() -> None:
 def write(idb, st: MeshState, data_keys: dict, shape: bool = False) -> None:
     """Write the recorded values of the given paths back to the datablock."""
     rt = _rt()
+    uid, blocks = idmap.uid_of(idb), _blocks(idb)
+    for x in blocks:
+        adapters.animated_slots(x)
+    if typed := _typed(idb):        # #944: the keyframes play again; what else stands by hand is written with it
+        data_keys = {aid: dict.fromkeys(ps) for aid, ps in data_keys.items()}
+        for aid, p in typed:
+            data_keys.setdefault(aid, {})[p] = None
+        with rt.suspended():
+            for x in blocks:
+                adapters.drivers.play(x)
     items = list(data_keys.items())
     if "data" in data_keys.get("rna", ()):
         items.sort(key=lambda kv: kv[0] != "rna")   # #163: the data first: the slots, shape keys, ... are of it
@@ -1904,8 +1973,13 @@ def write(idb, st: MeshState, data_keys: dict, shape: bool = False) -> None:
             else:
                 if (len(adapters.REFUSED), adapters.NEAREST[0]) != before:
                     failed[aid] = set(adapters.REFUSED[before[0]:])
+        for x in _blocks(idb):
+            adapters.animated_slots(x)
+        typed = _typed(idb)
+        held = {k: None for k in _HELD.pop(uid, ()) if k[1] not in data_keys.get(k[0], ())}
+        if typed or held:
+            _HELD[uid] = {**held, **dict.fromkeys(typed, bpy.context.scene.frame_current_final)}
         if any(_plays(p) for ps in data_keys.values() for p in ps):
-            uid = idmap.uid_of(idb)
             _PLAYED[uid] = (st, adapters.core.DRIVERS_WRITTEN[0] != drivers or _PLAYED.get(uid, (0, False))[1])
         if any(not f.driver.is_valid for f in getattr(getattr(idb, "animation_data", None), "drivers", ())):
             keyed = adapters.animated_slots(idb)        # (a keyframe under the broken driver plays: it is not tried again)
@@ -2840,6 +2914,8 @@ def forget() -> None:
     _SWITCHES.clear()
     _RECENT.clear()
     _LEFT.clear()
+    _HELD.clear()
+    adapters.drivers.BY_HAND.clear()
     _KEPT.clear()
     for d in (keyed._NOTED, keyed._WHOLE, keyed._TOUCHED, keyed._LEFT, keyed._END, keyed._OWN, keyed._SEEN, keyed._TYPED):
         d.clear()
