@@ -392,10 +392,13 @@ def _recreate_object(scene, uid, body, snap, others=None):
     if picture or ob.type == "ARMATURE":        # (setting it builds an armature's pose)
         ob.data = data
     ob[idmap.UID_PROP] = uid
+    from .. import datarec, runtime
+    st = runtime._STATES.get(uid)
+    if st is not None and isinstance(keys := st.values.get(("object", "shapekeys")), dict):
+        # #532: the active key is the object's, not the mesh's: a new object has the first one, and that became a step
+        ob.active_shape_key_index, ob.show_only_shape_key = int(keys.get("active", 0)), bool(keys.get("only", False))
     if ob.type == "MESH":
         # #1059: its mesh state is of this mesh, at the address it has now: a change before the next look is a step
-        from .. import datarec, runtime
-        st = runtime._STATES.get(uid)
         if st is not None and st.counts:
             datarec._MESH_OF[uid] = data.as_pointer()
     _MADE.add(uid)

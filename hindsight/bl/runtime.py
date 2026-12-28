@@ -1046,13 +1046,14 @@ def commit(obj, label: str | None = None, mode: str | None = None, full: bool = 
                 _REG.attach(uid, ho)
                 _journal("META", {"hist": ho.uid, "members": list(ho.members), "enabled": ho.enabled,
                                   "morph_target": ho.morph_target})
+            # the mesh is in the owner's state alone; obj's has its own values (#532: with one state for both, the slider
+            # gave one object the other's name, and that became a step)
+            _STATES[uid] = MeshState({}, {}, mine.values if (mine := _STATES.get(uid)) is not None else None)
             if ou not in _STATES or not _STATES[ou].counts:
                 ensure_state(o, refresh=True)
-                _STATES[uid] = _STATES[ou]
                 if stroked:
                     _tell_no_step(obj)
                 return None
-            _STATES[uid] = _STATES[ou]
             return commit(o, label=label, mode=mode or obj.mode, full=full)
     if obj.mode == "EDIT" and not _edit:
         return None  # Edit Mode changes are grouped and recorded when leaving Edit Mode
@@ -3944,13 +3945,13 @@ def after_recovered(h, label: str | None = None, force: bool = False) -> int:
     def changed(x):
         return any(_changed_while_paused(o, m) for m in x.members if (o := idmap.find(m)))
     n, hists = 0, [x for x in _along(h) if x is h or x.waits and x.stuck is None]
-    if not force and not any(changed(x) for x in hists):
+    if not hists or not force and not any(changed(x) for x in hists):
         return 0                # Blender said "changed" (a mode, the file just opened) and nothing is (#572)
     # scenes first, as datarec._commit has them; h last: while another one can't be played yet, h goes on waiting too
     hists.sort(key=lambda x: (x is h, not datarec.is_scene_state(x.members[0])))
-    was = OP_GROUP[0]
-    going, _GOING[0] = _GOING[0], True
-    was_back, _BACK[0] = _BACK[0], (*_back_to(h or hists[0]), [None])
+    was, going, was_back = OP_GROUP[0], _GOING[0], _BACK[0]
+    _BACK[0] = (*_back_to(h or hists[0]), [None])       # before _GOING: failing here must not leave it on, nothing would go along any more
+    _GOING[0] = True
     OP_GROUP[0] = was or [None]     # one global position: the change, and the others as they were on screen with it
     try:
         for x in hists:

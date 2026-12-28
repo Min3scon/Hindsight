@@ -24,7 +24,11 @@ def play(kind, everywhere):
     push, datarec.PUSH_IN_BACKGROUND[0] = datarec.push_undo, True
     datarec.push_undo = lambda message="Hindsight jump": bool(bpy.ops.ed.undo_push(message=message))
     try:
-        H.make_mesh(60, "Ball")
+        ob = H.make_mesh(60, "Ball") or bpy.data.objects["Ball"]
+        if kind == "key":
+            ob.shape_key_add(name="Basis"); ob.shape_key_add(name="Up").value = .3; ob.active_shape_key_index = 1
+        if kind == "copy":
+            twin = ob.copy(); twin.name = "Twin"; C.collection.objects.link(twin)
         datarec.set_file_tracked(True)
         assert runtime.on_undo in bpy.app.handlers.undo_post, "Blender's undo doesn't reach Hindsight here"
         C.view_layer.update()
@@ -40,7 +44,9 @@ def play(kind, everywhere):
         bpy.ops.ed.undo()
         tick()
         ob = C.view_layer.objects.active = bpy.data.objects["Ball"]
-        if kind == "stroke":
+        if kind == "key":
+            ob.data.shape_keys.key_blocks["Up"].value = .4
+        elif kind != "move":
             for v in ob.data.vertices:
                 v.co.x += 1
             ob.data.update()
@@ -48,14 +54,17 @@ def play(kind, everywhere):
             ob.location.x += 1
         C.view_layer.update()
         bpy.ops.ed.undo_push(message=kind)
-        H.commit(ob) if kind == "stroke" else datarec.finish_operation(kind)
+        H.commit(ob) if kind in ("stroke", "copy") else datarec.finish_operation(kind)
         tick()
         now = look()
         C.scene.hindsight.use_global = True
         size = len(runtime._groups(runtime._visible_uids()))
+        steps = lambda: {u: [e.seq for e in h.entries] for u, h in runtime._REG.histories.items()}      # noqa: E731
+        was = steps()
         for p in (*range(size, -1, -1), *range(size + 1)):
             runtime.goto(C, p, True)
             tick()
+            assert steps() == was, f"{kind}: the slider made or cut a step at place {p}"
         assert "Ball" in C.scene.objects, f"{kind}: the object is gone at the slider's end"
         assert look() == now, f"{kind}: it is not as it was"
     finally:
@@ -66,9 +75,14 @@ def test_stroke_global_on(): play("stroke", True)
 def test_move_global_on(): play("move", True)
 def test_stroke_global_off(): play("stroke", False)
 def test_move_global_off(): play("move", False)
+def test_linked_copy_global_on(): play("copy", True)
+def test_linked_copy_global_off(): play("copy", False)
+def test_shape_key_global_on(): play("key", True)
+def test_shape_key_global_off(): play("key", False)
 
 
 if __name__ == "__main__":
-    for t in (test_stroke_global_on, test_move_global_on, test_stroke_global_off, test_move_global_off):
+    for t in (test_stroke_global_on, test_move_global_on, test_stroke_global_off, test_move_global_off,
+              test_linked_copy_global_on, test_linked_copy_global_off, test_shape_key_global_on, test_shape_key_global_off):
         H.run(t)
     H.finish()
