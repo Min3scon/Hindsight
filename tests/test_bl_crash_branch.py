@@ -9,7 +9,7 @@ import pickle
 import bpy
 import tests.harness as H
 from hindsight.bl import datarec, persistence, runtime
-from hindsight.core import journal, persist
+from hindsight.core import globaltl, journal, persist
 from tests import t1_gate_lib as L
 from tests import test_bl_first_crash as F
 from tests import test_bl_recovery as R
@@ -54,6 +54,23 @@ def child(path, ops):
                 if rtype != "STEP":
                     return append(self, rtype, header, payload)
             journal.Journal.append = gone
+        elif op == "backonly":            # killed when "Back to step N" is written and the change after it isn't
+            put, seen = journal.Journal.append, []
+
+            def only_back(self, rtype, header, payload=b""):
+                if rtype == "STEP" and seen:
+                    return
+                if rtype == "STEP":
+                    seen.append(1)
+                return put(self, rtype, header, payload)
+            journal.Journal.append = only_back
+        elif op == "delB":
+            bpy.ops.object.mode_set(mode="OBJECT")
+            for o in bpy.data.objects:
+                o.select_set(o.name == "B")
+            bpy.context.view_layer.objects.active = bpy.data.objects["B"]
+            bpy.ops.object.delete()
+            L.tick_like("delete")
         elif op in ("full", "nostep"):
             add = journal.Journal.append
 
@@ -247,6 +264,70 @@ def back(path, want=None, slider=None):
             runtime._goto_history(h, i, True)
             if h.entries[i - 1].seq in known:       # else "Undo in Blender", or a stroke on what the undo brought
                 H.assert_same(H.snapshot(ob), known[h.entries[i - 1].seq], f"{name} at {i}")
+
+
+def every_step():
+    return {e.seq: (e.meta.get("label"), e.kind) for h in runtime.reg().all() for e in h.entries}
+
+
+def walked(known, tag):
+    """Every step shows its shape, a "Back to step N" the one of N, and going there changes no step. How many Backs were seen."""
+    was, backs = every_step(), 0
+    for name in [n for n in NAMES if n in bpy.data.objects]:
+        ob, h = bpy.data.objects[name], runtime.history_of(bpy.data.objects[name])
+        n = len(h.entries) if h is not None else 0
+        if n:
+            runtime._goto_history(h, 0, True)
+        start = H.snapshot(ob)
+        for i in (*range(n, 0, -1), *range(1, n + 1)):
+            runtime._goto_history(h, i, True)
+            e, want = h.entries[i - 1], None
+            if (k := globaltl.back_number(e)) is not None:
+                at, backs = globaltl.cursor_at(h, k, i - 1), backs + 1
+                want = known.get(h.entries[at - 1].seq) if at else start
+            else:
+                want = known.get(e.seq)
+            if want is not None:
+                H.assert_same(H.snapshot(ob), want, f"{tag}: {name} at {i}")
+            runtime._tick_once(); datarec.tick()
+    assert every_step() == was, (tag, "the slider changed the steps")
+    return backs
+
+
+def test_the_place_gone_back_to_after_a_crash():
+    """Killed after the Back and before the change, after both, after two Backs, after a delete while back: nothing is lost or
+    made, each place is right, and it is after two more strokes, a save and a reopen too."""
+    for tag, lost, *sessions in (("back_only", 1, "sA sA sA save 1 backonly sA"), ("back_both", 0, "sA sA sA save 1 sA"),
+                                 ("back_unsaved", 0, "sA save sA sA 1 sA"), ("back_twice", 0, "sA sA sA save 1 sA 2 sA"),
+                                 ("back_global", 0, "global sA sB sA save 1 sB"), ("back_delete", 0, "global track sA sB sB save 1 delB"),
+                                 ("back_again", 0, "sA sA sA save 1 sA", "save 2 sA")):
+        path = crashes(tag, *sessions)
+        with open(path + ".state", "rb") as fh:
+            was, known = pickle.load(fh)
+        opened(path)
+        got = state()
+        assert got["A"] == was["A"][:len(was["A"]) - lost] and (got["B"] == was["B"] or tag == "back_delete"), (tag, was, got)
+        if tag == "back_delete":      # the file opens as saved, B is there: its strokes, the Back, and the delete waits
+            assert len(got["B"]) == 3 and "delete" in [x[0] for x in every_step().values()], (got, every_step())
+        assert not R.notes(), (tag, R.notes())
+        assert walked(known, tag) >= 2, (tag, "no Back place", every_step())
+        ob = bpy.data.objects["A"]
+        h = runtime.history_of(ob)
+        runtime._goto_history(h, len(h.entries), True)
+        before = every_step()
+        bpy.context.view_layer.objects.active = ob
+        H.enter(ob, "SCULPT")
+        for seed in (90, 91):
+            R.stroke(ob, seed, known)
+        bpy.ops.object.mode_set(mode="OBJECT")
+        now = every_step()
+        assert {k: now.get(k) for k in before} == before and len(state()["A"]) == len(got["A"]) + 2, (tag, before, now)
+        walked(known, tag + ", gone on")
+        bpy.ops.wm.save_as_mainfile(filepath=path)
+        opened(path)
+        assert every_step() == now, (tag, "reopened", now, every_step())
+        walked(known, tag + ", reopened")
+        print("ROW PASS", tag, [x[0] for x in now.values()], flush=True)
 
 
 def test_a_stroke_after_the_slider_went_back():
