@@ -258,7 +258,7 @@ def touch(idb, uid, st, keys) -> None:
         written = k[1].rpartition(":")[2] in ids or nt is not None and idmap.uid_of(nt.animation_data.action) in ids
         if hidden or written:
             _TOUCHED[uid, k] = st
-            if nt is not None and not written and isinstance(rec := st.values[k], dict):    # (typed while hidden, it is in no step: it stays)
+            if nt is not None and not written and isinstance(rec := st.values.get(k), dict):    # (typed while hidden, it is in no step: it stays)
                 st.values[k] = _with_numbers(rec, {n: v for n, v in _live_numbers(nt, _curves(nt)).items() if _number(rec, n) is not None})
             if nt is not None and (end := _LEFT[None]) and _END.get(own := k[1].rpartition(":")[2], (0,))[0] is not end:
                 _END[own] = (end, _live_numbers(nt, _curves(nt)), (uid, k), st)
