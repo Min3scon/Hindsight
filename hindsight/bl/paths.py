@@ -211,8 +211,8 @@ def _near(w: str) -> str:
 
 def named_again(ids) -> None:
     """What the slider loaded has its files' whole paths: "//" again wherever it can, but for the ones the person wrote whole."""
-    for o in (o for x in ids for m in (x, *getattr(x, "modifiers", ()), *getattr(getattr(x, "node_tree", None) or x, "nodes", ())) for o in (m, getattr(m, "domain_settings", None))):
-        for key in ("filepath_raw" if hasattr(o, "filepath_raw") else "filepath", "cache_directory", "bake_directory", "directory", "base_path"):
+    for o in (o for x in ids for m in (x, *getattr(x, "layers", ()), *getattr(x, "modifiers", ()), *getattr(getattr(x, "node_tree", None) or x, "nodes", ())) for o in (m, getattr(m, "domain_settings", None))):
+        for key in ("filepath_raw" if hasattr(o, "filepath_raw") else "filepath", "cache_directory", "bake_directory", "directory", "base_path", "icon_filepath"):
             q = getattr(o, key, None)
             if isinstance(q, str) and os.path.isabs(q) and not q.startswith("//"):
                 r = _WANT.get(q) or _near(q)
@@ -223,12 +223,12 @@ def named_again(ids) -> None:
 
 def _blenders() -> list:
     """Every file's path Blender writes, as it has it, and the id it writes it for."""
-    # What Blender writes: the files of ids with a user (their modifiers' and nodes' too; the map leaves packed ones out), a
+    # What Blender writes: the files of ids with a user (their modifiers' and nodes' too; the map leaves out packed ones and a cache file's layers), a
     # library only if a local one of them uses something in it. Blender keeps more in memory.
     of = bpy.data.file_path_map() if hasattr(bpy.data, "file_path_map") else {}
     return [(q, repr(x.library or x)) for x, us in bpy.data.user_map().items()
             if x.users and not isinstance(x, bpy.types.Library) and (not x.library or any(u.users and not u.library for u in us))
-            for q in (getattr(x.library or x, "filepath", ""), *(() if x.library else of.get(x, ()))) if q]
+            for q in (getattr(x.library or x, "filepath", ""), *(() if x.library else (*of.get(x, ()), *(getattr(m, "filepath", "") for m in getattr(x, "layers", ()))))) if q]
 
 
 def note(reg, path: str) -> None:
@@ -285,7 +285,7 @@ def opened(reg, table) -> None:
         q = _PC[t]
         if table is reg.files:          # Blender may turn the slashes as it opens a file
             _PC[t] = now.get(q.replace("\\", "/")) or q[:2] + q[2:].replace("/", os.sep)
-        elif q.startswith("//"):        # saved elsewhere: Blender wrote each "//" anew
+        elif q.startswith("//") and q not in now.values():      # saved elsewhere: Blender wrote it anew (never a layer's)
             _line(t, basename(t))
     _BY[0] = None
 

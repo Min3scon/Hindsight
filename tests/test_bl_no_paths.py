@@ -613,6 +613,80 @@ def test_from_the_folder_of_no_file():
     print("RESULT ok  // before the first save", flush=True)
 
 
+def test_respelled_after_the_first_save():
+    """"//x" typed before the first save and spelled anew after it: the slider brings back the text as it was typed."""
+    t, f, _full = pictured(False)
+    act(lambda: setattr(D.images["pic"], "filepath", "//tex/a.png"))
+    bpy.ops.wm.save_as_mainfile(filepath=f, compress=False)
+    look()
+    act(lambda: setattr(D.objects["O"], "location", (0, 0, 1)))
+    act(lambda: setattr(D.images["pic"], "filepath", "//TEX/a.png" if os.name == "nt" else "//tex//a.png"))
+    n, was = length(), ents()
+    runtime.global_goto(C, n - 1)
+    look()
+    assert D.images["pic"].filepath == "//tex/a.png" and ents() == was, D.images["pic"].filepath
+    print("RESULT ok  spelled anew after the first save", flush=True)
+
+
+def test_a_cache_files_layer_and_a_brushes_icon():
+    """Their paths are "//" again after the slider too: no whole path in the file, no step at the next opening."""
+    t = start()
+    f = f"{t}/p/f.blend"
+    bpy.ops.wm.save_as_mainfile(filepath=f, compress=False)
+    bpy.ops.wm.alembic_export(filepath=f"{t}/p/tex/c.abc")
+    open(f"{t}/p/tex/l.abc", "wb").close()
+    look()
+
+    def add():
+        bpy.ops.cachefile.open(filepath=f"{t}/p/tex/c.abc")
+        c, b = D.cache_files[0], D.brushes.new("Br", mode="SCULPT")
+        c.name, c.filepath, c.use_fake_user, b.use_fake_user = "Cache", "//tex/c.abc", True, True
+        c.layers.new(filepath="//tex/l.abc")
+        if hasattr(b, "icon_filepath"):         # (until 4.2)
+            b.use_custom_icon, b.icon_filepath = True, "//tex/a.png"
+
+    def gone():
+        D.batch_remove([D.cache_files["Cache"], D.brushes["Br"]])
+
+    def seen():
+        c = D.cache_files["Cache"]
+        return [q.replace("\\", "/") for q in (c.filepath, c.layers[0].filepath, getattr(D.brushes["Br"], "icon_filepath", "//tex/a.png"))]
+
+    act(add)
+    n, want = length(), ["//tex/c.abc", "//tex/l.abc", "//tex/a.png"]
+    assert seen() == want, seen()
+    act(gone)
+    was = ents()
+    for k in (n, n + 1, n):
+        runtime.global_goto(C, k)
+        look()
+        assert ents() == was, ("slider", k)
+    assert seen() == want, seen()
+    bpy.ops.wm.save_mainfile(compress=False)
+    assert WHO not in open(f, "rb").read().lower(), "the folder in the file"
+    bpy.ops.wm.open_mainfile(filepath=f)
+    look()
+    assert ents() == was and seen() == want, ("opened", len(ents() - was), "made", seen())
+    act(lambda: setattr(D.objects["O"], "location", (0, 0, 3)))
+    assert was < ents() and length() == n + 2 and seen() == want, ("worked on", length() - n, seen())
+    was = ents()
+    for dest in (f"{t}/q/g.blend",):          # (Blender itself never remaps a layer)
+        bpy.ops.wm.save_as_mainfile(filepath=dest, compress=False)
+        look()
+        assert ents() == was, ("a save", dest, seen())
+        bpy.ops.wm.open_mainfile(filepath=dest)
+        look()
+        assert ents() == was, ("opened", dest, seen())
+        assert WHO not in open(dest, "rb").read().lower(), ("the folder in the file", dest)
+        for k in (n + 1, n):
+            runtime.global_goto(C, k)
+            look()
+            assert ents() == was, ("slider", dest, k)
+        assert all(os.path.samefile(bpy.path.abspath(q), t + "/p" + w[1:]) for q, w in zip(seen()[:2 + hasattr(D.brushes["Br"], "icon_filepath")], want)), ("slider", dest, seen())
+    no_folder()
+    print("RESULT ok  a layer and an icon", flush=True)
+
+
 def test_another_drive():
     """Saved on another drive than the picture's Blender writes it whole, and back again "//" or whole: no step."""
     here = os.path.splitdrive(tempfile.gettempdir())[0].lower()
@@ -1167,7 +1241,8 @@ def test_library(): all_of("library")
 if __name__ == "__main__":
     print("RESULT product", runtime.__file__)
     for t in (test_old_file, test_old_file_worked_on_and_undone, test_a_line_cut_short, test_only_what_blender_writes, test_a_library_no_longer_used, test_spelling, test_words_and_modifiers,
-              test_other_slashes_and_case, test_from_the_folder_of_no_file, test_another_drive, test_a_recorded_modifiers_path,
+              test_other_slashes_and_case, test_from_the_folder_of_no_file, test_respelled_after_the_first_save,
+              test_a_cache_files_layer_and_a_brushes_icon, test_another_drive, test_a_recorded_modifiers_path,
               test_a_modifiers_file, test_a_damaged_table, test_save_as_elsewhere, test_changed_after_a_save_elsewhere, test_named_whole_in_the_next_file,
               test_another_systems_path, test_no_private_folder, test_our_temporary_file, test_our_temporary_file_multires,
               test_no_question_to_the_disk, test_folder_whose_lower_case_is_longer, test_no_private_note, test_two_blenders, test_image, test_sound, test_clip, test_volume, test_library):
