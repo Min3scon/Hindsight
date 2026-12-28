@@ -9,7 +9,7 @@ import tests.harness as H
 from tests import t1_gate_lib as L
 from tests.test_bl_evening_rest import look
 from hindsight.bl import joinsep, persistence, runtime
-from hindsight.core import step as core_step, store
+from hindsight.core import persist, step as core_step, store
 
 D, O = bpy.data, bpy.ops
 SIZES = [int(x) for x in os.environ.get("HEADER1_N", "200").split(",")]
@@ -74,6 +74,7 @@ def after(name, n, path, act):
     persistence.drain_journal_writer()
     shutil.copyfile(persistence.journal_path(path, False), persistence.journal_path(copy, False))
     O.wm.save_mainfile()
+    assert not persist.NOT_ENCODED, (name, n, persist.NOT_ENCODED)
     for f, what in ((path, "saved file"), (copy, "crash record")):
         opened(f)
         gone = all_steps - steps()
