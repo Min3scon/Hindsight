@@ -1211,7 +1211,14 @@ def commit(obj, label: str | None = None, mode: str | None = None, full: bool = 
         datarec.take_shown(obj, st, step)
     if visit:
         _DYN_NATIVE.discard(uid)
-    _number(step)
+    group = OP_GROUP[0]
+    try:
+        if others_behind():         # h is at its end, others are not: they stay as they are on screen, in the same place
+            OP_GROUP[0] = group or [None]
+            after_later(None, obj, label)
+        _number(step)
+    finally:
+        OP_GROUP[0] = group
     at = h.cursor
     if not h.push(step):
         return h.step(len(h.entries) - 1)
@@ -1229,31 +1236,43 @@ def commit(obj, label: str | None = None, mode: str | None = None, full: bool = 
     return commit(obj, label, mode, True) or step if back else step
 
 
-def after_later(h, obj, label, step=None) -> bool:
+_GOING = [False]        # after_recovered is taking them along: a step it makes takes nobody along again
+
+
+def others_behind() -> bool:
+    """With global history: does any object have later steps that can be played?"""
+    return not _GOING[0] and use_global(bpy.context) and any(
+        x.cursor < len(x.entries) and x.enabled and x.members and x.stuck is None and not x.held() for x in _REG.all())
+
+
+def after_later(h, obj, label, step=None, back=None, keep=()):
     """No step is ever replaced: a change made after going back comes after the last step. The later steps are played in
     memory, then the step leads from the last state to what is on screen. With global history all others go to their
-    end too. False: they can't be played now; a stroke (step) is put back, any other change waits for the next tick."""
+    end too (h None: only they; back: the name of their steps). None: they can't be played now; a stroke (step) is put back,
+    any other change waits for the next tick. Else what _put_back_far takes to undo it (keep: objects that may be gone then)."""
     hists, dirty = [], [(d, d.copy()) for d in (_DIRTY, datarec._DIRTY, datarec._MESH_DIRTY)]
     try:
         for x in _REG.all() if use_global(bpy.context) else [h]:
             if x is h or x.enabled and x.future_count():
                 hists.append((x, x.cursor, len(x.entries), x.waits, {
-                    m: (s, s.to_snapshot() if (o := find_object(m)) and (o == obj or _changed_while_paused(o, m))
+                    m: (s, s.to_snapshot() if (o := find_object(m)) and (o == obj or o in keep or _changed_while_paused(o, m))
                         else None, dict(s.values)) for m in x.members if (s := _STATES.get(m))}))
                 if x is not h:
                     x.waits = x.waits or x.entries[x.cursor]
-        after_recovered(h, label, True)
+        after_recovered(h, label, True, back or BACK_LABEL)
     except Exception as e:
-        log.error_once(("far", h.uid, str(e)), f"could not play the later steps of {_name_of(h)}: {e}", e)
+        names = ", ".join(_name_of(x) for x, *_ in hists)
+        log.error_once(("far", names, str(e)), f"could not play the later steps of {names}: {e}", e)
         _put_back_far(obj, step, hists, dirty)
-        return False
+        tell(PUT_BACK_TEXT if step is not None else WAITS_TEXT if h is not None else KEPT_LATER_TEXT + BEHIND_TEXT.format(names=names))
+        return None
     text = KEPT_LATER_TEXT
     if behind := [_name_of(x) for x, *_ in hists if x.future_count()]:
         text += BEHIND_TEXT.format(names=", ".join(behind))
     log.info(text)
     with contextlib.suppress(Exception):
         flash_status("Hindsight: " + text, 10.0)
-    return True
+    return hists, dirty
 
 
 def _late(h, step) -> None:
@@ -1287,7 +1306,6 @@ def _put_back_far(obj, step: Step, hists, dirty) -> None:
                 ensure_state(o, True, True)
     for d, was in dirty:
         d.update(was)
-    tell(PUT_BACK_TEXT if step is not None else WAITS_TEXT)
 
 
 KEPT_LATER_TEXT = "The later steps are kept. Your change comes after them, as the last step"
@@ -3779,7 +3797,7 @@ def turn_off(context, obj) -> None:
 BACK_LABEL = globaltl.BACK_LABEL
 
 
-def after_recovered(h, label: str | None = None, force: bool = False) -> int:
+def after_recovered(h, label: str | None = None, force: bool = False, back: str = globaltl.BACK_LABEL) -> int:
     """#496: a script in the background changed h's objects while the steps that came back after a crash are ahead: the
     change goes after them. With global history all of them go to their end, like a change made without Hindsight."""
     def changed(x):
@@ -3790,15 +3808,16 @@ def after_recovered(h, label: str | None = None, force: bool = False) -> int:
     # scenes first, as datarec._commit has them; h last: while another one can't be played yet, h goes on waiting too
     hists.sort(key=lambda x: (x is h, not datarec.is_scene_state(x.members[0])))
     was = OP_GROUP[0]
+    going, _GOING[0] = _GOING[0], True
     OP_GROUP[0] = was or [None]     # one global position: the change, and the others as they were on screen with it
     try:
         for x in hists:
-            name = (label or "Change") if x is h or changed(x) else BACK_LABEL      # before the branch: it moves what changed() compares with
+            name = (label or "Change") if x is h or changed(x) else back      # before the branch: it moves what changed() compares with
             if x.branch is not None:
                 branch_in_memory(x)
             n += commit_paused(x, name, True)
     finally:
-        OP_GROUP[0] = was
+        OP_GROUP[0], _GOING[0] = was, going
     return n
 
 

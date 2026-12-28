@@ -1304,9 +1304,10 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
         _RECENT.clear()      # #731: a step was recorded elsewhere since (a stroke, ...)
     tracked = tracked_uids()  # read again after _track_new adds objects
     fast = _fast_diff_ok()
+    behind = rt.others_behind()
 
     def place(h, step):
-        nonlocal op_first
+        nonlocal op_first, behind
         if op_first is None:
             op_first = step.seq
             _RECENT.clear()  # #731: a new place in Global: no step before it is continued
@@ -1314,6 +1315,12 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
                 group[0] = op_first
         else:
             step.extra = dict(step.extra or {}, op=op_first)
+        if behind:           # Global: the others stay as they are on screen, in this place (runtime.after_later)
+            behind, was_group, rt.OP_GROUP[0] = False, rt.OP_GROUP[0], [op_first]
+            try:
+                rt.after_later(None, idmap.find(step.target), step.label)
+            finally:
+                rt.OP_GROUP[0] = was_group
         at = h.cursor
         if not h.push(step):
             steps.append(h.step(len(h.entries) - 1))

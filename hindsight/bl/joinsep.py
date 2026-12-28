@@ -114,18 +114,45 @@ def join_with_history(context) -> bool:
         _set_mode("OBJECT")
     members = [A] + others
     can = {A} < set(context.selected_editable_objects)      # else Blender refuses: nothing goes to the end for it
+    kept = []
+    pos = runtime.scrub_info(context)["pos"] if runtime.use_global(context) else None
     for o in members:
         uid = runtime.obj_uid(o, create=True)
         h = R.history_for(uid)
-        if h is not None and (h.waits or can and h.future_count() and not h.held()):
+        if h is not None and h.waits:
+            runtime.after_recovered(h, None, True)
+        elif can and (runtime.others_behind() or h is not None and h.future_count() and not h.held()):
             # the later steps stay: what is on screen comes after them, then the join. A step of its own: the join's holds
             # no place, material or value the members had at the last step
-            runtime.after_recovered(h, None if h.waits else f"Back to step {h.cursor}" if h.cursor else "Back to the start", True)
+            n = h.cursor if pos is None else pos
+            name = f"Back to step {n}" if n else "Back to the start"
+            went = runtime.after_later(h, o, name, back=name, keep=members)
+            if went is None:            # said by after_later
+                _take_back(kept)
+                return False
+            kept.append((o, went))
         if h is not None:
             runtime.keep_ahead(h)
         if uid in runtime._STATES and h is not None:
             runtime.commit(o, label="Changes Outside History", mode=o.mode, full=True)
 
+    try:
+        return _join(context, A, others, kept)
+    except Exception:
+        _take_back(kept)
+        raise
+
+
+def _take_back(kept) -> None:
+    """No join: its steps "Back to step N" go with it. What Blender did all the same is a change, recorded at the next tick."""
+    while kept:
+        o, went = kept.pop()
+        runtime._put_back_far(o, None, *went)
+        runtime._DIRTY[runtime.obj_uid(o)] = time.time()
+
+
+def _join(context, A, others, kept) -> bool:
+    R, members = runtime.reg(), [A] + others
     # (2) uids, baselines and info for every member
     a_uid = runtime.obj_uid(A, create=True)
     runtime.ensure_state(A)
@@ -157,6 +184,7 @@ def join_with_history(context) -> bool:
     if not ok or A is None:
         for n in tagged:
             _remove_map_attr(bpy.data.meshes.get(n))
+        _take_back(kept)
         return False
 
     # (5) joined mesh
@@ -173,6 +201,7 @@ def join_with_history(context) -> bool:
             _remove_map_attr(me)
 
     # (6) merge histories into one timeline
+    kept.clear()                    # from here on they belong to the join
     hist = R.history_for(a_uid) or R.create(a_uid)
     absorbed = []
     for info in infos:
@@ -376,6 +405,9 @@ def join_hook(step, forward, states) -> dict:
             elif uid in (extra.get(SNAPSHOTS_KEY) or {}):
                 _recreate(info, extra[SNAPSHOTS_KEY][uid])
                 runtime._STATES[uid] = states[uid]
+                from . import datarec       # the join keeps no values: as it comes back is no change of a person's
+                if (o := runtime.find_object(uid)) is not None and datarec.is_tracked(o):
+                    states[uid].values = datarec.capture(o)
     return {target: {TOPO_MARK}}
 
 
