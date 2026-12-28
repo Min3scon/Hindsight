@@ -480,6 +480,117 @@ def test_every_snapshot_has_the_same_dna():
     assert len(D.collections) >= 2 and len(ids) == 1, ids
 
 
+def _leftovers():
+    """Unused datablocks of several kinds, each with a change a person can make to it."""
+    a = D.objects["A"]
+    for i in range(4):
+        c = D.collections.new("Left%d" % i)
+        c.use_fake_user = True
+        c.objects.link(a if i < 2 else D.objects.new("Nowhere%d" % i, D.meshes.new("NowhereMesh%d" % i)))
+    act = D.actions.new("LeftAct")
+    me = D.meshes.new("LeftMesh")
+    me.from_pydata([(0, 0, 0), (1, 0, 0), (0, 1, 0)], [], [(0, 1, 2)])
+    D.texts.new("LeftText").write("a")
+    for x in (act, me, D.materials.new("LeftMat"), D.worlds.new("LeftWorld"), D.images.new("LeftImage", 4, 4)):
+        x.use_fake_user = True
+
+
+def _set(coll, name, attr, v):
+    return lambda: setattr(getattr(D, coll)[name], attr, v)
+
+
+_LEFT_ACTS = [("own object", _set("objects", "Nowhere2", "location", (1, 2, 3))),
+              ("own mesh", lambda: D.meshes["NowhereMesh3"].from_pydata([(0, 0, 1)], [], [])),
+              ("collection", _set("collections", "Left0", "hide_render", True)),
+              ("colour", _set("collections", "Left1", "color_tag", "COLOR_03")),
+              ("object in", lambda: D.collections["Left1"].objects.link(D.objects["Nowhere2"])),
+              ("action", _set("actions", "LeftAct", "use_cyclic", True)),
+              ("mesh", lambda: setattr(D.meshes["LeftMesh"].vertices[0], "co", (5, 0, 0))),
+              ("text", lambda: D.texts["LeftText"].write("b")),
+              ("material", _set("materials", "LeftMat", "diffuse_color", (1, 0, 0, 1))),
+              ("world", _set("worlds", "LeftWorld", "color", (1, 0, 0))),
+              ("image", _set("images", "LeftImage", "alpha_mode", "NONE"))]
+
+
+def _left_read():
+    c = lambda n: (x := D.collections.get(n)) and (x.hide_render, x.color_tag, sorted(o.name for o in x.objects))
+    v = lambda m: (m := D.meshes.get(m)) and [tuple(p.co) for p in m.vertices]
+    o = D.objects.get("Nowhere2")
+    return (c("Left0"), c("Left1"), o and tuple(o.location), v("NowhereMesh3"), v("LeftMesh"), D.actions["LeftAct"].use_cyclic,
+            D.texts["LeftText"].as_string(), tuple(D.materials["LeftMat"].diffuse_color), tuple(D.worlds["LeftWorld"].color),
+            D.images["LeftImage"].alpha_mode, D.objects["A"].location.x)
+
+
+def test_leftovers_make_no_step_of_their_own():
+    """#1117: a collection no scene holds is snapshotted with its objects: a scene's object moved or edited was found in it
+    again, two collections per operation, as a step nobody made."""
+    from tests import t1_gate_lib as L
+    L.fresh_scene()
+    _leftovers()
+    L.track_all()
+    L.tick_like("baseline")
+    a, made = D.objects["A"], []
+    steps = lambda: sum(L.lengths().values())
+    for i in range(20):
+        was = steps()
+        if i % 2:
+            a.location.x += 1
+        else:
+            a.data.vertices[0].co.x += 0.1
+            a.data.update()
+        L.tick_like("act")
+        now = steps()
+        L.tick_like("idle")
+        made.append((now - was, steps() - now))
+    assert made == [(1, 0)] * 20, made
+
+
+def test_a_change_to_a_leftover_is_a_step_at_once():
+    """#1117: also of an object only such a collection holds; then every place of the slider, both ways."""
+    texts_walk(_left_read, _LEFT_ACTS
+               + [("delete", lambda: D.collections.remove(D.collections["Left0"]))], _leftovers)
+
+
+def test_leftovers_after_a_reopen():
+    """#1117: a leftover's snapshot holds a scene's object as it was: opening the file is no step, a change after it is one."""
+    from tests import t1_gate_lib as L
+    from tests.test_bl_t1_loose_data import datarec_resolve
+    L.fresh_scene()
+    _leftovers()
+    L.track_all()
+    L.tick_like("baseline")
+    for x in (1, 2, 3):
+        D.objects["A"].location.x = x
+        L.tick_like("move")
+    D.collections["Left1"].hide_render = True
+    L.tick_like("hide")
+    steps = lambda: sum(L.lengths().values())
+    was, path = steps(), _tmp("left.blend")
+    bpy.ops.wm.save_as_mainfile(filepath=path)
+    bpy.ops.wm.open_mainfile(filepath=path)
+    from hindsight.bl import prefs
+    prefs.FORCE["record_scope"] = "EVERYTHING"
+    for _ in range(3):
+        L.tick_like("idle")
+    assert steps() == was, (was, steps())
+    states = [_left_read()]
+    for label, fn in _LEFT_ACTS[:4] + [("move", _set("objects", "A", "location", (9, 0, 0)))]:
+        n = steps()
+        fn()
+        L.tick_like(label)
+        L.tick_like("idle")
+        assert steps() == n + 1, (label, n, steps())
+        states.append(_left_read())
+    h = runtime.history_of(bpy.context.scene)
+    end, n = len(h.entries), steps()
+    for k in (3, 2, 1, 0, 1, 2, 3, 4):          # (the scene's own steps: the last act is the object's)
+        runtime._goto_history(h, end - 4 + k, True)
+        datarec_resolve()
+        L.tick_like("idle")
+        assert _left_read()[:4] == states[k][:4], (k, _left_read()[:4], states[k][:4])
+        assert steps() == n, (k, n, steps())
+
+
 def test_digest_leaves_out_what_custom_properties_hold():
     """Custom property blocks are left out of the digest (the D151 writer puts them back), and so is the data
     they point to: 4.2 writes a text property's buffer with its byte after the end left as it was in memory."""
@@ -849,7 +960,8 @@ REVIEW = [test_going_back_over_deleting_a_world_makes_no_material, test_made_aga
 
 
 if __name__ == "__main__":
-    for t in TESTS + REVIEW + [test_made_again_keeps_its_id_and_users, test_digest_reads_a_pointer_to_data_not_written_as_null,
+    for t in [test_leftovers_make_no_step_of_their_own, test_a_change_to_a_leftover_is_a_step_at_once,
+              test_leftovers_after_a_reopen] + TESTS + REVIEW + [test_made_again_keeps_its_id_and_users, test_digest_reads_a_pointer_to_data_not_written_as_null,
                       test_object_data_its_object_left_with_a_fake_user,
                       test_object_data_its_object_left_with_no_user_is_not_snapshotted,
                       test_object_data_with_no_user_stays_over_a_jump,

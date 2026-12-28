@@ -17,7 +17,7 @@ from .keys import (
     COLL_NAMES, DNA_PREFIX, IDPROPS_KEY, INV_GROUPS, INV_LOOSE, LMAT_PREFIX, LOOSE_PREFIXES, LPROPS_PREFIX,
     LWORLD_PREFIX, META_PREFIX, NG_PREFIX, SNAP_PREFIX, SYSPROPS_KEY, TEXT_PREFIX, _MAT_CACHE)
 from .materials import group_owner_map, material_owner_map, write_material
-from .snapdigest import state_of, take_state, _DINFO, _digest, _dna_digest, _dna_info, _heads  # noqa: F401 (tests)
+from .snapdigest import state_of, take_state, Digest, _DINFO, _coll_digest, _coll_key, _digest, _dna_digest, _dna_info, _heads  # noqa: F401 (tests)
 
 
 LOOSE_READ_MAX = 32        # unused materials and worlds read again per operation, in turn (see forget_loose_data)
@@ -39,7 +39,8 @@ _WHEN_UNUSED = ("actions", "particles", "grease_pencils", "annotations") + _DATA
 _PROP_COLLS = _SNAP_COLLS + ("texts",)
 _LOOSE_TURN = [0]
 SNAP_READ_MAX = 2          # D154: datablocks there were at the first read, snapshotted again per operation, in turn
-_SNAPS: dict = {}          # uid -> [session_uid, record, digest of its blocks, made after the first read]
+SNAP_FEW = 12, 1 << 18     # so many (4.2's local brushes aside) with records of so many bytes are all read at every operation
+_SNAPS: dict = {}          # uid -> [session_uid, record, digest of its blocks, made after the first read, _coll_key]
 _DNA: dict = {}            # DNA id -> the record of that DNA block (DNA_PREFIX)
 _SNAP_TURN = [0]
 _UNMATCHED: set = set()    # D156: uids snapshotted since the file was opened, not yet compared with their record
@@ -69,8 +70,7 @@ def _ids(name: str):
         held.update(c.as_pointer() for sc in bpy.data.scenes if (rb := sc.rigidbody_world) is not None
                     for c in (rb.collection, rb.constraints) if c is not None)
         # D179: one holding a scene's object too (light linking makes those): made again after the scene's objects
-        # shortcut: its snapshot holds that object and its data, written again when the object changes; record
-        # the collection's own blocks only if that gets slow
+        # (its snapshot holds that object and its data as they were: _coll_key, #1117)
         return [c for c in coll if c.users and c.as_pointer() not in held]
     if name not in _WHEN_UNUSED or not len(coll):
         return [i for i in coll if not i.name.startswith(HELD)] if name in SHOWN else coll
@@ -106,7 +106,12 @@ def _unb64(s: str) -> bytes:
     return codec.decompress(base64.b64decode(s))
 
 
-def _take(name, idb, prev, new) -> list:
+def _want(rec, raw):       # the digest of a recorded snapshot
+    from .. import multires
+    return Digest((rec[6], ())) if len(rec) > 6 else _digest(raw, multires.blend_blocks(raw), _DINFO.get(rec[1], ((), {})))
+
+
+def _take(name, idb, prev, new, key=None) -> list:
     """D154: snapshot the datablock (multires.snapshot_bytes: it and what it uses, as a .blend). Its DNA
     block, most of the bytes and the same for every snapshot this Blender writes, is kept once in _DNA.
     An unchanged snapshot (its own blocks, not the file's, hash the same) keeps its record."""
@@ -114,20 +119,26 @@ def _take(name, idb, prev, new) -> list:
     raw = multires.snapshot_bytes(idb)
     blocks = multires.blend_blocks(raw)
     mv = memoryview(raw)
-    dna, did, digest = _dna_digest(raw, blocks)
+    more = []
+    if name == "collections" and blocks:    # #1117: its own blocks, its key and the objects no scene has, not a scene's objects
+        key = _coll_key(idb) if key is None else key
+        dna, did, more = _coll_digest(idb, raw, blocks, key)
+        digest = Digest((more[1], ()))
+    else:
+        dna, did, digest = _dna_digest(raw, blocks)
     if prev is not None and prev[2] == digest:
-        return [idb.session_uid, prev[1], digest, new]
+        return [idb.session_uid, prev[1], digest, new, key]
     if blocks:                 # (did is "" when the bytes aren't read as blocks: the record is the whole file)
         if did not in _DNA:
             _DNA[did] = _b64(dna)
         raw = raw[:blocks[0][0]] + b"".join(mv[p:p + n] for p, c, n in blocks if c not in (b"DNA1", b"REND", b"TEST"))
-    return [idb.session_uid, [name, did, _b64(raw), idb.name, bool(idb.use_fake_user)], digest, new]
+    return [idb.session_uid, [name, did, _b64(raw), idb.name, bool(idb.use_fake_user)] + more, digest, new, key]
 
 
 def _file_snapshots(out: dict, inv: list, recorded=None, claim=idmap.claim) -> None:
     """D154: a record of every file-level datablock, to make it again when going back over its deletion
     (nothing lighter is exact). New datablocks are snapshotted at once and at every operation after;
-    those there were at the first read SNAP_READ_MAX per operation, in turn.
+    those there were at the first read SNAP_READ_MAX per operation, in turn (all, if they are few: SNAP_FEW).
     shortcut: a change of one of those is found within len/SNAP_READ_MAX operations (as D151's materials;
     on 4.2 dozens, for its local default brushes), so deleting it right after a change makes the older
     state again; a cheap per-type check would find it at once."""
@@ -139,13 +150,17 @@ def _file_snapshots(out: dict, inv: list, recorded=None, claim=idmap.claim) -> N
         if name == "collections":   # D175: made again, its objects and child collections map back to the file's
             for x in (*idb.all_objects, *idb.children_recursive):
                 idmap.claim(x)
+    shown = {o.session_uid for sc in bpy.data.scenes for o in sc.objects} if any(n == "collections" for n, _i, _u in todo) else ()
+    few = [u for n, _i, u in todo if n != "brushes"]
+    few = len(few) <= SNAP_FEW[0] and sum(len(_SNAPS[u][1][2]) for u in few if u in _SNAPS) <= SNAP_FEW[1]
     for name, idb, u in todo:
         c = _SNAPS.get(u)
-        if c is None or c[0] != idb.session_uid or c[3]:
+        key = _coll_key(idb, shown) if name == "collections" else None      # changed: in the act that made it (#1117)
+        if c is None or c[0] != idb.session_uid or c[3] or few and name != "brushes" or key != c[4]:
             try:
                 if c is None:
                     _UNMATCHED.add(u)
-                c = _take(name, idb, c, c[3] if c is not None else _SNAP_READ[0])
+                c = _take(name, idb, c, c[3] if c is not None else _SNAP_READ[0], key)
             except Exception as e:
                 log.error_once(("snap", name, str(e)), f"could not record {idb.name}: {e}", e)
                 if c is None:
@@ -212,7 +227,8 @@ def _same_as_recorded(idb, c, rec, recorded) -> bool:
     the same new names in it. Loading clears the fake user: compared by itself, as the name is."""
     from .. import multires
     raw = _unb64(rec[2])
-    if _digest(raw, multires.blend_blocks(raw), _DINFO.get(rec[1], ((), {}))) == c[2]:
+    if _want(rec, raw) == c[2] or (len(rec) > 6 and rec[1] != c[1][1] and rec[5] == c[1][5]
+                                   and all(k[2] for k in rec[5][8])):   # (another Blender's; a scene's object may have changed since)
         return True
     raw = _with_dna(rec, {}, recorded)
     if raw is None or rec[3:5] != [idb.name, bool(idb.use_fake_user)]:
@@ -288,7 +304,7 @@ def _snapshots_back(values: dict, recorded=None, replace: bool = False, colls: b
         _LOOSE_GONE.pop(uid, None)
         try:
             raw = _unb64(rec[2])
-            want = _digest(raw, multires.blend_blocks(raw), _DINFO.get(rec[1], ((), {})))
+            want = _want(rec, raw)
             if old is not None:
                 now = _take(rec[0], old, None, bool(c is not None and c[3]))
                 if now[2] == want:

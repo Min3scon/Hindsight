@@ -1,12 +1,14 @@
 """D154, D156: the digest of a file-level datablock's .blend snapshot: its own blocks, with addresses
-replaced by block numbers and what Blender gives again on reading left out (pure byte work, no bpy)."""
+replaced by block numbers and what Blender gives again on reading left out (byte work; bpy only for a collection's key, #1117)."""
 from __future__ import annotations
 
 import hashlib
 import re
 
+import bpy
 import numpy as np
 
+from ..idmap import UID_PROP
 from .core import set_aside, take_again
 
 _DINFO: dict = {}          # DNA id -> _dna_info of that DNA block
@@ -202,3 +204,23 @@ def take_state(uid: str, rec, old, same):
             if old is not None:
                 old.name = was
     return new
+
+
+def _coll_key(c, shown=None) -> list:
+    """#1117: what a collection no scene holds is, read without writing it: its switches, its children and objects by id
+    (True: a scene has the object, whose own history holds its changes; else only this snapshot does)."""
+    shown = {o.session_uid for sc in bpy.data.scenes for o in sc.objects} if shown is None else shown
+    return [c.name, c.use_fake_user, c.color_tag, c.hide_viewport, c.hide_render, c.hide_select, list(c.instance_offset),
+            [[x.get(UID_PROP), y.light_linking.link_state] for x, y in zip(c.children, c.collection_children)],
+            [[x.get(UID_PROP), y.light_linking.link_state, x.session_uid in shown] for x, y in zip(c.objects, c.collection_objects)]]
+
+
+def _coll_digest(idb, raw: bytes, blocks: list, key: list) -> tuple:
+    """(DNA block, its id, [key, the hash of a collection's own blocks, its key and the objects no scene has])."""
+    from .. import multires
+    dna, did, info = _dna_of(raw, blocks)
+    i = next(i for i, (p, c, n) in enumerate(blocks) if c[:2] == b"GR" and raw.find(b"GR" + idb.name.encode() + b"\0", p, p + n) > 0)
+    j = next(j for j in range(i + 1, len(blocks)) if blocks[j][1] != b"DATA")
+    parts = [_digest(raw, blocks[i:j], info)] + [_dna_digest(r, multires.blend_blocks(r))[2] for r in (
+        multires.snapshot_bytes(o) for o, k in zip(idb.objects, key[8]) if not k[2])]
+    return dna, did, [key, hashlib.blake2b(repr((key, [tuple(x) for x in parts])).encode(), digest_size=16).hexdigest()]
