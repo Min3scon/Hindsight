@@ -1052,7 +1052,10 @@ namespace Hindsight.Editor
                 bool matched = jump || HindsightUndoSteps.instance.Move(group, redo, (sceneId, line, step) =>
                 {
                     if (!((StepWriter ?? defaultWriter) is EngineStepWriter writer)) return;
-                    writer.MoveCursor(sceneId, writer.LineOf(sceneId, line, step), redo ? step : step - 1, true);
+                    string to = writer.LineOf(sceneId, line, step);
+                    foreach (KeyValuePair<string, AssetChange> asset in writer.AssetsBetween(sceneId, writer.BranchOf(sceneId), writer.Position(sceneId), to, redo ? step : step - 1))
+                        HindsightAssetHistory.undone[asset.Key] = (asset.Value.after, asset.Value.metaAfter);
+                    writer.MoveCursor(sceneId, to, redo ? step : step - 1, true);
                     HistoryChanged?.Invoke();
                 }) > 0 || restBack;
                 // Unity's redo brings that rest back: it gets its step then, and goes with the group from there on.

@@ -56,10 +56,10 @@ namespace Hindsight.Editor.Tests
         public void TearDown()
         {
             LogAssert.ignoreFailingMessages = false;
+            HindsightSceneCapture.StepWriter = null; // first: closing the scene is a step too, and a test's writer may refuse it
             EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
             AssetDatabase.DeleteAsset(ScenePath);
             AssetDatabase.DeleteAsset(CopyPath);
-            HindsightSceneCapture.StepWriter = null;
             for (int i = 0; i < 2; i++) AssetDatabase.DeleteAsset(MaterialPath(i));
         }
 
@@ -348,6 +348,35 @@ namespace Hindsight.Editor.Tests
         }
 
         [UnityTest]
+        public IEnumerator AfterABigChangeEachNextChangeIsAStep([Values("5000", "50000", "200000", "text", "two")] string what)
+        {
+            var second = other.GetComponent<HindsightFieldFixture>();
+            int count = Writer.Position(id);
+            LogAssert.ignoreFailingMessages = true; // whether it fits a step is not this test's question
+            Undo.IncrementCurrentGroup();
+            Undo.RecordObjects(new UnityEngine.Object[] { big, second }, "Edit");
+            if (what == "text") big.waypoints[0].label = Huge.Substring(0, 2 * 1024 * 1024);
+            else if (what == "two") { big.waypoints[0].label = Huge; second.waypoints[0].label = "b"; }
+            else big.numbers.AddRange(Enumerable.Range(0, int.Parse(what)));
+            Undo.FlushUndoRecordObjects();
+            yield return Quiet();
+            LogAssert.ignoreFailingMessages = false;
+            Assert.AreEqual(count + (what == "5000" || what == "text" ? 1 : 0), Writer.Position(id), "the big change");
+            for (int x = 7; x < 10; x++) { int at = x; yield return Recorded(() => Move(other, at)); }
+        }
+
+        [UnityTest]
+        public IEnumerator AfterASlowFrameEachChangeIsAStep()
+        {
+            for (int x = 7; x < 9; x++) { int at = x; yield return Recorded(() => { Move(other, at); System.Threading.Thread.Sleep(700); }); }
+            int count = Steps;
+            Move(other, 9); System.Threading.Thread.Sleep(700); yield return null;
+            Move(other, 10); // before the late one has settled
+            yield return Quiet();
+            Assert.AreEqual(count + 2, Steps, "two changes, two steps");
+        }
+
+        [UnityTest]
         public IEnumerator AfterUndoOfTheNextChangeEveryPlaceShowsItsOwnValues([Values(0, 1, 2, 3)] int undos)
         {
             if (undos == 3) Assert.IsTrue(EditorSceneManager.SaveScene(scene, ScenePath)); yield return Quiet(); // its objects keep their IDs with Record off and on
@@ -582,7 +611,16 @@ namespace Hindsight.Editor.Tests
 
         private SceneState Here() => Writer.StateAt(id, Writer.Position(id), out _);
 
-        private IEnumerator Quiet() => CheckpointTests.Quiet(Writer, id);
+        /// <summary>A slow frame between Unity's two reports of one change makes the settle longer than Quiet waits: late, not lost.</summary>
+        private IEnumerator Quiet()
+        {
+            FieldInfo pending = typeof(HindsightSceneCapture).GetField("pending", BindingFlags.NonPublic | BindingFlags.Static);
+            yield return CheckpointTests.Quiet(Writer, id);
+            if (!(bool)pending.GetValue(null)) yield break;
+            double from = EditorApplication.timeSinceStartup;
+            yield return CheckpointTests.WaitUntil(() => !(bool)pending.GetValue(null), "the step");
+            Debug.Log("HS858 LATE by " + (EditorApplication.timeSinceStartup - from).ToString("0.00") + " s, steps " + Steps);
+        }
 
         private static HindsightFieldFixture Made(string name)
         {

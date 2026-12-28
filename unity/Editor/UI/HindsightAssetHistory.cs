@@ -484,6 +484,9 @@ namespace Hindsight.Editor
         /// <summary>No step has these versions: the next change of each starts from the last one that a step has.</summary>
         internal static void NotInAnyStep(List<AssetChange> assets) => assets.ForEach(asset => known[asset.guid] = (asset.before == "" ? null : asset.before, asset.metaBefore));
 
+        /// <summary>The version of each asset at the position Unity's undo or redo went to: its late report of it is no step.</summary>
+        internal static readonly Dictionary<string, (string File, string Meta)> undone = new Dictionary<string, (string File, string Meta)>(StringComparer.Ordinal);
+
         /// <summary>The assets changed since the last step, as they are now; called by the scene capture as it commits. What a file
         /// held that was changed outside Unity too becomes a step of <paramref name="sceneId"/> before it.</summary>
         internal static List<AssetChange> Collect(string sceneId = null)
@@ -519,6 +522,7 @@ namespace Hindsight.Editor
                     known.TryGetValue(guid, out (string File, string Meta) before);
                     if (before == after) continue;
                     known[guid] = after;
+                    if (undone.Remove(guid, out (string File, string Meta) at) && at == after) continue;
                     result.Add(new AssetChange
                     {
                         guid = guid, path = path, before = before.File ?? "", after = after.File, metaBefore = before.Meta ?? "", metaAfter = after.Meta
@@ -843,6 +847,7 @@ namespace Hindsight.Editor
             string sceneId = null, Func<Dictionary<string, AssetChange>> last = null)
         {
             if (versions.Count == 0) return true;
+            foreach (string guid in versions.Keys) undone.Remove(guid);
             var writes = new List<(string Guid, string Path, string File, string Meta, (string File, string Meta) Now)>();
             var refused = new List<string>();
             var unnoticed = new List<AssetChange>();

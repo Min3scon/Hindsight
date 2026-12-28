@@ -250,6 +250,7 @@ namespace Hindsight.Editor
             journal.Append(EngineJournal.StepRecord, Encoding.UTF8.GetBytes(json), payload);
             journal.Flush(false);
             step.Written = true;
+            step.Assets.ForEach(asset => HindsightAssetHistory.undone.Remove(asset.guid));
             SceneHistory h = History(record.SceneId);
             try { Track(record.SceneId, payload, step); }
             finally
