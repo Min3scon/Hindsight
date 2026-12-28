@@ -204,6 +204,18 @@ def test_reopen():
     walk(lambda: at(idb, path))
 
 
+def test_reopen_and_changed_at_once():
+    for name in ("location", "light"):
+        idb, path, hand = ready(name)
+        p = os.path.join(tempfile.mkdtemp(), "x.blend")
+        bpy.ops.wm.save_as_mainfile(filepath=p)
+        timer()
+        bpy.ops.wm.open_mainfile(filepath=p)
+        timer()
+        one(lambda: put(idb, path, hand), 1, name)
+        one(lambda: put(idb, "scale" if name == "location" else "specular_factor", (2, 2, 2) if name == "location" else 0.5), 1, name)
+
+
 def test_undo_and_redo():
     idb, path, hand = ready()
     bpy.ops.ed.undo_push(message="before")
@@ -238,12 +250,73 @@ def test_render_and_frames_played():
     walk(lambda: at(idb, path))
 
 
+def test_excluded_shown_and_moved_at_once():
+    idb, path, hand = ready()
+    col = D.collections.new("Out")
+    C.scene.collection.children.link(col)
+    ob = idb()
+    for c in list(ob.users_collection):
+        c.objects.unlink(ob)
+    col.objects.link(ob)
+    timer()
+    lay = C.view_layer.layer_collection.children["Out"]
+    lay.exclude = True
+    timer()
+    frame(9)
+    was = len(steps())
+    lay.exclude = False
+    timer()
+    shown = len(steps()) - was      # (showing it again by itself)
+    lay.exclude = True
+    timer()
+    frame(12)
+    was = steps()
+    lay.exclude = False
+    C.view_layer.update()       # (each act in the window sends one; the add-on's timer has not run yet)
+    idb().location = hand
+    C.view_layer.update()
+    timer()
+    assert steps()[:len(was)] == was and len(steps()) == len(was) + shown + 1, (shown, [(s[1], s[3][:200]) for s in steps()[len(was):]])
+    typed, n = at(idb, path), len(hist().entries)
+    walk(lambda: at(idb, path) if idb() else None, n)
+    assert at(idb, path) == typed
+    one(lambda: put(idb, path, (1, 2, 4)))
+
+
+def test_slow_drag_is_like_one_without_keys():
+    made = []
+    for keyed in (False, True):
+        idb, path, hand = ready("light")
+        if not keyed:
+            idb().animation_data_clear()
+            timer()
+        datarec._RECENT.clear()
+        was = steps()
+        for i in range(6):
+            put(idb, path, hand + i)
+        made.append(len(steps()) - len(was))
+        assert steps()[:len(was)] == was
+    assert made[0] == made[1], made
+
+
+def test_played_away_and_back():
+    idb, path, hand = ready()
+    before = at(idb, path)
+    one(lambda: put(idb, path, hand))
+    typed, n = at(idb, path), len(hist().entries)
+    one(lambda: (frame(9), frame(5)), 0)
+    assert at(idb, path) == before
+    seen = walk(lambda: at(idb, path))
+    assert (seen[n - 1], seen[n]) == (before, typed), (seen, before, typed)
+    one(lambda: put(idb, path, (1, 2, 4)))
+
+
 if __name__ == "__main__":
     for name in KINDS:
         test = lambda name=name: kind(name)
         test.__name__ = "test_" + name.replace(" ", "_")
         H.run(test)
-    for t in (test_other_axis, test_same_number_at_another_frame, test_auto_key_and_two_at_once, test_the_animation_makes_none, test_reopen, test_undo_and_redo,
-              test_render_and_frames_played):
+    for t in (test_other_axis, test_same_number_at_another_frame, test_auto_key_and_two_at_once, test_the_animation_makes_none, test_reopen, test_reopen_and_changed_at_once, test_undo_and_redo,
+              test_render_and_frames_played, test_excluded_shown_and_moved_at_once, test_slow_drag_is_like_one_without_keys, test_played_away_and_back):
         H.run(t)
     H.finish()

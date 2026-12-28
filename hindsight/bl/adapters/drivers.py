@@ -81,7 +81,7 @@ def frame_played(_scene, depsgraph=None) -> None:
     """Blender played what it evaluates at this frame: only a hand changes that now (what is hidden keeps the values of another frame)."""
     if depsgraph is not None and depsgraph.mode == "VIEWPORT":
         STOOD.clear()
-        STOOD.update(dict.fromkeys([i.original.session_uid for i in depsgraph.ids], ()))
+        STOOD.update(dict.fromkeys([u.id.original.session_uid for u in depsgraph.updates], ()))
 
 
 def _by_hand(idb, curves) -> dict:

@@ -657,6 +657,8 @@ def on_update(depsgraph) -> None:
         idv = u.id
         orig = getattr(idv, "original", idv)
         adapters.value_changed(orig)          # D117: its kept settings are read again
+        if orig.session_uid not in adapters.drivers.STOOD and getattr(orig, "animation_data", None) is not None:
+            adapters.animated_slots(orig)     # just shown again: what stands now is nobody's change, the next one is (#944)
         if isinstance(orig, bpy.types.Action):      # a key changed without an operator: Blender doesn't say who plays it
             users = users or bpy.data.user_map()    # once: every call reads the whole file
             who, new = set(), {orig}
@@ -1453,6 +1455,8 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
             changes = {k: (v, MISSING) for k, v in st.values.items() if not k[1].startswith("body:")}
             new = {}
         else:
+            if uid in _HELD:
+                _forget_read()      # (setting a key on a light's own data tells nobody: its kept values hold what stood by hand)
             new = capture(idb)
             if label == rt.OUTSIDE_LABEL:
                 st.values = rt.turned(st.values, new)
