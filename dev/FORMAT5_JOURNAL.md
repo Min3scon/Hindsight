@@ -32,7 +32,7 @@ The same as today: every change to the history since the last save, one record p
 | TRUNC | recording after going back cuts the steps ahead | the history's uid and how many steps it keeps |
 | DROP | Delete earlier steps drops the oldest steps (in beta 2's journals also its step cap and memory limit) | the history's uid and how many |
 | RESET | a history is cleared or rewritten (a join) | the history's uid and the cursor it was cleared at, or the meshes' fingerprints |
-| META | a history's members or settings change; with no history, a session going on after a recovery (`resync`) | the history's uid and what changed |
+| META | a history's members or settings change; with no history, a session going on after a recovery (`resync`), or a step that could not be encoded in its own record and can be now (`whole`) | the history's uid and what changed; `whole`: the number of that STEP record, and the step's bytes, which recovery puts in its place. It is tried 1, 2, 4, 8 ... steps later, and by every save |
 | META_EVERYTHING | Record everything is turned on or off for something | its uid and on or off |
 
 Every record carries the id of the Blender session that wrote it and a CRC-32. Reading stops at the first damaged

@@ -319,6 +319,7 @@ def write_ready(wait: bool = False) -> None:
                 return job.result()
             except Exception:
                 return fn()
+        bytes_of.step = getattr(fn, "step", None)       # _write tries it again when it could not be encoded
         try:
             _write(j, rtype, header, bytes_of)      # notes one that is lost, like any other record (#644)
         except Exception as e:
@@ -717,6 +718,9 @@ def _write(j: Journal, rtype, header, payload_fn) -> None:
             if j.closed:
                 return
             for no, step in list(_J["walls"].items()):      # a step that could not be encoded: now, perhaps
+                later = header.get("no", no) - no
+                if not later or later & (later - 1):    # 1, 2, 4, 8 ... steps after it: a big one takes its time
+                    continue
                 try:
                     b = step_to_bytes(step, runtime.JOURNAL_CODEC, 0)
                 except Exception:

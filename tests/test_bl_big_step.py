@@ -142,6 +142,35 @@ def walls():
 
 
 def test_a_step_that_fails_once_is_whole_the_next_time():
+    fails_once()
+
+
+def test_a_step_that_fails_once_and_waits_for_its_bytes_is_whole_too():
+    with mock.patch.object(persistence, "BIG_RECORD", [0]):     # the helper thread; up to 5.0 the engine's jobs
+        fails_once()
+
+
+def test_a_step_that_never_can_be_encoded_is_tried_at_growing_distances():
+    scene(3)
+    real, tries = core_step.step_to_bytes, []
+
+    def broken(st, *a, **k):
+        if st.label == "Bad" and (st.records or st.deltas):
+            tries.append(1)
+            raise ValueError("never")
+        return real(st, *a, **k)
+    with mock.patch.object(core_step, "step_to_bytes", broken), mock.patch.object(store.Packer, "submit", lambda *a: None):
+        change("Bad", 1)
+        first = len(tries)
+        for i in range(20):
+            change("Move", i + 2)
+        persistence.drain_journal_writer()
+        assert len(tries) - first == 5, (first, len(tries))         # 1, 2, 4, 8 and 16 steps after it
+        O.wm.save_mainfile()
+        assert not persistence._J["walls"] and [n for n, _why in persist.NOT_ENCODED] == ["Bad"]
+
+
+def fails_once():
     path, real, bad = scene(3), core_step.step_to_bytes, [False]
 
     def broken(st, *a, **k):
