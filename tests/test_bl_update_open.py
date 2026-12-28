@@ -194,6 +194,26 @@ def test_a_half_removed_engine_is_unpacked_again():
             sys.modules["hindsight_native"] = engine
 
 
+def test_an_update_while_hindsight_is_off_leaves_no_old_code():
+    """#1109: Blender reloads only the package then. The old code went on, and its first save wrote the history away."""
+    import importlib
+    kept = {n: m for n, m in sys.modules.items() if n.startswith("hindsight.")}
+    top, had, off = dict(vars(hindsight)), persistence.has_data, persistence._OFF_IN[0]
+    try:
+        persistence.has_data = lambda: False        # another file was opened while it was off
+        importlib.reload(hindsight)
+        assert not [n for n in kept if n in sys.modules], "the old code goes on after an update"
+        sys.modules.update(kept)
+        persistence.has_data = lambda: True         # the file it was turned off in: only the old code holds its steps
+        persistence._OFF_IN[0] = {s.session_uid for s in bpy.data.scenes}
+        importlib.reload(hindsight)
+        assert sys.modules["hindsight.bl.persistence"] is persistence, "steps no save has written went with the old code"
+    finally:
+        sys.modules.update(kept)
+        vars(hindsight).update(top)
+        persistence.has_data, persistence._OFF_IN[0] = had, off
+
+
 for fn in [f for n, f in list(globals().items()) if n.startswith("test_")]:
     H.run(fn)
 H.finish()

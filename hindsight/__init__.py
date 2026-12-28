@@ -21,10 +21,8 @@ _errors = []       # [(module name, short error, full traceback)]
 def _drop_old_code():
     """Blender clears an add-on's old code at an update only when the add-on is on. Updated while it was off, the old code
     went on, and its first save wrote the open file's history away. It stays only while it holds this file's steps."""
-    old, here = sys.modules.get(f"{__name__}.bl.persistence"), set()
-    if old:
-        import bpy
-        here = {s.session_uid for s in getattr(bpy.data, "scenes", ())}
+    old = sys.modules.get(f"{__name__}.bl.persistence")
+    here = {s.session_uid for s in getattr(sys.modules["bpy"].data, "scenes", ())} if old else set()
     if not (old and old.has_data() and here & getattr(old, "_OFF_IN", [here])[0]):      # beta 2 has no _OFF_IN
         for name in [n for n in sys.modules if n.startswith(f"{__name__}.")]:
             del sys.modules[name]
