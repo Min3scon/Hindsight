@@ -411,6 +411,9 @@ def _make_loose_again(values: dict, recorded=None) -> None:
     """D152: a text, unused material or world, or node group that was deleted since (its record is in the
     values and nothing has its id) is made again with its name, fake user and id; the record is written
     into it by the writers that follow. A name another datablock holds gets Blender's .001."""
+    for path, m in values.items():       # a group's own record doesn't hold its Fake User: left off, it is a step of nobody at the next look
+        if path.startswith(META_PREFIX) and isinstance(m, (list, tuple)) and m[0] == "ng" and (g := idmap.find(path[len(META_PREFIX):])) is not None and g.use_fake_user != m[2]:
+            g.use_fake_user = m[2]
     for kind, pre in _LOOSE_REC.items():
         for path, v in values.items():
             if not path.startswith(pre) or not isinstance(v, dict):
