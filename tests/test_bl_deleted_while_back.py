@@ -34,12 +34,12 @@ def test_deleted_while_the_slider_stands_back():
     runtime.global_goto(bpy.context, 1, True); look()
     assert _ys() == first
     bpy.ops.object.delete(); L.tick_like("delete"); look()
-    assert places() == 3, places()
+    assert places() == 4, places()        # new, stroke, "Back to step 1", the delete
     seen = []
-    for g in (3, 2, 1, 2, 3, 2, 1):
+    for g in (4, 3, 2, 1, 2, 3, 4, 3, 2, 1):
         runtime.global_goto(bpy.context, g, True); look()
         seen.append(_ys())
-    assert seen == [None, second, first, second, None, second, first], [s and (s == first, s == second) for s in seen]
+    assert seen == [None, first, second, first, second, first, None, first, second, first], [s and (s == first, s == second) for s in seen]
 
 
 def _noted(other_mesh):
@@ -149,15 +149,16 @@ def test_a_linked_copy_shows_the_same_at_every_visit():
     made = {4: shown()}
     n = len(runtime._groups(frozenset(runtime._visible_uids())))
     runtime.global_goto(bpy.context, n - 1, True); look()
+    made[5] = shown()       # "Back to step 3", which the delete makes
     bpy.ops.object.select_all(action="DESELECT")
     bpy.data.objects["X"].select_set(True)
     bpy.ops.object.delete(); L.tick_like("delete"); look()
-    made[5] = shown(); stroke("Y", 10, 8); made[6] = shown()
+    made[6] = shown(); stroke("Y", 10, 8); made[7] = shown()
     n, seen = len(runtime._groups(frozenset(runtime._visible_uids()))), {}
     for g in (*range(n, -1, -1), *range(n + 1), *range(n, -1, -1)):
         runtime.global_goto(bpy.context, g, True); look()
         seen.setdefault(g, []).append(shown())
-    assert n >= 5 and seen[n][0][0] is None and seen[n][0][1], (n, seen[n][0])
+    assert n == 7 and seen[n][0][0] is None and seen[n][0][1], (n, seen[n][0])
     assert all(v == v[:1] * len(v) for v in seen.values()), [g for g, v in seen.items() if v != v[:1] * len(v)]
     assert {g: seen[g][0] for g in made} == made, [g for g in made if seen[g][0] != made[g]]
     notes = [o.get("at") for h in runtime.reg().histories.values() for i in range(len(h.entries)) for r in h.step(i).records
@@ -194,8 +195,8 @@ def _lists_at_every_visit(act):
     after, before = shown(), go(n - 1)
     assert before != after and before[1] == 1, (before[:3], after[:3])
     bpy.ops.object.delete(); L.tick_like("delete"); look()
-    seen = [go(g) for g in (n + 1, n, n - 1, n, n + 1, n - 1, n)]
-    assert seen == [None, after, before, after, None, before, after], [s and (s[:3], s == before, s == after) for s in seen]
+    seen = [go(g) for g in (n + 2, n + 1, n, n - 1, n, n + 1, n + 2, n - 1, n + 1, n)]      # n + 1: "Back to step n - 1"
+    assert seen == [None, before, after, before, after, before, None, before, before, after], [s and (s[:3], s == before, s == after) for s in seen]
 
 
 def test_its_materials_are_those_of_each_step():
