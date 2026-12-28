@@ -60,6 +60,7 @@ _PASSIVE_PREFIXES = ("VIEW3D_OT_rotate", "VIEW3D_OT_move", "VIEW3D_OT_zoom", "VI
 _LOOSE = (*adapters.keys.LOOSE_PREFIXES, adapters.INV_LOOSE, adapters.INV_GROUPS, adapters.keys.NG_PREFIX, adapters.keys.NGA_PREFIX, "@lx:", adapters.keys.SNAP_PREFIX, adapters.keys.DNA_PREFIX)
 _DIRTY: dict = {}            # uid -> time of the last update seen
 _BODIES: dict = {}           # object uid -> its latest body, packed (see _body): to bring it back if deleted
+_IDLE: dict = {}             # uids (in order) of what Blender doesn't evaluate, as the last update without a name found them (on_update)
 _BODY_DIRTY: set = set()     # object uids whose body must be read again
 _OPS = {"marker": None}      # (count, pointer of the newest) of window_manager.operators
 _JUMPS: list = []            # Hindsight jumps pushed onto Blender's undo stack (see on_undo)
@@ -681,10 +682,15 @@ def on_update(depsgraph) -> None:
                 _DIRTY[su] = now
             if isinstance(orig, bpy.types.Object) and uid is not None:
                 _BODY_DIRTY.add(uid)
-    if not len(depsgraph.updates):          # #1021: Blender names nothing it doesn't evaluate (hidden, excluded, another scene's),
+    if len(depsgraph.updates):
+        _IDLE.clear()                       # (what is evaluated may be another now)
+    else:                                   # #1021: Blender names nothing it doesn't evaluate (hidden, excluded, another scene's),
         adapters.forget_materials()         # but it doesn't call this for no change at all: one of those changed
-        idle = (idmap.uid_of(ob) for ob in bpy.data.objects if not ob.evaluated_get(depsgraph).is_evaluated)
-        _DIRTY.update((ou, now) for ou in (*scenes, *idle) if ou in uids)
+        if not _IDLE or not _DIRTY.keys() >= _IDLE.keys():     # once per step, not per update of a drag (5,000 objects: 40 ms)
+            _IDLE.clear()
+            idle = (idmap.uid_of(ob) for ob in bpy.data.objects if not ob.evaluated_get(depsgraph).is_evaluated)
+            _IDLE.update((ou, now) for ou in (*scenes, *idle) if ou in uids)
+        _DIRTY.update(dict.fromkeys(_IDLE, now))
     if _DIRTY and max(_DIRTY.values()) == now:
         _note_update(now)
 
