@@ -1881,6 +1881,24 @@ def _multires_stops(h, pos: int) -> list:
     return [stop] if stop is not None and delta else []
 
 
+def _played_multires(h, obj, st, on: bool) -> None:
+    """h was played in memory: obj's last snapshot goes on a copy of it, for the deltas after it (on: the state becomes that mesh),
+    or with them written on it, as what the change after them is compared with (_multires_stops does it for a jump)."""
+    uid = obj_uid(obj)
+    last = next((e for e in reversed(h.entries[:h.cursor]) if (e.meta.get("extra") or {}).get("multires") and e.meta.get("target") == uid), None)
+    with multires.guests():
+        copy = obj.copy()
+        copy.data = obj.data.copy()
+        multires.restore(copy, last.load().after.arrays[multires.MR_KEY] if last else multires._BASE[uid][1])
+        if on:
+            _read_back(copy, st)
+        elif step := _observe(copy, st, True, "", "OBJECT"):
+            _revert(copy, st, step)
+        raw = multires._mesh_bytes(copy)
+    obj_uid(obj)        # the id is its own again, not the copy's
+    multires.rebase(uid, multires.pack(raw), raw)
+
+
 DAMAGED_TEXT = "You can't go {way} past step {n}: the mesh saved in the step there is damaged"
 
 
@@ -3878,7 +3896,12 @@ def _commit_paused(h, label, always, waits) -> int:
         stuck, h.stuck, h._span = h.stuck, None, None       # #628: what can't be shown can mostly still be played in memory
         try:
             try:
-                h.goto(h.reach()[1], states, join_hook=joinsep.join_states)
+                end = h.reach()[1]
+                for at in (*_multires_stops(h, end), end):
+                    h.goto(at, states, join_hook=joinsep.join_states)
+                    for m, st in states.items():
+                        if m in found and (multires.MR_KEY in st.light if at < end else m in multires._BASE and multires.MR_KEY not in st.light):
+                            _played_multires(h, found[m], st, at < end)
                 short = h.cursor < h.reach()[1]     # it stopped at a step with nothing wrong: there was no memory for it
             except Exception as e:
                 if not waits:
