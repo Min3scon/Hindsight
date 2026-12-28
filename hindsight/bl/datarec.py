@@ -1497,6 +1497,11 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
             extra["mesh"] = LEFT if keeps and mesh_step is not None else "changed"
             if not keeps and idb.data is not None and _MESH_OF.get(uid) == idb.data.as_pointer():
                 extra["mesh"] = READ        # D230: its state is of the mesh it uses now, the next one leaves it
+                # #615: Blender's undo of this change takes that mesh out of the file, and nothing else has it whole
+                if st.counts:
+                    with _through_object() as through:
+                        extra["mesh_to"] = [new_mesh := idmap.uid_of(idb.data), idb.data.name, *_mesh_rest(idb.data, None, through)]
+                    extra["_snapshots"] = {new_mesh: st.to_snapshot()}
             if isinstance(me, bpy.types.Mesh) and (keeps or not me.users):
                 # #160: that state, for a load (prime), and the mesh for remake_mesh when nothing uses it (Blender
                 # won't save it)
@@ -2661,12 +2666,12 @@ def remake_mesh(h, mu: str, back: bool):
     """#160: mesh mu, which a change of mesh in h left with no users (so Blender didn't save it), made again from the
     snapshot that step kept, with its name and uid. D198: going back, the step just crossed (the first at or after the
     cursor); going forward, the last one before it. #163: with its materials, custom properties and shape keys (a step
-    from before #163 has none of them), D211: and vertex group weights, D220: and the actions it and its shape keys
+    from before #163 has none of them), #615: or that one changed to (mesh_to, only going forward: right after it), D211: and vertex group weights, D220: and the actions it and its shape keys
     play (references, looked up now: one deleted since plays nothing). Returns it, or None."""
     for i in (range(h.cursor, len(h.entries)) if back else range(h.cursor - 1, -1, -1)):
-        e = h.entries[i]
-        left = (e.meta.get("extra") or {}).get("mesh_left")
-        if left and left[0] == mu:
+        x = h.entries[i].meta.get("extra") or {}
+        left = next((m for k in ("mesh_to", "mesh_left")[back:] if (m := x.get(k)) and m[0] == mu), None)
+        if left:
             step = h.step(i)
             snap = ((step.extra or {}).get("_snapshots") or {}).get(mu) if step is not None else None
             if snap is None:
