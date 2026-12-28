@@ -213,9 +213,11 @@ def set_registry(r: Registry) -> None:
     multires._BASE.clear()
     datarec._SHOWN.clear()
     multires._PLAIN.clear()
-    from . import movie
+    from . import movie, paths
     for kept in (movie._SHOWN, _GROUPS, _HIST_BYTES):       # they name the registry by id(): this one can stand where the last one stood
         kept.clear()
+    paths._REL.clear()
+    paths._LOST.clear()
     _DIRTY.clear()
     _STROKE_SEEN.clear()
     _WROTE.clear()
@@ -3111,13 +3113,14 @@ def restamp_overrides(saved) -> int:
     """D109: Blender builds library overrides again from their library when a file is opened, and the
     id Hindsight gave one is gone. Each override saved with an id gets it back, found by its type,
     library file and the name of the datablock it overrides. Returns how many."""
+    from . import paths
     m = (saved or {}).get(OVERRIDES_KEY)
     if not isinstance(m, dict) or not m:
         return 0
     want = {}
     for u, k in m.items():
         if isinstance(k, list) and len(k) == 3 and idmap.find(u) is None:
-            want.setdefault(tuple(k), []).append(u)
+            want.setdefault((k[0], paths.hide(k[1]), k[2]), []).append(u)
     n = 0
     for col in (bpy.data.objects, bpy.data.collections):
         for idb in col:
@@ -3358,9 +3361,12 @@ def turned(was, now, name=""):
         return was if new == was else new       # (the same record, not a copy: keyed._OWN knows it by that)
     if type(was) is type(now) and isinstance(was, (list, tuple)) and len(was) == len(now):
         return type(was)(turned(a, b, name) for a, b in zip(was, now))
-    if (name in adapters.core.PATHS and isinstance(was, str) and isinstance(now, str) and was.replace("\\", "/") == now.replace("\\", "/")
-            and was.startswith("\\\\") == now.startswith("\\\\")):       # (\\ is the network, // the file's own folder)
-        return now
+    if name in adapters.core.PATHS and isinstance(was, str) and isinstance(now, str):
+        if was.replace("\\", "/") == now.replace("\\", "/") and was.startswith("\\\\") == now.startswith("\\\\"):       # (\\ is the network, // the file's own folder)
+            return now
+        if now.startswith("//") and os.path.isabs(was) and not was.startswith("//"):       # #1064: as a save writes a whole path
+            from . import persistence
+            return now if persistence._same_path(bpy.path.abspath(now.replace("\\", "/")), was) else was
     return was
 
 

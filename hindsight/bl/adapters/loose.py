@@ -218,33 +218,16 @@ def _same_as_recorded(idb, c, rec, recorded) -> bool:
     if raw is None or rec[3:5] != [idb.name, bool(idb.use_fake_user)]:
         return False
     try:
-        return _read_again(rec, raw) == _read_again(rec, multires.snapshot_bytes(idb))
+        return multires.read_again(rec, raw) == multires.read_again(rec, multires.snapshot_bytes(idb))
     except Exception as e:      # then it reads as changed: a step, never a lost change
         log.error_once(("snap_reread", str(e)), f"could not compare {rec[3]} with its snapshot: {e}", e)
         return False
 
 
-def _read_again(rec, raw: bytes) -> bytes:
-    """The digest of rec's datablock in the snapshot raw once this Blender has read it."""
-    from .. import multires
-    path = multires._tmp_path()
-    try:
-        with open(path, "wb") as fh:
-            fh.write(raw)
-        with multires.guests():
-            with bpy.data.libraries.load(path, link=False) as (_src, dst):
-                setattr(dst, rec[0], [rec[3]])
-            w = multires.snapshot_bytes(getattr(dst, rec[0])[0])
-    finally:
-        with contextlib.suppress(OSError):
-            os.remove(path)
-    return _dna_digest(w, multires.blend_blocks(w))[2]
-
-
 def _load_snapshot(uid, rec, values, recorded):
     """D154: load a recorded snapshot (libraries.load). What it brought along that is in the file already
     (by id) is replaced by that; what nothing uses is removed. Returns the loaded datablock or None."""
-    from .. import multires
+    from .. import multires, paths
     name = rec[0]
     raw = _with_dna(rec, values, recorded)
     if raw is None:
@@ -258,7 +241,7 @@ def _load_snapshot(uid, rec, values, recorded):
     path = multires._tmp_path()
     try:
         with open(path, "wb") as fh:
-            fh.write(raw)
+            fh.write(multires.shown(raw, True))
         with bpy.data.libraries.load(path, link=False) as (src, dst):
             setattr(dst, name, list(getattr(src, name)))
     finally:
@@ -266,6 +249,8 @@ def _load_snapshot(uid, rec, values, recorded):
             os.remove(path)
     got = None
     new = [(c, x) for c in colls for x in getattr(bpy.data, c) if x not in before[c]]
+    multires.unnamed(x for _c, x in new)
+    paths.named_again(x for _c, x in new)
     for c, x in new:
         xu = x.get(idmap.UID_PROP)
         if xu == uid and c == name and got is None:
