@@ -1863,6 +1863,8 @@ def register() -> None:
         if fn not in hl:
             hl.append(fn)
     runtime.journal_hook = _on_journal
+    if not hasattr(bpy.data, "texts"):      # #396: closed in every register(), also in a running Blender: the next event
+        bpy.app.timers.register(register, first_interval=0)     # reads the open file (a file load takes the timer away)
     with contextlib.suppress(AttributeError):      # bpy.data is restricted while Blender starts
         text = bpy.data.texts.get(TEXT_NAME)
         if not _OFF_IN[0] & {s.session_uid for s in bpy.data.scenes}:
@@ -1883,10 +1885,13 @@ def register() -> None:
 
 
 def unregister() -> None:
+    if bpy.app.timers.is_registered(register):      # off again at once: read first, or the Text is written empty
+        bpy.app.timers.unregister(register)
+        register()
     # #124: a save without Hindsight writes the Text as it is: the parts go back on it (a save's build, new save id)
     with contextlib.suppress(AttributeError):      # bpy.data is restricted while Blender starts
         _OFF_IN[0] = {s.session_uid for s in bpy.data.scenes}
-        if bpy.data.texts.get(TEXT_NAME) is not None:
+        if bpy.data.texts.get(TEXT_NAME) is not None or has_data():     # #396: also steps no save has written yet
             on_save_pre(turning_off=True)
             j, sid = _J["journal"], getattr(runtime.reg(), "save_id", None)
             if j is not None and not j.closed and sid:

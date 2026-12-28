@@ -1006,6 +1006,12 @@ def _shared_owner(obj, uid):
     return (best[1], best[2]) if best else None
 
 
+def _share_mesh_state(uid, owner) -> None:
+    """uid gets the owner's mesh arrays, never its values (#409: one's name and place were recorded as the other's)."""
+    s, mine = _STATES[owner], _STATES.get(uid)
+    _STATES[uid] = MeshState(s.counts, s.arrays, mine.values if mine is not None and mine is not s else None)
+
+
 def _leave_shared(obj, uid) -> None:
     """D104: obj was in another object's history only through a shared mesh, and has its own mesh now
     (Make Single User, the owner's mesh replaced): it leaves that history and starts its own."""
@@ -1046,12 +1052,13 @@ def commit(obj, label: str | None = None, mode: str | None = None, full: bool = 
                                   "morph_target": ho.morph_target})
             if ou not in _STATES or not _STATES[ou].counts:
                 ensure_state(o, refresh=True)
-                _STATES[uid] = _STATES[ou]
+                _share_mesh_state(uid, ou)
                 if stroked:
                     _tell_no_step(obj)
                 return None
-            _STATES[uid] = _STATES[ou]
-            return commit(o, label=label, mode=mode or obj.mode, full=full)
+            step = commit(o, label=label, mode=mode or obj.mode, full=full)
+            _share_mesh_state(uid, ou)
+            return step
     if obj.mode == "EDIT" and not _edit:
         return None  # Edit Mode changes are grouped and recorded when leaving Edit Mode
     if (mode or obj.mode) == "TEXTURE_PAINT" and not texture_on():
@@ -1245,6 +1252,10 @@ def commit(obj, label: str | None = None, mode: str | None = None, full: bool = 
     at = h.cursor
     removed = h.push(step)
     _apply_to_state(st, step)
+    # #409: the user datarec records this mesh with gets it as recorded here, or the operation's end records it again
+    ou = datarec._MESH_OWNER.get(obj.data.as_pointer())
+    if ou not in (None, uid) and ou in _STATES and _STATES[ou].counts:
+        _share_mesh_state(ou, uid)
     if step.kind != DELTA and obj.mode == "TEXTURE_PAINT" and texture_on():
         refresh_images(obj, st)      # a rebuilt mesh dropped the image baselines
     if step.kind == DELTA and getattr(obj.data, "shape_keys", None) is not None:
