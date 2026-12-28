@@ -197,6 +197,7 @@ def test_a_half_removed_engine_is_unpacked_again():
 def test_an_update_while_hindsight_is_off_leaves_no_old_code():
     """#1109: Blender reloads only the package then. The old code went on, and its first save wrote the history away."""
     import importlib
+    bpy.ops.wm.read_homefile(use_empty=True)
     kept = {n: m for n, m in sys.modules.items() if n.startswith("hindsight.")}
     top, had, off, box, reg = dict(vars(hindsight)), persistence.has_data, persistence._OFF_IN[0], persistence._OFF_IN, runtime.reg
     try:

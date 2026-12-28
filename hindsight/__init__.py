@@ -25,8 +25,8 @@ def _drop_old_code():
         old, data = sys.modules[f"{__name__}.bl.persistence"], sys.modules["bpy"].data
         if hasattr(old, "_OFF_IN"):
             here = old._OFF_IN[0] & {s.session_uid for s in data.scenes}
-        else:       # beta 2: another file's objects have other ids
-            here = {o.get("_hindsight_uid") for o in data.objects} & set(old.runtime.reg().histories)
+        else:       # beta 2: a saved file is read again, with its journal; another file's objects have other ids
+            here = not data.filepath and {old.runtime.any_uid(o) for o in data.objects} & set(old.runtime.reg().histories)
         if here and old.has_data():
             return True
     for name in [n for n in sys.modules if n.startswith(f"{__name__}.")]:
