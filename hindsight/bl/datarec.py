@@ -2028,6 +2028,7 @@ def _note_lost_groups(idb, st: MeshState, data_keys: dict) -> None:
             ref = (node.get("props") or {}).get("node_tree")
             if isinstance(ref, dict) and ref.get("ref"):
                 adapters.core._note_ref(idb, f"{p}|{n}", ref["ref"], idmap.find(ref["ref"]), aid, p)
+                _USED.add(ref["ref"])
 
 
 def sync_missing_refs(idb, st: MeshState, data_keys: dict) -> None:
@@ -2160,6 +2161,47 @@ def jump_written(own: bool = True) -> None:
             write(ob, st, keys)
 
 
+_USED: set = set()           # the node groups the materials and groups this jump wrote use
+_NO_STEP: dict = {}         # a node group no step records -> how many steps there were: not looked for again until there are more
+
+
+def group_steps(gu: str, ahead: bool = False) -> dict:
+    """#871: a node group's newest record, animation and details in the steps up to here (ahead: in all); where a step gave it to another owner, what it had."""
+    hs, K, out, any_ = _rt().reg().histories.values(), adapters.keys, {}, False
+    if _NO_STEP.get(gu) == (n := sum(len(h.entries) for h in hs)):
+        return out
+    for h, i in sorted(((h, i) for h in hs for i in range(len(h.entries))), key=lambda x: -x[0].entries[x[1]].seq):
+        for r in getattr(h.step(i), "records", ()):
+            for k in {K.NG_PREFIX + gu, K.NGA_PREFIX + gu, K.META_PREFIX + gu} & r.changes.keys():
+                any_ = True
+                if ahead or i < h.cursor:
+                    out.setdefault(k, r.changes[k][r.changes[k][1] is not MISSING])
+        if len(out) == 3:
+            break
+    if not any_:
+        _NO_STEP[gu] = n
+    return out
+
+
+def _make_waited_groups() -> None:
+    """#871: a jump over the step that made a node group and the one that used it: no state holds it. It is missing, or as it was where the jump began."""
+    held = {k[1][len(adapters.keys.NG_PREFIX):] for s in _rt()._STATES.values() if s is not None and s.values for k in s.values if k[1].startswith(adapters.keys.NG_PREFIX)}
+    todo = sorted({ref for d in adapters.MISSING_REFS.values() for ref, _aid, _p in d.values() if idmap.find(ref) is None} | _USED - held)
+    _USED.clear()
+    held = {u for u in held if idmap.find(u) is not None}
+    for gu in todo:         # (grows: a group in a group)
+        if gu not in held and (v := group_steps(gu)):
+            adapters._make_loose_again(v)
+            rec = v.get(adapters.keys.NG_PREFIX + gu) or {}
+            todo += [t["ref"] for n in ((rec.get("tree") or {}).get("node") or {}).values() if isinstance(t := (n.get("props") or {}).get("node_tree"), dict) and t.get("ref") and t["ref"] not in todo]
+    for gu in reversed([x for x in todo if x not in held]):       # the inner ones first
+        if (g := idmap.find(gu)) is not None and isinstance(g, bpy.types.NodeTree):
+            v = group_steps(gu)
+            adapters.materials.write_group(gu, v.get(adapters.keys.NG_PREFIX + gu))
+            if isinstance(a := v.get(adapters.keys.NGA_PREFIX + gu), dict):
+                adapters.write_anim_of(g, a)
+
+
 def resolve_missing_refs() -> None:
     """D37: an object a restore couldn't refer to is back (the global history brought it back): put
     the recorded references in now, so Blender matches the history again. D55: then collections
@@ -2182,6 +2224,8 @@ def resolve_missing_refs() -> None:
             if st is not None and st.values:
                 with contextlib.suppress(Exception):      # (as capture's _upd: a failed read changes nothing)
                     st.values.update({("scene", p): v for p, v in adapters.scene_loose(sc).items()})
+    if _USED or adapters.MISSING_REFS:
+        _make_waited_groups()
     if not adapters.MISSING_REFS:
         adapters.drop_recreated_orphans()
         return

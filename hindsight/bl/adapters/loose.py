@@ -544,6 +544,7 @@ def flush_loose_removals() -> bool:
     """D152: end of a jump: remove the datablocks it went back (or forward) over the making of, unless
     something uses them now (never a datablock an object or scene uses: it is said in a note).
     True when one stays that nothing Hindsight records uses (#116: the caller makes it the position's own)."""
+    from .. import datarec
     stays = False
     if not _LOOSE_GONE:
         return stays
@@ -562,6 +563,8 @@ def flush_loose_removals() -> bool:
             if kind in _OFF_SCENE and not idb.use_fake_user and (kind != "collections" or uid in COLL_NAMES):
                 continue          # D174: object data with no user isn't recorded (Blender drops it at save);
                                   # D175: nor a collection a scene held (the tree writer unlinks, never removes)
+            if kind == "ng" and not datarec.group_steps(uid, True):
+                continue          # #892: no step could make it again
             if kind in ("actions", "lm") and ((inv := _recorded_loose()) is None or uid in inv):
                 continue          # D162: data nothing uses where the jump went (or no inventory recorded)
             if kind == "actions":
