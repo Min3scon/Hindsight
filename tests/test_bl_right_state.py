@@ -13,7 +13,8 @@ if os.environ.get("GUARD_OFF"):         # to see the tests red
     History._not_its = lambda *a: None
 WORDS = []
 warn = runtime.log.warn
-runtime.log.warn = lambda text, *a, **k: (WORDS.append(text), warn(text, *a, **k))[1]
+BRUSH = "can't be taken away: something uses it now"     # 4.2 says it of its own brush in these acts, without the guard too
+runtime.log.warn = lambda text, *a, **k: (BRUSH in text or WORDS.append(text), warn(text, *a, **k))[1]
 
 
 def shape(o):
