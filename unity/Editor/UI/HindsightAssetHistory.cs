@@ -522,7 +522,10 @@ namespace Hindsight.Editor
                     known.TryGetValue(guid, out (string File, string Meta) before);
                     if (before == after) continue;
                     known[guid] = after;
-                    if (undone.Remove(guid, out (string File, string Meta) at) && at == after) continue;
+                    bool back = undone.Remove(guid, out (string File, string Meta) at);
+                    if (back && at == after) continue;
+                    // Edited again before Unity's report of the undo: it started from the version undone to. A file that Unity's undo leaves alone, from its own.
+                    if (back && !string.IsNullOrEmpty(at.File) && at.File != Absent && AssetDatabase.LoadMainAssetAtPath(path) is UnityEngine.Object main && AssetDatabase.IsNativeAsset(main)) before = at;
                     result.Add(new AssetChange
                     {
                         guid = guid, path = path, before = before.File ?? "", after = after.File, metaBefore = before.Meta ?? "", metaAfter = after.Meta

@@ -493,6 +493,50 @@ namespace Hindsight.Editor.Tests
             Assert.AreEqual(last, later[0].before, "it starts from the last version a step has");
         }
 
+        /// <summary>No edit after Undo: no step. An edit before or after Unity's late report of the undo: one step, from the version undone to.</summary>
+        [UnityTest]
+        public IEnumerator AnAssetEditedAfterAnUndoStartsFromTheVersionUndoneTo([Values("none", "later", "at once")] string edit)
+        {
+            Material material = Materials(1)[0];
+            void Queue(int queue)
+            {
+                Undo.IncrementCurrentGroup();
+                Undo.RecordObject(material, "Queue");
+                material.renderQueue = queue;
+                Undo.FlushUndoRecordObjects();
+            }
+            Queue(2100);
+            yield return Quiet();
+            int count = Writer.Position(id);
+            Queue(2200);
+            yield return Quiet();
+            Assert.AreEqual(count + 1, Writer.Position(id), "the edit is one step");
+            string line = Writer.BranchOf(id), was = Writer.AssetsBetween(id, line, count + 1, line, count)[Guid(material)].after;
+            Undo.PerformUndo();
+            if (edit == "later") yield return Quiet();
+            if (edit != "none") Queue(2300);
+            yield return Quiet();
+            Assert.AreEqual(count + (edit == "none" ? 0 : 1), Writer.Position(id), "steps after the undo");
+            if (edit == "none") yield break;
+            line = Writer.BranchOf(id);
+            Assert.AreEqual(was, Writer.AssetsBetween(id, line, count + 1, line, count)[Guid(material)].after, "the version before the new step");
+        }
+
+        /// <summary>The scene is read at Stop and again a tick later (#553): what is too big for a step is said by the first only.</summary>
+        [UnityTest]
+        public IEnumerator AChangeTooBigIsSaidOnceByTheTwoReadsAfterPlayMode()
+        {
+            yield return Quiet();
+            int count = Steps;
+            big.waypoints[0].label = Huge; // a script's, without Undo
+            UnityEditor.SceneManagement.EditorSceneManager.MarkSceneDirty(scene);
+            LogAssert.Expect(LogType.Error, NotRecorded);
+            foreach (string read in new[] { "AdoptLoadedScenes", "AdoptAgain" })
+                typeof(HindsightSceneCapture).GetMethod(read, BindingFlags.NonPublic | BindingFlags.Static).Invoke(null, null);
+            Assert.AreEqual(count, Steps, "no step holds it");
+            yield return NextIsRecorded();
+        }
+
         [UnityTest]
         public IEnumerator ATooBigChangeLeavesTheOtherScenesStep()
         {

@@ -1263,7 +1263,9 @@ namespace Hindsight.Editor
                     }
                     catch (ArgumentException e) // too big: said, and nothing is written (#545)
                     {
-                        HindsightSceneCapture.ReportCaptureError(e, "\"" + catchUp + "\"", step.Written);
+                        // Read twice after Play Mode: said once.
+                        if (step.Written || !HindsightSceneCapture.refused.TryGetValue(sceneId, out HashSet<string> told) || !step.Objects.TrueForAll(change => told.Contains(change.ObjectId)))
+                            HindsightSceneCapture.ReportCaptureError(e, "\"" + catchUp + "\"", step.Written);
                         HindsightSceneCapture.Refuse(sceneId, step.Objects.ConvertAll(change => change.ObjectId));
                         return;
                     }
