@@ -10,6 +10,11 @@ import tests.harness as H
 import tests.test_bl_group_copied as G
 from hindsight.bl import datarec, prefs, runtime
 assert os.path.realpath(hindsight.__file__).startswith(os.path.realpath(W)), hindsight.__file__
+_t = runtime.tell
+def _tell(m, *k, **q):
+    if "be shown" in str(m) or "Nothing was changed" in str(m): print("RESULT REFUSED", str(m)[:90], flush=True)
+    return _t(m, *k, **q)
+runtime.tell = _tell
 print("RESULT tree", hindsight.__file__, bpy.app.version_string, plan, a, flush=True)
 D, C, O = bpy.data, bpy.context, bpy.ops
 names, shot = {}, {}
@@ -93,7 +98,7 @@ def show(what, was, made=False):
 
 def act(name, f):
     was = which(); f(); C.view_layer.update()
-    x = np.empty(len(D.objects["O"].data.vertices) * 3, np.float32); D.objects["O"].data.vertices.foreach_get("co", x)
+    X = (D.objects.get("O") or D.objects["B"]).data; x = np.empty(len(X.vertices) * 3, np.float32); X.vertices.foreach_get("co", x)
     names.setdefault(hashlib.md5(np.round(x, 4).tobytes()).hexdigest(), name)
     O.ed.undo_push(message=name)
     if not (os.environ.get("REAL") and name[0] in "boc"): datarec.finish_operation(name)

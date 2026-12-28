@@ -5,8 +5,7 @@ HERE = os.path.dirname(os.path.abspath(__file__)); SEP = os.pathsep
 W, B = os.environ["HS_W"], os.environ.get("HS_BASE", "")
 TREES = {"base": (B, os.environ.get("HS_BASE_ENG", "")), "ours": (W, os.environ["HS_ENG"])}
 VER = "%d.%d" % sys.version_info[:2]
-PLANS = """Lbm30 Lbw Lbow Lbvw LbMobw LbTcobw LTcbow Lb!obw Lb!o@bow Lb!o@obw L-b+ow Lb-ow+mw L#bmow LbsRow LbosRbow LXw LbXw LEbw LbEow LZw
-Lbo12040sburu0R12040 pLbo12040sSburu0R12040buru012040sR12040""".split()
+PLANS = open(os.path.join(HERE, "a5_plans.txt")).read().split()
 
 
 def sh(tree, seed, *cmd, T_=600, **more):
@@ -18,7 +17,7 @@ def sh(tree, seed, *cmd, T_=600, **more):
 
 
 def play(tree, plan, seed, **more):
-    rc, out = sh(tree, seed, "s2_shape.py", TREES[tree][0], plan, *(["previews"] if seed % 2 else []), **more)
+    rc, out = sh(tree, seed, "a5_shape.py", TREES[tree][0], plan, *(["previews"] if seed % 2 else []), **more)
     L = [x[7:] for x in out if x.startswith("RESULT")]
     if len(L) < 2: return None, ["DIED rc %s %s" % (rc, out[-3:])]
     return L[0], L[1:]
@@ -26,21 +25,21 @@ def play(tree, plan, seed, **more):
 
 def count(L):
     n = lambda k: sum(k in x for x in L)
-    return dict(places=len(L), wrong=n(" WRONG"), never=n("NEVER MADE"), double=n(" DOUBLE"), lost=n(" LOST"), made=n(" MADE ["), cut=n(" CUT ["), shared=n("SHAREDACROSS"), raised=n("RAISED") + n("DIED"))
+    return dict(places=len(L), wrong=n(" WRONG"), never=n("NEVER MADE"), double=n(" DOUBLE"), lost=n(" LOST"), made=n(" MADE ["), cut=n(" CUT ["), shared=n("SHAREDACROSS"), refused=n("REFUSED"), raised=n("RAISED") + n("DIED"))
 
 
 def main(part, *a):
     if part == "play":
-        i, n = map(int, a[0].split("/")); jobs = [(p, s, t) for p in PLANS for s in range(1, 6) for t in TREES][:]
+        i, n = map(int, a[0].split("/")); jobs = [(p, s, t) for p in PLANS for s in range(1, 4) for t in TREES][:]
         jobs = [j for j in jobs if (PLANS.index(j[0])) % n == i]
         with ThreadPoolExecutor(4) as ex: res = dict(zip(jobs, ex.map(lambda j: play(j[2], j[0], j[1]), jobs)))
         print("RESULT trees", {t: next((r[0] for j, r in res.items() if j[2] == t and r[0]), None) for t in TREES})
         for p in dict.fromkeys(j[0] for j in jobs):
             for t in TREES:
-                C = [count(res[p, s, t][1]) for s in range(1, 6)]
-                print("RESULT PLAN", p, t, {k: [c[k] for c in C] if len({c[k] for c in C}) > 1 else C[0][k] for k in C[0] if k == "places" or any(c[k] for c in C)})
-            bad = [x for s in range(1, 6) for x in ["seed %d" % s, *res[p, s, "ours"][1]] if re.search(" WRONG| DOUBLE| LOST| CUT|RAISED|DIED|SHAREDAC", x)]
-            for x in bad[:5]: print("RESULT    ", re.sub(r"\(\(.*?\)\)|\(\(.*?\),\)", "", re.sub(r"\s+", " ", x))[:230])
+                C = [count(res[p, s, t][1]) for s in range(1, 4)]
+                print("RESULT PLAN", p, t, {k: [c[k] for c in C] for k in C[0] if k == "places" or any(c[k] for c in C)})
+            bad = [x for s in range(1, 4) for x in ["seed %d" % s, *res[p, s, "ours"][1]] if re.search(" WRONG| DOUBLE| LOST| CUT|RAISED|DIED|SHAREDAC", x)]
+            for x in bad[:2]: print("RESULT    ", re.sub(r"\(\(.*?\)\)|\(\(.*?\),\)", "", re.sub(r"\s+", " ", x))[:230])
     elif part == "files":        # files the base recorded with the doubled step, opened by both
         for plan in ("Lbms", "LbmosS"):
             for s in (1, 2, 3):
