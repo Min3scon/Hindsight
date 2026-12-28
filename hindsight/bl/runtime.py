@@ -2008,6 +2008,7 @@ def _jump(h, pos: int, final: bool, acc: dict | None, at: dict) -> dict:
                 commit(ob, label="Edit Mode", mode="EDIT", full=True)
                 with suspended():
                     bpy.ops.object.mode_set(mode="EDIT")
+            datarec.take_over(ob)
             states[m] = ensure_state(ob)
     tracked = [m for m in h.members if datarec.uid_tracked(m) and m not in away]
     vb = {m: dict(states[m].values) for m in tracked if m in states}

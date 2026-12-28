@@ -16,10 +16,11 @@ import time
 import bpy
 
 from ..core import globaltl
+from ..core.crc import crc32
 from ..core.history import DATA_MARK, MeshState, known
 from ..core.native import ENGINE as _ENGINE
 from ..core.step import SNAPSHOTS_KEY
-from ..core.types import DATA, MISSING, DataChange, Entry, Step
+from ..core.types import DATA, MISSING, POSITION_KEY, DataChange, Entry, Step
 from .prefs import value as _pref
 from . import adapters, guard, idmap, log, rigmark
 from .adapters import keyed
@@ -530,7 +531,9 @@ def _refresh_mesh_users(read=None, kept=()) -> None:
         if uid in kept or (ob.mode == "EDIT" and not waits and keep in (None, uid) and mine is not None
                            and mine.counts):
             _MESH_OF[uid] = ptr     # #643: in Edit Mode a baseline isn't read over: what changed since has no step yet
-        elif _MESH_OF.get(uid) != ptr and not waits:
+        elif (_MESH_OF.get(uid) != ptr or keep not in in_use and keep not in (None, uid) and _MESH_OF.get(keep) == ptr
+              and _fits(h, rt._STATES.get(keep)) and not _fits(h, mine)) and not waits:
+            # (#1100: or it recorded this mesh once, and its steps go on from the state the owner that is gone left)
             # #643: in Edit Mode too: the operator that leaves it may change the mesh before it is looked at again
             ahead = next_switch(h, uid, h.cursor) if h is not None and read is None else None
             if ahead is None and read is None and mine is not None and mine.counts and h is not None \
@@ -576,6 +579,22 @@ def _refresh_mesh_users(read=None, kept=()) -> None:
     _MESH_OWNER.update(owners)
     _MESH_USERS.clear()
     _MESH_USERS.update({ptr: [uid] for ptr, uid in owners.items()})
+
+
+def _fits(h, st) -> bool:
+    """st has the points that h's steps beside its cursor were made on"""
+    if h is None or st is None or POSITION_KEY not in st.light:
+        return False
+    s = [e.sums[0] for e in h.entries[h.cursor:] if e.sums] + [e.sums[1] for e in reversed(h.entries[:h.cursor]) if e.sums]
+    return crc32(st.light[POSITION_KEY]) == next((x for x in s if x is not None), None)
+
+
+def take_over(ob) -> None:
+    """#1100: a jump that took the object that records ob's mesh away crosses ob's own steps next, before the timer:
+    they are of the mesh as that object left it."""
+    owner = _MESH_OWNER.get(ob.data.as_pointer()) if ob.type == "MESH" else None
+    if owner is not None and idmap.find(owner) is None:
+        refresh_mesh_users()
 
 
 def mesh_owned_elsewhere(ob) -> bool:
