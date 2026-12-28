@@ -23,7 +23,8 @@ def hist():
 
 
 def steps():
-    return [(e.seq, h.step(i).label, repr(h.step(i).extra)) for h in runtime.reg().histories.values() for i, e in enumerate(h.entries)]
+    """Which steps there are, and what they hold."""
+    return [(e.seq, h.step(i).label, repr(h.step(i).extra), repr([(r.adapter, sorted(r.changes.items())) for r in h.step(i).records or ()])) for h in runtime.reg().histories.values() for i, e in enumerate(h.entries)]
 
 
 def frame(n):
@@ -102,12 +103,12 @@ def ready(kind="location", index=-1):
     return idb, path, hand
 
 
-def one(act, n=1):
+def one(act, n=1, what=""):
     was = steps()
     act()
     timer()
     now = steps()
-    assert now[:len(was)] == was and len(now) == len(was) + n, (len(was), len(now), [(a, b) for a, b in zip(was, now) if a != b][:1])
+    assert now[:len(was)] == was and len(now) == len(was) + n, (what, len(was), len(now), [(a, b) for a, b in zip(was, now) if a != b][:1] or [s[3][:300] for s in now[len(was):]])
     timer()
     assert steps() == now
 
@@ -181,9 +182,10 @@ def test_the_animation_makes_none():
     timer()
     idb().hide_viewport = True
     timer()
-    one(lambda: [frame(f) for f in (*range(1, 21), *range(20, 0, -1))], 0)
-    one(lambda: setattr(idb(), "hide_viewport", False), 0)
-    one(lambda: [frame(f) for f in (*range(1, 21), *range(20, 0, -1))], 0)
+    one(lambda: [frame(f) for f in (*range(1, 21), *range(20, 0, -1))], 0, "hidden, played")
+    one(lambda: setattr(idb(), "hide_viewport", False), 0, "shown")
+    one(lambda: [frame(f) for f in (*range(1, 21), *range(20, 0, -1))], 0, "shown, played")
+    one(lambda: put(idb, path, hand), 1, "by hand")
 
 
 def test_reopen():

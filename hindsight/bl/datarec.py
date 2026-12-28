@@ -1183,7 +1183,7 @@ def _by_hand(uid, idb, st, new, changes, hidden) -> None:
     for k in [k for k in now if k in new]:
         if held.get(k) != at or k in hidden:
             a = st.values.get(k, now[k])
-            changes[k] = (a if k in held and a != new[k] else _masked(a, now[k]), new[k])
+            changes[k] = (a if k in held else _masked(a, now[k]), new[k])
             hidden.pop(k, None)
     for k in [k for k in held if k not in now]:
         if changes and k in hidden:
@@ -2916,6 +2916,7 @@ def forget() -> None:
     _LEFT.clear()
     _HELD.clear()
     adapters.drivers.BY_HAND.clear()
+    adapters.drivers.STOOD.clear()
     _KEPT.clear()
     for d in (keyed._NOTED, keyed._WHOLE, keyed._TOUCHED, keyed._LEFT, keyed._END, keyed._OWN, keyed._SEEN, keyed._TYPED):
         d.clear()

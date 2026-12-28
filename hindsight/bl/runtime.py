@@ -1758,7 +1758,7 @@ def _after_native_undo() -> None:
             commit_edit(obj, "Edit")
 
 
-_HANDLERS = (("depsgraph_update_post", on_depsgraph), ("undo_pre", before_undo), ("redo_pre", before_undo),
+_HANDLERS = (("depsgraph_update_post", on_depsgraph), ("frame_change_post", adapters.drivers.frame_played), ("undo_pre", before_undo), ("redo_pre", before_undo),
              ("undo_post", on_undo), ("redo_post", on_redo))
 
 

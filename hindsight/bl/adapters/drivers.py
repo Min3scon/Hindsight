@@ -72,16 +72,25 @@ def with_current(v, cur):
 
 
 BY_HAND: dict = {}           # session_uid of a datablock -> {(RNA path, index): what its F-curve gives there now}
+STOOD: dict = {}             # session_uid -> what stood there, not played, when it was first seen at this frame (just shown again, just opened)
 PLAIN = [False]              # read as if nothing stood changed by hand
+
+
+@bpy.app.handlers.persistent
+def frame_played(_scene, depsgraph=None) -> None:
+    """Blender played what it evaluates at this frame: only a hand changes that now (what is hidden keeps the values of another frame)."""
+    if depsgraph is not None and depsgraph.mode == "VIEWPORT":
+        STOOD.clear()
+        STOOD.update(dict.fromkeys([i.original.session_uid for i in depsgraph.ids], ()))
 
 
 def _by_hand(idb, curves) -> dict:
     """What stands changed by hand without a key (#944): not what its F-curve gave at the frame Blender last played."""
-    out = {}
+    out, seen = {}, {}
     with contextlib.suppress(Exception):
         dg = bpy.context.view_layer.depsgraph
         if idb.evaluated_get(dg).is_evaluated:          # (what is disabled or excluded isn't played: nobody changed it)
-            frame = dg.scene_eval.frame_current_final
+            frame, stood = dg.scene_eval.frame_current_final, STOOD.setdefault(idb.session_uid, seen)
             for f in curves:
                 p, i, c = f.data_path, f.array_index, f.evaluate(frame)
                 v = idb.path_resolve(p)
@@ -93,7 +102,10 @@ def _by_hand(idb, curves) -> dict:
                               (r.bl_rna.properties[name].hard_min, r.bl_rna.properties[name].hard_max) if "[" not in name else (c, c))
                     c = min(max(c, lo), hi)             # (Blender clamps what a curve plays)
                     if not math.isclose(v, c, rel_tol=1e-6, abs_tol=1e-6):
-                        out[p, i] = c
+                        if stood is seen:
+                            seen[p, i] = v
+                        elif (p, i) not in stood or stood[p, i] != v:
+                            out[p, i] = c
     return out
 
 
