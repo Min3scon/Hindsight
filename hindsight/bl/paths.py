@@ -104,6 +104,8 @@ def spelled(p: str, old=False) -> str:
 
 def _text(q: str):
     """What the person wrote for spelled's q, while it names that file from here; else as Blender writes it; None: not known."""
+    if q.endswith("./"):        # same's: it names no file to look for
+        return None
     t, w = q.lstrip("/"), show(q)
     if t[19:20] == ".":
         if (s := _PC.get(t)) is None or os.path.normcase(os.path.normpath(bpy.path.abspath(s))) == os.path.normcase(w):

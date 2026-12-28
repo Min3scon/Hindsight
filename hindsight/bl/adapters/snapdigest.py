@@ -10,6 +10,7 @@ import numpy as np
 from .core import set_aside, take_again
 
 _DINFO: dict = {}          # DNA id -> _dna_info of that DNA block
+_LAST = [None, ""]         # the last DNA block and its id: nearly every snapshot has the same one
 # D156: written, but given again when the datablock is read (a file opened, a snapshot loaded); and every
 # padding field (`_pad...`, D158: 5.0 writes an action channel bag's as it was in memory)
 _ID_RUNTIME = (b"recalc", b"recalc_up_to_undo_push", b"recalc_after_undo_push", b"session_uid", b"runtime")
@@ -168,7 +169,9 @@ def _dna_of(raw: bytes, blocks: list) -> tuple:
     """(DNA block, its id, its _dna_info, read once per DNA) of a snapshot written with its DNA."""
     mv = memoryview(raw)
     dna = b"".join(mv[p:p + n] for p, c, n in blocks if c == b"DNA1")
-    did = hashlib.blake2b(dna, digest_size=8).hexdigest() if blocks else ""
+    if dna != _LAST[0]:             # (comparing takes a tenth of hashing)
+        _LAST[:] = dna, hashlib.blake2b(dna, digest_size=8).hexdigest()
+    dna, did = _LAST[0], _LAST[1] if blocks else ""
     if did and did not in _DINFO:
         _DINFO[did] = _dna_info(raw, blocks)
     return dna, did, _DINFO.get(did, ((), {}))
