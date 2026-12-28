@@ -40,7 +40,8 @@ def duplicated(n):
 
 
 def picture():
-    return sorted((o.name, o.data.name, len(o.data.vertices), [m.name for m in o.data.materials], idmap.uid_of(o))
+    """(the harness's Pivot is an empty: it has no data)"""
+    return sorted((o.name, idmap.uid_of(o), *((o.data.name, len(o.data.vertices), [m.name for m in o.data.materials]) if o.data else ()))
                   for o in C.scene.objects)
 
 
@@ -54,11 +55,12 @@ def test_the_act_holds_every_object():
     n = 40
     duplicated(n)
     full, was, at = picture(), steps(), places()
-    assert len(full) == 2 * n + 1
+    kept = [x for x in full if not x[0].endswith(".001")]     # (the scene has some objects of the harness too)
+    assert len(full) == 2 * len(kept) - 1 and len(kept) > n, (len(full), len(kept))        # all but Mine
     seen = []
     with counted(idmap, "_all_with", seen):
         runtime.global_goto(C, at - 1, True); look()
-        assert len(C.scene.objects) == n + 1, len(C.scene.objects)
+        assert picture() == kept
         runtime.global_goto(C, 0, True); look()
         runtime.global_goto(C, at, True); look()
     assert picture() == full and steps() == was
