@@ -75,6 +75,28 @@ class DragPlain(_Drag, bpy.types.Operator):
     bl_idname, bl_label = "sk.drag_plain", "Foreign Drag Plain"
 
 
+class DragCalls(_Drag, bpy.types.Operator):
+    """Calls Blender's own operator at every mouse move."""
+    bl_idname, bl_label = "sk.drag_calls", "Foreign Drag Calls"
+
+    def modal(self, context, event):
+        if event.type != "MOUSEMOVE":
+            return super().modal(context, event)
+        x = self.at + (event.mouse_x - self.x) / 100
+        bpy.ops.transform.translate("EXEC_DEFAULT", value=(x - context.object.location.x, 0, 0))
+        LIVE["moves"] += 1
+        return {"RUNNING_MODAL"}
+
+
+class DragMacro(bpy.types.Macro):
+    bl_idname, bl_label, bl_options = "sk.drag_macro", "Foreign Drag Macro", {"REGISTER", "UNDO"}
+
+
+def what(ks):
+    """Which history and which values."""
+    return [(h.uid[:6], repr(h.step(i).records)[:160]) for h in C.mod("runtime").reg().histories.values() for i, e in enumerate(h.entries) if (h.uid, e.seq) in ks]
+
+
 def steps():
     return {(h.uid, e.seq): h.step(i).label for h in C.mod("runtime").reg().histories.values() for i, e in enumerate(h.entries)}
 
@@ -89,8 +111,9 @@ def run(d):
     yield 0.5
     yield from C.warm_up(d)
     C.mod("prefs").FORCE["record_scope"] = "EVERYTHING"
-    for c in (Show, DragUndo, DragPlain):
+    for c in (Show, DragUndo, DragPlain, DragCalls, DragMacro):
         bpy.utils.register_class(c)
+    DragMacro.define("TRANSFORM_OT_translate")
     bpy.types.Scene.sk_seconds = bpy.props.IntProperty()
     datarec, camrig = C.mod("datarec"), C.mod("camrig")
     say("PRODUCT", datarec.__file__, bpy.app.version_string, "cure" if "guest" in datarec._CLOCK else "base")
@@ -197,7 +220,7 @@ def run(d):
         op(bpy.ops.transform.translate, value=(0.1, 0, 0))
         yield 1.5
     alone = None
-    for kind in ("none", "plain", "timer", "two", "window", "again", "tracks"):
+    for kind in os.environ.get("HS_MODAL_KINDS", "none plain timer two window again tracks").split():
         yield from fresh()
         helper(kind)
         yield 1.0
@@ -250,7 +273,7 @@ def run(d):
         say("SUM", kind, "acts with a step in time", n, "of 10; steps", len(was) - len(start), "; after the helper's end", sorted(now[k] for k in now if k not in was),
             "; idle tick ms", round(statistics.median(ms), 4))
     for kind in ("none", "timer"):
-        for tool in ("drag_undo", "drag_plain"):
+        for tool in os.environ.get("HS_MODAL_TOOLS", "drag_undo drag_plain drag_macro drag_calls").split():
             for pause, esc in ((0, False), (3, False), (0, True), (3, True)):
                 yield from fresh()
                 helper(kind)
@@ -284,7 +307,7 @@ def run(d):
                 yield 1.0
                 then = steps()
                 say("DRAG", kind, tool, "pause", pause, "cancelled" if esc else "done", "| moves", LIVE["moves"], "ended", not LIVE["drag"], "| in the drag", len(mid) - len(was), seen[:6],
-                    "| in all", sorted(now[k] for k in now if k not in was), "| next move", sorted(then[k] for k in then if k not in now), "x", round(end, 2))
+                    "| in all", sorted(now[k] for k in now if k not in was), "| next move", sorted(then[k] for k in then if k not in now), "x", round(end, 2), "what", what([k for k in now if k not in was]))
                 if not pause:       # held still for over a second it may get one more step
                     d.check(f"{kind} {tool} {'cancelled' if esc else 'done'}: no step in the drag, {0 if esc else 1} in all",
                             len(mid) == len(was) and len([k for k in now if k not in was]) == (0 if esc else 1), sorted(now.values()))

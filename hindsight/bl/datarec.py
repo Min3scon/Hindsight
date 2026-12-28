@@ -26,7 +26,7 @@ from .adapters import keyed
 
 SETTLE = 0.3
 CONTINUE = 1.5               # a "Change" step is continued, not followed by another, if the next update comes this soon
-_CLOCK = {"last": None, "gap": 0.0, "batch": None, "next": None, "guest": set(), "new": False}    # time of the last update that made something dirty, the
+_CLOCK = {"last": None, "gap": 0.0, "batch": None, "next": None, "guest": {}, "seen": {}, "new": False, "own": False}    # time of the last update that made something dirty, the
                                                       # gap before it, when the changes now waiting began,
                                                       # and the next step's number after the last commit
 _RECENT: dict = {}           # uid -> (seq, time) of its newest settle-committed "Change" step
@@ -807,19 +807,24 @@ def _mesh_rest(me, snap, through, st=None) -> list:
 def _operation_running(own: bool = False) -> bool:
     """Another add-on's operator can run for the whole session: it holds nothing back (_settle_time knows of it).
     own: Hindsight's don't count either."""
-    guest = set()
+    guest, now = {}, _now()
     try:  # runs every timer tick: a try costs nothing, suppress costs a context manager
         for win in bpy.context.window_manager.windows:
             for op in getattr(win, "modal_operators", ()):
                 name = op.bl_idname
                 if name.startswith(_PASSIVE_PREFIXES):
                     continue
-                if not hasattr(bpy.types, name) or not own and name.startswith("HINDSIGHT_OT_"):    # bpy.types has only those made in Python
+                made = getattr(bpy.types, name, bpy.types.Macro)    # only those made in Python; a macro runs Blender's own
+                if issubclass(made, bpy.types.Macro) or not own and name.startswith("HINDSIGHT_OT_"):
+                    _CLOCK["own"] = True
                     return True
-                guest.add(op.as_pointer())
+                guest[name] = now
     except Exception:
         pass
-    _CLOCK.update(guest=guest, new=_CLOCK["new"] or bool(guest - _CLOCK["guest"]))
+    # one that ends and starts again within a second is the same helper, not a drag that begins
+    _CLOCK["new"] |= any(now - _CLOCK["seen"].get(n, 0) > 1 for n in guest.keys() - _CLOCK["guest"].keys())
+    _CLOCK["guest"] = guest
+    _CLOCK["seen"].update(guest)
     return False
 
 
@@ -940,6 +945,8 @@ def tick(flush: bool = False) -> None:
     if not _DIRTY and not finished:
         return
     settled = bool(_DIRTY) and (flush or _now() - max(_DIRTY.values()) >= _settle_time())
+    if finished and not settled and _DIRTY and _CLOCK["guest"] and not _CLOCK["own"]:
+        return      # never seen running: the other add-on's operator may call it at every mouse move
     if finished or settled:
         prev = _OPS["marker"]
         _OPS["marker"] = marker
@@ -1293,7 +1300,7 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
     for u in targets:
         _DIRTY.pop(u, None)
     began = _CLOCK["batch"]          # when the changes recorded now began (D147)
-    _CLOCK.update(batch=None, new=False)
+    _CLOCK.update(batch=None, new=False, own=False)
     _scenes_made(targets)
     # the scene first: a collection or object it brings back gets the lower step number, so it
     # exists before an object's own step from the same operation is replayed (and is removed last);
