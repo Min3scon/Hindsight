@@ -1277,7 +1277,8 @@ def after_later(h, obj, label, step=None, back=None, keep=()):
 
 def _late(h, step) -> None:
     log.warn(f"{step.label} on {_name_of(h)} came while the slider was back: it is recorded after the last step")
-    after_later(h, idmap.find(step.target), step.label)
+    if step.records or step.kind != DATA or (o := idmap.find(step.target)) is None or _changed_while_paused(o, step.target):
+        after_later(h, idmap.find(step.target), step.label)     # else nothing changed: no Back that nobody made
 
 
 _history.LATE[0] = _late
@@ -3852,7 +3853,7 @@ def _back_to(h) -> tuple:
         e = h.entries[pos - 1] if pos else None
     if e is not None and (back := globaltl.back_number(e)) is not None:
         return e.meta.get("label"), back
-    return f"Back to step {pos}", globaltl._group_key(e) if e is not None else 0
+    return f"Back to step {pos}" if pos else "Back to the start", globaltl._group_key(e) if e is not None else 0
 
 
 def _back_steps(h, stood: int, states: dict, kept: dict) -> int:

@@ -22,7 +22,10 @@ def ids():
 def made(before):
     now = ids()
     assert not before.keys() - now.keys(), ("steps lost", [before[k] for k in before.keys() - now.keys()])
-    return [now[k] for k in now.keys() - before.keys()]
+    new = [now[k] for k in now.keys() - before.keys()]
+    changes = [x for x in new if not x.startswith("Back to ")]      # only the place before a change made after going back
+    assert changes or not new, ("a Back that nobody made", new)
+    return changes
 
 
 def places():
@@ -113,7 +116,7 @@ def row(acts):
     try:
         L.track_all()
         O.ed.undo_push(message="start")
-        at = []                                      # (step, what it showed when it was made)
+        at, backs = [], {}                           # (step, what it showed when it was made); a Back's place, what it shows
         for a in START + acts:
             n, by_hand, shown = ids(), isinstance(a, tuple), [*filter(None, map(here, ("X", "Y", "D")))]
             if a == "switch":
@@ -131,6 +134,10 @@ def row(acts):
             if by_hand:
                 new = ids().keys() - n.keys()
                 assert new, (a, "is no step")
+                back = next((g + 1 for g, x in enumerate(runtime._groups(frozenset(runtime._visible_uids())))
+                             if (k := (x[0][1], x[0][0])) in new and ids()[k].startswith("Back to ")), None)
+                if back:
+                    backs[back] = {e.target: x for e, x in shown}
                 if a[0] in (move, stroke, mat, edit_mode):
                     at.append(here(a[1]))
             else:
@@ -141,6 +148,8 @@ def row(acts):
         for g in (*range(places(), 1, -1), *range(2, places() + 1)):
             runtime.global_goto(C, g, True)
             look()
+            for e, x in filter(None, map(here, ("X", "Y", "D"))):
+                assert backs.get(g, {}).get(e.target, x) == x, (g, "the Back shows", x, "not", backs[g][e.target])
             for now in filter(None, map(here, ("X", "Y", "D"))):
                 for e, (loc, mesh) in at:
                     if e is now[0]:

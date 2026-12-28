@@ -116,7 +116,6 @@ def join_with_history(context) -> bool:
     members = [A] + others
     can = {A} < set(context.selected_editable_objects)      # else Blender refuses: nothing goes to the end for it
     kept = []
-    pos = runtime.scrub_info(context)["pos"] if runtime.use_global(context) else None
     for o in members:
         uid = runtime.obj_uid(o, create=True)
         h = R.history_for(uid)
@@ -125,8 +124,7 @@ def join_with_history(context) -> bool:
         elif can and (runtime.others_behind() or h is not None and h.future_count() and not h.held()):
             # the later steps stay: what is on screen comes after them, then the join. A step of its own: the join's holds
             # no place, material or value the members had at the last step
-            n = h.cursor if pos is None else pos
-            name = f"Back to step {n}" if n else "Back to the start"
+            name = runtime._back_to(h)[0]
             went = runtime.after_later(h, o, name, back=name, keep=members)
             if went is None:            # said by after_later
                 _take_back(kept)

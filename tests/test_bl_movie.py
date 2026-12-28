@@ -659,28 +659,29 @@ def test_undo_of_a_followed_stroke_sticks():
     sh.movie_step = n
     s0 = H.snapshot(a)
 
-    def undo():                                 # what Blender's sculpt undo does, then its handler
+    def undo(place):                            # what Blender's sculpt undo does, then its handler
         meshio.write_changes(a.data, s0, ["position|POINT|FLOAT_VECTOR"])
         runtime.on_undo()
-        assert runtime.scrub_info(C)["pos"] == n, ("undo moves the history back", runtime.scrub_info(C))
+        assert runtime.scrub_info(C)["pos"] == place, ("undo moves the history back", place, runtime.scrub_info(C))
 
     H.fake_stroke(a, 2); assert H.commit(a) is not None
     sc.frame_set(sc.frame_current + 1)          # the frame change follows the stroke
     assert sh.movie_step == n + 1, sh.movie_step
-    undo()
+    undo(n)
     sc.frame_set(sc.frame_current + 1)
     H.assert_same(H.snapshot(a), s0, "the undo sticks after a frame change")
     assert sh.movie_step == n, ("the Step value follows the undo", n, sh.movie_step)
     assert runtime.scrub_info(C)["pos"] == n
     H.fake_stroke(a, 3); assert H.commit(a) is not None
     runtime.tick()                              # the timer follows the stroke
-    assert sh.movie_step == n + 1, sh.movie_step
-    undo()
+    back = n + 2                                # the undone stroke stays at n + 1, then the "Back to step" that shows n
+    assert sh.movie_step == back + 1, sh.movie_step
+    undo(back)
     runtime.tick()
-    assert sh.movie_step == n, ("the timer follows the undo", n, sh.movie_step)
+    assert sh.movie_step == back, ("the timer follows the undo", n, sh.movie_step)
     sc.frame_set(sc.frame_current + 1)
     H.assert_same(H.snapshot(a), s0, "the undo sticks after the timer and a frame change")
-    assert runtime.scrub_info(C)["pos"] == n
+    assert runtime.scrub_info(C)["pos"] == back and runtime.scrub_info(C)["len"] == back + 1
 
 
 def test_undo_of_a_followed_change_sticks_in_object_mode():

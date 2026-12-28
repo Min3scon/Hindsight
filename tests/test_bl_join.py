@@ -6,6 +6,7 @@ import bpy
 import numpy as np
 import tests.harness as H
 from hindsight.bl import runtime, joinsep
+from hindsight.core import globaltl
 from hindsight.core.types import JOIN
 
 C = bpy.context
@@ -282,7 +283,8 @@ def test_a_waiting_change_and_a_refused_join_cut_nothing():
         a.data.update()
         assert bpy.ops.hindsight.join() == {"CANCELLED"} and "B" in bpy.data.objects
         (_, was), (_, now) = before[0], _steps(a)[0]
-        assert now[:len(was)] == was and len(now) == len(was) + 1, f"global {glob}: {was} before, {now} after"
+        assert now[:len(was)] == was and len(now) == len(was) + 2, f"global {glob}: {was} before, {now} after"
+        assert globaltl.back_number(runtime.history_of(a).entries[-2]) is not None, "no Back to step before the change"
         assert [e.seq for e in runtime.history_of(b).entries][:len(before[1][1])] == before[1][1]
 
 
