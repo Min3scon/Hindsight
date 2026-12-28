@@ -266,10 +266,18 @@ def step_payload(entry):
     st, blob = entry.step, entry.blob
 
     def fn(**later):
-        from ..core.step import Made, step_to_bytes  # local: tests patch core.step.step_to_bytes
+        from ..core.step import Made, bare, step_to_bytes  # local: tests patch core.step.step_to_bytes
         if blob is not None:
             return Made(blob) if later else blob
-        return step_to_bytes(st, JOURNAL_CODEC, 0, **later)
+        try:
+            return step_to_bytes(st, JOURNAL_CODEC, 0, **later)
+        except AssertionError:      # a check of the tests
+            raise
+        except Exception as e:      # its name and place: a recovery stops where a record is missing
+            log.error_once(("not encoded in the record", st.label, type(e).__name__), f"crash record: step {st.label!r} could not be encoded: {type(e).__name__}")
+            unwritten(e)
+            b = bare(st, JOURNAL_CODEC)
+            return Made(b) if later else b
     fn.size = entry.nbytes()
     fn.op, fn.step = persist._group(entry), st
     fn.on_main = MESH_STEPS_ON_MAIN and st is not None and bool((st.extra or {}).get("_snapshots"))

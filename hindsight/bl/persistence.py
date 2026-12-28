@@ -77,6 +77,8 @@ KEPT_LAST_SAVE_TEXT = ("The history could not be stored, so the .blend keeps the
                        "memory and save again to keep your history")
 NOT_STORED_TEXT = ("The history could not be stored in the .blend. Free some memory and save again to keep "
                    "your history")
+NOT_ENCODED_TEXT = ("A step could not be stored in the .blend: {}. The file keeps its name and place, and every other "
+                    "step. Once the file is opened again, the slider can't cross it")
 _SAVE_NOTES = (KEPT_LAST_SAVE_TEXT, NOT_STORED_TEXT)      # what a save says; the next save replaces it
 _KEPT = "They are kept on this computer and come back when {} is put back under this file's name"
 # in the status bar, whole in a window 1000 px wide: the end says how the steps come back
@@ -123,7 +125,7 @@ _ROOT_PACKAGE = (__package__ or "hindsight").rsplit(".bl", 1)[0]
 # journal.path the one this Blender writes (_names); "hold", "sure": core.journal.hold. "bare": see _bare_file, None for a
 # file with a history; "named": see _named_file, None for a file without one; "told": the journal has the names of all
 # ids but the newest (_tell_ids)
-_J = {"journal": None, "path": None, "sid": uuid.uuid4().hex[:12], "unsaved": False, "beside": None,
+_J = {"walls": {}, "journal": None, "path": None, "sid": uuid.uuid4().hex[:12], "unsaved": False, "beside": None,
       "hold": None, "sure": False, "bare": None, "named": None, "told": False,
       "lost": {}, "left": False, "no": 0, "from": None}
 MAX_OPEN = 256        # records of one file, one for each Blender that has it open
@@ -317,6 +319,7 @@ def write_ready(wait: bool = False) -> None:
                 return job.result()
             except Exception:
                 return fn()
+        bytes_of.step = getattr(fn, "step", None)       # _write tries it again when it could not be encoded
         try:
             _write(j, rtype, header, bytes_of)      # notes one that is lost, like any other record (#644)
         except Exception as e:
@@ -707,15 +710,28 @@ def _on_journal(rtype, header, payload_fn=None) -> None:
 def _write(j: Journal, rtype, header, payload_fn) -> None:
     """One record into the journal. When one is lost (no room on the disk) the next that is written says where: what
     comes after it doesn't follow what was there, and a recovery stops in front of it (core.persist.replay, #644)."""
+    from ..core.step import is_wall, step_to_bytes      # local: tests patch core.step.step_to_bytes
     lost = _J["lost"]
     try:
         payload = payload_fn() if payload_fn is not None else b""
         with _JLOCK:
             if j.closed:
                 return
+            for no, step in list(_J["walls"].items()):      # a step that could not be encoded: now, perhaps
+                later = header.get("no", no) - no
+                if not later or later & (later - 1):    # 1, 2, 4, 8 ... steps after it: a big one takes its time
+                    continue
+                try:
+                    b = step_to_bytes(step, runtime.JOURNAL_CODEC, 0)
+                except Exception:
+                    continue
+                j.append("META", {"s": header["s"], "whole": no}, b)
+                del _J["walls"][no]
             if lost:
                 j.append("META", {"s": header["s"], "hist": next(iter(lost)), "members": persist.NEWER})
             j.append(rtype, dict(header, lost=lost) if lost else header, payload)
+            if rtype == "STEP" and getattr(payload_fn, "step", None) is not None and is_wall(payload):
+                _J["walls"][header["no"]] = payload_fn.step
             j.flush(fsync=False)
     except Exception:
         if rtype in ("STEP", "DROP", "RESET") or "branch" in header or "file_at" in header:
@@ -737,6 +753,7 @@ def _new_session() -> None:
     keyed by the file's path, so the same file open in two Blenders shares one: replay keeps to the
     records of the session that saved or opened it last (core.persist.replay)."""
     _J["sid"], _J["lost"], _J["left"] = uuid.uuid4().hex[:12], {}, False
+    _J["walls"] = {}
     _J["no"], _J["from"] = 0, None
     runtime.UNWRITTEN.update(fails=False, why=None)
 
@@ -754,6 +771,7 @@ def _mark_saved(j: Journal, blend_path: str, save_id=None) -> None:
     for h in runtime.reg().all():
         h.gone = h.below = 0        # the file starts with its first step now
     _J["lost"].clear()
+    _J["walls"].clear()             # the save tried them again
     _J["no"], _J["from"] = 0, None
 
 
@@ -925,6 +943,12 @@ def on_save_pre(*args, turning_off=False) -> None:
             # Format 5 (dev/FORMAT5_LAYOUT.md): the stub, and the parts, which on_save_post takes back. Anything
             # that can go wrong in building them happens here, before the stored copy is touched.
             index, parts = persist.registry_to_format5(reg, _codec())
+            runtime.load_notes[:] = [x for x in runtime.load_notes if not x[1].startswith(NOT_ENCODED_TEXT.split("{")[0])]
+            if persist.NOT_ENCODED:     # said by every save that leaves one out
+                names = [(n or "").encode("utf-8", "replace").decode() for n, _why in persist.NOT_ENCODED]
+                _note("ERROR", NOT_ENCODED_TEXT.format(", ".join(dict.fromkeys(names))))
+                for n, why in persist.NOT_ENCODED:
+                    log.error_once(("not encoded", n, why), f"save: step {n!r} could not be encoded: {why}")
             group = {"index": index, "index_copy": index}
             group.update({uid: {} for uid in parts})
             del index                   # #125: the step parts go over one at a time (hand_over)
