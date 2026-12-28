@@ -321,7 +321,7 @@ def _socket_value(sock):
     if isinstance(v, bpy.types.ID):
         return {"ref": idmap.ref_of(v)}
     try:
-        return core.normalise(v)
+        return core.as_path(core.normalise(v), getattr(sock.bl_rna.properties["default_value"], "subtype", "") if type(v) is str else "")
     except Exception:
         return None
 

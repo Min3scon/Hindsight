@@ -337,7 +337,7 @@ def scene_loose(sc, claim=idmap.claim) -> dict:
         tu = claim(t)
         if tu:
             out[TEXT_PREFIX + tu] = {"body": t.as_string(),
-                                     "props": {k: core.normalise(getattr(t, k)) for k in _TEXT_PROPS}}
+                                     "props": {k: core.as_path(core.normalise(getattr(t, k)), "FILE_PATH" if k == "filepath" else "") for k in _TEXT_PROPS}}
             out[META_PREFIX + tu] = ["tx", t.name, bool(t.use_fake_user), ""]
             inv.append(tu)
     for m in _loose_mats():

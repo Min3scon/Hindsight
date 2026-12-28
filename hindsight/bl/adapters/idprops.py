@@ -196,6 +196,9 @@ def id_props(idb, anim=None) -> dict:
     own = _group_json(idb) or _NONE
     five = hasattr(idb, "bl_system_properties_get")
     sysd = (_group_json(_sys_group(idb), idb) or _NONE) if five else None
+    for k in (k for k, x in own.items() if type(x) is str and x):
+        with contextlib.suppress(TypeError, KeyError):       # (no settings of its own)
+            own[k] = core.as_path(own[k], idb.id_properties_ui(k).as_dict().get("subtype", ""))
     if own is _NONE and not sysd:
         return _ID_EMPTY5 if five else _ID_EMPTY4
     out = {IDPROPS_KEY: own}

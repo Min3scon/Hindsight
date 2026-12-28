@@ -21,6 +21,7 @@ MARK = "hs:"
 _PC: dict = {}          # token -> whole path, from that private file
 _READ = [-1]            # that file's size when it was read
 _BY: list = [None, None, {}]        # whole path -> token, and what that was built from
+_SET: dict = {}         # a setting's path as it was typed -> its token "hp:0123456789abcdef/a.mdd" (#1075)
 _WANT: dict = {}        # whole path with "./" -> the text it gets once it is loaded (loaded, named_again)
 _LOST: dict = {}        # token -> the path its id has since Blender saved it elsewhere without "Remap Relative": no file there
 
@@ -34,7 +35,7 @@ def _pc() -> str:
         if (n := os.path.getsize(f)) != _READ[0]:
             with open(f, encoding="utf-8", errors="surrogateescape") as fh:
                 _PC.update((t, w) for t, _, w in (x.rstrip("\n").partition("\t") for x in fh)
-                           if t.startswith(MARK) and t.rpartition("/")[2].lower() == basename(w).lower())      # (else cut short)
+                           if t[:3] == "hp:" and w[-1:] == "\t" or t.startswith(MARK) and t.rpartition("/")[2].lower() == basename(w).lower())      # (else cut short)
             _READ[0] = n
     return f
 
@@ -49,6 +50,34 @@ def _line(t: str, w: str) -> None:
         any(journal._lock(fh.fileno()) is not False or time.sleep(.001) for _ in range(100))   # another Blender's line first
         _READ[0] += fh.write(f"\n{t}\t{w}\n".encode("utf-8", "surrogateescape"))     # (a line a crash cut short ends here)
     _PC[t] = w
+
+
+def typed_token(p: str) -> str:
+    """The token of a setting's path. The text as it was typed stands in the private file only, a tab behind it (else cut short)."""
+    if t := getattr(p, "token", ""):
+        return t
+    if not (".." in p if p[:2] == "//" else isabs(p) or p[:1] in ("/", "\\")):       # (below the .blend: nothing of this PC)
+        return str(p)
+    if p not in _SET:
+        _pc()
+        _SET.update((w[:-1], t) for t, w in list(_PC.items()) if t[:3] == "hp:")
+    if p not in _SET:
+        _SET[str(p)] = t = f"hp:{uuid.uuid4().hex[:16]}/{'' if type(p) is step.Folder else basename(p)}"
+        _line(t, f"{p}\t")
+    return _SET[p]
+
+
+def typed(t: str) -> str:
+    if t not in _PC:
+        _pc()
+    if t in _PC:
+        return step.Path(_PC[t][:-1])
+    u = step.Unknown(t.partition("/")[2])
+    u.token = t
+    return u
+
+
+step.write_path, step.read_path = typed_token, typed
 
 
 def show(p: str, ask=False) -> str:
@@ -170,12 +199,23 @@ def clean_old(reg) -> None:
 
     def value(p, v):
         ours = p.startswith(SNAP_PREFIX) and isinstance(v, list) and len(v) > 4
-        return [*v[:2], clean(v[2], v[1]), *v[3:5]] if ours else v
+        return [*v[:2], clean(v[2], v[1]), *v[3:5]] if ours else marked(v)
+
+    names = {p.identifier: p.subtype for n in dir(bpy.types) if hasattr(t := getattr(bpy.types, n), "bl_rna")
+             for p in t.bl_rna.properties if getattr(p, "subtype", "") in step.PATH_KINDS and p.identifier != "default_value"}
+
+    def marked(v, name=""):         # (an old record says no subtype: the names Blender's path properties have)
+        if isinstance(v, dict):
+            return {k: marked(x, k) for k, x in v.items()}
+        if isinstance(v, (list, tuple)):
+            return type(v)(marked(x, name) for x in v)
+        return step.PATH_KINDS[names[name]](v) if type(v) is str and name in names else v
 
     def learn(p, v):
         if p.startswith(DNA_PREFIX) and isinstance(v, str):
             dna[p] = v
 
+    marks = (b"@ls:", b"lib:", *(n.encode() + b'"' for n in names))
     notes = [n for m in reg.saved.values() if isinstance(m, dict) for n in m.get("values") or ()]
     for _a, p, v in notes:
         learn(p, v)
@@ -183,7 +223,7 @@ def clean_old(reg) -> None:
         for e in h.entries:
             try:
                 was = b"" if e.step is not None else step.packed_records(e.blob)
-                if e.step is None and (b'"@ls:' not in was and b'"lib:' not in was or step.is_wall(e.blob)):
+                if e.step is None and (not any(b'"%s' % n in was for n in marks) or step.is_wall(e.blob)):
                     continue
                 s = e.step or step.step_from_bytes(e.blob)      # (not the door: also what the slider can't get to)
                 for p, (a, b) in ((p, v) for r in s.records or () for p, v in r.changes.items()):
@@ -197,7 +237,7 @@ def clean_old(reg) -> None:
                 log.error_once(("old_paths", str(err)), f"an older step keeps the paths in it: {err}", err)
     for n in notes:
         with contextlib.suppress(Exception):
-            n[2] = value(n[1], n[2])
+            n[2] = step.paths_in(value(n[1], n[2]))
 
 
 def _rel(w: str, base: str) -> str:

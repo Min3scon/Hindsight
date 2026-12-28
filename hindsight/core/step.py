@@ -106,7 +106,35 @@ def snapshot_from_bytes(b) -> Snapshot:
 
 
 # --------------------------------------------------------------------------- data records
+class Path(str):
+    """A setting's text that Blender marks as a file's place: whole in memory, a token (bl/paths.py) in all that is written (#1075)."""
+
+
+class Folder(Path):
+    """The same for a folder: its token has no name."""
+
+
+class Unknown(Path):
+    """A path of another PC, .token its token: its text is the file's name only."""
+
+
+PATH_KINDS = {"FILE_PATH": Path, "DIR_PATH": Folder}      # by the property's subtype
+write_path = read_path = str       # bl/paths.py: the token of a Path, and back
+_TOKEN = re.compile("hp:[0-9a-f]{16}/")
+
+
+def paths_in(v, f=None):
+    """v as it is written (f: read_path, as it is read), with a token for every path in it."""
+    if isinstance(v, Path if f is None else str):
+        return write_path(v) if f is None else f(v) if _TOKEN.match(v) else v
+    if isinstance(v, dict):
+        return {k: paths_in(x, f) for k, x in v.items()}
+    return type(v)(paths_in(x, f) for x in v) if isinstance(v, (list, tuple)) else v
+
+
 def _enc_value(v):
+    if isinstance(v, Path):
+        return write_path(v)
     if v is MISSING:
         return _MISSING_JSON
     if isinstance(v, (tuple, list)):
@@ -125,7 +153,7 @@ def _dec_value(v):
         raise ValueError("records: unexpected object value")
     if isinstance(v, list):
         return [_dec_value(x) for x in v]
-    return v
+    return read_path(v) if isinstance(v, str) and v[:3] == "hp:" and _TOKEN.match(v) else v
 
 
 def records_to_bytes(records: list) -> bytes:

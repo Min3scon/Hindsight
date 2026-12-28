@@ -6,6 +6,7 @@ import numpy as np
 import math
 import struct
 from itertools import repeat
+from ...core import step
 from ...core.types import MISSING
 from .. import idmap, log
 from .drivers import animated_slots, with_current, without_driven
@@ -89,6 +90,11 @@ try:
     _MATH_SEQ = frozenset((_mu.Vector, _mu.Euler, _mu.Quaternion, _mu.Color))
 except Exception:
     _MATH_SEQ = frozenset()
+
+
+def as_path(v, subtype: str):
+    """v, marked if its property's subtype says it is a path. (Its token is made here: a step may be packed on another thread.)"""
+    return step.write_path(p := step.PATH_KINDS[subtype](v)) and p if v and type(v) is str and subtype in step.PATH_KINDS else v
 
 
 def to_rna(v):
@@ -177,7 +183,7 @@ def same(a, b, path="") -> bool:
     """Exact equality for normalised values: floats bit for bit (so -0.0 differs from 0.0 and a NaN
     equals the same NaN), lists element by element, everything else by type and value.
     path: where they are recorded (see _no_slot)."""
-    if type(a) is not type(b):
+    if type(a) is not type(b) and not (isinstance(a, str) and isinstance(b, str)):      # (a step.Path is a text)
         return False
     if isinstance(a, float):
         return a == b != 0.0 or _F64.pack(a) == _F64.pack(b)      # (equal and not zero: the bits are the same)
@@ -466,7 +472,7 @@ def _props(st, skip, skip_prefix):
                 continue
             if ident in skip or prop.is_readonly or prop.type == "COLLECTION" or ident.startswith(skip_prefix):
                 continue
-            rows.append((ident, prop.type, bool(getattr(prop, "is_enum_flag", False))))
+            rows.append((ident, sub if (sub := getattr(prop, "subtype", "")) in step.PATH_KINDS else prop.type, bool(getattr(prop, "is_enum_flag", False))))
             if getattr(prop, "subtype", "") in ("FILE_PATH", "DIR_PATH") and not prop.is_runtime and ident != "default_value":     # (a text socket)
                 PATHS.add(ident)
         rows = _PROPS[key] = tuple(rows)
@@ -550,7 +556,7 @@ def struct_values(st, skip=_UI_PROPS, skip_prefix: tuple = (), anim=None) -> dic
         if is_flag:
             out[ident] = sorted(v)
             continue
-        out[ident] = normalise(v)
+        out[ident] = as_path(normalise(v), ptype)
     return out
 
 

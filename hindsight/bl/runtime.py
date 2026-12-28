@@ -15,7 +15,7 @@ from ..core import delta as D, globaltl, persist, store, topopack
 from ..core.delta import view_bits
 from ..core.history import History, MeshState, known
 from ..core.registry import Registry, new_uid
-from ..core.step import SNAPSHOTS_KEY, WALL, is_unknown, is_wall, old_size, step_to_bytes, unpacked_size, with_encoding
+from ..core.step import SNAPSHOTS_KEY, WALL, Unknown, is_unknown, is_wall, old_size, paths_in, step_to_bytes, unpacked_size, with_encoding
 from ..core.store import Packer
 from ..core.types import (
     DataChange, JOURNAL_CODEC, SETTINGS, Entry, Snapshot, Step, DATA, DELTA, JOIN, TOPO, CHANNEL_TYPES, split_key, key_width,
@@ -3167,7 +3167,7 @@ def saved_prints() -> dict:
             if isinstance(ob, bpy.types.Object) and ob.type == "MESH" and ob.data is not None:
                 rec["mesh"] = mesh_fingerprint(ob)
             if u in tracked:
-                rec["values"] = [[a, p, v] for (a, p), v in sorted({**datarec.capture(ob), **datarec.kept(u)}.items())]
+                rec["values"] = [[a, p, paths_in(v)] for (a, p), v in sorted({**datarec.capture(ob), **datarec.kept(u)}.items())]
                 # D57: references still waiting for a deleted object to come back
                 miss = [[path, ref, a, ap, adapters.WANTED[(u, a, ap)], datarec.ref_label(ref)]
                         for path, (ref, a, ap) in sorted((adapters.MISSING_REFS.get(u) or {}).items())
@@ -3197,7 +3197,7 @@ def _settle_unused(saved) -> None:
                if (k[1].partition(":")[2] in moved) == own or own and k[1].startswith(K.DNA_PREFIX) and k not in old}
         new.update({k: sorted(set(old[k]) - moved | moved.intersection(now.get(k) or ())) for k in invs if k in old})
         dna = {K.DNA_PREFIX + v[1] for (_a, p), v in new.items() if p.startswith(K.SNAP_PREFIX)}
-        saved[u]["values"] = [[a, p, v] for (a, p), v in new.items() if p in dna or not p.startswith(K.DNA_PREFIX)]
+        saved[u]["values"] = [[a, p, paths_in(v)] for (a, p), v in new.items() if p in dna or not p.startswith(K.DNA_PREFIX)]
 
 
 def _copy_meshes(ids) -> dict:
@@ -3314,11 +3314,12 @@ def _saved_values(rec) -> dict:
     """The recorded values in what was noted of one object at saving. ValueError when the note can't be read."""
     if not isinstance(rec, dict) or not isinstance(rec.get("mesh", ""), str):
         raise ValueError("not the note of an object")
+    from .paths import typed
     old = rec.get("values")
     if old is not None and not (isinstance(old, list) and all(
             isinstance(x, (list, tuple)) and len(x) == 3 and isinstance(x[0], str) and isinstance(x[1], str) for x in old)):
         raise ValueError("values that can't be read")
-    return {(a, p): v for a, p, v in old or ()}
+    return {(a, p): paths_in(v, typed) for a, p, v in old or ()}
 
 
 def _saved_or_dropped(rec, u, left) -> dict:
@@ -3374,6 +3375,10 @@ def turned(was, now, name=""):
         return was if new == was else new       # (the same record, not a copy: keyed._OWN knows it by that)
     if type(was) is type(now) and isinstance(was, (list, tuple)) and len(was) == len(now):
         return type(was)(turned(a, b, name) for a, b in zip(was, now))
+    from . import paths
+    if type(was) is Unknown and isinstance(now, str) and was in ("", paths.basename(now)):
+        paths._PC[was.token] = f"{now}\t"      # another PC's file: the path Blender has is the one of the last save (#1084)
+        return now
     if name in adapters.core.PATHS and isinstance(was, str) and isinstance(now, str):
         if was.replace("\\", "/") == now.replace("\\", "/") and was.startswith("\\\\") == now.startswith("\\\\"):       # (\\ is the network, // the file's own folder)
             return now
