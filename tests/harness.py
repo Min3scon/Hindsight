@@ -166,6 +166,17 @@ def commit(obj, **kw):
     return runtime.commit(obj, **kw)
 
 
+def old_cut(h):
+    """What versions before Choice 19 did with the steps after the slider: they go, and the crash record says so."""
+    at, n = h.cursor, h.future_count()
+    if n:
+        del h.entries[at:]
+        if h.morph_target is not None and h.morph_target > at:
+            h.morph_target = None
+        runtime._journal("TRUNC", {"hist": h.uid, "keep": at, "alone": True})
+    return n
+
+
 def snapshot(obj):
     snap = meshio.read_snapshot(obj.data, sculpt_only=False)
     return {k: v.copy() for k, v in snap.arrays.items()}

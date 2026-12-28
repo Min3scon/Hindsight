@@ -168,11 +168,12 @@ def test_caps_truncate_save_and_reload():
     if keep is not None:
         for k, v in h.entries[0].step.before.arrays.items():
             assert np.array_equal(v, keep[k]), k
-    # truncate: a new step after going back
-    h.goto(2, {"o": a})
+    # a new step comes after the last one, never in place of the later ones
+    n = len(h.entries)
+    h.goto(n, {"o": a})
     nxt = edit(a.arrays)
     h.push(topo(99, {k: v.copy() for k, v in a.arrays.items()}, nxt))
-    assert len(h.entries) == 3 and h.cursor == 3
+    assert len(h.entries) == n + 1 and h.cursor == n + 1
 
 
 def test_a_big_body_compresses_its_two_meshes_as_one():

@@ -121,38 +121,34 @@ def test_each_change_is_a_step_and_exact():
     print("PASS test_each_change_is_a_step_and_exact")
 
 
-def test_a_change_after_going_back_replaces_the_later_steps():
+def test_a_change_after_going_back_comes_after_the_later_steps():
     ob, states = recorded_session()
+    n = len(states) - 1
     runtime.goto(C, 1)
     in_object_mode(ob, move)
     runtime.commit(ob)
     h = runtime.history_of(ob)
-    assert len(h.entries) == 2 and h.cursor == 2, (len(h.entries), h.cursor)
-    now = read(ob)
-    runtime.goto(C, 1)
-    assert read(ob) == states[1]
-    runtime.goto(C, 2)
-    assert read(ob) == now
-    print("PASS test_a_change_after_going_back_replaces_the_later_steps")
+    assert len(h.entries) == n + 1 and h.cursor == n + 1, (len(h.entries), h.cursor)
+    states.append(read(ob))
+    for pos in (1, n + 1, *range(n, -1, -1), n + 1):
+        runtime.goto(C, pos)
+        assert read(ob) == states[pos], pos
+    print("PASS test_a_change_after_going_back_comes_after_the_later_steps")
 
 
 def test_a_change_behind_many_steps_puts_dyntopo_on_and_off():
     """#647: Dyntopo is on in the later steps and off in the change that comes after them: both ways it goes with the step."""
     ob, _states = recorded_session()
     h = runtime.history_of(ob)
-    was, runtime.SETTINGS.truncation_threshold = runtime.SETTINGS.truncation_threshold, 2
-    try:
-        n = len(h.entries)
-        runtime.goto(C, 0)
-        assert not ob.use_dynamic_topology_sculpting
-        H.fake_stroke(ob, 700, n=20)
-        assert runtime.commit(ob) is not None
-        assert (h.cursor, len(h.entries)) == (n + 1, n + 1), (h.cursor, len(h.entries))
-        for pos, on in ((n, True), (n + 1, False), (0, False), (n + 1, False)):
-            runtime.goto(C, pos)
-            assert ob.use_dynamic_topology_sculpting == on, ("Dyntopo state", pos, on)
-    finally:
-        runtime.SETTINGS.truncation_threshold = was
+    n = len(h.entries)
+    runtime.goto(C, 0)
+    assert not ob.use_dynamic_topology_sculpting
+    H.fake_stroke(ob, 700, n=20)
+    assert runtime.commit(ob) is not None
+    assert (h.cursor, len(h.entries)) == (n + 1, n + 1), (h.cursor, len(h.entries))
+    for pos, on in ((n, True), (n + 1, False), (0, False), (n + 1, False)):
+        runtime.goto(C, pos)
+        assert ob.use_dynamic_topology_sculpting == on, ("Dyntopo state", pos, on)
     print("PASS test_a_change_behind_many_steps_puts_dyntopo_on_and_off")
 
 
@@ -161,29 +157,25 @@ def test_dyntopo_switched_off_behind_many_steps():
     that it switched Dyntopo off (Ctrl+Z is Hindsight's there), and every place is right."""
     ob, states = recorded_session()
     h = runtime.history_of(ob)
-    was, runtime.SETTINGS.truncation_threshold = runtime.SETTINGS.truncation_threshold, 2
-    try:
-        n = len(h.entries)
-        runtime.goto(C, 1)
-        dyntopo(ob, False)
-        states.append(read(ob))
-        if runtime.commit(ob) is None:       # 5.x: the mesh is the same without Dyntopo, so that alone is no step
-            assert states[-1] == states[1] and len(h.entries) == n, (states[-1], states[1], len(h.entries))
-            H.fake_stroke(ob, 700, n=20)
-            states[-1] = read(ob)
-            assert runtime.commit(ob) is not None
-        else:
-            assert states[-1] != states[1], "4.2 renumbers the points"
-        assert (h.cursor, len(h.entries)) == (n + 1, n + 1), (h.cursor, len(h.entries))
-        assert h.entries[-1].meta["extra"].get("dyn") == [1, 0], h.entries[-1].meta["extra"].get("dyn")
-        for pos in [*range(n + 1, -1, -1), *range(n + 2)]:
-            runtime.goto(C, pos)
-            # 5.x leaves Dyntopo on from place n to n + 1 (only positions differ), also at the end of a history without #647
-            if pos <= n or bpy.app.version < (5, 0):
-                assert ob.use_dynamic_topology_sculpting == (0 < pos <= n), ("Dyntopo state", pos)
-            assert read(ob) == states[pos], ("shape", pos)
-    finally:
-        runtime.SETTINGS.truncation_threshold = was
+    n = len(h.entries)
+    runtime.goto(C, 1)
+    dyntopo(ob, False)
+    states.append(read(ob))
+    if runtime.commit(ob) is None:       # 5.x: the mesh is the same without Dyntopo, so that alone is no step
+        assert states[-1] == states[1] and len(h.entries) == n, (states[-1], states[1], len(h.entries))
+        H.fake_stroke(ob, 700, n=20)
+        states[-1] = read(ob)
+        assert runtime.commit(ob) is not None
+    else:
+        assert states[-1] != states[1], "4.2 renumbers the points"
+    assert (h.cursor, len(h.entries)) == (n + 1, n + 1), (h.cursor, len(h.entries))
+    assert h.entries[-1].meta["extra"].get("dyn") == [1, 0], h.entries[-1].meta["extra"].get("dyn")
+    for pos in [*range(n + 1, -1, -1), *range(n + 2)]:
+        runtime.goto(C, pos)
+        # 5.x leaves Dyntopo on from place n to n + 1 (only positions differ), also at the end of a history without #647
+        if pos <= n or bpy.app.version < (5, 0):
+            assert ob.use_dynamic_topology_sculpting == (0 < pos <= n), ("Dyntopo state", pos)
+        assert read(ob) == states[pos], ("shape", pos)
     print("PASS test_dyntopo_switched_off_behind_many_steps")
 
 
@@ -1237,7 +1229,6 @@ def test_a_visit_that_changes_nothing_leaves_nothing():
         renumbered = not same(now, meshes[at])
         want = had
         bad = ["renumbered"] * renumbered if labels(ob) == want and not runtime._PAUSED else [f"{labels(ob)} for {want}"]
-        meshes = meshes[:at + 1]
         H.enter(ob, "SCULPT")
         dyntopo(ob, False)             # Blender 5 turns it on again with the mode
         runtime._tick_once()
@@ -1299,7 +1290,7 @@ def test_changed_with_dyntopo_while_recording_is_off():
 
 if __name__ == "__main__":
     for t in (test_off_by_default_pauses_as_before, test_each_change_is_a_step_and_exact,
-              test_a_change_after_going_back_replaces_the_later_steps, test_big_mesh_still_pauses,
+              test_a_change_after_going_back_comes_after_the_later_steps, test_big_mesh_still_pauses,
               test_a_change_behind_many_steps_puts_dyntopo_on_and_off,
               test_dyntopo_switched_off_behind_many_steps,
               test_dyntopo_layers_are_not_recorded, test_paused_visit_becomes_one_step,

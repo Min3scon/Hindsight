@@ -348,17 +348,21 @@ def test_drop_oldest_delete_past():
 def test_reset_and_morph_target():
     h, st, gt, steps = build(seed=19)
     states = {UID: st}
-    h.goto(50, states)
+    h.goto(len(h), states)
     h.morph_target = 50
     old = st.arrays[FACE_SET_KEY]
     new = old.copy(); new[:5] += 1
     d = make_delta(FACE_SET_KEY, old, new)
     h.push(Step(seq=999, label="x", mode="SCULPT", target=UID, deltas=[d]))
-    assert h.morph_target == 50          # still a valid position
-    h.morph_target = 51
+    assert h.morph_target == 50
     h.goto(10, states)
-    h.push(Step(seq=1001, label="y", mode="SCULPT", target=UID, deltas=[]))
-    assert h.morph_target is None        # beyond the branch point
+    n = len(h)
+    try:
+        h.push(Step(seq=1001, label="y", mode="SCULPT", target=UID, deltas=[]))
+        raise AssertionError("recorded in place of the later steps")
+    except ValueError:
+        pass
+    assert (len(h), h.cursor, h.morph_target) == (n, 10, 50)     # nothing went, so the place is still there
     h.reset()
     assert len(h) == 0 and h.cursor == 0 and h.morph_target is None and h.future_count() == 0
     assert h.goto(5, states) == {} and h.cursor == 0

@@ -245,27 +245,30 @@ def _press():
 
 
 def test_a_script_joins_over_many_later_steps():
-    """A script is never asked: the join is made and the later steps go, like at any new step."""
-    for glob, left in ((False, 3), (True, 7)):
+    """The join is made and every later step stays; what was on screen is a step after them, then the join."""
+    for glob, back in ((False, 2), (True, 1)):          # A and B went back alone, or both with one step in Global
         a, b = _two_far_back(glob)
-        with mock.patch.object(runtime, "_ask_truncate", side_effect=AssertionError("asked")):
-            assert bpy.ops.hindsight.join() == {"FINISHED"}, f"global {glob}: not joined"
+        had = {s for _, seqs in _steps(a, b) for s in seqs}
+        assert bpy.ops.hindsight.join() == {"FINISHED"}, f"global {glob}: not joined"
         h = runtime.history_of(a)
-        assert "B" not in bpy.data.objects and h.entries[-1].kind == JOIN and len(h.entries) == left, (glob, h.entries)
-        assert h.cursor == left and runtime.SETTINGS.truncation_threshold == 10
+        assert "B" not in bpy.data.objects and h.entries[-1].kind == JOIN and h.cursor == len(h.entries), (glob, h.entries)
+        new = [e.meta.get("label") for e in h.entries if e.seq not in had]
+        assert had < {e.seq for e in h.entries} and len(new) >= back + 1, (glob, new)
 
 
 def test_a_waiting_change_joins_at_the_slider():
-    """B was changed and that is no step yet: the join is made of what is seen, the later steps go."""
-    a, b = _two_far_back(True, 12)          # 12 later steps of B's own: over the threshold
+    """B was changed and that is no step yet: the join is made of what is seen, the later steps stay."""
+    a, b = _two_far_back(True, 12)
     assert runtime.history_of(b).future_count() == 12
+    had = {s for _, seqs in _steps(a, b) for s in seqs}
     for v in b.data.vertices:
         v.co.z += .5
     b.data.update()
     want = sorted(round(v.co.z, 4) for ob in (a, b) for v in ob.data.vertices)
     assert bpy.ops.hindsight.join() == {"FINISHED"}
     assert sorted(round(v.co.z, 4) for v in a.data.vertices) == want, "joined with another shape"
-    assert runtime.history_of(a).future_count() == 0 and len(runtime.history_of(a).entries) == 8
+    h = runtime.history_of(a)
+    assert h.future_count() == 0 and h.entries[-1].kind == JOIN and had < {e.seq for e in h.entries}
 
 
 def test_a_waiting_change_and_a_refused_join_cut_nothing():
@@ -281,30 +284,6 @@ def test_a_waiting_change_and_a_refused_join_cut_nothing():
         (_, was), (_, now) = before[0], _steps(a)[0]
         assert now[:len(was)] == was and len(now) == len(was) + 1, f"global {glob}: {was} before, {now} after"
         assert [e.seq for e in runtime.history_of(b).entries][:len(before[1][1])] == before[1][1]
-        assert runtime.SETTINGS.truncation_threshold == 10
-
-
-def test_the_steps_a_join_drops_are_written_down_and_their_back_steps_go():
-    a, b = _two_far_back()
-    want = {h.uid: h.entries[1:] for h in map(runtime.history_of, (a, b))}
-    with mock.patch.object(runtime, "_journal", wraps=runtime._journal) as wrote, \
-            mock.patch.object(runtime, "drop_back", wraps=runtime.drop_back) as gone:
-        assert bpy.ops.hindsight.join() == {"FINISHED"}
-    cut = [c.args[1] for c in wrote.call_args_list if c.args[0] == "TRUNC"]
-    assert sorted(c["hist"] for c in cut) == sorted(want) and all(c["keep"] == 1 for c in cut), cut
-    assert [c.args[0] for c in gone.call_args_list] == list(want.values())
-
-
-def test_the_joins_question_leaves_out_steps_that_stay():
-    for what in ("waits", "stuck", "held"):
-        a, b = _two_far_back()
-        h = runtime.history_of(b)
-        if what == "held":
-            h.unknown, h.entries[4].sound = 1, False        # one that can't be read: no jump gets past it
-            assert h.held()
-        else:
-            setattr(h, what, h.entries[1])
-        assert "7 later steps" in _press()[1][0], what
 
 
 def test_an_ok_after_another_active_object_joins_nothing():
@@ -321,23 +300,20 @@ def test_an_ok_after_another_active_object_joins_nothing():
     assert "B" in bpy.data.objects
 
 
-def test_the_joins_question_says_how_many_later_steps_go():
+def test_the_joins_question_is_the_same_after_going_back():
+    """No later step goes, so the question names none, and the OK keeps them."""
     a, b = _two_far_back()
     before = _steps(a, b)
     op, said = _press()
-    assert len(said) == 1 and "14 later steps" in said[0], said
+    assert said == [joinsep.CONFIRM_MESSAGE], said
     assert _steps(a, b) == before and "B" in bpy.data.objects, "changed before the OK"
     assert joinsep.HINDSIGHT_OT_join.execute(op, C) == {"FINISHED"} and len(said) == 1, said
-    assert "B" not in bpy.data.objects and len(runtime.history_of(a).entries) == 3
-    a, b = _two_far_back()                      # with a light nothing is merged, so none go
-    light = bpy.data.objects.new("L", bpy.data.lights.new("L", "POINT"))
-    C.collection.objects.link(light)
-    light.select_set(True)
-    assert _press()[1] == [joinsep.CONFIRM_MESSAGE]
+    assert "B" not in bpy.data.objects
+    assert {s for _, seqs in before for s in seqs} < {e.seq for e in runtime.history_of(a).entries}
 
 
 def test_an_ok_after_another_selection_or_scene_joins_nothing():
-    for what in ("selection", "active", "scene", "steps"):
+    for what in ("selection", "active", "scene"):       # the later steps may change: none go
         a, b = _two_far_back()
         c = H.make_mesh(60, "C")
         _select(a, [b])
@@ -347,8 +323,6 @@ def test_an_ok_after_another_selection_or_scene_joins_nothing():
             c.select_set(True)
         elif what == "active":
             C.view_layer.objects.active = b
-        elif what == "steps":
-            runtime.goto(C, 3)
         else:                                   # the same objects, active and selected, in a second scene
             sc = bpy.data.scenes.new("Two")
             ctx = SimpleNamespace(scene=sc, view_layer=C.view_layer, selected_objects=C.selected_objects)
@@ -377,8 +351,8 @@ def test_an_error_half_way_keeps_the_later_steps():
         with contextlib.suppress(RuntimeError):
             assert bpy.ops.hindsight.join() != {"FINISHED"}
     after = [(h.cursor, [e.seq for e in h.entries]) for h in map(runtime.reg().history_for, uids)]
-    assert after == before, f"{before} before, {after} after"
-    assert runtime.SETTINGS.truncation_threshold == 10
+    # what was on screen is a step after the later ones, made before the error
+    assert [seqs[:8] for _, seqs in after] == [seqs for _, seqs in before], f"{before} before, {after} after"
 
 
 if __name__ == "__main__":
@@ -391,10 +365,8 @@ if __name__ == "__main__":
     H.run(test_a_script_joins_over_many_later_steps)
     H.run(test_a_waiting_change_joins_at_the_slider)
     H.run(test_a_waiting_change_and_a_refused_join_cut_nothing)
-    H.run(test_the_steps_a_join_drops_are_written_down_and_their_back_steps_go)
-    H.run(test_the_joins_question_leaves_out_steps_that_stay)
     H.run(test_an_ok_after_another_active_object_joins_nothing)
-    H.run(test_the_joins_question_says_how_many_later_steps_go)
+    H.run(test_the_joins_question_is_the_same_after_going_back)
     H.run(test_an_ok_after_another_selection_or_scene_joins_nothing)
     H.run(test_a_refused_join_with_a_light_keeps_the_later_steps)
     H.run(test_an_error_half_way_keeps_the_later_steps)

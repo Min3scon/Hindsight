@@ -114,7 +114,7 @@ def excl(objs, scene):
 
 @test
 def test_sync_settings():
-    p = SimpleNamespace(save_mode='EMBED', crash_recovery='INTERRUPTED', truncation_threshold=3,
+    p = SimpleNamespace(save_mode='EMBED', crash_recovery='INTERRUPTED',
                         max_steps=500, memory_limit_mb=1024, raw_steps=8, compression='ZSTD',
                         scrub_height=9)
     saved = T.Settings(**vars(T.SETTINGS))
@@ -123,7 +123,7 @@ def test_sync_settings():
         s = T.SETTINGS
         # #51: Save history is gone; a V1 value left on the preferences is not copied in
         assert not hasattr(s, "save_mode") and s.crash_recovery == "INTERRUPTED"
-        assert s.truncation_threshold == 3 and not hasattr(s, "max_steps")   # decision 3 (#283): no step cap
+        assert not hasattr(s, "truncation_threshold") and not hasattr(s, "max_steps")   # Choice 19; decision 3 (#283): no step cap
         assert s.memory_limit_mb == 1024 and s.raw_steps == 8
         assert s.compression == "zstd"
         prefs.sync_settings(SimpleNamespace(compression='AUTO'))   # partial objects are fine
@@ -138,7 +138,7 @@ def test_sync_settings():
 def test_prefs_class_definition():
     cls = prefs.HINDSIGHT_AP_prefs
     ann = cls.__annotations__
-    for name in ("crash_recovery", "truncation_threshold",
+    for name in ("crash_recovery",
                  "memory_limit_mb", "raw_steps", "compression", "scrub_height", "scrub_margin",
                  "scrub_color", "scrub_bg_color", "scrub_show_counter", "scrub_width_pct"):
         assert name in ann, name
@@ -146,8 +146,6 @@ def test_prefs_class_definition():
     # #51: Save history is gone (the history is always inside the .blend), nothing else came or went
     assert list(ann) == PREFS_NAMES, list(ann)
     assert "save_mode" not in {f.name for f in T.Settings.__dataclass_fields__.values()}
-    # #647: from how many later steps on a stroke keeps them: the panel and the engine start with the same number
-    assert ann["truncation_threshold"].keywords["default"] == T.Settings().truncation_threshold == 10
     kw = ann["crash_recovery"].keywords
     # #128 (#103 point 5, provisional): Unsaved steps, as a recovered autosave counts on the journal
     assert kw["default"] == 'INTERRUPTED'
@@ -171,13 +169,13 @@ def test_prefs_class_definition():
 
 
 # The preferences as V1 had them, less Save history (#51), in their order
-PREFS_NAMES = ["crash_recovery", "truncation_threshold", "memory_limit_mb", "raw_steps",
+PREFS_NAMES = ["crash_recovery", "memory_limit_mb", "raw_steps",
                "compression", "scrub_height", "scrub_margin", "scrub_width_pct", "scrub_color", "scrub_bg_color",
                "scrub_show_counter", "record_scope", "record_kinds", "record_texture_painting", "record_multires",
                "record_dyntopo", "edit_steps_max", "welcomed"]
 PREFS_DRAWN = ["Saving", "crash_recovery",
                "History", "record_scope", "record_texture_painting", "record_multires", "record_dyntopo",
-               "edit_steps_max", "truncation_threshold",
+               "edit_steps_max",
                "Memory", "memory_limit_mb", "raw_steps", "compression",
                "On-screen slider", "scrub_height", "scrub_margin", "scrub_width_pct", "scrub_color", "scrub_bg_color",
                "scrub_show_counter", "hindsight.self_check", "hindsight.copy_diagnostics"]
@@ -228,7 +226,8 @@ def test_v1_save_history_prefs_load_quietly():
     v2_ann = dict(prefs.HINDSIGHT_AP_prefs.__annotations__)
     v2_ann.pop("save_mode", None)
     v1 = type("HINDSIGHT_AP_prefs", (bpy.types.AddonPreferences,), {"bl_idname": mod, "__annotations__": {
-        **v2_ann, "save_mode": EnumProperty(name="Save history", items=V1_SAVE_MODES, default='SIDECAR')}})
+        **v2_ann, "save_mode": EnumProperty(name="Save history", items=V1_SAVE_MODES, default='SIDECAR'),
+        "truncation_threshold": bpy.props.IntProperty(default=10)}})     # gone since Choice 19
     saved, base = T.Settings(**vars(T.SETTINGS)), prefs._base_package
     for mode in ("SIDECAR", "EMBED", "BOTH"):
         addon = bpy.context.preferences.addons.new()
@@ -248,7 +247,7 @@ def test_v1_save_history_prefs_load_quietly():
             assert out.getvalue() == "", (mode, out.getvalue())
             assert drawn == PREFS_DRAWN, (mode, drawn)
             assert not hasattr(T.SETTINGS, "save_mode"), mode
-            assert T.SETTINGS.crash_recovery == "INTERRUPTED" and T.SETTINGS.truncation_threshold == 321, mode
+            assert T.SETTINGS.crash_recovery == "INTERRUPTED" and not hasattr(T.SETTINGS, "truncation_threshold"), mode
             bpy.utils.register_class(v1)                     # the V1 value was there all along, untouched
             assert bpy.context.preferences.addons[mod].preferences.save_mode == mode, mode
             bpy.utils.unregister_class(v1)

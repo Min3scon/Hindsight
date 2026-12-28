@@ -273,7 +273,7 @@ def test_only_the_far_stroke_is_put_back():
             assert runtime.commit(b) is not None
         timer(3)
         H.assert_same(H.snapshot(a), was, what)
-        assert [e.seq for e in ha.entries] == na, what
+        assert [e.seq for e in ha.entries][:len(na)] == na, what      # B's change went to the end, A as on screen with it
         new = [e.seq for e in hb.entries if e.seq not in nb]
         assert len(new) == 1, (what, len(new))
         H.assert_same(H.snapshot(b), made[0], what)
@@ -326,7 +326,7 @@ def many_then_back(name="Cube"):
 
 
 def test_the_status_bar_says_the_later_steps_are_kept():
-    """The person reads that the later steps are kept and how many, and the step has the name of the stroke."""
+    """The person reads that the later steps are kept, and the step has the name of the stroke."""
     H.fresh()
     ob, h, _last = many_then_back()
     said, was = [], runtime.flash_status
@@ -335,7 +335,7 @@ def test_the_status_bar_says_the_later_steps_are_kept():
         assert runtime.commit(ob, label="Clay Strips") is not None
     finally:
         runtime.flash_status = was
-    assert any("11 later steps are kept" in t and "not at the end" not in t for t in said), said
+    assert any("The later steps are kept" in t and "not at the end" not in t for t in said), said
     assert h.entries[-1].meta.get("label") == "Clay Strips", h.entries[-1].meta
 
 
@@ -687,42 +687,48 @@ def test_every_kind_of_history_goes_back_with_a_far_stroke():
         assert shown[i] is None or now == shown[i], (i, {k: (now[k], v) for k, v in shown[i].items() if now[k] != v})
 
 
-def test_back_goes_with_the_stroke_it_belongs_to():
-    """A far stroke on A, one place back, another stroke on A: the first one is replaced, and B's "Back" goes with it."""
-    a, b, _ = far_back_with_b(lambda b, k: H.fake_stroke(b, 60 + k, n=40))
-    assert runtime.commit(a, label="Sculpt") is not None
-    end = runtime.scrub_info(C)["len"]
-    assert runtime.history_of(b).entries[-1].meta["label"] == runtime.BACK_LABEL
-    runtime.step(C, -1)
-    H.enter(a, "SCULPT")
-    H.fake_stroke(a, 901, n=40)
-    want = [H.snapshot(o) for o in (a, b)]
-    assert runtime.commit(a, label="Sculpt") is not None
-    info = runtime.scrub_info(C)
-    assert info["pos"] == info["len"] == end, (info, end)
-    assert [e.meta["label"] for e in runtime.history_of(b).entries] == ["Sculpt"] * 2
-    for i in (0, end):
-        runtime.goto(C, i)
-    for o, w in zip((a, b), want):
-        H.assert_same(H.snapshot(o), w, f"the last place, {o.name}")
+def test_back_stays_with_the_stroke_it_belongs_to():
+    """A far stroke on A, one place back, another change (a stroke, a move, a join): the first one stays, and B's "Back" with
+    it. Each place shows what it showed."""
+    def stroke(a, b):
+        H.enter(a, "SCULPT")
+        H.fake_stroke(a, 901, n=40)
+        assert runtime.commit(a, label="Sculpt") is not None
+
+    def move(a, b):
+        H.enter(a, "OBJECT")
+        datarec.set_tracked(a, True)
+        a.location.x += 5
+        bpy.context.view_layer.update()
+        assert datarec.commit("Move"), "nothing recorded: proves nothing"
+
+    def join(a, b):
+        H.enter(a, "OBJECT")
+        c = H.make_mesh(300, name="C")
+        for o in (a, b, c):
+            o.select_set(o is not b)
+        C.view_layer.objects.active = a
+        assert joinsep.join_with_history(C), "not joined: proves nothing"
+
+    for change in (stroke, move, join):
+        a, b, shown = far_back_with_b(lambda b, k: H.fake_stroke(b, 60 + k, n=40))
+        assert runtime.commit(a, label="Sculpt") is not None
+        end, hists = runtime.scrub_info(C)["len"], [runtime.history_of(o) for o in (a, b)]
+        had = [[e.seq for e in h.entries] for h in hists]
+        assert hists[1].entries[-1].meta["label"] == runtime.BACK_LABEL
+        runtime.step(C, -1)
+        change(a, b)
+        shown[end + 1:] = [[H.snapshot(o) for o in (a, b)]]
+        assert [[e.seq for e in h.entries][:len(w)] for h, w in zip(hists, had)] == had, change
+        info = runtime.scrub_info(C)
+        assert info["pos"] == info["len"] > end, (change, info)
+        for i, want in ((end, shown[end]), (end - 1, shown[end - 1]), (0, shown[0]), (info["len"], shown[-1])):
+            runtime.goto(C, i)
+            for o, w in zip((a, b), want):
+                H.assert_same(H.snapshot(o), w, f"{change.__name__}, place {i}, {o.name}")
 
 
-def test_back_goes_when_a_move_replaces_the_stroke():
-    a, b, _ = far_back_with_b(lambda b, k: H.fake_stroke(b, 60 + k, n=40))
-    assert runtime.commit(a, label="Sculpt") is not None
-    assert runtime.history_of(b).entries[-1].meta["label"] == runtime.BACK_LABEL
-    runtime.step(C, -1)
-    H.enter(a, "OBJECT")
-    datarec.set_tracked(a, True)
-    a.location.x += 5
-    bpy.context.view_layer.update()
-    assert datarec.commit("Move"), "nothing recorded: proves nothing"
-    assert [e.meta["label"] for e in runtime.history_of(b).entries] == ["Sculpt"] * 2
-    info = runtime.scrub_info(C)
-    assert info["pos"] == info["len"], info
-
-
-def test_a_morph_target_on_a_back_step_goes_with_it():
+def test_a_morph_target_on_a_back_step_stays():
     a, b, _ = far_back_with_b(lambda b, k: H.fake_stroke(b, 60 + k, n=40))
     assert runtime.commit(a, label="Sculpt") is not None
     hb = runtime.history_of(b)
@@ -735,11 +741,7 @@ def test_a_morph_target_on_a_back_step_goes_with_it():
     H.enter(a, "SCULPT")
     H.fake_stroke(a, 901, n=40)
     assert runtime.commit(a, label="Sculpt") is not None
-    assert len(hb.entries) == 2, "Back went with the stroke"
-    C.scene.hindsight.use_global = False
-    H.enter(b, "SCULPT")
-    info = runtime.scrub_info(C)
-    assert (info["len"], info["morph_target"]) == (2, None), info
+    assert len(hb.entries) >= 3 and hb.morph_target == 3, (len(hb.entries), hb.morph_target)
 
 
 def test_a_deleted_object_that_cannot_be_played_does_not_stop_a_far_stroke():
@@ -776,20 +778,6 @@ def test_steps_that_waited_before_a_put_back_still_wait():
     runtime._DIRTY[runtime.obj_uid(b)] = 0.0
     timer(2)
     assert [e.seq for e in hb.entries][:2] == seqs and len(hb.entries) == 3, ("B's steps", len(hb.entries))
-
-
-def test_back_goes_when_a_join_replaces_the_stroke():
-    a, b, _ = far_back_with_b(lambda b, k: H.fake_stroke(b, 60 + k, n=40))
-    assert runtime.commit(a, label="Sculpt") is not None
-    assert runtime.history_of(b).entries[-1].meta["label"] == runtime.BACK_LABEL
-    runtime.step(C, -1)
-    H.enter(a, "OBJECT")
-    c = H.make_mesh(300, name="C")
-    for o in (a, b, c):
-        o.select_set(o is not b)
-    C.view_layer.objects.active = a
-    assert joinsep.join_with_history(C), "not joined: proves nothing"
-    assert [e.meta["label"] for e in runtime.history_of(b).entries] == ["Sculpt"] * 2
 
 
 def test_a_stroke_after_an_applied_modifier_is_one_step():
@@ -861,7 +849,7 @@ def test_a_crash_after_a_far_stroke_was_put_back():
     after_a_crash("AB", act)
 
 
-def test_a_crash_after_back_went_with_its_stroke():
+def test_a_crash_after_back_stayed_with_its_stroke():
     for closed in (False, True):
         a, b, _ = far_back_with_b(lambda b, k: H.fake_stroke(b, 60 + k, n=40))
         runtime.goto(C, 1)                      # what far_back_with_b changed is recorded: a save while it is not would do that
@@ -877,10 +865,11 @@ def test_a_crash_after_back_went_with_its_stroke():
             assert runtime.history_of(b).entries[-1].meta["label"] == runtime.BACK_LABEL, "no Back: proves nothing"
             while runtime.history_of(b).entries[-1].meta["label"] == runtime.BACK_LABEL and runtime.history_of(b).future_count() == 0:
                 runtime.step(C, -1)
+            had = [e.seq for e in runtime.history_of(b).entries]
             H.enter(a, "SCULPT")
             H.fake_stroke(a, 990, n=40)
             assert runtime.commit(a, label="Sculpt") is not None
-            assert runtime.history_of(b).entries[-1].meta["label"] != runtime.BACK_LABEL
+            assert [e.seq for e in runtime.history_of(b).entries][:len(had)] == had
         after_a_crash("AB", act, closed)
 
 
@@ -1390,16 +1379,15 @@ if __name__ == "__main__":
               test_an_object_that_ends_as_it_is_on_screen_gets_no_step,
               test_another_object_with_a_step_that_cannot_be_read,
               test_every_kind_of_history_goes_back_with_a_far_stroke,
-              test_back_goes_with_the_stroke_it_belongs_to,
+              test_back_stays_with_the_stroke_it_belongs_to,
               test_a_stroke_after_an_applied_modifier_is_one_step,
-              test_back_goes_when_a_join_replaces_the_stroke,
               test_a_history_without_members_does_not_stop_a_far_stroke, test_far_stroke_is_put_back_by_the_timer,
               test_far_stroke_is_put_back_for_every_caller, test_only_the_far_stroke_is_put_back,
               test_a_crash_after_a_far_stroke_was_put_back,
-              test_a_crash_after_back_went_with_its_stroke,
+              test_a_crash_after_back_stayed_with_its_stroke,
               test_a_crash_after_a_stroke_behind_an_applied_modifier,
               test_another_object_that_was_played_already_is_as_on_screen,
-              test_back_goes_when_a_move_replaces_the_stroke, test_a_morph_target_on_a_back_step_goes_with_it,
+              test_a_morph_target_on_a_back_step_stays,
               test_a_deleted_object_that_cannot_be_played_does_not_stop_a_far_stroke,
               test_steps_that_waited_before_a_put_back_still_wait,
               test_first_change_of_a_shared_material_is_a_step,

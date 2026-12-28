@@ -77,7 +77,7 @@ def child(path, ops):
             runtime._tick_once()
             datarec.tick()
         elif op == "later":
-            assert runtime.confirm_truncate(bpy.data.objects["A"]), "nothing deleted"
+            assert H.old_cut(runtime.history_of(bpy.data.objects["A"])), "nothing deleted"
         elif op == "past":
             assert runtime.delete_past(bpy.context, bpy.data.objects["A"]), "nothing deleted"
         elif op == "clearA":

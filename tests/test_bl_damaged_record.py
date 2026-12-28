@@ -431,7 +431,7 @@ def test_a_damaged_length_of_any_record_costs_nothing():
         R.stroke(ob, 5, shapes[R.NAME])
         H.enter(ob, "OBJECT")
         runtime.goto(bpy.context, 3)
-        assert runtime.confirm_truncate(ob) == 1
+        assert H.old_cut(runtime.history_of(ob)) == 1
         bpy.context.view_layer.objects.active = other
         runtime.reset_history(bpy.context, other)
         persistence.current_journal().flush()

@@ -137,6 +137,14 @@ class Session:
     def hist(self, m):
         return self.reg.history_for(m)
 
+    def _old_cut(self, h):
+        """As versions before Choice 19 wrote it: a step made after going back took the later ones away."""
+        if h.future_count():
+            del h.entries[h.cursor:]
+            if h.morph_target is not None and h.morph_target > h.cursor:
+                h.morph_target = None
+            self.rec("TRUNC", {"hist": h.uid, "keep": h.cursor})
+
     # -- runtime.commit ------------------------------------------------------------------------
     def _commit(self, m, op=None, group=None):
         h = self.hist(m)
@@ -151,10 +159,9 @@ class Session:
                 op = group[0]
         step = _step(seq, m, {m: self.st[m]}, {m: self.mesh[m]}, op)
         self.st[m] = self.mesh[m]
+        self._old_cut(h)
         at = h.cursor
-        removed = h.push(Entry(step))
-        if removed:
-            self.rec("TRUNC", {"hist": h.uid, "keep": at})
+        h.push(Entry(step))
         e = h.entries[-1]
         self.rec("STEP", {"hist": h.uid, "at": at}, e.to_bytes("auto", 0))
         excess = len(h.entries) - self.cap
@@ -258,10 +265,8 @@ class Session:
             return                       # (joining with recording off is not modelled)
         for m in (a, b):
             h = R.history_for(m)
-            if h is not None and h.future_count():
-                at = h.cursor
-                h.truncate_future()
-                self.rec("TRUNC", {"hist": h.uid, "keep": at})
+            if h is not None:
+                self._old_cut(h)
             if h is not None and self.mesh[m] != self.st[m]:
                 self._commit(m)
         hist = R.history_for(a)
