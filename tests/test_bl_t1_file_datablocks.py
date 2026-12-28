@@ -1,5 +1,5 @@
 """D154 (#13): with Record everything, making and deleting a file-level datablock (an image, action, palette,
-brush, line style, mask, texture...) is taken back like a text's (D152): going back over the making removes
+line style, mask, texture...) is taken back like a text's (D152): going back over the making removes
 it (when nothing uses it), going back over its deletion makes it again, exactly, from a snapshot of it (the
 datablock written and loaded with Blender's library functions); forward the other way round. A change of its
 settings between is a step too, put back from the snapshot."""
@@ -283,9 +283,13 @@ def walk(kind):
     def read():
         idb = coll().get("Made")
         return None if idb is None else state(idb)
-    states = texts_walk(read, [("make", make), ("change", lambda: change(coll()["Made"])),
-                               ("delete", lambda: bpy.data.batch_remove([coll()["Made"]]))],  # (no remove() for some kinds)
-                        *setup)
+    ops = [("make", make), ("change", lambda: change(coll()["Made"])),
+           ("delete", lambda: bpy.data.batch_remove([coll()["Made"]]))]  # (no remove() for some kinds)
+    if kind in ("brushes", "paint_curves"):      # #1095: a brush and its paint curve are tools, not part of the model: no step
+        _states, h = _scene_ops(ops, read, *setup)
+        assert h is None or not h.entries, (kind, [e.meta for e in h.entries])
+        return
+    states = texts_walk(read, ops, *setup)
     assert states[0] is None and states[-1] is None and states[1] != states[2], (kind, states)
 
 

@@ -727,9 +727,9 @@ def kept_ones():
 
 
 def test_global_a_kept_one_really_changed_while_back():
-    """The other side of the test above: what a person can change in a kept datablock is a step."""
+    """The other side of the test above: what a person can change in a kept datablock is a step; a brush is a tool, its change none (#1095)."""
     for coll, prop, v in (("brushes", "strength", 0.125), ("linestyles", "thickness", 7.0), ("palettes", "name", "Mine")):
-        global_back_and_opened_again(kept_ones, 2, lambda: setattr(getattr(bpy.data, coll)["Kept"], prop, v))
+        global_back_and_opened_again(kept_ones, 2, lambda: setattr(getattr(bpy.data, coll)["Kept"], prop, v), new=coll != "brushes")
 
 
 def test_global_only_another_version_while_back():
