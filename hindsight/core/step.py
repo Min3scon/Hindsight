@@ -343,7 +343,7 @@ def step_from_bytes(b) -> Step:
 
 def packed_records(b) -> bytes:
     """The records in a packed step as they stand in it (b"": none; a mesh step isn't unpacked for this)."""
-    return (_decoded(b)[13] or b"") if _N.step_info(_plain(b))[-1] else b""
+    return (_decoded(b)[13] or b"") if not is_wall(b) and _N.step_info(_plain(b))[-1] else b""
 
 
 def ids_in(e) -> set:

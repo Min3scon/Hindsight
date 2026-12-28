@@ -225,6 +225,12 @@ def test_a_name_with_half_a_character_or_too_long_is_saved():
     change("Move", 9)
 
 
+def test_a_wall_has_no_records():
+    """paths.clean_old and a save ask every packed step for them: no false "keeps the paths in it"."""
+    st = core_step.Step(seq=1, label="Bad", mode="OBJECT", target="t", time=0.0, kind="TOPO")
+    assert core_step.packed_records(core_step.bare(st, "auto")) == b""
+
+
 def test_a_length_is_checked_before_it_is_used():
     st = core_step.Step(seq=1, label="x", mode="OBJECT", target="t", time=0.0, kind="TOPO", extra={"a": "b" * 70000})
     real = core_step._long_parts

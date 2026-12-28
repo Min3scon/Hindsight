@@ -9,6 +9,7 @@ import bpy
 import tests.harness as H
 import tests.t1_gate_lib as L
 from hindsight.bl import datarec, runtime
+from hindsight.core import globaltl
 
 T = [1000.0]
 
@@ -162,10 +163,45 @@ def test_operators_it_calls_itself_are_one_drag():
             assert len(steps()) - len(was) == 2, "a step at once"
 
 
+def test_the_slider_beside_it_makes_and_cuts_no_step():
+    """Straight to the start and back to the end while it runs, then the work goes on."""
+    def held():
+        return {(h.uid, e.seq): repr((s.label, s.kind, s.extra, [vars(r) if hasattr(r, "__dict__") else r.changes for r in s.records or ()], [e.meta]))
+                for h in runtime.reg().histories.values() for e in h.entries for s in (e.load(),)}
+
+    def change(x):
+        was = held()
+        ob.location.x = x
+        look(0.4)
+        look(5.0)
+        now = held()
+        assert len(now) == len(was) + 1 and was.items() <= now.items(), (x, len(was), len(now))
+
+    with beside():
+        ob = start()
+        bpy.context.scene.hindsight.use_global = True
+    with beside("HS_TEST_OT_beside"):
+        look(5.0)
+        for x in (1, 2, 3, 4):
+            change(x)
+        was, end = held(), globaltl.global_length(runtime.reg(), runtime._visible_uids())
+        for to, x in ((0, None), (end, 4), (0, None), (end, 4)):
+            runtime.global_goto(bpy.context, to)
+            for _ in "123":
+                runtime._tick_once()
+                look(5.0)
+            ob = bpy.data.objects.get("O")
+            assert held() == was, (to, "steps made, cut or changed", set(held()) ^ set(was))
+            assert x is None or ob.location.x == x, (to, ob.location.x)
+        change(5)
+        change(6)
+        assert was.items() <= held().items() and len(held()) == len(was) + 2
+
+
 bpy.utils.register_class(HS_TEST_OT_beside)
 bpy.utils.register_class(HS_TEST_OT_macro)
 for f in [test_what_a_person_changes_beside_it_is_a_step_at_once, test_its_drag_is_one_step_when_it_rests,
           test_its_cancelled_drag_leaves_no_step, test_one_that_starts_anew_every_second_is_the_same_helper,
-          test_operators_it_calls_itself_are_one_drag]:
+          test_operators_it_calls_itself_are_one_drag, test_the_slider_beside_it_makes_and_cuts_no_step]:
     H.run(f)
 H.finish()
