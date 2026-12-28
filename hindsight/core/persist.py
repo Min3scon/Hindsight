@@ -124,18 +124,18 @@ PYTHON_THREADS = [True]         # False up to Blender 5.0 (#481): the engine's o
 ENCODED_ON_THREADS = [0]        # tests: raw steps the last save encoded on threads
 
 
-NOT_ENCODED: list = []          # the names of steps the last save could not encode
+NOT_ENCODED: list = []          # (name, kind of error) of the steps the last save could not encode
 
 
 def _encoded(e, codec: str) -> bytes:
     """The bytes of the raw step `e`; when it can't be encoded, a step with its name that no jump crosses: the others are saved."""
     try:
         return e.to_bytes(codec, 0)
-    except MemoryError:                 # the save says it, and the file keeps the last one's history
+    except (MemoryError, AssertionError):       # the save says it, and the file keeps the last one's history; a check of the tests
         raise
-    except Exception:
+    except Exception as err:
         from .step import bare
-        NOT_ENCODED.append(e.step.label)
+        NOT_ENCODED.append((e.step.label, type(err).__name__))
         return bare(e.step, codec)
 
 
@@ -276,12 +276,14 @@ class _Part:
 
 def _located(cached) -> dict:
     """{id(entry): (step part, place in it)} of the steps in `cached` that are still the same bytes (the packer
-    swaps a step's bytes whole, so a step it packed since is not found)."""
+    swaps a step's bytes whole, so a step it packed since is not found). A raw step whose bytes there are a wall
+    could not be encoded then: it isn't found either, so this save tries it again."""
+    from .step import is_wall
     loc = {}
     for p in cached:
         for k, (ref, bc) in enumerate(p.keys):
             e = ref()
-            if e is not None and id(e._bc) == bc:
+            if e is not None and id(e._bc) == bc and not (e.step is not None and is_wall(p.bytes[p.offs[k]:p.offs[k] + 11])):
                 loc[id(e)] = (p, k)
     return loc
 
@@ -976,6 +978,10 @@ def replay(reg, records: list) -> int:
     from .step import CorruptStep, UnknownEncoding, is_unknown, is_wall, step_from_bytes
 
     records = [_proven(*r) for r in records]
+    # a step that could not be encoded at first and was written whole later (bl.persistence._write) stands in its place
+    whole = {f"{h.get('s')} {h['whole']}": p for t, h, p in records if t == "META" and h and "whole" in h}
+    if whole:
+        records = [(t, h, whole.get(f"{h.get('s')} {h.get('no')}", p) if t == "STEP" and h and is_wall(p) else p) for t, h, p in records]
     strings = {}                     # label, mode, target and kind values shared between the steps
     start = _save_point(records, getattr(reg, "save_id", None), _save_ids(reg)) + 1
     owner = (records[start - 1][1] or {}).get("s") if start else None

@@ -8,7 +8,7 @@ import bpy
 import tests.harness as H
 from tests import t1_gate_lib as L
 from tests.test_bl_evening_rest import look
-from hindsight.bl import joinsep, persistence, runtime
+from hindsight.bl import joinsep, log, persistence, runtime
 from hindsight.core import persist, step as core_step, store
 
 D, O = bpy.data, bpy.ops
@@ -129,6 +129,121 @@ def test_a_step_that_cannot_be_encoded_takes_no_other_with_it():
         # after a crash the scene is the last save's: no jump crosses the step, and the wall says so
         new = [x[1] for x in sorted(steps())][len(was):]
         assert new == ["Move"] or f == copy and new == [runtime.OUTSIDE_WALL_LABEL, "Move"], (what, new)
+
+
+def change(name, x):
+    D.objects["Mine"].location.x = x
+    was = steps(); O.ed.undo_push(message=name); L.tick_like(name); look()
+    assert len(steps() - was) == 1, (name, x, len(steps() - was))
+
+
+def walls():
+    return [e.meta["label"] for h in runtime.reg().histories.values() for e in h.entries if core_step.is_wall(bytes(e._bc[0] or b""))]
+
+
+def test_a_step_that_fails_once_is_whole_the_next_time():
+    path, real, bad = scene(3), core_step.step_to_bytes, [False]
+
+    def broken(st, *a, **k):
+        if bad[0] and st.label == "Bad" and (st.records or st.deltas):
+            raise ValueError("not now")
+        return real(st, *a, **k)
+    with mock.patch.object(core_step, "step_to_bytes", broken), mock.patch.object(store.Packer, "submit", lambda *a: None):
+        change("One", 1)
+        bad[0] = True
+        change("Bad", 2); persistence.drain_journal_writer()
+        change("Two", 3); persistence.drain_journal_writer()        # tried again, still not
+        bad[0] = False
+        change("Three", 4)
+        was, copy = steps(), path + ".once.blend"
+        shutil.copyfile(path, copy)
+        persistence.drain_journal_writer()
+        shutil.copyfile(persistence.journal_path(path, False), persistence.journal_path(copy, False))
+        bad[0] = True
+        for _ in "12":                  # said by every save that leaves one out, listed once
+            runtime.load_notes.clear() if _ == "1" else None
+            O.wm.save_mainfile()
+            assert [n for n, _why in persist.NOT_ENCODED] == ["Bad"], persist.NOT_ENCODED
+            assert sum("Bad" in x[1] for x in runtime.load_notes) == 1, runtime.load_notes
+        bad[0] = False
+        O.wm.save_mainfile()
+        assert not persist.NOT_ENCODED and not any("Bad" in x[1] for x in runtime.load_notes), runtime.load_notes
+    for f, what in ((path, "saved file"), (copy, "crash record")):
+        opened(f)
+        assert steps() == was and not walls(), (what, walls(), steps() ^ was, runtime.load_notes)
+        last = places()
+        for i in range(5):
+            change("Move", 10 + i)
+        runtime.global_goto(bpy.context, last - 2, True); look()
+        assert D.objects["Mine"].location.x == 2, (what, D.objects["Mine"].location.x)
+        runtime.global_goto(bpy.context, places(), True); look()
+        assert D.objects["Mine"].location.x == 14 and len(steps()) == len(was) + 5, what
+
+
+def test_a_name_with_half_a_character_or_too_long_is_saved():
+    path = scene(3)
+    change("One", 1)
+    for i, name in enumerate(("Half \udc80", "L" * 70000, "\u00e9" * 40000)):
+        change("Named", i + 2)
+        e = max((e for h in runtime.reg().histories.values() for e in h.entries), key=lambda e: e.seq)
+        e.step = core_step.replace(e.load(), label=name)
+        e.blob = None
+    was = {e.seq for h in runtime.reg().histories.values() for e in h.entries}
+    O.wm.save_mainfile()
+    assert not persist.NOT_ENCODED, [why for _n, why in persist.NOT_ENCODED]
+    opened(path)
+    assert {x[0] for x in steps()} == was and not walls(), runtime.load_notes
+    change("Move", 9)
+
+
+def test_a_length_is_checked_before_it_is_used():
+    st = core_step.Step(seq=1, label="x", mode="OBJECT", target="t", time=0.0, kind="TOPO", extra={"a": "b" * 70000})
+    real = core_step._long_parts
+    assert core_step.step_from_bytes(core_step.step_to_bytes(st)).extra == st.extra
+
+    def other(more):
+        def made(*a):
+            b = real(*a)
+            n = int.from_bytes(b[:4], "little")
+            doc = core_step.json.loads(b[4:4 + n]); doc["sizes"] += more; doc = core_step._dumps(doc)
+            return len(doc).to_bytes(4, "little") + doc + b[4 + n:]
+        return made
+    for more in ([9, -9], [1], [2 ** 40], ["9"], [True]):
+        with mock.patch.object(core_step, "_long_parts", other(more)):
+            try:
+                core_step.step_from_bytes(core_step.step_to_bytes(st))
+            except core_step.CorruptStep as e:
+                assert "(sizes)" in str(e), (more, e)
+            else:
+                raise AssertionError(f"{more}: read")
+
+
+def test_the_reason_is_in_the_log_and_the_check_of_the_tests_is_not_hidden():
+    scene(3)
+    with mock.patch.object(store.Packer, "submit", lambda *a: None):
+        change("Seen", 1)
+    e = max((e for h in runtime.reg().histories.values() for e in h.entries), key=lambda e: e.seq)
+    e.step, e.blob, real = e.load(), None, core_step.step_to_bytes
+
+    def broken(kind):
+        def fn(st, *a, **k):
+            if st.records or st.deltas:
+                raise kind("no")
+            return real(st, *a, **k)
+        return mock.patch.object(core_step, "step_to_bytes", fn)
+    with broken(ValueError), mock.patch.object(log, "error_once") as told:
+        assert core_step.is_wall(runtime.step_payload(e)())
+        O.wm.save_mainfile()
+        said = [c.args[1] for c in told.call_args_list if "could not be encoded" in c.args[1]]
+        assert len(said) >= 2 and all("ValueError" in x for x in said) and sum("Seen" in x for x in said) >= 2, said
+    with broken(AssertionError):
+        for act in (lambda: runtime.step_payload(e)(), lambda: persist.registry_to_format5(runtime.reg())):
+            try:
+                act()
+            except AssertionError as x:
+                assert str(x) == "no", x
+            else:
+                raise RuntimeError("the check of the tests was hidden")
 
 
 if __name__ == "__main__":

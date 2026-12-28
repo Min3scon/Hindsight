@@ -270,7 +270,10 @@ def step_payload(entry):
             return Made(blob) if later else blob
         try:
             return step_to_bytes(st, JOURNAL_CODEC, 0, **later)
+        except AssertionError:      # a check of the tests
+            raise
         except Exception as e:      # its name and place: a recovery stops where a record is missing
+            log.error_once(("not encoded in the record", st.label, type(e).__name__), f"crash record: step {st.label!r} could not be encoded: {type(e).__name__}")
             unwritten(e)
             b = bare(st, JOURNAL_CODEC)
             return Made(b) if later else b

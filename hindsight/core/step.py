@@ -191,6 +191,9 @@ def step_to_bytes(step: Step, codec: str = "auto", effort: int = NORMAL, strong:
     snaps = extra.pop(SNAPSHOTS_KEY, None)
     parts = [_delta_args(d) for d in step.deltas]
     # snapshots stay lists of buffers until the engine joins the body (no full-size copies before it)
+    name = (step.label or "").encode("utf-8", "replace")[:60000].decode("utf-8", "ignore")
+    if name != (step.label or ""):        # half a character, or no room for it in the header: only the name changes
+        step = replace(step, label=name)
     before = _snapshot_parts(step.before) if step.before is not None else None
     after = _snapshot_parts(step.after) if step.after is not None else None
     snap_parts = [(str(uid), _snapshot_parts(s)) for uid, s in snaps.items()] if snaps is not None else None
@@ -215,7 +218,8 @@ def step_to_bytes(step: Step, codec: str = "auto", effort: int = NORMAL, strong:
 
 def bare(step: Step, codec: str) -> bytes:
     """In place of a step that can't be encoded: its name and place, and no jump crosses it."""
-    return with_encoding(step_to_bytes(replace(step, deltas=[], before=None, after=None, extra={}, records=[]), codec, 0), WALL)
+    op = {k: v for k, v in (step.extra or {}).items() if k == "op"}       # one place with the operation's other steps
+    return with_encoding(step_to_bytes(replace(step, deltas=[], before=None, after=None, extra=op, records=[]), codec, 0), WALL)
 
 
 def _long_parts(extra: bytes, records, snaps) -> bytes:
@@ -236,6 +240,8 @@ def _decoded(b) -> tuple:
     try:
         at = 4 + _U32.unpack_from(r[13])[0]
         doc, parts = json.loads(r[13][4:at]), []
+        if any(type(n) is not int or n < 0 for n in doc["sizes"]) or at + sum(doc["sizes"]) != len(r[13]):
+            raise ValueError("sizes")
         for n in doc["sizes"]:
             parts.append(r[13][at:at + n])
             at += n
