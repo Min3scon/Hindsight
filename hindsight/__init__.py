@@ -2,6 +2,8 @@
 """Hindsight: scrubbable per-object sculpt history for Blender."""
 import contextlib
 import importlib
+import pathlib
+import sys
 import traceback
 
 # Registered in this order, unregistered in reverse. A module that fails to register is reported
@@ -30,7 +32,7 @@ def _report_failures():
             # without its engine nothing can be recorded: say that, not a list of parts
             col.label(text="Hindsight can't record: its engine didn't load.")
             col.label(text=engine.split(": ", 1)[-1][:160])
-            col.label(text="Reinstall the add-on. Details are in the system console.")
+            col.label(text="Close every Blender window and start it again. If this stays, reinstall the add-on.")
         else:
             col.label(text=f"These parts did not start: {names}.")
             col.label(text="The rest of Hindsight works. Details are in the system console.")
@@ -47,10 +49,27 @@ def _report_failures():
     return None
 
 
+def _mend_engine():
+    """Windows can't replace a loaded engine: an update while Blender runs leaves half of it, for good, as Blender's
+    cache calls that complete. Without the cache Blender unpacks the add-on's wheel again."""
+    try:
+        from .core import native  # noqa: F401
+    except ImportError:
+        import addon_utils
+        import bpy
+        if getattr(sys.modules.get("hindsight_native"), "__file__", None) is None:      # else loaded, only too old
+            sys.modules.pop("hindsight_native", None)
+            with contextlib.suppress(Exception):
+                pathlib.Path(bpy.utils.user_resource('EXTENSIONS'), ".cache", "compat.dat").unlink(missing_ok=True)
+                addon_utils.extensions_refresh()
+            importlib.invalidate_caches()
+
+
 def register():
     from .bl import guard, log
     _loaded.clear()
     _errors.clear()
+    _mend_engine()
     for name in _MODULES:
         try:
             mod = importlib.import_module(f".bl.{name}", __package__)

@@ -112,7 +112,7 @@ MOVED_IN_TEXT = "The history is now inside the .blend. The folder '{folder}' bes
 _PROTECT = {"sidecar": False, "embed": False}
 
 # The scenes of the file Hindsight was turned off in (session_uid is new for every file opened): see register()
-_OFF_IN = [set()]
+_OFF_IN = [set(), False]
 
 _ROOT_PACKAGE = (__package__ or "hindsight").rsplit(".bl", 1)[0]
 
@@ -1622,6 +1622,7 @@ def _offer_idle_work() -> None:
 @bpy.app.handlers.persistent
 @guard.guarded("loading")
 def on_load_post(*args) -> None:
+    _OFF_IN[1] = False
     _new_session()
     _J["unsaved"], _J["beside"], _J["bare"], _J["named"], _J["told"] = False, None, None, None, False
     runtime.set_registry(Registry())
@@ -1863,7 +1864,19 @@ def register() -> None:
         if fn not in hl:
             hl.append(fn)
     runtime.journal_hook = _on_journal
-    with contextlib.suppress(AttributeError):      # bpy.data is restricted while Blender starts
+    _OFF_IN[1] = True
+    if hasattr(bpy.data, "texts"):
+        _resume()
+    else:       # closed in every register() of an installed add-on, at Blender's start and after an update
+        bpy.app.timers.register(_resume, first_interval=0.0)
+
+
+def _resume() -> None:
+    """The open file's history, unless a file was loaded by now: without it the next save leaves its steps out."""
+    if not _OFF_IN[1]:
+        return
+    _OFF_IN[1] = False
+    with contextlib.suppress(AttributeError):
         text = bpy.data.texts.get(TEXT_NAME)
         if not _OFF_IN[0] & {s.session_uid for s in bpy.data.scenes}:
             # #125: another file was opened while Hindsight was off (no load handler ran), or it was never on:
@@ -1883,6 +1896,7 @@ def register() -> None:
 
 
 def unregister() -> None:
+    _OFF_IN[1] = False
     # #124: a save without Hindsight writes the Text as it is: the parts go back on it (a save's build, new save id)
     with contextlib.suppress(AttributeError):      # bpy.data is restricted while Blender starts
         _OFF_IN[0] = {s.session_uid for s in bpy.data.scenes}
