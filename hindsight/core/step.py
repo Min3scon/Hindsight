@@ -51,6 +51,7 @@ _FIXED = struct.Struct("<BBBBQdI")
 SNAPSHOTS_KEY = "_snapshots"
 UNJOIN = "unjoin"        # in a JOIN step's extra: played the other way round
 UNJOIN_ENCODING = 32     # such a step's encoding number, so an older build keeps it and never plays it
+LONG_ENCODING = 33       # a step whose extra and snapshots don't fit the header (64 KB): they stand in its body, before the records
 _KINDS = {DELTA: 0, TOPO: 1, JOIN: 2, DATA: 3}
 RECORDS_FLAG = 16
 _MISSING_JSON = {"$": "missing"}
@@ -192,27 +193,65 @@ def step_to_bytes(step: Step, codec: str = "auto", effort: int = NORMAL, strong:
     before = _snapshot_parts(step.before) if step.before is not None else None
     after = _snapshot_parts(step.after) if step.after is not None else None
     snap_parts = [(str(uid), _snapshot_parts(s)) for uid, s in snaps.items()] if snaps is not None else None
-    late = later and _native.LATER and not VERIFY and not extra.get(UNJOIN)      # those two need the blob here
+    extra_b, rec_b = _dumps(extra) if extra else b"", records_to_bytes(step.records) if step.records else None
+    texts = [str(x or "").encode() for x in (step.label, step.mode, step.target)]
+    long = 48 + sum(map(len, texts)) + len(extra_b) + sum(len(str(u).encode()) + 5 for u in snaps or ()) \
+        - 4 * ((before is None) + (after is None) + (rec_b is None)) - 2 * (snaps is None) > 0xFFFF
+    if long:
+        extra_b, rec_b, snap_parts = b"", _long_parts(extra_b, rec_b, snaps), None
+    late = later and _native.LATER and not VERIFY and not long and not extra.get(UNJOIN)     # those need the blob here
     blob = _N.step_encode(
         step.kind, int(step.seq), float(step.time or 0.0), step.label or "", step.mode or "", step.target or "",
-        _dumps(extra) if extra else b"", parts, before, after, snap_parts,
-        records_to_bytes(step.records) if step.records else None, effort == QUICK, codec, strong, *([True] if late else []))
+        extra_b, parts, before, after, snap_parts, rec_b, effort == QUICK, codec, strong, *([True] if late else []))
     if late:
         return blob
-    if extra.get(UNJOIN):
-        blob = with_encoding(blob, UNJOIN_ENCODING)
+    if long or extra.get(UNJOIN):
+        blob = with_encoding(blob, LONG_ENCODING if long else UNJOIN_ENCODING)
     if VERIFY and not same_step(step, step_from_bytes(blob)):
         raise AssertionError(f"step {step.seq}: written blob does not read back the same")
     return Made(blob) if later else blob
 
 
+def _long_parts(extra: bytes, records, snaps) -> bytes:
+    """The records' place in a LONG_ENCODING step: u32 length + JSON, then the extra, the records and the snapshots, a
+    mesh of several objects once."""
+    made = {id(s): s for s in (snaps or {}).values()}
+    at = {k: i for i, k in enumerate(made)}
+    parts = [extra, records or b"", *map(snapshot_to_bytes, made.values())]
+    doc = _dumps({"sizes": [len(p) for p in parts], "snaps": None if snaps is None else [[str(u), at[id(s)]] for u, s in snaps.items()]})
+    return b"".join([_U32.pack(len(doc)), doc, *parts])
+
+
+def _decoded(b) -> tuple:
+    """_N.step_decode, the parts of a LONG_ENCODING step where every other step has them."""
+    r = _N.step_decode(_plain(b))
+    if not is_long(b):
+        return r
+    try:
+        at = 4 + _U32.unpack_from(r[13])[0]
+        doc, parts = json.loads(r[13][4:at]), []
+        for n in doc["sizes"]:
+            parts.append(r[13][at:at + n])
+            at += n
+        made = [_N.snapshot_decode(p) for p in parts[2:]]
+        snaps = None if doc["snaps"] is None else [(u, made[i]) for u, i in doc["snaps"]]
+        return (*r[:7], parts[0], *r[8:12], snaps, parts[1] or None)
+    except (ValueError, KeyError, TypeError, IndexError, struct.error, RecursionError) as e:
+        raise CorruptStep(f"step blob: damaged ({e})") from e
+
+
+def is_long(b) -> bool:
+    head = bytes(b[:11])
+    return len(head) == 11 and head[:4] == STEP_MAGIC and head[10] == LONG_ENCODING
+
+
 def _plain(b):
-    """What the engine reads: an unjoin step (UNJOIN_ENCODING) is encoding 3 under another number."""
-    if not is_unjoin(b):
+    """What the engine reads: an unjoin step (UNJOIN_ENCODING) is encoding 3 under another number, a long one 4."""
+    if not is_unjoin(b) and not is_long(b):
         return b
     if crc32(bytes(b[8:])) != struct.unpack("<I", bytes(b[4:8]))[0]:
         raise CorruptStep("step blob: checksum mismatch")
-    return with_encoding(b, 3)
+    return with_encoding(b, 4 if is_long(b) else 3)
 
 
 def is_unjoin(b) -> bool:
@@ -243,6 +282,8 @@ def read_header(b) -> dict:
     if r[0] == 1:
         return json.loads(bytes(r[1]).decode("utf-8"))
     _v, kind, seq, t, label, mode, target, extra, nd, before, after, snaps, raw, quick, records = r
+    if is_long(b):
+        extra = _decoded(b)[7]
     meta = {"seq": seq, "label": label, "mode": mode, "target": target, "time": t, "kind": kind,
             "extra": _extra(extra)}
     _only_unjoin(b, kind, meta["extra"])
@@ -253,7 +294,7 @@ def read_header(b) -> dict:
 
 def step_from_bytes(b) -> Step:
     (ver, seq, t, kind, label, mode, target, extra_b, _quick, deltas, before, after, snaps,
-     rec_b) = _N.step_decode(_plain(b))
+     rec_b) = _decoded(b)
     extra = _extra(extra_b)
     _only_unjoin(b, kind, extra)
     out = []
@@ -268,7 +309,8 @@ def step_from_bytes(b) -> Step:
         before = _snapshot(before) if before is not None else None
         after = _snapshot(after) if after is not None else None
         if snaps is not None:
-            extra[SNAPSHOTS_KEY] = {uid: _snapshot(s) for uid, s in snaps}
+            made = {id(s): _snapshot(s) for _u, s in snaps}
+            extra[SNAPSHOTS_KEY] = {uid: made[id(s)] for uid, s in snaps}
         records = records_from_bytes(rec_b) if rec_b is not None else []
     except (ValueError, KeyError, TypeError, UnicodeDecodeError, RecursionError) as e:
         raise CorruptStep(f"step blob: damaged ({e})") from e
@@ -281,7 +323,7 @@ def ids_in(e) -> set:
     s = e.step                  # first: the packer sets the blob, then takes the step
     if s is None and not _N.step_info(_plain(e.blob))[-1]:
         return set()            # no records: a mesh step isn't unpacked for this
-    b = records_to_bytes(s.records or []) if s is not None else _N.step_decode(_plain(e.blob))[13] or b""
+    b = records_to_bytes(s.records or []) if s is not None else _decoded(e.blob)[13] or b""
     ids = {x for x in set(b.decode().split('"')) if len(x) == 16}      # (and other texts that long, harmless)
     return ids.union(map(json.loads, re.findall(r'"lib:(?:[^"\\]|\\.)*"', b.decode())))        # data from another file
 
@@ -331,7 +373,7 @@ def is_unknown(b) -> bool:
     """Do step bytes `b` say they use an encoding this build has no decoder for (a later build's)? Read from the
     step prefix alone (dev/FORMAT5_ENCODINGS.md); bytes that aren't a step are damage, not unknown."""
     try:
-        return _N.step_encoding(b[:11]) not in (*_N.ENCODINGS, UNJOIN_ENCODING)  # the prefix alone (#125)
+        return _N.step_encoding(b[:11]) not in (*_N.ENCODINGS, UNJOIN_ENCODING, LONG_ENCODING)  # the prefix alone (#125)
     except CorruptStep:
         return False
 
@@ -385,4 +427,5 @@ def recompress(b) -> bytes | None:
     inside the engine and must give exactly the same data. None if there's nothing to gain."""
     if is_unjoin(b):
         return None                # small as it is; the engine doesn't know the number
-    return _N.recompress(b)
+    new = _N.recompress(_plain(b))
+    return with_encoding(new, LONG_ENCODING) if new is not None and is_long(b) else new
