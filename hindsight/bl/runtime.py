@@ -1243,10 +1243,15 @@ def commit(obj, label: str | None = None, mode: str | None = None, full: bool = 
 _GOING = [False]        # after_recovered is taking them along: a step it makes takes nobody along again
 
 
+def _along(h) -> list:
+    """The histories that a change to h goes to the end with: all with global history, else h and the scenes, which say
+    which objects there are (#532: an object that Ctrl+Z brought back, then worked on, was gone at the end)."""
+    return [x for x in _REG.all() if x is h or x.members and (use_global(bpy.context) or datarec.is_scene_state(x.members[0]))]
+
+
 def others_behind() -> bool:
-    """With global history: does any object have later steps that can be played?"""
-    return not _GOING[0] and use_global(bpy.context) and any(
-        x.cursor < len(x.entries) and x.enabled and x.members and x.stuck is None and not x.held() for x in _REG.all())
+    """Does any history that goes along with a change have later steps that can be played?"""
+    return not _GOING[0] and any(x.cursor < len(x.entries) and x.enabled and x.members and x.stuck is None and not x.held() for x in _along(None))
 
 
 def after_later(h, obj, label, step=None, keep=()):
@@ -1256,7 +1261,7 @@ def after_later(h, obj, label, step=None, keep=()):
     any other change waits for the next tick. Else what _put_back_far takes to undo it (keep: objects that may be gone then)."""
     hists, dirty = [], [(d, d.copy()) for d in (_DIRTY, datarec._DIRTY, datarec._MESH_DIRTY)]
     try:
-        for x in _REG.all() if use_global(bpy.context) else [h]:
+        for x in _along(h):
             if x is h or x.enabled and x.future_count():
                 hists.append((x, x.cursor, len(x.entries), x.waits, {
                     m: (s, s.to_snapshot() if (o := find_object(m)) and (o == obj or o in keep or _changed_while_paused(o, m))
@@ -3877,6 +3882,13 @@ def _back_steps(h, stood: int, states: dict, kept: dict, bases: dict) -> int:
         changes = datarec._diff(st.values, values)
         if ("rna", "data") in changes or MISSING in changes.get(("scene", datarec.adapters.SCENE_NAME), ()):
             return 0
+        was, now = ((x if isinstance(x, (list, tuple)) else ()) for x in changes.get(("scene", "objects"), ((), ())))
+        for o in set(was) ^ set(now):       # #532: with its body, as the last step that added or deleted it has it, or it can't come back
+            k = f"body:{o}"
+            body = next((v for i in range(len(h.entries) - 1, stood - 1, -1) for r in getattr(h.step(i), "records", None) or ()
+                         for v in r.changes.get(k, ()) if v is not MISSING), None)
+            if body is not None:
+                changes["scene", k] = (body, MISSING) if o in was else (MISSING, body)
         made = Step(seq=0, label=name, mode="OBJECT", target=m, time=time.time(), kind=DATA, records=[], extra={})
         end = st.to_snapshot()
         if bases[m] and bases[m][0] != multires._BASE[m][0]:        # the whole mesh, as a visit's step has it
@@ -3898,7 +3910,6 @@ def _back_steps(h, stood: int, states: dict, kept: dict, bases: dict) -> int:
         for (a, path), ch in changes.items():
             by.setdefault(a, {})[path] = ch
         made.records = [datarec.DataChange(a, m, ch) for a, ch in sorted(by.items())]
-        was, now = ((x if isinstance(x, (list, tuple)) else ()) for x in changes.get(("scene", "objects"), ((), ())))
         if snaps := {o: st.snaps[o] for o in sorted(set(was) ^ set(now)) if o in st.snaps}:
             made.extra["_snapshots"] = snaps
         if made.kind != DATA or made.records:
@@ -3932,14 +3943,14 @@ def after_recovered(h, label: str | None = None, force: bool = False) -> int:
     change goes after them. With global history all of them go to their end, like a change made without Hindsight."""
     def changed(x):
         return any(_changed_while_paused(o, m) for m in x.members if (o := idmap.find(m)))
-    n, hists = 0, [x for x in _REG.all() if x.members and (x is h or x.waits and x.stuck is None)] if use_global(bpy.context) else [h]
+    n, hists = 0, [x for x in _along(h) if x is h or x.waits and x.stuck is None]
     if not force and not any(changed(x) for x in hists):
         return 0                # Blender said "changed" (a mode, the file just opened) and nothing is (#572)
     # scenes first, as datarec._commit has them; h last: while another one can't be played yet, h goes on waiting too
     hists.sort(key=lambda x: (x is h, not datarec.is_scene_state(x.members[0])))
     was = OP_GROUP[0]
     going, _GOING[0] = _GOING[0], True
-    was_back, _BACK[0] = _BACK[0], (*_back_to(h), [None])
+    was_back, _BACK[0] = _BACK[0], (*_back_to(h or hists[0]), [None])
     OP_GROUP[0] = was or [None]     # one global position: the change, and the others as they were on screen with it
     try:
         for x in hists:
