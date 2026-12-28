@@ -26,7 +26,7 @@ from .materials import (
     write_material_slots)
 from .membership import _coll_from_ref, _coll_ref, _write_constraints, users_collection
 from .loose import _recorded_loose, queue_left
-from .meshlists import mesh_lists, write_mesh_lists
+from .meshlists import after_mesh_write, mesh_lists, write_mesh_lists
 from .modifiers import modifier_values, write_modifiers
 from .particles import _particles, _physics, _set_physics, _set_physics_modifier
 from .settings import DATA_STRUCTS, _BODY_SKIP, _DATA_SKIP, _id_props, write_settings
@@ -84,6 +84,12 @@ class ObjectAdapter(Adapter):
                           animated_paths(d) if getattr(d, "animation_data", None) is not None else None)
             for k, v in (props if props is not _FAILED else {}).items():
                 out[DATA_PREFIX + k] = v      # the mesh's (curve's, light's, ...) own, with its owner
+            key = getattr(d, "shape_keys", None)
+            if key is not None:             # #360: they go with the mesh
+                props = _part("the shape keys' custom properties", id_props, key,
+                              animated_paths(key) if key.animation_data is not None else None)
+                for k, v in (props if props is not _FAILED else {}).items():
+                    out[SK_PREFIX + k] = v
         return out
 
     def write(self, idb, values: dict, recorded=None) -> None:
@@ -153,8 +159,18 @@ class ObjectAdapter(Adapter):
                 write_settings(idb.data, dv[DATA_VALUES], DATA_STRUCTS.get(idb.data.bl_rna.identifier) or ())
             if GEOM in dv and dv[GEOM] is not MISSING and idb.mode != "EDIT":
                 write_geometry(idb.data, dv[GEOM])          # after the settings (lattice resolution)
+        kv = {k[len(SK_PREFIX):]: v for k, v in values.items() if k.startswith(SK_PREFIX)}
+        key = getattr(idb.data, "shape_keys", None) if kv else None
+        if key is not None and idb.data.library is None:
+            write_id_props(key, kv)
         if SETTINGS_KEY in values and values[SETTINGS_KEY] is not MISSING:
             write_settings(idb, values[SETTINGS_KEY], owner=idb)
+        b = values.get(DATA_PREFIX + BONES, MISSING)
+        if b is not MISSING and idb.type == "ARMATURE":
+            write_bones(idb, b)                 # D129: the bones before their pose; both before
+                                                # the drivers on them (#360: a bone's constraint)
+        if POSE_KEY in values and values[POSE_KEY] is not MISSING and idb.type == "ARMATURE":
+            write_pose(idb, values[POSE_KEY])
         for path, v in values.items():          # D120: the actions, then which one it plays
             if path.startswith(ACT_PREFIX) and v is not MISSING:
                 write_action(path, v)
@@ -172,11 +188,6 @@ class ObjectAdapter(Adapter):
                 m = idmap.find(mu)
                 if m is not None and getattr(m, "node_tree", None) is not None and k == ANIM_KEY:
                     write_anim(m.node_tree, v)
-        b = values.get(DATA_PREFIX + BONES, MISSING)
-        if b is not MISSING and idb.type == "ARMATURE":
-            write_bones(idb, b)                 # D129: the bones before their pose
-        if POSE_KEY in values and values[POSE_KEY] is not MISSING and idb.type == "ARMATURE":
-            write_pose(idb, values[POSE_KEY])
 
 
 def object_body(ob) -> dict:
@@ -225,11 +236,23 @@ _REMAKE = {"Camera": lambda n, v: bpy.data.cameras.new(n),
            "Volume": lambda n, v: bpy.data.volumes.new(n),
            "Curve": lambda n, v: bpy.data.curves.new(n, type="CURVE"),
            "SurfaceCurve": lambda n, v: bpy.data.curves.new(n, type="SURFACE"),
-           "TextCurve": lambda n, v: bpy.data.curves.new(n, type="FONT")}
+           "TextCurve": lambda n, v: bpy.data.curves.new(n, type="FONT"),
+           "Armature": lambda n, v: bpy.data.armatures.new(n),
+           "Curves": lambda n, v: bpy.data.hair_curves.new(n),
+           "PointCloud": lambda n, v: bpy.data.pointclouds.new(n)}
+# their shape is only in what their object records: a second copy in each body would double big hair
+_SHAPE_RECORDED = {"Armature": BONES, "Curves": GEOM, "PointCloud": GEOM}
 for _lt in ("PointLight", "SunLight", "SpotLight", "AreaLight"):
     _REMAKE[_lt] = (lambda t: lambda n, v: bpy.data.lights.new(n, type=t))(_lt[:-5].upper())
 OBJECT_TYPES_REMADE = frozenset({"MESH", "EMPTY", "CAMERA", "SPEAKER", "LATTICE", "META", "CURVE", "SURFACE",
                                  "FONT", "LIGHT", "VOLUME"})
+
+
+def _shape_recorded(t, uid) -> bool:
+    """The record of the object uid holds the shape of its data of type t (bones, hair curves, points)."""
+    from .. import runtime
+    st = runtime._STATES.get(uid)
+    return st is not None and isinstance(st.values.get(("object", DATA_PREFIX + _SHAPE_RECORDED[t])), dict)
 
 
 def _data_body(d) -> dict:
@@ -238,17 +261,19 @@ def _data_body(d) -> dict:
     t = d.bl_rna.identifier
     out = {"data_type": t, "data_values": settings.settings_of(d, _DATA_SKIP, DATA_STRUCTS.get(t) or ()),
            "data_props": id_props(d)}
-    geo = geometry_of(d)
+    geo = geometry_of(d) if t not in _SHAPE_RECORDED else None
     if geo is not None:
         out["data_geom"] = geo
     return out
 
 
-def _remake_data(body):
+def _remake_data(body, uid):
     t = body.get("data_type")
     make = _REMAKE.get(t)
     if make is None:
         return None
+    if t in _SHAPE_RECORDED and not _shape_recorded(t, uid):
+        return None                 # finish_remade writes it; without it the object would come back empty, unsaid
     vals = body.get("data_values") or {}
     d = make(body.get("data_name") or body.get("name") or "Data", vals)
     if body.get("data"):
@@ -358,6 +383,29 @@ def _link_recorded(scene, ob, body, others=None) -> None:
 AGAIN: set = set()       # the objects this jump made again (#901: datarec.resolve_missing_refs)
 
 
+_REMADE: set = set()       # the object data this jump made again (its uids): cleared where AGAIN is
+
+
+def finish_remade(obs) -> None:
+    """#360: the data of these objects, just made again, may be new too: a body holds its settings and shape only.
+    The rest (shape keys, vertex groups, custom properties, drivers and animation) is what the object that records
+    the data holds. After every object is there: drivers and modifiers point to others. A material, node group,
+    action or particle settings still in the file stay as they are: they may have been changed since."""
+    from .. import datarec, runtime
+    for ob in obs:
+        du = idmap.uid_of(ob.data) if ob.data is not None else None
+        st = runtime._STATES.get(idmap.uid_of(ob))
+        if du not in _REMADE or st is None or st.values.get(("rna", "data")) != du:
+            continue
+        paths: dict = {}
+        for aid, path in st.values:
+            if aid != "rna" and not (path.startswith("@") and
+                                     idmap.find(path.partition(":")[2].partition("|")[0]) is not None):
+                paths.setdefault(aid, set()).add(path)
+        datarec.write(ob, st, paths)
+        after_mesh_write(ob)        # which UV map is active: nothing else of this object may be left to write
+
+
 def _recreate_object(scene, uid, body, snap, others=None):
     ob = idmap.find(uid)
     if isinstance(ob, bpy.types.Object):    # #110: still in the file (a deleted scene left it): linked again
@@ -368,17 +416,22 @@ def _recreate_object(scene, uid, body, snap, others=None):
         refused(path=uid)       # as below: the next look makes no step of it
         return None
     data = idmap.find(body["data"]) if body.get("data") else None
-    if data is None and body.get("type") == "MESH" and snap is not None:
-        from .. import datarec, runtime
+    from .. import datarec, runtime
+    st = runtime._STATES.get(uid)
+    if data is None and body.get("type") == "MESH" and snap is not None and (body.get("mesh") is not False or (
+            st is not None and st.counts and st.values.get(("rna", "data")) == body.get("data"))):   # else it stays away
         data = datarec.make_mesh(body.get("data_name") or body.get("name") or "Mesh", body.get("data"), snap,
                                  body.get("mesh"))
-        st = runtime._STATES.get(uid)
         if st is None or not st.counts:         # #1059: a file opened without it
             s = snap.copy()
             runtime._STATES[uid] = datarec.MeshState(s.counts, s.arrays, st.values if st is not None else None)
+        if body.get("data") and not body.get("mesh"):
+            _REMADE.add(body["data"])           # #360: the mesh was gone when the step was made
     if data is None and body.get("data_type"):
         try:
-            data = _remake_data(body)                # D122: its data left the file: made again
+            data = _remake_data(body, uid)                # D122: its data left the file: made again
+            if data is not None and body.get("data"):
+                _REMADE.add(body["data"])
         except Exception as e:
             refused(("remake", str(e)), f"could not make {body.get('name')}'s data again: {e}", e)
             data = None
@@ -443,9 +496,10 @@ def _recreate_object(scene, uid, body, snap, others=None):
     _write_group(ob, body.get("custom") or {})
     if body.get("sys"):
         _write_group(_sys_group(ob, create=True), body["sys"])
-    if isinstance(body.get("anim"), dict):
-        write_anim_of(ob, body["anim"])         # D135
-    if ob.type == "ARMATURE":       # the body holds no pose: its own state does, and no step of its own may be crossed
+    if ob.type == "ARMATURE":       # the body holds no pose: its own state does, and no step of its own may be crossed.
+        # Before the drivers: one on a bone's constraint can't be made before the constraint (#360)
         from .. import datarec
         write_pose(ob, datarec.last_recorded(uid, "object", POSE_KEY))
+    if isinstance(body.get("anim"), dict):
+        write_anim_of(ob, body["anim"])         # D135
     return ob
