@@ -713,6 +713,14 @@ def look(moves=None) -> None:
                 _DIRTY[u] = _now()
 
 
+def look_now() -> None:
+    """#1021: before Blender's undo, which takes every value over as known: what is _MARKED and changed is a step first."""
+    had = set(_DIRTY)
+    look()
+    if new := _DIRTY.keys() - had:
+        commit(uids=new)
+
+
 _SCENE_UIDS: set = set()
 
 
@@ -2628,7 +2636,7 @@ def rebaseline() -> None:
         idb = idmap.find(uid)
         if idb is not None:
             st = _state(uid)
-            st.values.update(capture(idb))
+            st.values.update({k: v for k, v in capture(idb).items() if uid not in _MARKED or k not in st.values})     # (#1021: not looked at yet)
     _DIRTY.clear()
 
 

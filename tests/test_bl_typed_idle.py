@@ -217,6 +217,78 @@ def test_a_save_that_ran_out_of_time_leaves_the_rest_marked():
     assert len(now) == len(before) + 1 and any("9.0" in now[k] for k in now.keys() - before.keys()), now.keys() - before.keys()
 
 
+def test_a_mark_outlives_what_a_person_does_next():
+    """#1021: a hidden object's new number is only marked: Ctrl+Z, another mode, scene, Global, or other kinds recorded take nothing over
+    unseen; the number is one step, and what is done after it is recorded too."""
+    bad = []
+    for old in (False, True):                   # has it a step of its own already
+        for act in ("undo", "undo it", "mode", "scene", "global off", "global on", "kinds"):
+            H.fresh()
+            C.preferences.edit.use_global_undo = True
+            prefs.FORCE["record_scope"] = "EVERYTHING"
+            C.scene.hindsight.use_global = act != "global on"
+            datarec.set_file_tracked(True)
+            O.mesh.primitive_cube_add()
+            C.object.name = "Box"
+            ob = D.objects.new("K", None)
+            C.collection.objects.link(ob)
+            ob.hide_viewport = True
+            D.scenes.new("Other")
+            C.view_layer.objects.active = D.objects["Box"]
+            done("Start")
+            if old:
+                ob.location.x = 3
+                done("Old")
+            O.ed.undo_push(message="Start")
+            before = steps()
+            if act != "undo it":
+                D.objects["K"].location.x = 9
+                done()
+                O.ed.undo_push(message="K")
+            D.objects["Box"].location.x = 2
+            done()
+            runtime.commit_waiting()            # (an operator's end would compare everything)
+            if act == "undo it":
+                D.objects["K"].location.x = 9
+                done()
+            O.ed.undo_push(message="Box")
+            marked = bool(datarec._MARKED)
+            if act.startswith("undo"):
+                O.ed.undo()
+            elif act == "mode":
+                O.object.mode_set(mode="EDIT")
+                done()
+                O.object.mode_set(mode="OBJECT")
+            elif act == "scene":
+                if C.window:
+                    C.window.scene = D.scenes["Other"]
+                done()
+            elif act == "kinds":
+                datarec.rebaseline()
+            else:
+                C.scene.hindsight.use_global = act == "global on"
+            done()
+            O.wm.save_as_mainfile(filepath=FILE)
+            now = steps()
+            made = [v for k, v in now.items() if k not in before and "9.0" in v]
+            x = D.objects["K"].location.x
+            if not marked or len(made) != 1 or x != (9 if act != "undo it" else 3 if old else 0) or before.items() - now.items():
+                bad.append((old, act, "marked" if marked else "not marked", len(made), x))
+            D.objects["K"].location.x = 11      # and on
+            D.objects["Box"].location.y = 4
+            done()
+            O.wm.save_as_mainfile(filepath=FILE)
+            now, end = steps(), len(runtime._groups(runtime._visible_uids()))
+            if not all(any(w in v for k, v in now.items() if k not in before) for w in ("11.0", "4.0")):
+                bad.append((old, act, "not recorded any more"))
+            if C.scene.hindsight.use_global:
+                for at in (end, 1, end):
+                    goto(at)
+            if D.objects["K"].location.x != 11 or steps() != now:
+                bad.append((old, act, "the slider", D.objects["K"].location.x, len(steps()), len(now)))
+    assert not bad, bad
+
+
 if __name__ == "__main__":
     if os.environ.get("TYPED_TREE"):            # the table beside another tree
         import hindsight
@@ -227,4 +299,5 @@ if __name__ == "__main__":
     H.run(test_a_number_typed_where_blender_does_not_look_is_a_step_and_stays)
     H.run(test_hidden_objects_are_marked_and_compared_when_a_jump_or_a_save_meets_them)
     H.run(test_a_save_that_ran_out_of_time_leaves_the_rest_marked)
+    H.run(test_a_mark_outlives_what_a_person_does_next)
     H.finish()

@@ -1678,6 +1678,7 @@ UNDO_MOVES = [0]               # histories moved by Blender's undo or redo: Movi
 @guard.guarded("undo_sync")
 def before_undo(*_a) -> None:
     _IN_UNDO[:] = True, {me.as_pointer(): me.session_uid for me in bpy.data.meshes}
+    datarec.look_now()
 
 
 @persistent
