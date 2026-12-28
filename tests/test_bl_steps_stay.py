@@ -100,8 +100,14 @@ def test_no_act_changes_a_recorded_step(count=150):
                 assert not bad, (own, i, what, bad)
                 if what == "slider":
                     # (Blender's undo is an act of the person: what it showed becomes its step when the slider moves next)
-                    undone = {(h.uid, e.seq) for h in runtime.reg().histories.values() for e in h.entries if e.meta.get("label") == "Undo in Blender"}
-                    assert before.keys() <= now.keys() and now.keys() - before.keys() <= undone, (own, i, before.keys() ^ now.keys())
+                    # (and with global history the others stay as they are on screen in the same place: a Back entry of ITS place)
+                    entries = [(h.uid, e) for h in runtime.reg().histories.values() for e in h.entries]
+                    first = {e.seq for _, e in entries if e.meta.get("label") == "Undo in Blender"}
+                    undone = {(u, e.seq) for u, e in entries if e.seq in first
+                              or e.meta.get("label") == runtime.BACK_LABEL and (e.meta.get("extra") or {}).get("op") in first}
+                    assert before.keys() <= now.keys() and now.keys() - before.keys() <= undone, (
+                        own, i, "lost", before.keys() - now.keys(), "made", [(h.uid[:4], h.cursor, len(h.entries), e.seq, e.meta.get("label"), (e.meta.get("extra") or {}).get("op"))
+                        for h in runtime.reg().histories.values() for e in h.entries if (h.uid, e.seq) not in before])
                 did[what] = did.get(what, 0) + 1
                 did["steps"] = did.get("steps", 0) + len(now.keys() - before.keys())
                 before = now
