@@ -246,6 +246,7 @@ namespace Hindsight.Editor.Tests
             yield return Settled();
             int count = SessionState.GetInt(KeptRound, 0);
             Assert.AreEqual(count + 1, Own.StepCount(UntitledOrSaved), Steps(UntitledOrSaved));
+            StringAssert.DoesNotContain("Changes Outside Hindsight", Steps(UntitledOrSaved), "the step keeps its own name");
             AssertSame(Own.StateAt(UntitledOrSaved, count + 1, out _), Live(SceneManager.GetActiveScene()), "the change after Stop");
             Jumps.JumpTo(UntitledOrSaved, count);
             Assert.AreEqual(new Vector3(0, 1, -10), GameObject.Find("Main Camera").transform.localPosition, "one step back: the value before Play");
@@ -319,7 +320,7 @@ namespace Hindsight.Editor.Tests
         private static string AllIds() { string t = ""; for (int i = 0; i < SceneManager.sceneCount; i++) t += IdAt(i) + "\n"; return t; }
         private static string AllSteps() { string t = ""; for (int i = 0; i < SceneManager.sceneCount; i++) t += Steps(IdAt(i)) + "\n"; return t; }
 
-        public enum Changer { ScriptInTheScene, EditorScript }
+        public enum Changer { ScriptInTheScene, EditorScript, EditorScriptUnmarked, EditorScriptCleanScene }
 
         /// <summary>A script that changes the scene as Play ends, in Edit Mode: no step from before is cut or changed, at most one is new, and it holds the scene (#553).</summary>
         [UnityTest]
@@ -327,6 +328,7 @@ namespace Hindsight.Editor.Tests
         {
             yield return EightSteps(true);
             if (changer == Changer.ScriptInTheScene) yield return Edit("Script", () => Undo.AddComponent<Hindsight.Tests.Fixtures.HindsightAlwaysFixture>(GameObject.Find("Cube (1)")));
+            if (changer == Changer.EditorScriptCleanScene) Assert.IsTrue(EditorSceneManager.SaveScene(SceneManager.GetActiveScene()));
             yield return Settled();
             EditorSettings.enterPlayModeOptionsEnabled = reload != Reload.DomainAndScene;
             EditorSettings.enterPlayModeOptions = reload == Reload.Nothing ? EnterPlayModeOptions.DisableDomainReload | EnterPlayModeOptions.DisableSceneReload : EnterPlayModeOptions.DisableDomainReload;
@@ -341,9 +343,9 @@ namespace Hindsight.Editor.Tests
                 if (change != PlayModeStateChange.EnteredEditMode) return;
                 Transform camera = GameObject.Find("Main Camera").transform;
                 camera.localPosition = new Vector3(0, 3, 0);
-                EditorUtility.SetDirty(camera); // without it Unity itself tells nobody, and would not save it either
+                if (changer == Changer.EditorScript) EditorUtility.SetDirty(camera);
             }
-            if (changer == Changer.EditorScript) EditorApplication.playModeStateChanged += Change;
+            if (changer != Changer.ScriptInTheScene) EditorApplication.playModeStateChanged += Change;
             yield return new ExitPlayMode();
             EditorApplication.playModeStateChanged -= Change;
             yield return Settled();
@@ -354,7 +356,11 @@ namespace Hindsight.Editor.Tests
             TestContext.WriteLine("HSPROBE " + (added.Length > 400 ? added.Substring(0, 400) : added));
             Assert.LessOrEqual(Own.StepCount(UntitledOrSaved) - SessionState.GetInt(KeptRound, 0), 1, added);
             StringAssert.DoesNotContain("HS_played", added);
+            if (changer != Changer.ScriptInTheScene) Assert.AreEqual(1, Own.StepCount(UntitledOrSaved) - SessionState.GetInt(KeptRound, 0), "an editor script's change is a step, marked or not");
             AssertSame(Own.StateAt(UntitledOrSaved, Own.Position(UntitledOrSaved), out _), Live(SceneManager.GetActiveScene()), "the recorded state");
+            int count = Own.StepCount(UntitledOrSaved);
+            yield return Edit("Move", () => { Transform t = GameObject.Find("Main Camera").transform; Undo.RecordObject(t, "Move"); t.localPosition = new Vector3(4, 5, 6); });
+            Assert.AreEqual(count + 1, Own.StepCount(UntitledOrSaved), "the next change is one step");
         }
 
         private static IEnumerator Settled0()

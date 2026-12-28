@@ -556,7 +556,7 @@ namespace Hindsight.Editor
             {
                 // The fingerprint sits in front of #269's compare, but only describes a scene as loaded: edits made while
                 // Record was off without Undo leave it clean, so then it is read and compared.
-                string file = catchUpName != ChangesWhileOff && !scene.isDirty && !string.IsNullOrEmpty(scene.path) ? SceneFileFingerprint(scene.path) : null;
+                string file = catchUpName != ChangesWhileOff && !readClean && !scene.isDirty && !string.IsNullOrEmpty(scene.path) ? SceneFileFingerprint(scene.path) : null;
                 state = checkpoints.Reopened(sceneId, file);
                 if (state == null)
                 {
@@ -853,8 +853,19 @@ namespace Hindsight.Editor
             // Unity loads the scene again after Play Mode with the same instance IDs: no other objects, so they keep their IDs (#553).
             if (change == PlayModeStateChange.ExitingPlayMode) ephemeralIdentities.Clear();
             if (change == PlayModeStateChange.ExitingEditMode && initialized && LastError == null) Timed(CommitPending);
-            if (change == PlayModeStateChange.EnteredEditMode && knownSceneIds.Count == 0) Timed(AdoptLoadedScenes);
+            if (change != PlayModeStateChange.EnteredEditMode || !initialized || LastError != null) return;
+            if (knownSceneIds.Count == 0) Timed(AdoptLoadedScenes);
+            EditorApplication.delayCall += AdoptAgain;
         }
+        /// <summary>A tick after Stop: what other scripts changed in that same event, reported or not, is a step too; an edit made since is committed first, as its own (#553).</summary>
+        private static void AdoptAgain()
+        {
+            if (!Active || PlayModeChanging) return;
+            readClean = true;
+            try { Timed(() => { CommitPending(); AdoptLoadedScenes(); }); }
+            finally { readClean = false; }
+        }
+        private static bool readClean; // a script can change a scene and leave it clean
         private const string PlayModeChangeKey = "Hindsight.PlayModeChange";
         private const string RecordOffKey = "Hindsight.RecordOff";
         // The name of the step a scene gets when capture adopts it changed (#269): a scene opened, or Record turned on.
