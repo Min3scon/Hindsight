@@ -628,8 +628,9 @@ def test_respelled_after_the_first_save():
     print("RESULT ok  spelled anew after the first save", flush=True)
 
 
-def test_a_cache_files_layer_and_a_brushes_icon():
-    """Their paths are "//" again after the slider too: no whole path in the file, no step at the next opening."""
+def test_a_cache_files_layer():
+    """Its paths are "//" again after the slider too: no whole path in the file, no step at the next opening.
+    (A brush's icon was here too: a brush is a tool now, not recorded, so the slider makes none again, #1095.)"""
     t = start()
     f = f"{t}/p/f.blend"
     bpy.ops.wm.save_as_mainfile(filepath=f, compress=False)
@@ -639,21 +640,19 @@ def test_a_cache_files_layer_and_a_brushes_icon():
 
     def add():
         bpy.ops.cachefile.open(filepath=f"{t}/p/tex/c.abc")
-        c, b = D.cache_files[0], D.brushes.new("Br", mode="SCULPT")
-        c.name, c.filepath, c.use_fake_user, b.use_fake_user = "Cache", "//tex/c.abc", True, True
+        c = D.cache_files[0]
+        c.name, c.filepath, c.use_fake_user = "Cache", "//tex/c.abc", True
         c.layers.new(filepath="//tex/l.abc")
-        if hasattr(b, "icon_filepath"):         # (until 4.2)
-            b.use_custom_icon, b.icon_filepath = True, "//tex/a.png"
 
     def gone():
-        D.batch_remove([D.cache_files["Cache"], D.brushes["Br"]])
+        D.batch_remove([D.cache_files["Cache"]])
 
     def seen():
         c = D.cache_files["Cache"]
-        return [q.replace("\\", "/") for q in (c.filepath, c.layers[0].filepath, getattr(D.brushes["Br"], "icon_filepath", "//tex/a.png"))]
+        return [q.replace("\\", "/") for q in (c.filepath, c.layers[0].filepath)]
 
     act(add)
-    n, want = length(), ["//tex/c.abc", "//tex/l.abc", "//tex/a.png"]
+    n, want = length(), ["//tex/c.abc", "//tex/l.abc"]
     assert seen() == want, seen()
     act(gone)
     was = ents()
@@ -682,9 +681,9 @@ def test_a_cache_files_layer_and_a_brushes_icon():
             runtime.global_goto(C, k)
             look()
             assert ents() == was, ("slider", dest, k)
-        assert all(os.path.samefile(bpy.path.abspath(q), t + "/p" + w[1:]) for q, w in zip(seen()[:2 + hasattr(D.brushes["Br"], "icon_filepath")], want)), ("slider", dest, seen())
+        assert all(os.path.samefile(bpy.path.abspath(q), t + "/p" + w[1:]) for q, w in zip(seen(), want)), ("slider", dest, seen())
     no_folder()
-    print("RESULT ok  a layer and an icon", flush=True)
+    print("RESULT ok  a layer", flush=True)
 
 
 def test_another_drive():
@@ -1242,7 +1241,7 @@ if __name__ == "__main__":
     print("RESULT product", runtime.__file__)
     for t in (test_old_file, test_old_file_worked_on_and_undone, test_a_line_cut_short, test_only_what_blender_writes, test_a_library_no_longer_used, test_spelling, test_words_and_modifiers,
               test_other_slashes_and_case, test_from_the_folder_of_no_file, test_respelled_after_the_first_save,
-              test_a_cache_files_layer_and_a_brushes_icon, test_another_drive, test_a_recorded_modifiers_path,
+              test_a_cache_files_layer, test_another_drive, test_a_recorded_modifiers_path,
               test_a_modifiers_file, test_a_damaged_table, test_save_as_elsewhere, test_changed_after_a_save_elsewhere, test_named_whole_in_the_next_file,
               test_another_systems_path, test_no_private_folder, test_our_temporary_file, test_our_temporary_file_multires,
               test_no_question_to_the_disk, test_folder_whose_lower_case_is_longer, test_no_private_note, test_two_blenders, test_image, test_sound, test_clip, test_volume, test_library):
