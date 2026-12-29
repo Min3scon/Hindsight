@@ -152,6 +152,9 @@ def _digest(raw: bytes, blocks: list, info: tuple = ((), {})) -> Digest:
         at = np.minimum(np.searchsorted(keys, words), len(keys) - 1)
         hit = (keys[at] == words) & (words != 0)
         b = _ptr_words(n - hs, info, s)
+        if s in info[1]:            # only a pointer holds an address: memory after the end of an empty name can look like one
+            was, hit = hit, np.zeros(k, bool)
+            hit[b] = was[b]
         words[b[~hit[b]]] = 0
         words[hit] = num[order[at[hit]]]
         size, _p, run, txt = info[1].get(s, (0, (), (), ()))

@@ -505,6 +505,28 @@ def test_digest_leaves_out_what_is_after_the_end_of_a_name():
     assert loose._digest(bytes(raw), blocks, info) != before, "a changed letter kept the digest"
 
 
+def test_digest_reads_an_empty_path_as_empty_whatever_is_after_its_end():
+    """5.0 writes a packed picture's empty path with what was in memory after its end. With the 0 that ends it that can
+    be a block's address: the digest put the block's number there, so the path was no longer empty (#1130)."""
+    from hindsight.bl import multires
+    from hindsight.bl.adapters import loose
+    raw = multires.snapshot_bytes(D.images.new("Digest", 4, 4))
+    hs, so = loose._heads(raw)
+    p = next(p for p, c, _ in multires.blend_blocks(raw) if c == b"IM\0\0")
+    addr = b"\0" + b"\x5A\x3C\x71\x12\x7F" + b"\0\0"        # the picture's block at an address whose first byte is 0
+    raw = bytearray(raw.replace(raw[p + 8:p + 16], addr))
+    blocks = multires.blend_blocks(bytes(raw))
+    info = loose._dna_info(bytes(raw), blocks)
+    texts = info[1][int.from_bytes(raw[p + so:p + so + 4], "little")][3].tolist()
+    at = p + hs + next(a for a, m in texts if m == 1024 and a % 8 == 0)
+    assert raw[at] == 0, "the picture has a path"
+    before = loose._digest(bytes(raw), blocks, info)
+    raw[at:at + 8] = addr
+    assert loose._digest(bytes(raw), blocks, info) == before, "an address after the end of an empty path changed the digest"
+    raw[at] = 4
+    assert loose._digest(bytes(raw), blocks, info) != before, "a path of one letter kept the digest"
+
+
 def test_digest_leaves_out_what_is_after_the_end_of_a_string():
     """4.2 writes a string (an F-Curve's path) as a block of its length rounded up to 4 bytes, what is after
     its end as it was in memory, so an action loaded again read as changed (t1_prop corpus 411076cc4a42):
