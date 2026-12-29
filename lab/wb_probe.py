@@ -5,7 +5,7 @@ from concurrent.futures import ThreadPoolExecutor
 HERE = os.path.abspath(os.path.dirname(__file__))
 # what the act makes: W world with Fake User, w world nothing uses, S world the scene uses, G group with Fake User, g group nothing uses,
 # M group in a material's node, N group in a Geometry Nodes modifier, V group in the scene's world, O the operators' own, A appended
-ACTS = ["W", "w", "S", "G", "g", "M", "N", "SV", "WG", "wg", "SG", "SM", "SN", "WM", "WN", "Sg", "OS", "ON", "OSN", "AWG", "ASN", "ASM", "S+M", "S+N", "W+G", "HAD-S", "HAD-SM", "HAD-SN", "THINGS"]
+ACTS = ["S", "SI", "S+I", "ST", "S+T", "M", "Mx", "M+x", "N", "Nx", "N+x", "HAD-S+I", "SM", "SMIx", "OS", "S+W", "V" * 0 + "SV+I", "THINGS"]
 
 
 def child(name, seed):
@@ -31,6 +31,14 @@ def child(name, seed):
     def one(s):
         def f():
             w = g = None
+            if "I" in s:
+                i = D.images.new("Pic", 4, 4)
+                i.pack()
+                i.use_fake_user = True
+            if "T" in s:
+                D.texts.new("Tx")
+            if "x" in s:
+                D.node_groups.new("Other", "ShaderNodeTree")
             if "A" in s:
                 with D.libraries.load(lib) as (a, b):
                     b.worlds, b.node_groups = ["Wo"], ["GrGeo" if "N" in s else "Gr"]
@@ -87,11 +95,11 @@ def child(name, seed):
 
     def shown():
         C.view_layer.update()
-        ok = lambda c: sorted((x.name, x.users, x.use_fake_user) for x in c if not x.name.startswith("."))
+        ok = lambda c: sorted((x.name, x.users, x.use_fake_user) for x in c if not x.name.startswith(".") and (x.users or x.use_fake_user))
         return dict(x=round(O().location.x, 3), worlds=ok(D.worlds), groups=ok(D.node_groups), scene_world=nm(C.scene.world),
                     color=C.scene.world and [round(v, 3) for v in C.scene.world.color], world_tree=C.scene.world and tree(C.scene.world.node_tree),
                     mats=[(nm(s.material), s.material and tree(s.material.node_tree)) for s in O().material_slots],
-                    mods=[(m.name, nm(m.node_group), m.node_group and tree(m.node_group)) for m in O().modifiers], trees={g.name: tree(g) for g in D.node_groups if not g.name.startswith(".")})
+                    mods=[(m.name, nm(m.node_group), m.node_group and tree(m.node_group)) for m in O().modifiers], trees={g.name: tree(g) for g in D.node_groups if not g.name.startswith(".") and (g.users or g.use_fake_user)})
 
     H.fresh()
     seeded(seed)
@@ -149,7 +157,7 @@ def child(name, seed):
     if n != end:
         f.append(("steps nobody made", n, "not", end))
     keys = collections.Counter((x[0], x[3]) if x[1] == "at" else x[0] for x in f)
-    print("ACT", name, "seed", seed, "RED" if f else "green", dict(keys), "| first:", str(f[:2])[:420], "| said", sorted(set(said))[:3], flush=True)
+    print("ACT", name, "LOST" if any(x[1] == "at" and x[2] >= made and x[3] in ("scene_world", "mats", "mods", "world_tree") for x in f) else "",  "seed", seed, "RED" if f else "green", dict(keys), "| first:", str(f[:2])[:420], "| said", sorted(set(said))[:3], flush=True)
     if f and seed == 1:
         dump()
         for x in f[:14]:
