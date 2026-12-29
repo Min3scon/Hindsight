@@ -767,7 +767,7 @@ def test_a_drag_right_after_a_far_stroke_in_global():
         own, g = steps_of("One")[0] - first, globaltl.global_length(runtime.reg())
         print(f"RESULT {bpy.app.version_string[:3]} a drag right after a far stroke: own {own}, places {g - n}", flush=True)
         assert (own, g) == (1, n + 3), (own, g, n)
-        H.went_back(n, n - 13, after=2, look=read)
+        H.went_back(n, n - 13, after=2, look=lambda: {k: v.tobytes() for k, v in read().items()})
         for i, want in ((n + 2, shown[0]), (n + 3, shown[1]), (n + 2, shown[0])):
             runtime.goto(bpy.context, i)
             H.assert_same(read(), want, f"place {i} of {n + 2}")
