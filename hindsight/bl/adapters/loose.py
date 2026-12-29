@@ -91,12 +91,16 @@ def _loose_mats():
     #1132: and a material something else than a slot uses (a node, a modifier's input): no object records it."""
     from .. import datarec
     kept = lambda i: i.use_fake_user and _unused(i)
-    owned, tracked = material_owner_map(), datarec.tracked_uids()
-    by = {m for m in bpy.data.materials if m.library is None and not _unused(m) and m.as_pointer() not in owned}
-    by = bpy.data.user_map(subset=by) if by else {}
-    # (not one an object that isn't recorded, a custom property of an object, or a brush uses)
-    other = lambda x, m: idmap.uid_of(x) in tracked and m not in x.values() if isinstance(x, bpy.types.Object) else not (hasattr(x, "materials") or isinstance(x, bpy.types.Brush))
-    return [m for m in bpy.data.materials if kept(m) or any(other(x, m) for x in by.get(m, ()))] + [w for w in bpy.data.worlds if kept(w)]
+    fc = idmap.frame_cache()
+    fc = {} if fc is None else fc
+    if "mat_else" not in fc:          # (kept for one recorder frame, as material_owner_map)
+        owned, tracked = material_owner_map(), datarec.tracked_uids()
+        by = {m for m in bpy.data.materials if m.library is None and not _unused(m) and m.as_pointer() not in owned}
+        by = bpy.data.user_map(subset=by) if by else {}
+        # (not one an object that isn't recorded, a custom property of an object, or a brush uses)
+        other = lambda x, m: idmap.uid_of(x) in tracked and m not in x.values() if isinstance(x, bpy.types.Object) else not (hasattr(x, "materials") or isinstance(x, bpy.types.Brush))
+        fc["mat_else"] = {m.as_pointer() for m, us in by.items() if any(other(x, m) for x in us)}
+    return [m for m in bpy.data.materials if kept(m) or m.as_pointer() in fc["mat_else"]] + [w for w in bpy.data.worlds if kept(w)]
 
 
 def _snappable(name, idb) -> bool:
