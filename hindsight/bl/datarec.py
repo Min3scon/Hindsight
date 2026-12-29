@@ -1175,6 +1175,14 @@ def _moves_only(changes: dict) -> list:
             and not (k[1].startswith(_MAT_PATHS) and k[1].split(":", 1)[1].split("|", 1)[0] in slotted)]
 
 
+def _worlds_changed(ch) -> set:
+    """The ids of the World a scene had and of the one it has now, where a change (old, new) of its settings changes it."""
+    if not ch or not all(isinstance(v, dict) for v in ch):
+        return set()         # (Movie Mode stops reading them: no other World)
+    a, b = (((v.get("scene") or {}).get("world") or {}).get("ref") for v in ch)
+    return {a, b} - {None} if a != b else set()
+
+
 _MAT_PATHS = (adapters.MAT_PREFIX, adapters.MATP_PREFIX, adapters.MATA_PREFIX)
 
 
@@ -2196,13 +2204,16 @@ def jump_written(own: bool = True) -> None:
 
 
 _USED: set = set()           # the node groups the materials and groups this jump wrote use
+NOT_HELD = "not held:"
 _GROUPS_IN = weakref.WeakKeyDictionary()       # a step -> the node groups' paths in its records: read once, a step never changes
 
 
 def _groups_in(h, i: int):
     e, K = h.entries[i], adapters.keys
     if (ps := _GROUPS_IN.get(e)) is None and (s := h.step(i) if has_records(e) else ()) is not None:
-        ps = _GROUPS_IN[e] = {p for r in getattr(s, "records", None) or () for p in r.changes if p.startswith((K.NG_PREFIX, K.NGA_PREFIX, K.META_PREFIX))}
+        ps = _GROUPS_IN[e] = {p for r in getattr(s, "records", None) or () for p in r.changes if p.startswith((K.NG_PREFIX, K.NGA_PREFIX, K.META_PREFIX, K.WORLD_PREFIX, K.LWORLD_PREFIX))}
+        # #1131: a World a scene got or gave up in a step that doesn't hold it (made by an older version)
+        ps |= {NOT_HELD + u for r in getattr(s, "records", None) or () for u in _worlds_changed(r.changes.get("settings")) if K.WORLD_PREFIX + u not in ps}
     return ps or ()
 
 
