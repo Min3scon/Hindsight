@@ -9,6 +9,8 @@ what, *a = sys.argv[1:]; W, B = ("HS_W", "HS_ENG"), ("HS_BASE", "HS_BASE_ENG")
 if what == "abc":
     for t in (B, W): go(*t, "km8_abc.py")
 elif what == "table": go(*W, "km8_table.py", a[0])
+elif what == "cam":
+    for t in (B, W): go(*t, "km8_table.py", "-1/4")
 elif what == "open":
     for _ in range(5):
         for t in (B, W): go(*t, "km8_open.py", a[0])

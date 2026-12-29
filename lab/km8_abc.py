@@ -6,7 +6,7 @@ from hindsight.bl import datarec, idmap, runtime
 def load(n):
     s = importlib.util.spec_from_file_location(n, os.environ["HS_W"] + "/tests/" + n + ".py"); m = importlib.util.module_from_spec(s); s.loader.exec_module(m); return m
 m = load("test_bl_keyed_by_hand"); C, D = bpy.context, bpy.data
-say = lambda *a: print("RESULT", bpy.app.version_string[:3], *a)
+say = lambda *a, **k: print("RESULT", bpy.app.version_string[:3], *a, **k)
 say("TREE", hindsight.__file__.replace(chr(92), "/").split("/hindsight/")[0][-12:])
 labels = lambda k: [s[1] for s in m.steps()[k:]]
 def wait(sec):
@@ -21,12 +21,11 @@ for keyed in (True, False):
             for c in list(ob.users_collection): c.objects.unlink(ob)
             col.objects.link(ob); m.timer(); m.frame(9); datarec._RECENT.clear()
             if typed: m.put(idb, path, hand)
-            wait(0.4); datarec._RECENT.clear(); n = len(m.steps()); lay = C.view_layer.layer_collection.children["Out"]
+            wait(0.4) if push else None; datarec._RECENT.clear(); n = len(m.steps()); lay = C.view_layer.layer_collection.children["Out"]
             lay.exclude = True
-            if push: C.view_layer.update(); bpy.ops.ed.undo_push(message="Exclude")
             m.timer(); a = labels(n); m.frame(10); b = labels(n); wait(1.0); c = labels(n)
             lay = C.view_layer.layer_collection.children["Out"]; lay.exclude = False; C.view_layer.update(); wait(0.5)
-            say("a keyed", keyed, "typed", typed, "push", push, "| out:", a, "frame:", b, "1 s:", c, "| in:", labels(n)[len(c):])
+            say("a keyed", keyed, "typed", typed, "waited", push, "| out:", a, "frame:", b, "1 s:", c, "| in:", labels(n)[len(c):])
 idb, path, hand = m.ready(index=0); m.frame(1); n0 = len(m.steps())
 m.put(idb, path, (idb().location.x, 2.5, 0.0)); n = len(m.steps()); m.frame(21); out = [n - n0, m.at(idb, path)]
 for p in (n - 1, n): runtime.goto(C, p); m.timer(); out.append(m.at(idb, path))
