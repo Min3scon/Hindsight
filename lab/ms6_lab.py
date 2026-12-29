@@ -109,25 +109,20 @@ else:
             o = q.stdout + q.stderr
             open(f"{os.environ['HS_OUT']}/files-{seed}.txt", "w", encoding="utf-8").write(o)
             print("RESULT test file, hash seed", seed, [l.strip()[:170] for l in o.splitlines() if re.match(r"\s*(ok|FAIL|PASS|passed|\d+ passed)", l)] or o[-400:], flush=True)
-    if mode == "rest" and V[:3] in ("4.5", "5.0"):
+    if mode == "rest" and 0:
         N = tree("53dbe7758e1bde1c26d935edae972b619155e485")
         for t, e in ((N, ENG), (B, BENG), (W, ENG)):
             if t != W: shutil.copy(f"{W}/{T}", f"{t}/{T}")
             if not os.path.exists(t + "/tests/test_bl_evening_rest.py"): shutil.copy(f"{W}/tests/test_bl_evening_rest.py", t + "/tests/")
             for prev in ("quiet", "drawn"):
                 print("RESULT tree", {N: "53dbe775", B: "bd63d2a9", W: "the cure"}[t], *run([ME, "child-packed", prev], t, e, 611), sep="\n", flush=True)
-    if mode == "rest" and V[:3] in ("5.3", "4.2"):
+    if mode == "rest" and 0:
         for k in range(3):
             for t, e in ((B, BENG), (W, ENG)):
                 print(*run([HERE + "/ms5_1107.py", "drawn"], t, e, 101 + 37 * k), sep="\n", flush=True)
                 print(*run([HERE + "/ms5_1107.py", "plain"], t, e, 101 + 37 * k), sep="\n", flush=True)
     if mode == "rest":
-        b2, eng2, z = tree("e6a8248079c736a24017e444e4302c1b051ae57d"), tempfile.mkdtemp(), tempfile.mkdtemp()
-        subprocess.run(["curl", "-sSfL", "-o", z + "/b.zip", sys.argv[2]], check=True)
-        subprocess.run(["unzip", "-q", z + "/b.zip", "-d", z], check=True)
-        whl = [os.path.join(r, f) for r, _, fs in os.walk(z) for f in fs if f.endswith(".whl") and "manylinux" in f and "x86_64" in f]
-        print("RESULT beta 2's own wheel", [os.path.basename(x) for x in whl], flush=True)
-        subprocess.run(["unzip", "-q", whl[0], "-d", eng2], check=True)
+        b2, eng2 = tree("e6a8248079c736a24017e444e4302c1b051ae57d"), tempfile.mkdtemp()     # (beta 2 has no engine of its own)
         for at in ("build", "build-mid"):
             f = tempfile.mkdtemp()
             print("RESULT ==", at, *run([ME, "child-beta", at, f], b2, eng2, 71), *run([ME, "child-beta", "open", f], W, ENG, 72), sep="\n", flush=True)
