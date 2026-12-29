@@ -177,6 +177,14 @@ def test_keyed_world():
     copied(lambda: setattr(C.scene, "world", copy_of(D.worlds, "Sky")), 13, before=keyed_in("worlds", "Sky"))
 
 
+def test_keyed_world_with_fake_user():
+    def use():
+        w = copy_of(D.worlds, "Sky")
+        w.use_fake_user = True
+        C.scene.world = w
+    copied(use, 13, before=keyed_in("worlds", "Sky"))
+
+
 def test_material():
     copied(lambda: setattr(D.objects["O"].material_slots[0], "material", copy_of(D.materials, "Paint")), 6)
 
