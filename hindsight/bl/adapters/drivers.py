@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import contextlib
+
+import bpy
 from .keys import ANIMATED
 
 
@@ -69,6 +71,15 @@ def with_current(v, cur):
     return [c if x == ANIMATED else x for x, c in zip(v, cur)] if isinstance(v, list) and ANIMATED in v else v
 
 
+_LENS = ("Camera", "angle", "angle_x", "angle_y")
+_NAMES = {      # a keyed name -> the RNA type where Blender has other names for the same number, and these
+    "lens": _LENS, "sensor_width": _LENS, "sensor_height": _LENS, "sensor_fit": _LENS,
+    "width": ("BevelModifier", "width_pct"), "width_pct": ("BevelModifier", "width"),
+    "angle": ("SimpleDeformModifier", "factor"), "factor": ("SimpleDeformModifier", "angle"),
+    "mute": ("Constraint", "enabled"), "enabled": ("Constraint", "mute"),
+    "mix_mode": ("CopyRotationConstraint", "use_offset"), "use_offset": ("CopyRotationConstraint", "mix_mode")}
+
+
 def animated_slots(idb) -> dict:
     """RNA path -> the array indices an animation, an NLA strip or a driver sets on this datablock
     (muted F-curves, groups, tracks and strips and muted or invalid drivers set nothing)."""
@@ -93,6 +104,11 @@ def animated_slots(idb) -> dict:
                 for f in _fcurves(strip.action, getattr(strip, "action_slot", None)):
                     if _live(f):
                         add(f)
+    for p in [p for p in out if p.rpartition(".")[2] in _NAMES]:
+        head, dot, name = p.rpartition(".")
+        with contextlib.suppress(Exception):            # its owner is gone
+            if isinstance(idb.path_resolve(head) if head else idb, getattr(bpy.types, _NAMES[name][0])):
+                out.update((head + dot + other, out[p]) for other in _NAMES[name][1:])
     return out
 
 
