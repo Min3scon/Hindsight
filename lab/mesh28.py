@@ -1,4 +1,4 @@
-# mesh28.py I/N [ACT,ACT] : the 28 acts of mesh-design section 5 on three trees (bd63d2a9, 000ad506, ours); one process per act. NOT YET RUN ONCE.
+# mesh28.py I/N [ACT,ACT] : the 28 acts of mesh-design section 5 on three trees (bd63d2a9, acc7d7cc = stage 0, ours); one process per act.
 # RESULT line: tree act glob|own plain|reopen right|WRONG|ERROR why
 # ops: s:E stroke  S:E smooth  t:E:B take B's mesh  T:E:n take the mesh named n  d:C linked duplicate of E  u:C single user  x:E delete  c:E new datablock
 #      m:C modifier applied  e:E points added in Edit Mode  g:N slider (-1 = one back)  a:E active  z Ctrl+Z  r redo  f save + reopen  F the same, but all before it by bd63d2a9
@@ -10,8 +10,8 @@ ACTS = {1: "s:E t:E:B s:E s:E", 2: "s:E t:E:B x:B s:E", 3: "s:E t:E:B x:B s:E", 
         25: "s:E T:E:n s:E F s:E", 26: "s:B s:E t:E:B s:E s:B F", 27: "d:C s:E x:E g:-1 s:C", 28: "s:E t:E:B s:E s:E"}
 if len(sys.argv) < 5:
     k, n = map(int, sys.argv[1].split("/")); W, B = os.environ["HS_W"], os.environ["HS_BASE"]; trees = {"ours": (W, os.environ["HS_ENG"])}
-    for s in ("bd63d2a998", "000ad50600") if 0 else ("bd63d2a9", "000ad506"):      # shas.txt in keep-short has the full ones: git fetch needs FULL shas
-        full = next((l.strip() for l in open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "mb_shas.txt")) if l.startswith(s)), s); t = os.path.join(os.path.dirname(W), "t_" + s)
+    for s in ("bd63d2a9", "acc7d7cc"):      # shas.txt in keep-short has the full ones: git fetch needs FULL shas
+        full = next((l.strip() for l in open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "mb1_shas.txt")) if l.startswith(s)), s); t = os.path.join(os.path.dirname(W), "t_" + s)
         for a in (("fetch", "-q", "--depth", "1", "origin", full), ("worktree", "add", "-q", "--detach", t, full)): subprocess.run(["git", "-C", W, *a], check=True)
         trees[s] = (t, os.environ["HS_BASE_ENG" if s == "bd63d2a9" else "HS_ENG"])
     todo = [(a, g, f) for a in ACTS for g in ("glob", "own") for f in ("plain", "reopen") if not (a == 2 and g == "own" or a in (3,) and g == "glob" or a == 27 and g == "own")]
@@ -35,12 +35,16 @@ class Objects:      # bpy.data.objects read anew each time: a file load frees th
     def __iter__(s): return iter(bpy.data.objects)
 C, O, glob, pic, went = bpy.context, Objects(), g == "glob", {}, [None]
 def timer(): C.view_layer.update(); runtime._tick_once(); datarec.tick(); C.view_layer.update()
-def pos(): i = runtime.scrub_info(C); return i["pos"], i["len"]
+def pos(): i = runtime.scrub_info(C); return (i["pos"], i["len"]) if i else (0, 0)      # Global off: no history before the first step
 def rows(): return {(h.uid, e.seq): (e.target, repr(e.meta.get("label"))) for h in runtime.reg().all() for e in h.entries}
 def look():
     obs = [o for o in O if o.type == "MESH"] if glob else [C.object]
-    return {o.name: (len(o.data.vertices), hashlib.md5(b"".join(k.encode() + v.tobytes() for k, v in sorted(H.snapshot(o).items()))).hexdigest()[:6],
+    return {o.name: (len(o.data.vertices), {k: hashlib.md5(v.tobytes()).hexdigest()[:4] for k, v in sorted(H.snapshot(o).items())},
                      sorted(x.name for x in O if x.data == o.data) if glob else 0) for o in obs}
+def differ(now, then):
+    if set(now) != set(then): return f"objects {sorted(now)} not {sorted(then)}"
+    return "; ".join(f"{o}: " + (f"{a[0]} points not {b[0]}" if a[0] != b[0] else ",".join(f"{k} {a[1].get(k)} not {b[1].get(k)}" for k in sorted(set(a[1]) | set(b[1])) if a[1].get(k) != b[1].get(k)) or f"users {a[2]} not {b[2]}")
+                     for o in sorted(now) for a, b in [(now[o], then[o])] if a != b)
 def active(o):
     C.view_layer.objects.active = o
     for x in C.view_layer.objects: x.select_set(x == o)
@@ -73,7 +77,7 @@ def walk(tag):
         try: runtime.goto(C, q); timer()
         except Exception as e: bad.append(f"{tag} ERR at {q} {e!r:.80} {[z.name for z in traceback.extract_tb(e.__traceback__)][-3:]}"); continue
         if pos()[0] != q: bad.append(f"{tag} stops {pos()} not {q}")
-        elif q in pic and pic[q] is not None and look() != pic[q]: bad.append(f"{tag} at {q} {look()} not {pic[q]}")
+        elif q in pic and pic[q] is not None and look() != pic[q]: bad.append(f"{tag} at {q} {differ(look(), pic[q])}")
     if rows() != before: bad.append(f"{tag} steps gone {sorted(set(before) - set(rows()))} new {sorted(set(rows()) - set(before))}")
     return bad
 try:
