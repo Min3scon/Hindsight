@@ -2859,7 +2859,7 @@ def _plays_alone(h, uid, lo: int, hi: int) -> bool:
 def _play_alone(h, uid, st, a: int, b: int) -> None:
     """Take st, uid's mesh at position a of h, to position b."""
     order = range(a, b) if b > a else range(a - 1, b - 1, -1)
-    if h.cross(order, {uid: st}, None, {}) < len(order) or not meshio.adds_up(st.counts, st.arrays):
+    if h.cross(order, {uid: st}, None, {}, {}, {h.entries[i].of: st.body for i in order}) < len(order) or not meshio.adds_up(st.counts, st.arrays):
         raise ValueError("a recorded mesh doesn't add up")
 
 
@@ -2945,7 +2945,7 @@ def _wall_off(h, uid) -> int:
         return 0
     lo = h.reach()[0]
     n = len(h.entries) - lo
-    step = Step(seq=_REG.new_seq(), label=OUTSIDE_WALL_LABEL, mode="OBJECT", target=uid, time=time.time(), kind=TOPO)
+    step = Step(seq=_REG.new_seq(), label=OUTSIDE_WALL_LABEL, mode="OBJECT", target=uid, time=time.time(), kind=TOPO, extra={"of": mesh_of(uid)})
     _append_outside(h, Entry(blob=with_encoding(step_to_bytes(step, JOURNAL_CODEC, 0), WALL), meta=step.meta()))
     h.unknown += 1
     if h.morph_target is not None:         # it is behind the wall

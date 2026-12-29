@@ -8,7 +8,7 @@ ACTS = {1: "s:E t:E:B s:E s:E", 2: "s:E t:E:B x:B s:E", 3: "s:E t:E:B x:B s:E", 
         14: "d:C u:C z s:C", 15: "d:C u:C z r s:C", 16: "s:E t:E:B s:E z z s:E", 17: "s:E T:E:n f g:0", 18: "s:E t:E:B g:-1 f s:E", 19: "s:E t:E:B s:E T:E:e s:E",
         20: "s:B t:E:B s:E s:B s:E s:B a:E g:-2", 21: "s:B t:E:B s:E s:B s:E s:B a:E g:-2 s:B", 22: "s:E c:E s:E", 23: "d:C m:C g:-1", 24: "d:C e:E a:C",
         25: "s:E T:E:n s:E F s:E", 26: "s:B s:E t:E:B s:E s:B F", 27: "d:C s:E x:E g:-1 s:C", 28: "s:E t:E:B s:E s:E"}
-FLAGS = sys.argv[3] if len(sys.argv) == 4 else os.environ.get('M28', '')     # op: a change ends as an operator does (finish_operation), dbg, ours: our tree alone
+FLAGS = sys.argv[3] if len(sys.argv) == 4 else os.environ.get('M28', '')     # dbg, ours: our tree alone
 if len(sys.argv) < 5:
     os.environ['M28'] = FLAGS
     if 'dbg' in FLAGS: os.environ['DBG'] = '1'
@@ -55,7 +55,7 @@ def active(o):
 def note(label, o=None):
     if o: active(o)
     old = went[0]
-    C.view_layer.update(); datarec.finish_operation(label) if 'op' in FLAGS else datarec.commit(label); timer(); bpy.ops.ed.undo_push(message=label)
+    C.view_layer.update(); datarec.finish_operation(label); timer(); bpy.ops.ed.undo_push(message=label)
     p, n = pos()
     if old and old[2] == key() and old[0] < old[1] and p > old[1]: pic[key(), old[1] + 1] = pic.get((key(), old[0]))      # the Back shows the place it goes back to
     pic[key(), p] = look(); went[0] = (p, n, key())
@@ -80,7 +80,7 @@ def dbg(q):
 def dbgrows():
     if os.environ.get("DBG"):
         for h in runtime.reg().all():
-            for i, e in enumerate(h.entries): s = h.step(i); print("ROW", h.uid[:4], i + 1, "of", (e.of or "-")[:4], s.kind, s.label, [d.key[:14] for d in s.deltas or ()], [str(p) + str([str(v)[:8] for v in ch]) for r in s.records for p, ch in r.changes.items() if p in ("data", "exists")], {k: (v if not isinstance(v, dict) else [x[:6] for x in v]) for k, v in (s.extra or {}).items() if k != "of"})
+            for i, e in enumerate(h.entries): s = h.step(i); print("ROW", h.uid[:4], i + 1, "of", (getattr(e, "of", None) or "-")[:4], s.kind, s.label, [d.key[:14] for d in s.deltas or ()], [str(p) + str([str(v)[:8] for v in ch]) for r in s.records for p, ch in r.changes.items() if p in ("data", "exists")], {k: (v if not isinstance(v, dict) else [x[:6] for x in v]) for k, v in (s.extra or {}).items() if k != "of"})
 def walk(tag):
     dbgrows()
     before, (p0, n), bad = rows(), pos(), []
