@@ -94,9 +94,9 @@ def _loose_mats():
     owned, tracked = material_owner_map(), datarec.tracked_uids()
     by = {m for m in bpy.data.materials if m.library is None and not _unused(m) and m.as_pointer() not in owned}
     by = bpy.data.user_map(subset=by) if by else {}
-    # (not one an object that isn't recorded, or a brush, uses)
-    other = lambda x: idmap.uid_of(x) in tracked if isinstance(x, bpy.types.Object) else not (hasattr(x, "materials") or isinstance(x, bpy.types.Brush))
-    return [m for m in bpy.data.materials if kept(m) or any(map(other, by.get(m, ())))] + [w for w in bpy.data.worlds if kept(w)]
+    # (not one an object that isn't recorded, a custom property of an object, or a brush uses)
+    other = lambda x, m: idmap.uid_of(x) in tracked and m not in x.values() if isinstance(x, bpy.types.Object) else not (hasattr(x, "materials") or isinstance(x, bpy.types.Brush))
+    return [m for m in bpy.data.materials if kept(m) or any(other(x, m) for x in by.get(m, ()))] + [w for w in bpy.data.worlds if kept(w)]
 
 
 def _snappable(name, idb) -> bool:

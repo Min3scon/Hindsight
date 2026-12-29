@@ -79,7 +79,8 @@ class SceneAdapter(Adapter):
                     write_anim_of(ng, v)
         _queue_loose_removals(idb, values)        # D152: what was made since goes after the jump
         for path, v in values.items():
-            if v is MISSING and path.startswith(WORLD_PREFIX):       # #1131: a World made with this scene's use of it: a Fake User would keep it
+            if v is MISSING and path.startswith(WORLD_PREFIX) and getattr(idmap.find(path[len(WORLD_PREFIX):]), "use_fake_user", False):
+                # #1131: a World made with this scene's use of it, that a Fake User would keep (without one Blender leaves it out of the save)
                 _LOOSE_GONE.setdefault(path[len(WORLD_PREFIX):], "lw")
         if COMP_TREE in values and isinstance(values[COMP_TREE], dict) and getattr(idb, "node_tree", None) is not None:
             try:
