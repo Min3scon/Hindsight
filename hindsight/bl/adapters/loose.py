@@ -15,7 +15,7 @@ from .core import HELD, SHOWN, keep_paint, note_name, refused, set_aside, take_a
 from .idprops import _ID_EMPTY4, _ID_EMPTY5, id_props, write_id_props
 from .keys import (
     COLL_NAMES, DNA_PREFIX, IDPROPS_KEY, INV_GROUPS, INV_LOOSE, LMAT_PREFIX, LOOSE_PREFIXES, LPROPS_PREFIX,
-    LWORLD_PREFIX, META_PREFIX, NG_PREFIX, SNAP_PREFIX, SYSPROPS_KEY, TEXT_PREFIX, _MAT_CACHE, _TOOLS, tools)
+    LWORLD_PREFIX, MAT_PREFIX, META_PREFIX, NG_PREFIX, SNAP_PREFIX, SYSPROPS_KEY, TEXT_PREFIX, WORLD_PREFIX, _MAT_CACHE, _TOOLS, tools)
 from .materials import group_owner_map, material_owner_map, write_material
 from .snapdigest import state_of, take_state, _DINFO, _digest, _dna_digest, _dna_info, _heads  # noqa: F401 (tests)
 
@@ -405,6 +405,7 @@ def write_loose(path: str, v) -> None:
 
 _LOOSE_COLL = {"tx": "texts", "lm": "materials", "lw": "worlds", "ng": "node_groups"}
 _LOOSE_REC = {"tx": TEXT_PREFIX, "lm": LMAT_PREFIX, "lw": LWORLD_PREFIX, "ng": NG_PREFIX}
+_OWNED_REC = {"lm": MAT_PREFIX, "lw": WORLD_PREFIX}      # the same, recorded with the object or scene that uses it
 _LOOSE_GONE: dict = {}      # uid -> kind: made after the position a jump went to; removed when the jump is done
 
 
@@ -442,6 +443,8 @@ def _make_loose_again(values: dict, recorded=None) -> None:
                 note_name(idb, meta[1])
                 if meta[2]:
                     idb.use_fake_user = True
+                if kind in ("lm", "lw") and v.get("tree") is not None and idb.node_tree is None:
+                    idb.use_nodes = True              # Blender 4.2: a new one has no node tree
             except Exception as e:
                 refused(("loose_new", kind, str(e)), f"could not make {meta[1]} again: {e}", e)
     _snapshots_back(values, recorded)
@@ -560,8 +563,9 @@ def flush_loose_removals() -> bool:
             if kind in _OFF_SCENE and not idb.use_fake_user and (kind != "collections" or uid in COLL_NAMES):
                 continue          # D174: object data with no user isn't recorded (Blender drops it at save);
                                   # D175: nor a collection a scene held (the tree writer unlinks, never removes)
-            if kind == "ng" and NG_PREFIX + uid not in (steps := steps or datarec.group_steps(True)):
-                continue          # #892: no step could make it again
+            if kind in _LOOSE_REC and (datarec.NOT_HELD + uid in (steps := steps or datarec.group_steps(True))
+                                       or not {_LOOSE_REC[kind] + uid, _OWNED_REC.get(kind, "") + uid} & steps.keys()):
+                continue          # #892, #1131: no step could make it again
             if kind in ("actions", "lm") and ((inv := _recorded_loose()) is None or uid in inv):
                 continue          # D162: data nothing uses where the jump went (or no inventory recorded)
             if kind == "actions":
