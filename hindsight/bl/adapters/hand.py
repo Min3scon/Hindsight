@@ -87,6 +87,8 @@ def _look(idb) -> tuple:
 
 def take(idb, uid: str, held: dict, others=()):
     """(held, typed now) if a hand changed a keyed value since the last look, or if another change (others) takes it along."""
+    if NOTE[0] is True:         # a file is being opened: what was typed before it was saved is in its list already
+        return None
     evaluated, slots = _look(idb)
     plays, was, before, stood = LOOKED.get(uid, (PLAYS[0], True, held, {}))
     typed = {s: v for s, (_x, _p, _i, v, c) in slots.items() if v != c and (was or s in before or stood.get(s) != v)}  # (hidden: not played)
