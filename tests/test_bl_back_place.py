@@ -164,6 +164,28 @@ def test_a_move_that_ctrl_z_took_back_is_not_there_at_the_end():
     assert not bad, bad[:4]
 
 
+def new_scene(o): bpy.data.scenes.new("T1").hindsight.use_global = True
+def add_in_it(o): bpy.data.scenes["T1"].collection.objects.link(bpy.data.objects.new("TB", o.data.copy()))
+def delete_scene(o): bpy.data.scenes.remove(bpy.data.scenes["T1"])
+
+
+def test_a_scene_made_as_the_first_act_is_recorded():
+    """Recording begins and the very first act is a new scene: the scene and what is done in it are steps"""
+    p = Play(True)
+    for a in ((new_scene,), (add_in_it,), ("move", 1, "TB")): p.on(*a)
+    bad = p.done("first scene")
+    assert not bad, bad[:4]
+
+
+def test_a_scene_that_ctrl_z_brought_back_is_there_at_the_end():
+    """#1122: a scene with an object, deleted, a move, Ctrl+Z twice, work in it: it is there at the end with what is in it"""
+    p = Play(True)
+    for a in ((new_scene,), (add_in_it,), (delete_scene,), ("move", 1, "KB")): p.on(*a)
+    p.undo(); p.undo(); p.on("move", 2, "TB"); p.on("stroke", 3)
+    bad = p.done("scene")
+    assert not bad, bad[:4]
+
+
 def sculpted(glob, cancel=False):
     """1 2 3, back to 1, 4; at the Back once more, 5. cancel: 3 takes 2 away again. What each place shows."""
     H.fresh(); C.scene.hindsight.use_global = glob
@@ -489,6 +511,8 @@ def test_a_back_over_a_change_of_mesh_after_a_reopen():
 
 H.run(test_a_change_in_object_mode_right_after_going_back_over_a_change_of_mesh)
 H.run(test_a_move_that_ctrl_z_took_back_is_not_there_at_the_end)
+H.run(test_a_scene_made_as_the_first_act_is_recorded)
+H.run(test_a_scene_that_ctrl_z_brought_back_is_there_at_the_end)
 H.run(test_a_change_while_back_before_another_mesh)
 H.run(test_a_back_over_a_change_of_mesh_after_a_reopen)
 H.run(test_a_change_while_back_before_a_mesh_of_its_own)

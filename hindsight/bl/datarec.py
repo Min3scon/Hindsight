@@ -922,6 +922,8 @@ def tick(flush: bool = False) -> None:
     if not idle:
         adapters.objects.note_unheld(_rt()._GEN[0])
         check_exclusion()
+        if _SCENES_SEEN[0] is None and any(map(is_tracked, bpy.data.scenes)):
+            _scenes_made([])        # the scenes there are when recording begins: the person's first act may be a new one
     marker = _ops_marker()
     # an operator ending adds itself to the list; a list that only got emptied is the undo step a UI
     # drag or click pushed (Blender clears the list then): no operation ended, the settle path records it
