@@ -6,6 +6,7 @@ if sys.argv[1] == "price": CASES = ("price200", "price5000") * 5
 W, B = os.environ["HS_W"], os.environ.get("HS_BASE")
 if sys.argv[1] in ("all", "price"):
     s = sys.argv[2]
+    CASES = sys.argv[3:] or CASES
     for c in CASES:
         for t, w, eng in (("ours", W, os.environ["HS_ENG"]), ("base", B, os.environ["HS_BASE_ENG"])):
             e = dict(os.environ, SAT_TREE=w, PYTHONPATH=w + os.pathsep + eng, PYTHONHASHSEED=s, BROWSER="true", BLENDER_USER_RESOURCES=os.path.abspath("r"))

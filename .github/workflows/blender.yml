@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include: [{"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 0, "args": "all 7"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 1, "args": "all 23"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 0, "args": "all 7"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 1, "args": "all 23"}]
+        include: [{"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 0, "args": "price 7"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 1, "args": "all 7"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 2, "args": "all 23"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 0, "args": "price 7"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 1, "args": "all 7"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 2, "args": "all 23"}]
     env:
       PIP_DISABLE_PIP_VERSION_CHECK: "1"
       PYTHONHASHSEED: "${{ github.run_number }}${{ strategy.job-index }}"  # another order in every job (0 hid the rig fault from 84 repeats, 27 Dec)
@@ -26,9 +26,9 @@ jobs:
       - uses: actions/checkout@v4
         with: {sparse-checkout: lab, persist-credentials: false}
       - uses: actions/checkout@v4
-        with: {ref: "155fcabe8f9b410bac8a2b9138af22ec823ddac6", path: product, persist-credentials: false}
+        with: {ref: "7b2ae37b606169b68b96130438f7cdd9c95f2aba", path: product, persist-credentials: false}
       - uses: actions/checkout@v4
-        with: {ref: "8e61aef5e15abeb55fa798f780c19cd9eed469bb", path: base, persist-credentials: false}
+        with: {ref: "1c69999628b96938f368532c993833adc552d654", path: base, persist-credentials: false}
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.py }}

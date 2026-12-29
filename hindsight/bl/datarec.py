@@ -953,11 +953,11 @@ def tick(flush: bool = False) -> None:
         return
     idle = not any_tracked()
     if idle:
-        _SCENES_SEEN[:] = None, None    # nothing is recorded: a scene made now is no making
+        _SCENES_SEEN[1] = None      # look again when recording goes on
     else:
         adapters.objects.note_unheld(_rt()._GEN[0])
         check_exclusion()
-        if _SCENES_SEEN[0] is None and _SCENES_SEEN[1] != len(bpy.data.scenes):
+        if _SCENES_SEEN[1] != len(bpy.data.scenes):
             _scenes_there()             # recording began without a switch, or a jump or Ctrl+Z brought a scene back
     marker = _ops_marker()
     # an operator ending adds itself to the list; a list that only got emptied is the undo step a UI
