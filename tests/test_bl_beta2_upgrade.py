@@ -364,6 +364,25 @@ def test_a_newer_hindsights_folder_stays_pointed_at():
             assert fh.read() == newer, f"{what}: the newer Hindsight's folder was written"
 
 
+def test_old_steps_are_told_which_mesh_they_are_of():
+    from hindsight.bl import datarec
+    from hindsight.core.history import History
+    from hindsight.core.types import DATA, DELTA, DataChange, Entry, Step
+    h = History("u")
+    for kind, extra, move in ((DELTA, {}, None),
+                              (DELTA, {"mesh": datarec.LEFT}, ("e", "b")),      # its mesh step is of the mesh it leaves
+                              (DATA, {"mesh": "switched"}, None), (DELTA, {}, None),
+                              (DATA, {"mesh": "changed"}, ("b", "c")), (DELTA, {}, None),
+                              (DATA, {"mesh": "switched", "op": 8}, None),      # before its operation's change of mesh
+                              (DATA, {"mesh": "changed"}, ("c", "d")), (DELTA, {}, None), (DELTA, {"of": "own"}, None)):
+        h.entries.append(Entry(Step(seq=len(h) + 1, label="", mode="OBJECT", target="u", time=0.0, kind=kind, extra=extra,
+                                    records=[DataChange("rna", "u", {"data": move})] if move else [])))
+    before = [repr(e.meta) for e in h.entries]
+    datarec.stamp_old(h, {})
+    assert [e.of for e in h.entries] == ["e", "e", "b", "b", None, "c", "d", None, "d", "own"], [e.of for e in h.entries]
+    assert [repr(e.meta) for e in h.entries] == before      # what a save writes is as it was
+
+
 if __name__ == "__main__":
     try:
         for t in (test_history_folder_file, test_history_inside_the_blend, test_saved_both_ways,

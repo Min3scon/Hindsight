@@ -471,6 +471,36 @@ def is_switch(meta) -> bool:
     return (meta.get("extra") or {}).get("mesh") == "switched"
 
 
+def stamp_old(h, saved: dict) -> None:
+    """An older file's steps that hold shape don't name their mesh: worked out once at load, in memory only (Entry.stamp),
+    from the changes of mesh in the history, or without one from the mesh used at the save. A step nobody can tell the
+    mesh of stays without."""
+    es = h.entries
+    for u in dict.fromkeys(e.target for e in es if e.of is None and (e.kind != DATA or is_switch(e.meta))):
+        mine = [(i, e, (e.meta.get("extra") or {}).get("mesh")) for i, e in enumerate(es) if e.target == u]
+        moves = {}          # place -> (mesh before, mesh after)
+        for i, e, m in mine:
+            # (a switch holds two whole meshes, and a change of mesh only as a "Back to step N")
+            step = h.step(i) if m and (not is_switch(e.meta) or "back" in e.meta["extra"]) else None
+            for rec in step.records if step is not None else ():
+                if rec.target == u and rec.adapter == "rna" and "data" in rec.changes:
+                    moves[i] = rec.changes["data"]
+        rec = saved.get(u)
+        now = next((v for a, p, v in (rec.get("values") or () if isinstance(rec, dict) else ()) if (a, p) == ("rna", "data")), None)
+        me = getattr(idmap.find(u), "data", None)
+        uses = next(iter(moves.values()), (now or (idmap.claim(me) if isinstance(me, bpy.types.Mesh) else None),))[0]
+        for i, e, m in mine:
+            was, switch = uses, is_switch(e.meta)
+            if i in moves:
+                uses = moves[i][1]
+            elif m and not switch:
+                uses = None             # a change of mesh that can't be read
+            if e.of is None and (e.kind != DATA or switch):
+                # a switch can stand right before its operation's change of mesh (D231)
+                of = was if m == LEFT else next((v[1] for j, v in moves.items() if j > i and _switch_of(h, i, j)), uses) if switch else uses
+                e.stamp = of if isinstance(of, str) else None
+
+
 def next_switch(h, uid: str, i: int):
     """#157: the place at or after i of the step that switches uid's mesh state, when uid's next mesh step is one (so
     its mesh steps before i are of the mesh it used before a change of mesh), else None. One that can't be read counts"""
