@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include: [{"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 0, "args": "probe"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 1, "args": "acts"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 2, "args": "old"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 0, "args": "probe"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 1, "args": "acts"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 2, "args": "old"}]
+        include: [{"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 0, "args": "probe"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 1, "args": "acts"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 2, "args": "tests test_bl_group_jumps.py test_bl_movie_off_steps.py test_bl_node_group_back.py test_bl_steps_stay.py test_bl_t1_file_datablocks.py test_bl_t1_loose_data.py test_bl_t1_scene_settings.py"}, {"version": "5.2", "bpy": "5.2.*", "py": "3.13", "n": 0, "args": "probe"}, {"version": "5.2", "bpy": "5.2.*", "py": "3.13", "n": 1, "args": "acts"}, {"version": "5.2", "bpy": "5.2.*", "py": "3.13", "n": 2, "args": "tests test_bl_group_jumps.py test_bl_movie_off_steps.py test_bl_node_group_back.py test_bl_steps_stay.py test_bl_t1_file_datablocks.py test_bl_t1_loose_data.py test_bl_t1_scene_settings.py"}, {"version": "5.1", "bpy": "5.1.*", "py": "3.13", "n": 0, "args": "probe"}, {"version": "5.1", "bpy": "5.1.*", "py": "3.13", "n": 1, "args": "acts"}, {"version": "5.1", "bpy": "5.1.*", "py": "3.13", "n": 2, "args": "tests test_bl_group_jumps.py test_bl_movie_off_steps.py test_bl_node_group_back.py test_bl_steps_stay.py test_bl_t1_file_datablocks.py test_bl_t1_loose_data.py test_bl_t1_scene_settings.py"}, {"version": "5.0", "bpy": "5.0.*", "py": "3.11", "n": 0, "args": "probe"}, {"version": "5.0", "bpy": "5.0.*", "py": "3.11", "n": 1, "args": "acts"}, {"version": "5.0", "bpy": "5.0.*", "py": "3.11", "n": 2, "args": "tests test_bl_group_jumps.py test_bl_movie_off_steps.py test_bl_node_group_back.py test_bl_steps_stay.py test_bl_t1_file_datablocks.py test_bl_t1_loose_data.py test_bl_t1_scene_settings.py"}, {"version": "4.5", "bpy": "4.5.*", "py": "3.11", "n": 0, "args": "probe"}, {"version": "4.5", "bpy": "4.5.*", "py": "3.11", "n": 1, "args": "acts"}, {"version": "4.5", "bpy": "4.5.*", "py": "3.11", "n": 2, "args": "tests test_bl_group_jumps.py test_bl_movie_off_steps.py test_bl_node_group_back.py test_bl_steps_stay.py test_bl_t1_file_datablocks.py test_bl_t1_loose_data.py test_bl_t1_scene_settings.py"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 0, "args": "probe"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 1, "args": "acts"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 2, "args": "tests test_bl_group_jumps.py test_bl_movie_off_steps.py test_bl_node_group_back.py test_bl_steps_stay.py test_bl_t1_file_datablocks.py test_bl_t1_loose_data.py test_bl_t1_scene_settings.py"}]
     env:
       PIP_DISABLE_PIP_VERSION_CHECK: "1"
       PYTHONHASHSEED: "${{ github.run_number }}${{ strategy.job-index }}"  # another order in every job (0 hid the rig fault from 84 repeats, 27 Dec)
@@ -26,9 +26,9 @@ jobs:
       - uses: actions/checkout@v4
         with: {sparse-checkout: lab, persist-credentials: false}
       - uses: actions/checkout@v4
-        with: {ref: "929e71fba38032e6724e08f45a3b05237f87887d", path: product, persist-credentials: false}
+        with: {ref: "dfe7a503c4c5b1bf864b768fbc95e61ac061f517", path: product, persist-credentials: false}
       - uses: actions/checkout@v4
-        with: {ref: "fa4a4050ac1e8d8a406ccd52e245159bf4ee6415", path: base, persist-credentials: false}
+        with: {ref: "bd63d2a904b12e1a22dbe6c9263dc3b62904e39d", path: base, persist-credentials: false}
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.py }}

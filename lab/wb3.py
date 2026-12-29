@@ -4,7 +4,7 @@ from concurrent.futures import ThreadPoolExecutor
 HERE = os.path.abspath(os.path.dirname(__file__))
 ME = os.path.abspath(__file__)
 P, B = (os.environ.get("HS_W"), os.environ.get("HS_ENG")), (os.environ.get("HS_BASE"), os.environ.get("HS_BASE_ENG"))
-PROBE = ["fake:with Fake User", "anim"]
+PROBE = ["anim"]
 KINDS = ["mat by node", "mat by modifier", "node group", "image", "light", "light swapped", "action", "action given", "mat by slot"]
 
 
@@ -93,12 +93,12 @@ def child(a):
             s.keyframe_insert("gravity", index=0, frame=f)
             o.location.y = v
             o.keyframe_insert("location", index=1, frame=f)
-        s.render.driver_add("resolution_percentage").driver.expression = "frame + 10"
+        s.driver_add("gravity", 1).driver.expression = "frame + 10"
         s["q"] = 0.0
         s.driver_add('["q"]').driver.expression = "frame * 2"
         s.frame_set(1)
         begin()
-        now = lambda: (s.frame_current, round(s["p"], 2), round(s["q"], 2), round(s.gravity[0], 2), s.render.resolution_percentage, s.world and s.world.name)
+        now = lambda: (s.frame_current, round(s["p"], 2), round(s["q"], 2), round(s.gravity[0], 2), round(s.gravity[1], 2), s.world and s.world.name)
         T.act(T.move)
         say("start", now(), n())
         s.frame_set(10)
@@ -221,7 +221,7 @@ def child(a):
 
 
 def main(a):
-    if a[0] in ("acts", "old"):
+    if a[0] in ("acts", "old", "tests"):
         import wb2
         return wb2.main(a)
     import bpy
