@@ -402,7 +402,44 @@ def test_a_change_while_back_before_a_mesh_of_its_own_that_changed():
     _before_another_mesh(lambda a: a.data.copy(), later=True)
 
 
+def test_a_back_over_a_change_of_mesh_after_a_reopen():
+    """Blender doesn't save the mesh nothing uses: the places before the Back show it all the same, and so does going on"""
+    for glob in (False, True):
+        for stand in (None, 1):         # saved at the end; saved below the Back, on the other mesh
+            H.fresh(); C.scene.hindsight.use_global = glob
+            a, b = H.make_mesh(300, name="A"), H.make_mesh(400, name="B")
+            C.view_layer.objects.active = b
+            L.track_all(); tick()
+            base, shown = info()[0], {}
+
+            def shift(x):
+                me = bpy.data.objects["B"].data
+                me.vertices[0].co.x += x; me.update()
+                assert runtime.commit(bpy.data.objects["B"], full=True) is not None
+                shown[info()[0]] = scene()
+            shift(0.5); shift(1.5)
+            b.data = a.data.copy(); L.tick_like("link"); tick(); shown[info()[1]] = scene()
+            shift(3.5); tick()
+            n = info()[1]
+            runtime.goto(C, base + 1, final=True); tick()
+            shift(7.0); tick()
+            shown[n + 1], last = shown[base + 1], info()[1]
+            if stand: runtime.goto(C, last - 1 - stand, final=True); tick()
+            was, f = steps(), os.path.join(tempfile.mkdtemp(), "swap.blend")
+            bpy.ops.wm.save_as_mainfile(filepath=f); bpy.ops.wm.open_mainfile(filepath=f); C.view_layer.update(); tick()
+            now = steps()       # (a loaded step prints its meshes another way: which steps, here; what they show, below)
+            assert [(k, *v[:2]) for k, v in now.items()] == [(k, *v[:2]) for k, v in was.items()], (glob, stand, "the reopen")
+            was = now
+            for p in [*range(last, base, -1), *range(base + 1, last + 1)]:
+                runtime.goto(C, p, final=True); tick()
+                assert p not in shown or info()[0] == p and scene() == shown[p], (glob, stand, "place", p, "of", last, info())
+            assert steps() == was, (glob, stand, "the slider")
+            shift(9.0); tick()
+            assert info() == (last + 1, last + 1) and all(steps().get(k) == v for k, v in was.items()), (glob, stand, info(), last)
+
+
 H.run(test_a_change_while_back_before_another_mesh)
+H.run(test_a_back_over_a_change_of_mesh_after_a_reopen)
 H.run(test_a_change_while_back_before_a_mesh_of_its_own)
 H.run(test_a_change_while_back_before_a_mesh_of_its_own_that_changed)
 H.run(test_a_change_while_back_gets_a_back_place_before_it)
