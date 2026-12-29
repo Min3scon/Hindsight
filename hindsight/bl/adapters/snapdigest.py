@@ -14,6 +14,8 @@ _LAST = [None, ""]         # the last DNA block and its id: nearly every snapsho
 # D156: written, but given again when the datablock is read (a file opened, a snapshot loaded); and every
 # padding field (`_pad...`, D158: 5.0 writes an action channel bag's as it was in memory)
 _ID_RUNTIME = (b"recalc", b"recalc_up_to_undo_push", b"recalc_after_undo_push", b"session_uid", b"runtime")
+# an image's, set by Blender when it draws the image or plays a film; with bit 9 of its flag (IMA_USED_FOR_RENDER)
+_IMAGE_DRAWN = (b"lastframe", b"gpuframenr", b"gpu_pass", b"gpu_layer")
 # a char array of at least this many is a name or path: Blender reads it up to its end (5.0 writes a brush
 # asset's catalog name with what is after its end as it was in memory); shorter ones can be small numbers
 _TEXT_MIN = 32
@@ -82,7 +84,9 @@ def _dna_info(raw: bytes, blocks: list) -> tuple:
                     out += range(at, at + 8 * dims, 8)
                     at += 8 * dims
                     continue
-                if (types[t] == b"ID" and nm in _ID_RUNTIME) or nm.startswith(b"_pad"):
+                if types[t] == b"Image" and nm == b"flag":
+                    offs["used"] = at + 1
+                if (types[t] == b"ID" and nm in _ID_RUNTIME) or (types[t] == b"Image" and nm in _IMAGE_DRAWN) or nm.startswith(b"_pad"):
                     run += range(at, at + tlen[ft] * dims)
                 elif types[ft] == b"char" and nm.count(b"[") == 1 and dims >= _TEXT_MIN:
                     txt.append((at, dims - {b"bNodeSocketValueString": 1, b"ImagePackedFile": 2}.get(types[t], 0)))      # (1023: a person's text, 1022: Blender's own note)
@@ -97,6 +101,8 @@ def _dna_info(raw: bytes, blocks: list) -> tuple:
     # struct 0 is the SDNA number of raw data (4.2 names it `Link`, 5.x an empty struct): no layout to read
     ptrs = {k: (tlen[t], *(np.array(x, dtype=np.int64) for x in ptr_offsets(t)))
             for t, (k, _) in strc.items() if k}
+    ptrs["preview"] = next((k for t, (k, _) in strc.items() if types[t] == b"PreviewImage"), None)
+    ptrs["used"] = offs.get("used")
     return tuple(k for t, (k, _) in strc.items() if types[t] in _LEFT_OUT), ptrs
 
 
@@ -123,12 +129,14 @@ def _digest(raw: bytes, blocks: list, info: tuple = ((), {})) -> Digest:
     left_out = info[0]
     addr = np.array([int.from_bytes(raw[p + 8:p + 16], "little") for p, _, _ in blocks], dtype=np.uint64)
     sdna = [int.from_bytes(raw[p + so:p + so + 4], "little", signed=True) for p, _, _ in blocks]
+    # a preview is Blender's own, made while something is looked at; not one a person chose (flag[2], byte 16: PRV_USER_EDITED)
+    sdna_out = [s in left_out or s == info[1].get("preview") and not (raw[p + hs + 16] | raw[p + hs + 18]) & 2 for (p, _, _), s in zip(blocks, sdna)]
     held = set()
-    for (p, _, n), s in zip(blocks, sdna):
-        if s in left_out:
+    for (p, _, n), s, out in zip(blocks, sdna, sdna_out):
+        if out:
             held.update(np.frombuffer(raw, np.uint64, (n - hs) // 8, p + hs)[_ptr_words(n - hs, info, s)].tolist())
-    left = [c in _NOT_OWN or s in left_out or (c == b"DATA" and int(a) in held)
-            for (p, c, _), s, a in zip(blocks, sdna, addr)]
+    left = [c in _NOT_OWN or out or (c == b"DATA" and int(a) in held)
+            for (p, c, _), out, a in zip(blocks, sdna_out, addr)]
     num = np.cumsum([not x for x in left], dtype=np.uint64) * np.array([not x for x in left], dtype=np.uint64)
     order = np.argsort(addr)
     keys = addr[order]
@@ -148,6 +156,8 @@ def _digest(raw: bytes, blocks: list, info: tuple = ((), {})) -> Digest:
         if len(run) and size:
             r = (run[None, :] + size * np.arange((n - hs) // size)[:, None]).ravel()
             words.view(np.uint8)[r[r < 8 * k]] = 0
+        if code == b"IM\0\0" and info[1].get("used"):
+            words.view(np.uint8)[info[1]["used"]] &= 0xFD
         for a, m in txt if size else ():     # a name or path: what is after its end is left out
             r = (a + size * np.arange((n - hs) // size))[:, None] + np.arange(m)
             r = r[r[:, -1] < 8 * k]
