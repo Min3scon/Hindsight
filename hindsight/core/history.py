@@ -61,19 +61,16 @@ def _known(old, now, at):
     return old if all(k in old and (old[k] is v or old[k] == v) for k, v in new.items()) else {**old, **new}
 
 
-class MeshState:
-    """Current recorded state of ONE datablock (the baseline shown at the cursor): mesh channels
-    for meshes, plus the values data adapters record ((adapter, path) -> value)."""
+class Body:
+    """The recorded shape of ONE mesh datablock at the cursor: its counts and mesh channels."""
 
-    __slots__ = ("counts", "_arrays", "removed", "values", "snaps", "_topo")
+    __slots__ = ("counts", "_arrays", "removed", "_topo")
 
-    def __init__(self, counts: dict, arrays: dict, values: dict | None = None):
+    def __init__(self, counts: dict, arrays: dict):
         self.counts = dict(counts)
         self._arrays = dict(arrays)   # key -> flat native array, not copied: read-only where a step holds it (_ensure)
         self._topo = None             # R069: {topology key: topopack.pack_array(...)} while packed
         self.removed = set()          # keys whose attribute must be deleted from the mesh
-        self.values = dict(values or {})   # (adapter, path) -> value; absent = MISSING
-        self.snaps = {}               # uid -> Snapshot carried by crossed data steps (objects to recreate)
 
     # ------------------------------------------------------------------ arrays (R069)
     @property
@@ -136,21 +133,6 @@ class MeshState:
         from .topopack import packed_bytes
         return int(sum(a.nbytes for a in self._arrays.values())) + (packed_bytes(self._topo) if self._topo else 0)
 
-    # ------------------------------------------------------------------ data records
-    def apply_record(self, rec: DataChange, forward: bool) -> set:
-        """Set the recorded values to the side of the change we move to. Returns the changed keys."""
-        out = set()
-        a = rec.adapter
-        for path, (old, new) in rec.changes.items():
-            v = new if forward else old
-            k = (a, path)
-            if v is MISSING:
-                self.values.pop(k, None)
-            else:
-                self.values[k] = known(v, self.values.get(k), path)
-            out.add((DATA_MARK, a, path))
-        return out
-
     # ------------------------------------------------------------------ deltas
     def _ensure(self, key: str) -> np.ndarray:
         arrays = self._arrays            # channels only: a delta never targets the topology
@@ -201,6 +183,41 @@ class MeshState:
 
     def to_snapshot(self) -> Snapshot:
         return Snapshot(dict(self.counts), {k: v.copy() for k, v in self.arrays.items()})
+
+
+def _passes(name: str) -> property:
+    return property(lambda st: getattr(st.body, name), lambda st, v: setattr(st.body, name, v))
+
+
+class MeshState:
+    """Current recorded state of ONE object (or other datablock) at the cursor: the values data adapters
+    record ((adapter, path) -> value), and the Body of its mesh. Whatever a Body has and does, it passes on."""
+
+    __slots__ = ("body", "values", "snaps")
+    counts, arrays, light, removed = map(_passes, ("counts", "arrays", "light", "removed"))
+
+    def __init__(self, counts: dict, arrays: dict, values: dict | None = None):
+        self.body = Body(counts, arrays)
+        self.values = dict(values or {})   # (adapter, path) -> value; absent = MISSING
+        self.snaps = {}               # uid -> Snapshot carried by crossed data steps (objects to recreate)
+
+    def __getattr__(self, name: str):
+        return getattr(object.__getattribute__(self, "body"), name)      # not self.body: a copy asks before it has one
+
+    # ------------------------------------------------------------------ data records
+    def apply_record(self, rec: DataChange, forward: bool) -> set:
+        """Set the recorded values to the side of the change we move to. Returns the changed keys."""
+        out = set()
+        a = rec.adapter
+        for path, (old, new) in rec.changes.items():
+            v = new if forward else old
+            k = (a, path)
+            if v is MISSING:
+                self.values.pop(k, None)
+            else:
+                self.values[k] = known(v, self.values.get(k), path)
+            out.add((DATA_MARK, a, path))
+        return out
 
 
 def _share_chain(prev: Entry, step: Step) -> None:
