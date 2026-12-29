@@ -953,6 +953,7 @@ def tick(flush: bool = False) -> None:
     if not idle:
         adapters.objects.note_unheld(_rt()._GEN[0])
         check_exclusion()
+        hand.note_hidden(_rt()._GEN[0], _DIRTY)
         if hand.NOTE[0]:
             hand.first_looks(tracked_uids, _DIRTY)
         if _SCENES_SEEN[0] is None and _SCENES_SEEN[1] != (n := (len(rt.reg().everything), len(rt.reg().disabled))):
