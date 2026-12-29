@@ -4023,6 +4023,8 @@ def _back_steps(h, stood: int, states: dict, kept: dict, bases: dict) -> int:
             made.extra["back"] = globaltl._group_key(own) if here is None else here
         else:
             made.extra["back"] = number
+        if any(dyn := [int(_dyn_at(h, h.cursor)), int(_dyn_at(h, stood))]):      # Dyntopo as at that place, too: 4.2 doesn't put it on by itself
+            made.extra["dyn"] = dyn
         was_group, OP_GROUP[0] = OP_GROUP[0], group
         try:
             _number(made)
