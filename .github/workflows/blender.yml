@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include: [{"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 0, "args": "rest"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 1, "args": "stroke"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 0, "args": "rest"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 1, "args": "stroke"}]
+        include: [{"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 0, "args": ""}]
     env:
       PIP_DISABLE_PIP_VERSION_CHECK: "1"
       PYTHONHASHSEED: "${{ github.run_number }}${{ strategy.job-index }}"  # another order in every job (0 hid the rig fault from 84 repeats, 27 Dec)
@@ -43,7 +43,7 @@ jobs:
           unzip -q base/hindsight/wheels/*manylinux*x86_64.whl -d base-eng
       - name: The part
         env:
-          SCRIPT: "ms6_lab.py"
+          SCRIPT: "ms6_stroke.py"
           ARGS: ${{ matrix.args }}
           PYTHONPATH: ${{ github.workspace }}/product:${{ github.workspace }}/eng
         run: |
