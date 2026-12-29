@@ -15,7 +15,7 @@ _LAST = [None, ""]         # the last DNA block and its id: nearly every snapsho
 # padding field (`_pad...`, D158: 5.0 writes an action channel bag's as it was in memory)
 _ID_RUNTIME = (b"recalc", b"recalc_up_to_undo_push", b"recalc_after_undo_push", b"session_uid", b"runtime")
 # an image's, set by Blender when it draws the image or plays a film; with bit 9 of its flag (IMA_USED_FOR_RENDER)
-_IMAGE_DRAWN = (b"lastframe", b"gpuframenr", b"gpu_pass", b"gpu_layer", b"gpu_view")
+_IMAGE_DRAWN = (b"lastframe", b"gpuframenr", b"gpu_pass", b"gpu_layer")
 # a char array of at least this many is a name or path: Blender reads it up to its end (5.0 writes a brush
 # asset's catalog name with what is after its end as it was in memory); shorter ones can be small numbers
 _TEXT_MIN = 32

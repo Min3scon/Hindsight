@@ -356,7 +356,7 @@ def scene_loose(sc, claim=idmap.claim) -> dict:
                 out[LPROPS_PREFIX + mu] = p
     for name in _PROP_COLLS:
         for idb in _ids(name) if name in _OFF_SCENE else getattr(bpy.data, name, ()):
-            if idb.library is not None or idb.name.startswith(HELD) or (name == "texts" and idb.name == TEXT_NAME):
+            if idb.library is not None or (name == "texts" and idb.name == TEXT_NAME):
                 continue
             p = id_props(idb)
             if p is _ID_EMPTY4 or p is _ID_EMPTY5:
@@ -468,8 +468,6 @@ def _queue_loose_removals(sc, values: dict) -> None:
     from ..persistence import TEXT_NAME
     for want, kinds in todo:
         want = set(want)
-        for u in want.intersection(_LOOSE_GONE):      # an earlier part of this jump went over a place without it
-            del _LOOSE_GONE[u]
         for kind in kinds:
             for idb in list(getattr(bpy.data, _LOOSE_COLL.get(kind, kind), ())):   # (4.2: no annotations)
                 if idb.library is not None or idb.name.startswith(HELD) or (kind == "tx" and idb.name == TEXT_NAME):
