@@ -5,8 +5,10 @@ from __future__ import annotations
 import hashlib
 import re
 
+import bpy
 import numpy as np
 
+from .. import idmap
 from .core import set_aside, take_again
 
 _DINFO: dict = {}          # DNA id -> _dna_info of that DNA block
@@ -216,3 +218,21 @@ def take_state(uid: str, rec, old, same):
             if old is not None:
                 old.name = was
     return new
+
+
+def used_by_others() -> set:
+    """#1132: pointers of the materials that something else than a slot uses (a node, a modifier's input): no object records
+    them. Not one that an object that isn't recorded, a custom property of an object, or a brush uses. Kept for one recorder frame."""
+    fc = idmap.frame_cache()
+    if fc is not None and "mat_else" in fc:
+        return fc["mat_else"]
+    from .. import datarec
+    from .materials import material_owner_map
+    owned, tracked = material_owner_map(), datarec.tracked_uids()
+    by = {m for m in bpy.data.materials if m.library is None and m.users > m.use_fake_user and m.as_pointer() not in owned}
+    by = bpy.data.user_map(subset=by) if by else {}
+    other = lambda x, m: idmap.uid_of(x) in tracked and m not in x.values() if isinstance(x, bpy.types.Object) else not (hasattr(x, "materials") or isinstance(x, bpy.types.Brush))
+    out = {m.as_pointer() for m, us in by.items() if any(other(x, m) for x in us)}
+    if fc is not None:
+        fc["mat_else"] = out
+    return out

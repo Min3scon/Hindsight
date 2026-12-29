@@ -17,7 +17,7 @@ from .keys import (
     COLL_NAMES, DNA_PREFIX, IDPROPS_KEY, INV_GROUPS, INV_LOOSE, LMAT_PREFIX, LOOSE_PREFIXES, LPROPS_PREFIX,
     LWORLD_PREFIX, MAT_PREFIX, META_PREFIX, NG_PREFIX, SNAP_PREFIX, SYSPROPS_KEY, TEXT_PREFIX, WORLD_PREFIX, _MAT_CACHE, _TOOLS, tools)
 from .materials import group_owner_map, material_owner_map, write_material
-from .snapdigest import state_of, take_state, _DINFO, _digest, _dna_digest, _dna_info, _heads  # noqa: F401 (tests)
+from .snapdigest import state_of, take_state, used_by_others, _DINFO, _digest, _dna_digest, _dna_info, _heads  # noqa: F401 (tests)
 
 
 LOOSE_READ_MAX = 32        # unused materials and worlds read again per operation, in turn (see forget_loose_data)
@@ -89,18 +89,8 @@ def _loose_mats():
     leaves it out (#104: a reopen then counted it as deleted). (#116: not in _unused, which a jump uses to
     take away what it went back over the making of, kept or not.)
     #1132: and a material something else than a slot uses (a node, a modifier's input): no object records it."""
-    from .. import datarec
-    kept = lambda i: i.use_fake_user and _unused(i)
-    fc = idmap.frame_cache()
-    fc = {} if fc is None else fc
-    if "mat_else" not in fc:          # (kept for one recorder frame, as material_owner_map)
-        owned, tracked = material_owner_map(), datarec.tracked_uids()
-        by = {m for m in bpy.data.materials if m.library is None and not _unused(m) and m.as_pointer() not in owned}
-        by = bpy.data.user_map(subset=by) if by else {}
-        # (not one an object that isn't recorded, a custom property of an object, or a brush uses)
-        other = lambda x, m: idmap.uid_of(x) in tracked and m not in x.values() if isinstance(x, bpy.types.Object) else not (hasattr(x, "materials") or isinstance(x, bpy.types.Brush))
-        fc["mat_else"] = {m.as_pointer() for m, us in by.items() if any(other(x, m) for x in us)}
-    return [m for m in bpy.data.materials if kept(m) or m.as_pointer() in fc["mat_else"]] + [w for w in bpy.data.worlds if kept(w)]
+    kept, other = lambda i: i.use_fake_user and _unused(i), used_by_others()
+    return [m for m in bpy.data.materials if kept(m) or m.as_pointer() in other] + [w for w in bpy.data.worlds if kept(w)]
 
 
 def _snappable(name, idb) -> bool:
