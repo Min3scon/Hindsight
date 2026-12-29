@@ -69,14 +69,15 @@ def beta(phase, folder):
     if hasattr(prefs, "FORCE"): prefs.FORCE["record_scope"] = "EVERYTHING"
     if phase.startswith("build"):
         D.objects.new("O", D.meshes.new("M")); C.scene.collection.objects.link(D.objects["O"])
-        t = D.textures.new("Tex", "IMAGE"); i = D.images.new("Pic", 4, 4); i.pixels = [.5, .25, .75, 1] * 16; i.pack()
-        t.image = i; t.use_fake_user = True
+        PL = os.environ.get("HS_PLAIN")
+        if not PL: t = D.textures.new("Tex", "IMAGE"); i = D.images.new("Pic", 4, 4); i.pixels = [.5, .25, .75, 1] * 16; i.pack()
+        if not PL: t.image = i; t.use_fake_user = True
         L.track_all(); datarec.finish_operation("start"); look(); pictures(); look()
         C.scene.hindsight.use_global = True
 
         def move(): D.objects["O"].location.x += 1
         def contrast(): t.contrast = 3
-        for f in (move, contrast, move, move):
+        for f in (move, move, move) if PL else (move, contrast, move, move):
             f(); D.objects["O"].update_tag(); C.view_layer.update(); datarec.finish_operation("act"); look(); pictures(); look()
         was = places()
         if phase == "build-mid":
@@ -91,8 +92,9 @@ def beta(phase, folder):
         b, at = steps(), [runtime.scrub_info(C)[k] for k in ("pos", "len")]
         now = {str(k): json.loads(json.dumps(v)) for k, v in places().items()}
         c = steps()
+        rec = [(e.meta.get("label"), [(x.adapter, [str(k)[:34] for k in x.changes][:5], len(x.changes)) for x in h.step(n).records]) for h in runtime.reg().histories.values() for n, e in enumerate(h.entries) if f"{h.uid}/{e.seq}" not in a and h.step(n)]
         D.objects["O"].location.x += 1; D.objects["O"].update_tag(); C.view_layer.update(); datarec.finish_operation("act"); look()
-        print("RESULT beta 2's file opened by", hindsight.__file__[-60:], "| place", pl, at, "| made", {k: v for k, v in b.items() if k not in a}, "gone", {k: v for k, v in a.items() if k not in b},
+        print("RESULT beta 2's file opened by", hindsight.__file__[-60:], "| place", pl, at, "| made", rec, "gone", {k: v for k, v in a.items() if k not in b},
               "| the walk made or took", sorted({*b} ^ {*c}), "| wrong places", {k: (v, now.get(k)) for k, v in was.items() if now.get(k) != v}, "| then a move", len(c), len(steps()), flush=True)
     H.finish()
 
@@ -123,6 +125,10 @@ else:
                 print(*run([HERE + "/ms5_1107.py", "plain"], t, e, 101 + 37 * k), sep="\n", flush=True)
     if mode == "rest":
         b2, eng2 = tree("e6a8248079c736a24017e444e4302c1b051ae57d"), tempfile.mkdtemp()     # (beta 2 has no engine of its own)
-        for at in ("build", "build-mid"):
+        N = tree("53dbe7758e1bde1c26d935edae972b619155e485")
+        for plain in ("", "1"):
+            os.environ["HS_PLAIN"] = plain
             f = tempfile.mkdtemp()
-            print("RESULT ==", at, *run([ME, "child-beta", at, f], b2, eng2, 71), *run([ME, "child-beta", "open", f], W, ENG, 72), sep="\n", flush=True)
+            print("RESULT == plain" if plain else "RESULT == texture", *run([ME, "child-beta", "build-mid", f], b2, eng2, 71)[-1:], sep="\n", flush=True)
+            for name, t, e in (("bd63d2a9", B, BENG), ("53dbe775", N, ENG), ("cure", W, ENG)):
+                print("RESULT", name, *(l[l.find("| place"):] for l in run([ME, "child-beta", "open", f], t, e, 72)), flush=True)
