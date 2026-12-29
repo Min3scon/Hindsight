@@ -1535,6 +1535,9 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
                 if not me.users:
                     with _through_object() as through:
                         extra["mesh_left"] = [was, me.name, *_mesh_rest(me, None if keeps else snap, through)]
+            now = by_adapter["rna"]["data"][1]      # and the mesh it goes to, as it is there: saved behind this step nobody uses it
+            if (body := BODIES.get(now) if isinstance(now, str) else None) is not None and body.counts:
+                extra.setdefault("_snapshots", {})[now] = body.to_snapshot()
         records = [DataChange(a, uid, ch) for a, ch in sorted(by_adapter.items())]
         if h is not None and not h.enabled:
             return

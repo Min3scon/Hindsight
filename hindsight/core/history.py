@@ -490,7 +490,7 @@ class History:
             else:           # before it: the mesh the steps before it are of
                 was = next((p.of for p in reversed(self.entries[:i]) if p.target == e.target and p.of not in (None, e.of)), None)
                 fill = {was: kept.get("before")}
-        elif x.get("mesh") and not forward:
+        elif x.get("mesh"):
             fill = {u: s for u, s in kept.items() if u not in ("before", "after", "left")}
         for u, snap in fill.items():
             if u is not None and snap is not None and not getattr(bodies.get(u), "counts", None):
