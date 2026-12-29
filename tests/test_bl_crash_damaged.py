@@ -345,7 +345,10 @@ def test_a_scene_changed_or_deleted_while_its_steps_wait_keeps_them():
             assert bool(runtime._TOLD[0]) == bool(bad), why
             end = h.cursor
             runtime._goto_history(h, end - 1, True)
-            assert bpy.data.scenes["Two"].frame_end == (101 if bad else 103), why
+            assert end == n + 2 + bool(bad) and bpy.data.scenes["Two"].frame_end == 101, why         # "Back to step", what was there
+            for k in () if bad else (n, n - 1, n - 2):             # the steps that waited are in reach
+                runtime._goto_history(h, k, True)
+                assert bpy.data.scenes["Two"].frame_end == 103 - (n - k), (k, why)
             runtime._goto_history(h, end, True)
             assert ("Two" not in bpy.data.scenes) if deleted else bpy.data.scenes["Two"].frame_end == 200, why
 
