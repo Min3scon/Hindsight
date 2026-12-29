@@ -89,7 +89,9 @@ def _dna_info(raw: bytes, blocks: list) -> tuple:
                 if (types[t] == b"ID" and nm in _ID_RUNTIME) or (types[t] == b"Image" and nm in _IMAGE_DRAWN) or nm.startswith(b"_pad"):
                     run += range(at, at + tlen[ft] * dims)
                 elif types[ft] == b"char" and nm.count(b"[") == 1 and dims >= _TEXT_MIN:
-                    txt.append((at, dims - {b"bNodeSocketValueString": 1, b"ImagePackedFile": 2}.get(types[t], 0)))      # (1023: a person's text, 1022: Blender's own note)
+                    own = {b"bNodeSocketValueString": 1, b"ImagePackedFile": 2}.get(types[t], 0)
+                    run += range(at + dims - own, at + dims)     # (4.5, 5.0: memory after its end there too)
+                    txt.append((at, dims - own))      # (1023: a person's text, 1022: Blender's own note)
                 if ft in strc:
                     sub = ptr_offsets(ft)
                     out += [at + e * tlen[ft] + o for e in range(dims) for o in sub[0]]
