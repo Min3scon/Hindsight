@@ -463,8 +463,9 @@ def test_digest_reads_a_pointer_to_data_not_written_as_null():
     run.update(i for a, m in entry[3].tolist() for i in range(a, a + m))    # nor a name or path (read to its end)
     word = lambda o: raw[p + hs + o:p + hs + o + 8]
     at = p + hs + next(o for o in sorted(ptrs) if o % 8 == 0 and not any(word(o)))         # a null pointer
-    data = p + hs + next(o for o in range(64, 1600, 8) if o not in ptrs and any(word(o))   # a set data word
-                         and not run.intersection(range(o, o + 8)))     # (not an ID's runtime field: D156)
+    run.update(o + i for o in ptrs for i in range(8))
+    # a set data byte, not one left out (D156); of the picture's flag only the bit worth 2 is, not the 1 changed below
+    data = p + hs + next(o for o in range(64, 1600) if o not in run and raw[p + hs + o])
     before = loose._digest(bytes(raw), blocks, info)
     raw[at:at + 8] = (0x76387C9A9BBE7070).to_bytes(8, "little")
     assert loose._digest(bytes(raw), blocks, info) == before, "a pointer to nothing in the snapshot changed the digest"
