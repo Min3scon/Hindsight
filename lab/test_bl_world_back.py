@@ -1,0 +1,145 @@
+"""#1131: a scene's World is never lost on the way over the slider: every place shows the World the scene had there, by name
+and by content, from every way there; also when the same jump crosses the making of a text or a picture."""
+import os, sys, tempfile; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+import bpy
+import tests.harness as H
+from tests import t1_gate_lib as L
+from tests.test_bl_evening_rest import act, goto, look, move, seeded
+from hindsight.bl import datarec, prefs, runtime
+
+C, D = bpy.context, bpy.data
+
+
+def world(name="Wo", fake=False, red=0.25):
+    w = D.worlds.new(name)
+    w.color = (red, 0.5, 0.75)
+    if not w.node_tree:
+        w.use_nodes = True
+    w.node_tree.nodes.new("ShaderNodeValue").outputs[0].default_value = red
+    w.use_fake_user = fake
+    return w
+
+
+def S(name="Wo", **k):
+    C.scene.world = world(name, **k)
+
+
+def T():
+    D.texts.new("Tx")
+
+
+def picture():
+    i = D.images.new("Pic", 4, 4)
+    i.pack()
+    i.use_fake_user = True
+
+
+def operator():
+    bpy.ops.world.new()
+    C.scene.world = D.worlds[-1]
+
+
+def drop():
+    C.scene.world.use_fake_user = False
+    C.scene.world = None
+
+
+def both(*fs):
+    def both():
+        for f in fs:
+            f()
+    return both
+
+
+def keep():
+    world("Wo", fake=True)
+
+
+def use():
+    C.scene.world = D.worlds["Wo"]
+    C.scene.world.use_fake_user = False
+
+
+def red():
+    C.scene.world.color = (0.9, 0.5, 0.75)
+
+
+def glob():
+    C.scene.hindsight.use_global = not C.scene.hindsight.use_global
+
+
+second = lambda: S("Second", red=0.5)
+ACTS = {"later": [S, T], "at once": [both(S, T)], "a picture": [S, picture], "at once, a picture": [both(S, picture)],
+        "another loose World": [S, lambda: world("Loose", fake=True) and None], "operator": [operator, T],
+        "swapped": [S, second, T], "had one, swapped": [None, S, T], "had one, a picture at once": [None, both(S, picture)],
+        "taken off": [None, drop, T], "changed later": [S, T, red], "first": [T, S, red], "kept, then used": [keep, use, T],
+        "with Fake User": [lambda: S(fake=True), T], "with Fake User alone": [lambda: S(fake=True)]}
+
+
+def shown():
+    w = C.scene.world
+    return (round(D.objects["O"].location.x, 3), w and (w.name, [round(v, 3) for v in w.color], sorted(
+        (n.name, round(n.outputs[0].default_value, 3) if n.type == "VALUE" else 0) for n in w.node_tree.nodes) if w.node_tree else None))
+
+
+def kept():
+    return sorted(w.name for w in D.worlds if w.use_fake_user and not w.name.startswith("."))
+
+
+def play(name, seed, say=None):
+    """the acts, then every way over the slider; what was wrong"""
+    H.fresh()
+    seeded(seed)
+    prefs.FORCE["record_scope"] = "EVERYTHING"
+    C.scene.collection.objects.link(D.objects.new("O", D.meshes.new("M")))
+    acts = list(ACTS[name])
+    if acts[0] is None:
+        C.scene.world = world("Before", red=0.125)
+        acts = acts[1:]
+    L.track_all()
+    datarec.finish_operation("start")
+    C.scene.hindsight.use_global = True
+    was = [(shown(), kept())]
+    for f in (move, *acts, move):
+        act(f)
+        was.append((shown(), kept()))
+    end, bad = len(was) - 1, []
+    count = lambda: len(runtime._groups(runtime._visible_uids()))
+    if count() != end:
+        bad.append(("steps made", count(), "not", end))
+    walk = (*range(end, -1, -1), *range(end + 1))
+
+    def ways(part):
+        for way, places in (("click", (0, end, 1, 2, 0, 2, 1, end, 0, end - 1, end)), ("walk", walk)):
+            for p in places:
+                goto("global", p)
+                if (shown(), kept()) != was[p]:
+                    bad.append((part, way, p, shown(), kept(), "not", was[p]))
+        if count() != end:
+            bad.append((part, "steps nobody made", count(), "not", end))
+    ways("open")
+    if name != "operator":
+        glob()
+        for p in (0, 9, 0, 9):
+            goto("own", p)
+        if shown() != was[end][0]:
+            bad.append(("Global off", shown(), "not", was[end][0]))
+        glob()
+        goto("global", end)
+    path = os.path.join(tempfile.mkdtemp(), "w.blend")
+    for at in (0, 2, end):
+        goto("global", at)
+        bpy.ops.wm.save_as_mainfile(filepath=path)
+        bpy.ops.wm.open_mainfile(filepath=path)
+        look()
+        ways(f"saved at {at}")
+    return bad
+
+
+def test_the_world_is_there_at_every_place():
+    bad = {n: b[:2] + [len(b)] for n in ACTS for s in (1, 8) if (b := play(n, s))}
+    assert not bad, "\n".join(f"{n}: {b}" for n, b in bad.items())
+
+
+if __name__ == "__main__":
+    H.run(test_the_world_is_there_at_every_place)

@@ -15,7 +15,7 @@ from .core import HELD, SHOWN, keep_paint, note_name, refused, set_aside, take_a
 from .idprops import _ID_EMPTY4, _ID_EMPTY5, id_props, write_id_props
 from .keys import (
     COLL_NAMES, DNA_PREFIX, IDPROPS_KEY, INV_GROUPS, INV_LOOSE, LMAT_PREFIX, LOOSE_PREFIXES, LPROPS_PREFIX,
-    LWORLD_PREFIX, META_PREFIX, NG_PREFIX, SNAP_PREFIX, SYSPROPS_KEY, TEXT_PREFIX, _MAT_CACHE, _TOOLS, tools)
+    LWORLD_PREFIX, META_PREFIX, NG_PREFIX, SNAP_PREFIX, SYSPROPS_KEY, TEXT_PREFIX, WORLD_PREFIX, _MAT_CACHE, _TOOLS, tools)
 from .materials import group_owner_map, material_owner_map, write_material
 from .snapdigest import state_of, take_state, _DINFO, _digest, _dna_digest, _dna_info, _heads  # noqa: F401 (tests)
 
@@ -562,6 +562,9 @@ def flush_loose_removals() -> bool:
                                   # D175: nor a collection a scene held (the tree writer unlinks, never removes)
             if kind == "ng" and NG_PREFIX + uid not in (steps := steps or datarec.group_steps(True)):
                 continue          # #892: no step could make it again
+            if kind == "lw" and (datarec.NOT_HELD + uid in (steps := steps or datarec.group_steps(True))
+                                 or not {LWORLD_PREFIX + uid, WORLD_PREFIX + uid} & steps.keys()):
+                continue          # #1131: nor this one
             if kind in ("actions", "lm") and ((inv := _recorded_loose()) is None or uid in inv):
                 continue          # D162: data nothing uses where the jump went (or no inventory recorded)
             if kind == "actions":
