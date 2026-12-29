@@ -468,6 +468,8 @@ def _queue_loose_removals(sc, values: dict) -> None:
     from ..persistence import TEXT_NAME
     for want, kinds in todo:
         want = set(want)
+        for u in want.intersection(_LOOSE_GONE):      # an earlier part of this jump went over a place without it
+            del _LOOSE_GONE[u]
         for kind in kinds:
             for idb in list(getattr(bpy.data, _LOOSE_COLL.get(kind, kind), ())):   # (4.2: no annotations)
                 if idb.library is not None or idb.name.startswith(HELD) or (kind == "tx" and idb.name == TEXT_NAME):
