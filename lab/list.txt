@@ -1,0 +1,69 @@
+suite 52442854302 of 7d92b62f: 68 red tests in 21 files; sorted by the error's TEXT only: a = a number of steps, a place or a list of steps differs (fits the extra row Back to step N), b = looks like a fault or says nothing (planted errors, MemoryError, KeyError, bare assert, t1_added, multires)
+1 b back_place every_kind_of_change_while_back 4.2+5.3 | AssertionError: [('multires', True)]
+2 a bar_drag_undo undo_history_to_a_place_no_step_shows 4.2+5.3 | AssertionError: one step, the last
+3 b crash_attacks a_state_that_memory_is_short_for_puts_no_wall_behind_those_that_wait 4.2+5.3 | MemoryError
+4 a crash_attacks a_step_that_is_damaged_still_gets_the_wall_that_keeps_it 4.2+5.3 | AssertionError: (<History '9b7668c374f4489c' 8/8>, (8, 8))
+5 b crash_attacks a_step_that_memory_is_short_for_puts_no_wall_behind_those_that_wait 4.2+5.3 | AssertionError: (('load', False, False), <History 'a866466881a14e5e' 7/7>, (0, 7))
+6 b crash_attacks after_a_jump_that_could_not_put_a_value_back_recording_goes_on 4.2+5.3 | ValueError: planted
+7 b crash_attacks short_of_memory_on_the_way_back_puts_no_wall_after_a_crash 4.2+5.3 | AssertionError: ('load', <History '6ef7f2c1a1a84db6' 7/7>, (0, 7))
+8 b crash_attacks short_of_memory_with_global_history_puts_no_wall_behind_those_that_wait 4.2+5.3 | AssertionError: (('load', True, False), <History '6d4a9e9fb8df4597' 7/7>, (0, 7))
+9 a crash_damaged a_scene_changed_or_deleted_while_its_steps_wait_keeps_them 4.2+5.3 | AssertionError: (False, '', <History 'f67cb3c16e304f37' 6/7>, '')
+10 b crash_damaged a_stroke_below_the_save_and_a_step_that_cannot_be_played 4.2+5.3 | AssertionError: ('load', {'A': [1, 2, 3, 4, 5, 6, 7], 'B': []}, {'A': [1, 2, 3, 4, 5, 6, 7], 'B': []}, 4)
+11 a crash_left each_object_stands_where_it_stood_at_the_crash 4.2+5.3 | AssertionError: global False LC B/A again False: {'A': ([1, 2, 3, 6, 7], 5), 'B': ([4, 5], 1)}, not {'A': ([1, 2, 3, 6], 4), 'B': ([4, 5], 1)}
+12 b crash_objects work_on_the_others_cuts_nothing_of_the_one_that_cannot_be_shown 4.2+5.3 | RuntimeError: planted
+13 b crash_twice an_error_in_the_scenes_own_steps 4.2+5.3 | RuntimeError: planted
+14 b damaged_record a_damaged_length_of_any_record_costs_nothing 4.2+5.3 | KeyError: 7
+15 a dyntopo a_change_after_going_back_comes_after_the_later_steps 4.2+5.3 | AssertionError: (5, 5)
+16 b dyntopo a_change_before_the_mesh_is_put_back_is_a_step 4.2+5.3 | AssertionError: x
+17 a dyntopo a_change_behind_many_steps_puts_dyntopo_on_and_off 4.2+5.3 | AssertionError: (5, 5)
+18 a dyntopo a_redo_out_of_a_visit_is_recognised_when_its_uv_maps_read_empty 4.2 | AssertionError: ["SDOuu1O: (3, ['Dyntopo', 'Back to the start', 'Dyntopo'])"]
+19 b dyntopo a_stroke_the_timer_meets_first_is_a_step 4.2+5.3 | MemoryError: test
+20 a dyntopo a_visit_that_changes_nothing_leaves_nothing 4.2+5.3 | AssertionError: ['0 steps, 0 back, looked: ok', '0 steps, 0 back, Ctrl+Z: ok', '2 steps, 0 back, looked: ok', '2 steps, 0 back, Ctrl+Z: ok', '2 steps,
+21 a dyntopo dyntopo_switched_off_behind_many_steps 4.2+5.3 | AssertionError: (5, 5)
+22 a evening_rest changed_by_somebody_else_during_a_drag 4.2+5.3 | AssertionError: [('9.125', True, False, (1, 2)), ('9.125', True, True, (1, 2)), ('9.125', False, False, (1, 2)), ('9.125', False, True, (1, 2)), ('0.8
+23 a evening_rest rename_after_a_slider_move 4.2+5.3 | AssertionError: (1, 2)
+24 a far_undo a_far_edit_mode_change 4.2+5.3 | AssertionError: ('A', 'EDIT', 18, 18)
+25 a far_undo a_far_paint_stroke 4.2+5.3 | AssertionError: ('A', 'VERTEX_PAINT', 18, 18)
+26 a far_undo a_far_stroke 4.2+5.3 | AssertionError: ('A', 'SCULPT', 18, 18)
+27 b format5_journal save_from_another_handler_during_a_save_cuts_no_step 4.2+5.3 | AssertionError: 5 steps before saving
+28 b no_silent_loss a_crash_after_a_stroke_behind_an_applied_modifier 4.2+5.3 | AssertionError
+29 a no_silent_loss a_crash_after_back_stayed_with_its_stroke 4.2+5.3 | AssertionError: no Back: proves nothing
+30 b no_silent_loss a_deleted_object_that_cannot_be_played_does_not_stop_a_far_stroke 4.2+5.3 | ValueError: planted
+31 a no_silent_loss a_history_that_is_off_stays_where_it_is 4.2+5.3 | AssertionError: (14, 14)
+32 b no_silent_loss a_history_without_members_does_not_stop_a_far_stroke 4.2+5.3 | AssertionError
+33 a no_silent_loss a_recorded_scene_with_later_steps_goes_along 4.2+5.3 | AssertionError: {'pos': 18, 'len': 18, 'global': True, 'locked': False, 'morph_target': None}
+34 a no_silent_loss a_stroke_after_an_applied_modifier_is_one_step 4.2+5.3 | AssertionError: (14, <History '9249c4e0a6cb4d0a' 16/16>)
+35 a no_silent_loss a_stroke_far_back_is_one_place_in_global_history 4.2+5.3 | AssertionError: {'pos': 21, 'len': 21, 'global': True, 'locked': False, 'morph_target': None}
+36 a no_silent_loss an_object_that_ends_as_it_is_on_screen_gets_no_step 4.2+5.3 | AssertionError: (3, 3, False)
+37 b no_silent_loss another_object_that_was_played_already_is_as_on_screen 4.2+5.3 | MemoryError: planted
+38 a no_silent_loss another_object_with_a_step_that_cannot_be_read 4.2+5.3 | AssertionError: (14, 14)
+39 b no_silent_loss back_stays_with_the_stroke_it_belongs_to 4.2+5.3 | AssertionError
+40 a no_silent_loss every_kind_of_history_goes_back_with_a_far_stroke 4.2+5.3 | AssertionError: ({'pos': 17, 'len': 17, 'global': True, 'locked': False, 'morph_target': None}, 15)
+41 b no_silent_loss far_stroke_is_put_back_by_the_timer 4.2+5.3 | MemoryError: There wasn't enough memory to go past step 1. Nothing is lost: close something and try again
+42 b no_silent_loss far_stroke_is_put_back_for_every_caller 4.2+5.3 | MemoryError: planted
+43 b no_silent_loss only_the_far_stroke_is_put_back 4.2+5.3 | MemoryError: planted
+44 a no_silent_loss sculpt_after_going_back_over_exactly_ten_steps 4.2+5.3 | AssertionError: (14, 14)
+45 a no_silent_loss sculpt_after_going_back_over_many_steps 4.2+5.3 | AssertionError: (27, 27)
+46 a no_silent_loss sculpt_after_going_back_to_the_start_and_a_save 4.2+5.3 | AssertionError: (25, 25)
+47 b no_silent_loss sculpt_after_going_back_when_memory_is_short 4.2+5.3 | MemoryError: planted
+48 b no_silent_loss steps_that_waited_before_a_put_back_still_wait 4.2+5.3 | MemoryError: planted
+49 a old_uv_list linked_duplicate_original_deleted_earlier 4.2+5.3 | AssertionError: [('23a7711a81334876', 7, 'Back to step 1', 'DATA'), ('e443df789558467f', 6, 'Back to step 1', 'DELTA'), ('f7c1bd874da54709', 8, '<lamb
+50 a other_slashes real_changes_without_hindsight_are_a_step 4.2+5.3 | AssertionError: ('\\\\nas\\out\\a.png', '//nas/out/a.png', True, {('86c716cb5eab40f8', '4', 'Back to step 1'), ('86c716cb5eab40f8', '5', 'Changes Outs
+51 b outside_change_cases linked_duplicates_get_one_step_and_one_note 4.2+5.3 | AssertionError
+52 b outside_change_cases linked_duplicates_with_a_backup_copy 4.2+5.3 | AssertionError
+53 a quick_two a_drag_right_after_a_far_stroke_in_global 4.2+5.3 | AssertionError: (1, 17, 14)
+54 a quick_two values_typed_after_a_far_stroke 4.2+5.3 | AssertionError: ((None, [(0, 1.0)]), 15, 15, 13)
+55 a recovery a_change_before_the_steps_are_shown_goes_after_them 4.2+5.3 | AssertionError: ('the save cut them', [1, 2, 3, 4, 5, 6, 7, 8, 9], [1, 2, 3, 4, 5, 6, 7])
+56 a recovery a_change_by_a_script_goes_after_the_recovered_steps 4.2+5.3 | AssertionError: ('stroke', [1, 2, 3, 4, 5, 6, 7, 8, 9], 9)
+57 a recovery any_change_before_the_steps_are_shown_goes_after_them 4.2+5.3 | AssertionError: ('lamp, same, global False', [1, 2, 3, 4], [1, 2, 3, 4, 5, 6])
+58 b recovery branch_at_or_after_the_saved_step_is_recovered 4.2+5.3 | KeyError: 6
+59 b recovery delete_earlier_steps_past_the_saved_step 4.2+5.3 | AssertionError
+60 b recovery new_branch_below_the_saved_step 4.2+5.3 | AssertionError
+61 a recovery second_interruption_starts_from_the_recovered_history 4.2+5.3 | AssertionError: [6, 7, 8, 9, 10, 11, 12, 13]
+62 b recovery the_same_closed_without_saving_opens_as_saved 4.2+5.3 | KeyError: 5
+63 a steps_stay no_act_changes_a_recorded_step 4.2+5.3 | AssertionError: (False, 33, 'lost', set(), 'made', [('75be', 0, 14, 27, 'Undo in Blender', None), ('b3f6', 0, 3, 26, 'Back to step 17', None)])
+64 b t1_added a_deleted_object_back_while_its_name_is_taken 4.2+5.3 | AssertionError: {'fc38158527f344b3', '0021aa4c78024231'}
+65 b t1_added a_mesh_made_again_keeps_its_animation 4.2 | AssertionError: back one before a reload
+66 b t1_added an_object_takes_over_a_shared_mesh_after_linking_its_data 4.2+5.3 | AssertionError: [{'mesh': 'switched', '_snapshots': {'before': Snapshot(counts={'POINT': 81, 'EDGE': 144, 'FACE': 64, 'CORNER': 256}, arrays={'.edge_v
+67 b t1_added the_owner_after_a_reload_with_the_cursor_after_a_change_of_mesh 4.2+5.3 | AssertionError: the edit comes after E's last step
+68 b t1_faults changes_while_off_come_after_the_later_steps 4.2+5.3 | RuntimeError: injected fault
