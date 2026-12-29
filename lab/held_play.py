@@ -36,8 +36,8 @@ bpy.app.handlers.save_pre.insert(0, first)
 bpy.app.handlers.save_pre.append(last)
 bpy.app.handlers.save_post.append(post)
 print("TREE", hindsight.__file__, bpy.app.version_string, bpy.app.build_hash.decode(), "seed", os.environ.get("PYTHONHASHSEED"))
-file = os.path.join(tree, "tests", "test_bl_bar_drag_undo.py")
-if mode == "file":
+file = os.path.join(tree, "tests", (mode if mode.startswith("test_") else "test_bl_bar_drag_undo") + ".py")
+if mode == "file" or mode.startswith("test_"):
     runpy.run_path(file, run_name="__main__")
 else:
     import tests.test_bl_bar_drag_undo as T

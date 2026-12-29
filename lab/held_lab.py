@@ -32,6 +32,11 @@ def one(job):
 
 
 for mode in modes.split(","):
+    if mode == "old":        # the same tree without the cure
+        f = W + "/hindsight/bl/persistence.py"
+        s = open(f, encoding="utf-8").read()
+        assert s.count(" and not d.name.startswith(idmap.HELD)") == 1
+        open(f, "w", encoding="utf-8").write(s.replace(" and not d.name.startswith(idmap.HELD)", ""))
     with ThreadPoolExecutor(4) as ex:
         got = list(ex.map(one, [(mode, i) for i in range(int(count))]))
     bad = [g for g in got if g[1]]
@@ -39,5 +44,5 @@ for mode in modes.split(","):
     odd = sorted({l for g in got for l in re.findall(r"^HELD .*$", g[4], re.M) if " users 0 " not in l})
     for l in odd[:8]:
         print("RESULT odd", l[:300])
-    for l in re.findall(r"^(?:TREE|HANDLERS|HELD) .*$", got[0][4], re.M)[:10]:
+    for l in re.findall(r"^(?:TREE|RESULT odd|AssertionError:) ?.*$", got[0][4], re.M)[:10]:
         print("RESULT sample", l[:300])
