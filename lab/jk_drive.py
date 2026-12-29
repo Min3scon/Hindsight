@@ -12,7 +12,7 @@ if not os.path.exists(f"{R}/t/wed"):
 what, who, off = sys.argv[1], sys.argv[2], int(sys.argv[3]); h0 = int(os.environ.get("PYTHONHASHSEED") or 7) + off
 if what == "act": plays = [(who, 1, "on", h0), (who, 1, "on", h0 + 222)] + ([(who, 1, "off", h0)] if not off else [])
 elif what == "eve": plays = [("eve", int(who), "on", h0)]
-else: plays = [(c, w, "", h) for c in who.split(",") for w in ("o1", "end", "back") for h in (h0, h0 + 222)]
+else: plays = [(c, w, "", h) for c in who.split(",") for w in ("last",) for h in (h0, h0 + 222)]
 for p, s, e, h in plays:
     for t in ("join", "wed", "base"):
         T = f"{R}/t/{t}"

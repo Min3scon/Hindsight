@@ -93,11 +93,13 @@ def one(tree, case, where):
     for z in dict(z2="zzr", z3="zzzrr", redo="zrz").get(case, "z"):
         quiet("Ctrl+Z" if z == "z" else "redo", bpy.ops.ed.undo if z == "z" else bpy.ops.ed.redo)
     say("ok" if T() else "BAD", "T1 is back")
-    if where == "o1":
+    if where in ("o1", "last"):
         go("O +1", S.shift("O"))
     n, was = S.length(), state()
     say("ok (place", pos(), "of", n, was, snaps.get(pos()) == was, ")")
     quiet("slider one back", lambda: S.jump(n - 1))
+    if where == "last":
+        quiet("slider to the true end", lambda: S.jump(S.length()), was)
     if where == "end":
         quiet("slider to the end", lambda: S.jump(n))
     say("ok then T1", bool(T()), "at", pos(), "of", S.length())
