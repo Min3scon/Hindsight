@@ -2302,7 +2302,7 @@ def left_changed() -> set:
 def reach(moved) -> set | None:
     """The ids left_behind compares after a jump of these histories; None: all."""
     scenes, ids = _local_scene_ids(), {m for h in moved for m in h.members}
-    return ids | scenes if scenes.isdisjoint(ids) else None
+    return ids | scenes if scenes.isdisjoint(ids) and not any(map(_rt()._scene_history, moved)) else None      # (nor a scene that isn't there yet: every object's Hidden gets its view layers)
 
 
 def left_behind(moves, first=None, gone=()):
