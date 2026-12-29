@@ -875,7 +875,7 @@ def test_a_driver_typed_into_a_field_comes_back_as_it_was():
             if not all(map(all, seen)):
                 bad.append((name, "Global" if use_global else "own", steps(ob.name)[was[0]:], seen.index(next(x for x in seen if not all(x)))))
     print(f"RESULT typed {n - len(bad)} of {n}")
-    assert [b[:2] for b in bad] == [("shape key", "own")], bad       # known: #811
+    assert [b[:2] for b in bad] == ([("shape key", "own")] if bpy.app.version >= (5, 0) else []), bad       # known: #811
 
 
 def shaped(f, how):
