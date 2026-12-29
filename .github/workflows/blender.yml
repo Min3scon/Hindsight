@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include: [{"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 0, "args": "all s1,s3,s4,obj on"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 1, "args": "all mc,md on"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 0, "args": "all s1,s3,s4,obj on"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 1, "args": "all mc,md on"}]
+        include: [{"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 0, "args": "tests test_bl_back_place.py test_bl_t1_scenes.py test_bl_script_scenes.py"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 1, "args": "tests test_bl_update_open.py test_bl_deleted_while_back.py test_bl_back_object.py test_bl_undo_quiet.py"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 0, "args": "tests test_bl_back_place.py test_bl_t1_scenes.py test_bl_script_scenes.py"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 1, "args": "tests test_bl_update_open.py test_bl_deleted_while_back.py test_bl_back_object.py test_bl_undo_quiet.py"}, {"version": "4.5", "bpy": "4.5.*", "py": "3.11", "n": 0, "args": "tests test_bl_back_place.py test_bl_t1_scenes.py test_bl_script_scenes.py"}, {"version": "4.5", "bpy": "4.5.*", "py": "3.11", "n": 1, "args": "tests test_bl_update_open.py test_bl_deleted_while_back.py test_bl_back_object.py test_bl_undo_quiet.py"}]
     env:
       PIP_DISABLE_PIP_VERSION_CHECK: "1"
       PYTHONHASHSEED: "${{ github.run_number }}${{ strategy.job-index }}"  # another order in every job (0 hid the rig fault from 84 repeats, 27 Dec)
@@ -43,7 +43,7 @@ jobs:
           unzip -q base/hindsight/wheels/*manylinux*x86_64.whl -d base-eng
       - name: The part
         env:
-          SCRIPT: "ka7o_play.py"
+          SCRIPT: "ka7n_lab.py"
           ARGS: ${{ matrix.args }}
           PYTHONPATH: ${{ github.workspace }}/product:${{ github.workspace }}/eng
         run: |
