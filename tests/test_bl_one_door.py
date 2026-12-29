@@ -394,7 +394,7 @@ def test_writing_fails_after_another_object_is_written():
         return h.cursor == k and eq(H.snapshot(a), exp[k][0]) and eq(H.snapshot(b), exp[k][1])
     assert right(5), h.cursor
     seen = []
-    back = once(runtime, "_write_state", OSError("planted"), lambda *x: seen.append(x[0].name) or len(seen) == 2)
+    back = once(runtime, "_write_body", OSError("planted"), lambda *x: seen.append(x[0]) or len(seen) == 2)
     assert failing(back, runtime._goto_history, h, 0, True) == "OSError"
     assert len(set(seen[:2])) == 2 and right(5), (seen, h.cursor)
     for k in (0, 5):

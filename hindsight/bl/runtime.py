@@ -3875,7 +3875,8 @@ def _back_steps(h, stood: int, states: dict, kept: dict, bases: dict, held: dict
     name, number, group = _BACK[0]
     if states.keys() != kept.keys() or any((bases[m] is None) != (m not in multires._BASE) for m in kept):
         return 0
-    steps, seen, swapped = [], set(), set()
+    steps, seen, swapped, shaped = [], set(), set(), set()
+    whole = any(st.values.get(MESH) != values.get(MESH) for st, _snap, values in kept.values())     # then one step holds every mesh of held
     for m, (st, snap, values) in kept.items():
         if id(st) in seen:          # linked objects have one state for their one mesh: one Back
             continue
@@ -3908,6 +3909,9 @@ def _back_steps(h, stood: int, states: dict, kept: dict, bases: dict, held: dict
                 with datarec._through_object() as through:
                     made.extra["mesh_left"] = [was_on, me.name, *datarec._mesh_rest(me, end, through)]
             end = snap
+        if id(st.body) in shaped or whole and st.mesh_id in held:       # linked objects have one Body: its way back is in one step, never in two
+            end = snap
+        shaped.add(id(st.body))
         if bases[m] and bases[m][0] != multires._BASE[m][0]:        # the whole mesh, as a visit's step has it
             made.kind, made.extra["multires"] = TOPO, 1
             made.before, made.after = (Snapshot(dict(x.counts), {multires.MR_KEY: b[1]})
