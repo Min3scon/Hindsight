@@ -367,10 +367,11 @@ def test_an_object_takes_over_a_shared_mesh_after_linking_its_data():
     move_a_vertex()
     L.tick_like("a script moves a vertex of E's mesh")
     moved = L._own(O.object_state(e, derived=False))
-    assert len(h.entries) == s + 2, [x.meta.get("extra") for x in h.entries[s:]]
-    for pos in (s + 1, s, len(h.entries)):
+    extra = [x.meta.get("extra") or {} for x in h.entries[n0:]]
+    assert len(extra) == 2 and "back" in extra[0] and "back" not in extra[1], extra     # no step is replaced: Back, the edit
+    for pos, shows in ((n0 + 1, then), (s, then), (n0, latest), (n0 + 2, moved)):
         runtime._goto_history(h, pos, True)
-        assert L._own(O.object_state(e, derived=False)) == (moved if pos > s + 1 else then), pos
+        assert L._own(O.object_state(e, derived=False)) == shows, pos
     runtime._goto_history(h, 0, True)
     assert L._own(O.object_state(e, derived=False)) == L._own(r.states[0]["E"], r.renames)
     n = len(h.entries)                  # forward past the switch again: E records the cylinder from its state

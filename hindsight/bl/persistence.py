@@ -1822,6 +1822,7 @@ def on_load_post(*args) -> None:
         from . import datarec
         if reg is not None or text is None:     # a history that didn't load may hold "switched off" (#61)
             datarec.record_file_default()
+        datarec._scenes_there()
     except Exception as e:
         guard.fail("loading", e, "could not switch on Everything in this file")
     if crashed is False and (bpy.app.background or not branch):        # opening the file doesn't change how it was left, however this Blender ends (#637)

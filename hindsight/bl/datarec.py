@@ -157,6 +157,7 @@ def set_file_tracked(on: bool) -> int:
                 _state(u).values = capture(x)
         n = sum(isinstance(x, bpy.types.Object) for x in every)
         refresh_mesh_users()            # once for all (per object it was one walk each)
+        _scenes_there()
     _rt()._journal("META_EVERYTHING", {"unnamed": bool(on)})    # #104: also objects a crash loses the id of
     return n
 
@@ -213,6 +214,7 @@ def set_tracked(idb, on: bool, _refresh: bool = True) -> None:
     rt._journal("META_EVERYTHING", {"uid": uid, "on": bool(on)})
     if _refresh:
         refresh_mesh_users()
+        _scenes_there()
 
 
 def _journal_new(uid: str) -> None:
@@ -919,14 +921,13 @@ def tick(flush: bool = False) -> None:
     if not flush and (rt._SUSPEND[0] or _operation_running()):
         return
     idle = not any_tracked()
-    if not idle:
+    if idle:
+        _SCENES_SEEN[1] = None      # look again when recording goes on
+    else:
         adapters.objects.note_unheld(_rt()._GEN[0])
         check_exclusion()
-        if _SCENES_SEEN[0] is None and _SCENES_SEEN[1] != (n := (len(rt.reg().everything), len(rt.reg().disabled))):
-            if any(map(is_tracked, bpy.data.scenes)):
-                _scenes_made([])        # #1125: the scenes there are when recording begins: the first act may be a new one
-            else:
-                _SCENES_SEEN[1] = n     # no scene is recorded: look again when what is recorded has changed
+        if _SCENES_SEEN[1] != len(bpy.data.scenes):
+            _scenes_there()             # recording began without a switch, or a jump or Ctrl+Z brought a scene back
     marker = _ops_marker()
     # an operator ending adds itself to the list; a list that only got emptied is the undo step a UI
     # drag or click pushed (Blender clears the list then): no operation ended, the settle path records it
@@ -1606,8 +1607,17 @@ def _brings(changes: dict) -> bool:
     return ("scene", "collections") in changes or any(MISSING in (o, n) or set(n) - set(o) for o, n in lists)
 
 
-_SCENES_SEEN = [None, None]   # #110: the ids of the local scenes at the last commit (None: not read yet); how much was recorded at a look that found no recorded scene
+_SCENES_SEEN = [None, None]   # #110: the ids of the local scenes at the last commit (None: not read yet); how many scenes there were at the last look (None: look)
 _MADE: set = set()      # scenes made since, recorded from their making
+
+
+def _scenes_there() -> None:
+    """#1125: called by every Record switch and after a load: where no scene was recorded until now, those there are
+    were there when recording began, so the very next act may be a new one."""
+    if not any(map(uid_tracked, _SCENES_SEEN[0] or ())):
+        _SCENES_SEEN[0] = None
+        _scenes_made([])
+    _SCENES_SEEN[1] = len(bpy.data.scenes)
 
 
 def _scenes_made(targets: list) -> None:
