@@ -4,7 +4,7 @@ from concurrent.futures import ThreadPoolExecutor
 HERE = os.path.abspath(os.path.dirname(__file__))
 ME = os.path.abspath(__file__)
 P, B = (os.environ.get("HS_W"), os.environ.get("HS_ENG")), (os.environ.get("HS_BASE"), os.environ.get("HS_BASE_ENG"))
-PROBE = ["fake:with Fake User", "fake:with Fake User alone", "loose:another loose World", "anim"]
+PROBE = ["fake:with Fake User", "anim"]
 KINDS = ["mat by node", "mat by modifier", "node group", "image", "light", "light swapped", "action", "action given", "mat by slot"]
 
 
@@ -45,7 +45,19 @@ def child(a):
     if ":" in a[0]:
         kind, name = a[0].split(":")
         if kind == "fake":
+            from hindsight.bl import adapters
+            old, left = adapters.flush_loose_removals, [3]
+
+            def told():
+                q = dict(adapters._LOOSE_GONE)
+                r = old()
+                if q and left[0]:
+                    left[0] -= 1
+                    say("flush", {k[:6]: v for k, v in q.items()}, "after", worlds(), sorted(k[:12] for k in datarec.group_steps(True) if "orld" in k or "lw" in k or "not" in k), adapters.loose._recorded_loose())
+                return r
+            adapters.flush_loose_removals = told
             b = T.play(name, 1)
+            adapters.flush_loose_removals = old
             rest = [x for x in b if not (len(x) == 7 and x[3] == x[6][0] and x[2] < 2)]
             say(len(b), "rows; not only the World kept too early:", len(rest), str(rest[:2])[:300])
         start()
@@ -81,7 +93,7 @@ def child(a):
             s.keyframe_insert("gravity", index=0, frame=f)
             o.location.y = v
             o.keyframe_insert("location", index=1, frame=f)
-        s.driver_add("render.resolution_percentage").driver.expression = "frame + 10"
+        s.render.driver_add("resolution_percentage").driver.expression = "frame + 10"
         s["q"] = 0.0
         s.driver_add('["q"]').driver.expression = "frame * 2"
         s.frame_set(1)
@@ -209,6 +221,9 @@ def child(a):
 
 
 def main(a):
+    if a[0] in ("acts", "old"):
+        import wb2
+        return wb2.main(a)
     import bpy
     v = bpy.app.version_string.split()[0]
 
