@@ -1,0 +1,1 @@
+{"n2a": "scene A1|show A1|add B|add E|stroke B 1|joino B E|stroke B 2|sep B|show Scene|delsc A1|undo 1|stroke B 3|end_ A1 90|delsc A1|move Z|undo 2|move B|stroke A 4"}
