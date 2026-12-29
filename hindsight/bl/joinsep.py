@@ -417,7 +417,8 @@ def join_hook(step, forward, states) -> dict:
                 runtime._STATES.pop(uid, None)
             elif uid in (extra.get(SNAPSHOTS_KEY) or {}):
                 _recreate(info, extra[SNAPSHOTS_KEY][uid], target)
-                runtime._STATES[uid] = states[uid]
+                s = states[uid]
+                runtime._STATES[uid] = MeshState(s.counts, s.arrays, s.values, runtime.mesh_of(uid, s.values)) if s.private else s
                 # the join keeps no values: as it comes back is no change of a person's
                 if (o := runtime.find_object(uid)) is not None and datarec.is_tracked(o):
                     states[uid].values = datarec.capture(o)

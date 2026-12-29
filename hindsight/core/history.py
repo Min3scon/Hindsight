@@ -185,24 +185,58 @@ class Body:
         return Snapshot(dict(self.counts), {k: v.copy() for k, v in self.arrays.items()})
 
 
+BODIES: dict = {}       # mesh id -> Body: one for each mesh, however many objects use it
+MESH = ("rna", "data")  # the recorded value that names the mesh an object uses
+
+
 def _passes(name: str) -> property:
     return property(lambda st: getattr(st.body, name), lambda st, v: setattr(st.body, name, v))
 
 
+def kept_bodies(extra, of) -> dict:
+    """{mesh id: (before, after)}: the whole Bodies a "Back to step N" holds. An older one held those of one mesh."""
+    extra = extra or {}
+    s = extra.get(SNAPSHOTS_KEY) or {}
+    if "bodies" in extra:
+        return {u: (s[u + ":0"], s[u + ":1"]) for u in extra["bodies"]}
+    return {of: (s["left"], s["after"])} if "left" in s else {}
+
+
 class MeshState:
     """Current recorded state of ONE object (or other datablock) at the cursor: the values data adapters
-    record ((adapter, path) -> value), and the Body of its mesh. Whatever a Body has and does, it passes on."""
+    record ((adapter, path) -> value). Its Body is the one BODIES has for the mesh its values name (mesh: the one it
+    uses, for an object whose values aren't recorded). Made with arrays and no mesh it is private: it has its own."""
 
-    __slots__ = ("body", "values", "snaps")
+    __slots__ = ("_own", "values", "snaps", "mesh")
     counts, arrays, light, removed = map(_passes, ("counts", "arrays", "light", "removed"))
 
-    def __init__(self, counts: dict, arrays: dict, values: dict | None = None):
-        self.body = Body(counts, arrays)
+    def __init__(self, counts: dict, arrays: dict, values: dict | None = None, mesh: str | None = None):
+        body = Body(counts, arrays)
+        self._own = body if mesh is None else Body({}, {})
+        if mesh is not None:
+            BODIES[mesh] = body
+        self.mesh = mesh
         self.values = dict(values or {})   # (adapter, path) -> value; absent = MISSING
         self.snaps = {}               # uid -> Snapshot carried by crossed data steps (objects to recreate)
 
+    @property
+    def private(self) -> bool:
+        return bool(self._own.counts)
+
+    @property
+    def mesh_id(self) -> str | None:
+        u = self.values.get(MESH)
+        return u if isinstance(u, str) else self.mesh
+
+    @property
+    def body(self) -> Body:
+        u = None if self._own.counts else self.mesh_id
+        return self._own if u is None else BODIES.setdefault(u, Body({}, {}))
+
     def __getattr__(self, name: str):
-        return getattr(object.__getattribute__(self, "body"), name)      # not self.body: a copy asks before it has one
+        if name == "body" or name in MeshState.__slots__:       # a copy asks before it has one
+            raise AttributeError(name)
+        return getattr(self.body, name)
 
     # ------------------------------------------------------------------ data records
     def apply_record(self, rec: DataChange, forward: bool) -> set:
@@ -310,7 +344,7 @@ class History:
         e = self.entries[i]
         try:
             step = e.load()
-            switch = (e.meta.get("extra") or {}).get("mesh") == "switched"      # as runtime._crossings asks
+            switch = (e.meta.get("extra") or {}).get("mesh") == "switched"
             if e.sound is None and (switch or step.kind != DELTA):
                 snaps = (step.extra or {}).get(SNAPSHOTS_KEY) or {}
                 e.sound = (not switch or all(isinstance(snaps.get(k), Snapshot) for k in ("before", "after"))) and all(
@@ -372,19 +406,21 @@ class History:
         return [i for i, e in enumerate(self.entries) if e.target == target]
 
     # ------------------------------------------------------------------ goto
-    def goto(self, pos: int, states: dict, join_hook=None) -> dict:
+    def goto(self, pos: int, states: dict, join_hook=None, shapes: dict | None = None, bodies: dict | None = None) -> dict:
+        """Returns {object: keys}; shapes gets {mesh id: keys}. bodies: other Bodies than BODIES (a walk that shows nothing)."""
         lo, hi = self.reach()
         pos = max(lo, min(int(pos), hi))
         changed: dict = {}
         cur = self.cursor
         if pos != cur:
             forward = pos > cur
-            n = self.cross(range(cur, pos) if forward else range(cur - 1, pos - 1, -1), states, join_hook, changed)
+            n = self.cross(range(cur, pos) if forward else range(cur - 1, pos - 1, -1), states, join_hook, changed,
+                           {} if shapes is None else shapes, BODIES if bodies is None else bodies)
             pos = cur + n if forward else cur - n       # short of pos: beside a step that can't be read (step)
         self.cursor = pos
         return changed
 
-    def cross(self, order: range, states: dict, join_hook, changed: dict) -> int:
+    def cross(self, order: range, states: dict, join_hook, changed: dict, shapes: dict, bodies: dict) -> int:
         """The loop of goto over the steps at these places; returns how many it crossed (it stops before one that
         can't be read, the states are then those beside it). Consecutive packed DELTA steps of one object are crossed by one engine
         call (apply_steps), which stops before any step it doesn't take (other kinds and formats,
@@ -406,7 +442,7 @@ class History:
             j = i
             while j < n:
                 x = entries[j]
-                if x.step is not None or x.target != target or x.meta.get("kind", DELTA) != DELTA:
+                if x.step is not None or x.target != target or x.of != e.of or x.meta.get("kind", DELTA) != DELTA:
                     break
                 b = x.blob
                 if type(b) is not bytes:
@@ -414,11 +450,15 @@ class History:
                 blobs.append(b)
                 j += 1
             if blobs:
-                st = states[target]
-                done, keys = run(blobs, st.light, forward)      # deltas: channels only (R069)
+                body = bodies.get(e.of)
+                if body is None or not body.counts:
+                    self._stop(e, forward, bodies)
+                    break
+                done, keys = run(blobs, body.light, forward)      # deltas: channels only (R069)
                 if keys:
                     changed.setdefault(target, set()).update(keys)
-                    st.removed.difference_update(keys)
+                    shapes.setdefault(e.of, set()).update(keys)
+                    body.removed.difference_update(keys)
                 i += done
                 if done < len(blobs):
                     e = entries[i]     # the step it stopped at, crossed below
@@ -427,24 +467,49 @@ class History:
             step = self.step(order[i])
             if step is None:
                 break
-            History._cross(e, step, forward, states, join_hook, changed)
+            if not self._ready(order[i], step, forward, bodies):
+                self._stop(e, forward, bodies)
+                break
+            History._cross(e, step, forward, states, join_hook, changed, shapes, bodies)
             i += 1
         return i
 
+    def _stop(self, entry: Entry, forward: bool, bodies: dict) -> None:
+        """No id or no Body for its mesh: never played on another one. Ahead it is a wall; going back, the cursor stays."""
+        if forward and bodies is BODIES:
+            self.stuck, self._span = entry, None
+
+    def _ready(self, i: int, step: Step, forward: bool, bodies: dict) -> bool:
+        """Is there a Body of the mesh whose shape the step at i holds? One that isn't there is filled from what an old
+        switch (#157) or a change of mesh (#160) kept of it."""
+        e, x = self.entries[i], step.extra or {}
+        kept, fill = x.get(SNAPSHOTS_KEY) or {}, {}
+        if x.get("mesh") == "switched" and "left" not in kept:
+            if forward:
+                fill = {e.of: kept.get("after")}
+            else:           # before it: the mesh the steps before it are of
+                was = next((p.of for p in reversed(self.entries[:i]) if p.target == e.target and p.of not in (None, e.of)), None)
+                fill = {was: kept.get("before")}
+        elif x.get("mesh") and not forward:
+            fill = {u: s for u, s in kept.items() if u not in ("before", "after", "left")}
+        for u, snap in fill.items():
+            if u is not None and snap is not None and not getattr(bodies.get(u), "counts", None):
+                bodies[u] = Body({}, {})
+                bodies[u].set_snapshot(snap)
+        return step.kind in (DATA, JOIN) or bool(getattr(bodies.get(e.of), "counts", None))
+
     @staticmethod
-    def _cross(entry: Entry, step: Step, forward: bool, states: dict, join_hook, changed: dict) -> None:
-        target = entry.target
-        st = states[target]
+    def _cross(entry: Entry, step: Step, forward: bool, states: dict, join_hook, changed: dict, shapes: dict, bodies: dict) -> None:
         if step.records:
             # data records: applied before the mesh part going forward, after it going back, so a
             # step is undone in the reverse order of how it was done
             if forward:
                 History._records(step, True, states, changed)
             else:
-                History._mesh(entry, step, False, st, states, join_hook, changed)
+                History._mesh(entry, step, False, states, join_hook, changed, shapes, bodies)
                 History._records(step, False, states, changed)
                 return
-        History._mesh(entry, step, forward, st, states, join_hook, changed)
+        History._mesh(entry, step, forward, states, join_hook, changed, shapes, bodies)
 
     @staticmethod
     def _records(step: Step, forward: bool, states: dict, changed: dict) -> None:
@@ -457,32 +522,32 @@ class History:
                 changed.setdefault(rec.target, set()).update(rs.apply_record(rec, forward))
 
     @staticmethod
-    def _mesh(entry: Entry, step: Step, forward: bool, st, states: dict, join_hook, changed: dict) -> None:
-        target = entry.target
-        kind = step.kind
+    def _mesh(entry: Entry, step: Step, forward: bool, states: dict, join_hook, changed: dict, shapes: dict, bodies: dict) -> None:
+        target, kind = entry.target, step.kind
+
+        def touched(mesh, keys):
+            shapes.setdefault(mesh, set()).update(keys)
+            changed.setdefault(target, set()).update(keys)
         if kind == DATA:
-            if (entry.meta.get("extra") or {}).get("mesh") == "switched":       # #157: from here on the state is of another mesh
-                st.set_snapshot(step.extra[SNAPSHOTS_KEY]["after" if forward else "before"])
+            for u, sides in kept_bodies(step.extra, entry.of).items():
+                bodies.setdefault(u, Body({}, {})).set_snapshot(sides[forward])
+                touched(u, {TOPO_MARK})
             return
         if kind == DELTA:
-            if step.deltas:
-                keys = changed.setdefault(target, set())
-                for d in step.deltas:
-                    st.apply_delta(d, forward)
-                    keys.add(d.key)
+            for d in step.deltas or ():
+                bodies[entry.of].apply_delta(d, forward)
+                touched(entry.of, {d.key})
             return
         if kind == JOIN and join_hook is not None:
             res = join_hook(step, forward, states)
-            changed.setdefault(target, set()).add(TOPO_MARK)
-            if isinstance(res, dict):
-                for uid, keys in res.items():
-                    changed.setdefault(uid, set()).update(keys)
-            elif res is not None:
-                for uid in res:
-                    changed.setdefault(uid, set()).add(TOPO_MARK)
+            res = res if isinstance(res, dict) else {uid: {TOPO_MARK} for uid in res or ()}
+            for uid, keys in {**res, target: {TOPO_MARK, *res.get(target, ())}}.items():
+                changed.setdefault(uid, set()).update(keys)
+                if (st := states.get(uid)) is not None and st.mesh_id and not st.private:
+                    shapes.setdefault(st.mesh_id, set()).add(TOPO_MARK)
             return
         # TOPO, or JOIN without hook
         snap = step.after if forward else step.before
         if snap is not None:
-            st.set_snapshot(snap)
-        changed.setdefault(target, set()).add(TOPO_MARK)
+            bodies.setdefault(entry.of, Body({}, {})).set_snapshot(snap)
+        touched(entry.of, {TOPO_MARK})
