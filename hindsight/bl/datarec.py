@@ -922,8 +922,11 @@ def tick(flush: bool = False) -> None:
     if not idle:
         adapters.objects.note_unheld(_rt()._GEN[0])
         check_exclusion()
-        if _SCENES_SEEN[0] is None and any(map(is_tracked, bpy.data.scenes)):
-            _scenes_made([])        # the scenes there are when recording begins: the person's first act may be a new one
+        if _SCENES_SEEN[0] is None and _SCENES_SEEN[1] != (n := (len(rt.reg().everything), len(rt.reg().disabled))):
+            if any(map(is_tracked, bpy.data.scenes)):
+                _scenes_made([])        # #1125: the scenes there are when recording begins: the first act may be a new one
+            else:
+                _SCENES_SEEN[1] = n     # no scene is recorded: look again when what is recorded has changed
     marker = _ops_marker()
     # an operator ending adds itself to the list; a list that only got emptied is the undo step a UI
     # drag or click pushed (Blender clears the list then): no operation ended, the settle path records it
@@ -1603,7 +1606,7 @@ def _brings(changes: dict) -> bool:
     return ("scene", "collections") in changes or any(MISSING in (o, n) or set(n) - set(o) for o, n in lists)
 
 
-_SCENES_SEEN = [None]   # #110: the ids of the local scenes at the last commit (None: not read yet)
+_SCENES_SEEN = [None, None]   # #110: the ids of the local scenes at the last commit (None: not read yet); how much was recorded at a look that found no recorded scene
 _MADE: set = set()      # scenes made since, recorded from their making
 
 
@@ -2768,7 +2771,7 @@ def forget() -> None:
     _BODIES.clear()
     _BODY_DIRTY.clear()
     _SCENE_UIDS.clear()
-    _SCENES_SEEN[0] = None
+    _SCENES_SEEN[:] = None, None
     _MADE.clear()
     _JUMPS.clear()
     _MESH_DIRTY.clear()

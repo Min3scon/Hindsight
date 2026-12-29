@@ -164,6 +164,20 @@ def test_a_move_that_ctrl_z_took_back_is_not_there_at_the_end():
     assert not bad, bad[:4]
 
 
+def link_data(o): o.data = bpy.data.objects["KB"].data
+
+
+def test_a_mesh_another_object_records_keeps_its_shape():
+    """Two strokes, KA takes KB's mesh (recorded by KB), back to the first, a change: it is a step, and no place writes KA's shape into KB's mesh"""
+    bad = []
+    for kind in ("stroke", "move"):
+        p = Play(False)
+        p.on("stroke", 0); p.on("stroke", 1); p.on(link_data)
+        p.goto(p.base + 1); p.look("back"); p.on(kind, 2)
+        bad += p.done(kind)
+    assert not bad, bad[:4]
+
+
 def new_scene(o): bpy.data.scenes.new("T1").hindsight.use_global = True
 def add_in_it(o): bpy.data.scenes["T1"].collection.objects.link(bpy.data.objects.new("TB", o.data.copy()))
 def delete_scene(o): bpy.data.scenes.remove(bpy.data.scenes["T1"])
@@ -511,6 +525,7 @@ def test_a_back_over_a_change_of_mesh_after_a_reopen():
 
 H.run(test_a_change_in_object_mode_right_after_going_back_over_a_change_of_mesh)
 H.run(test_a_move_that_ctrl_z_took_back_is_not_there_at_the_end)
+H.run(test_a_mesh_another_object_records_keeps_its_shape)
 H.run(test_a_scene_made_as_the_first_act_is_recorded)
 H.run(test_a_scene_that_ctrl_z_brought_back_is_there_at_the_end)
 H.run(test_a_change_while_back_before_another_mesh)

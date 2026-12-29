@@ -2169,6 +2169,8 @@ def _jump(h, pos: int, final: bool, acc: dict | None, at: dict) -> dict:
                 if left is not None and datarec._MESH_OWNER.get(ob.data.as_pointer()) in (None, target):
                     _write_state(ob, st, mesh_keys, final)      # it stood where the slider was at the change: at its end again
                     _after_mesh_write(ob, True)
+    if final and swapped:
+        datarec.refresh_mesh_users()    # now, not at the next change: it would be taken for what the mesh starts from
     if acc is None:
         datarec.jump_written()
         datarec.let_drivers_run()       # (before the jump goes onto Blender's undo stack)
