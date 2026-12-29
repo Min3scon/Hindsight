@@ -955,6 +955,10 @@ def tick(flush: bool = False) -> None:
     if not idle:
         adapters.objects.note_unheld(_rt()._GEN[0])
         check_exclusion()
+        if _OPENED[0]:
+            _OPENED[0] = False
+            for x in [x for u in tracked_uids() for x in _blocks(idmap.find(u))]:
+                adapters.animated_slots(x)
     marker = _ops_marker()
     # an operator ending adds itself to the list; a list that only got emptied is the undo step a UI
     # drag or click pushed (Blender clears the list then): no operation ended, the settle path records it
@@ -1139,6 +1143,7 @@ def _diff(old: dict, new: dict, hidden: dict | None = None) -> dict:
     return out
 
 
+_OPENED = [False]     # a file was just opened: what stands in it is nobody's change (#944)
 _HELD: dict = {}      # datablock -> {key: the frame it was changed at by hand, over its keyframes (None: played away)}
 
 
@@ -1748,26 +1753,28 @@ def _same_value(a, b) -> bool:
         return False
 
 
-def _settings(old, new, at: tuple, out: set) -> None:
+def _settings(old, new, at: tuple, out: set, hand: bool = False) -> None:
     """#719: adds to `out` the settings that differ, looked for inside a value that holds several (a constraint stack,
     a material). Three numbers are three axes. A colour, a curve's point and a custom property are one setting: a drag
     on a colour wheel moves now one channel, now another. shortcut: other pairs and fours of numbers are one setting
     too; tell them apart by RNA subtype if two of them typed at once must be two steps. What a driver sets (#715) is
     none of them."""
-    if _same_value(old, new) or old == adapters.ANIMATED or new == adapters.ANIMATED:
+    if _same_value(old, new) or old == adapters.ANIMATED and not hand or new == adapters.ANIMATED:
         return
+    if old == adapters.ANIMATED and isinstance(new, (list, tuple)):
+        old = [old] * len(new)
     custom = "idprops" in at or "sysprops" in at
     if custom:       # an add-on's group is stored by the first move of one of its sliders
         old, new = ({} if v is MISSING and isinstance(w, dict) else v for v, w in ((old, new), (new, old)))
     if isinstance(old, dict) and isinstance(new, dict):
         for k in old.keys() | new.keys():
-            _settings(old.get(k, MISSING), new.get(k, MISSING), (*at, k), out)
+            _settings(old.get(k, MISSING), new.get(k, MISSING), (*at, k), out, hand)
     elif isinstance(old, (list, tuple)) and isinstance(new, (list, tuple)) and len(old) == len(new) and not (
             all(type(x) is float or x == adapters.ANIMATED for x in new)
             and (len(new) != 3 and "rotation" not in str(at[-1]) or "color" in str(at[-1]) or custom)):
         for i, (o, n) in enumerate(zip(old, new)):
             if type(o) is not int or o != n:     # (a million whole numbers, one of them changed)
-                _settings(o, n, (*at, i), out)
+                _settings(o, n, (*at, i), out, hand)
     else:
         out.add(at)
 
@@ -1798,7 +1805,7 @@ def _continue(h, uid, records, began=None):
             _settings(old, new, (r.adapter, path), now)
     for a, d in by.items():
         for path, (old, new) in d.items():
-            _settings(old, new, (a, path), was)
+            _settings(old, new, (a, path), was, (a, path) in _HELD.get(uid, ()))      # (over its keyframes by hand: the drag goes on, #944)
     if not now & was:        # (one in common is enough: a sun's ball moves x and z, then y and z)
         return None          # #719: another setting of the same list or vector
     for r in records:
@@ -2911,6 +2918,7 @@ def forget() -> None:
     _RECENT.clear()
     _LEFT.clear()
     _HELD.clear()
+    _OPENED[0] = True
     adapters.drivers.BY_HAND.clear()
     adapters.drivers.STOOD.clear()
     _KEPT.clear()

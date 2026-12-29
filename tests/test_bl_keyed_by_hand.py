@@ -115,7 +115,7 @@ def one(act, n=1, what=""):
 
 def walk(show, first=0):
     """Every place from `first` shows what it showed the first time (before it Blender doesn't play a light's keys after a jump); no jump makes, cuts or changes a step."""
-    was, n, seen = steps(), len(hist().entries), {}
+    was, n, seen = steps(), len(steps()), {}
     for pos in [*range(n, 0, -1), *range(1, n + 1)] * 2:
         runtime.goto(C, pos)
         timer()
@@ -127,9 +127,9 @@ def walk(show, first=0):
 def kind(name):
     idb, path, hand = ready(name)
     show = lambda: at(idb, path)
-    before, first = show(), len(hist().entries)
+    before, first = show(), len(steps())
     one(lambda: put(idb, path, hand))
-    typed, n = show(), len(hist().entries)
+    typed, n = show(), len(steps())
     seen = walk(show, first)
     assert (seen[n - 1], seen[n]) == (before, typed), (seen, before, typed)
     one(lambda: put(idb, path, [x / 2 for x in hand] if isinstance(hand, tuple) else hand / 2))
@@ -263,6 +263,7 @@ def test_excluded_shown_and_moved_at_once():
     lay.exclude = True
     timer()
     frame(9)
+    datarec._RECENT.clear()     # (as if it had been out for a while: out and in at once takes its own step back)
     was = len(steps())
     lay.exclude = False
     timer()
@@ -270,6 +271,7 @@ def test_excluded_shown_and_moved_at_once():
     lay.exclude = True
     timer()
     frame(12)
+    datarec._RECENT.clear()
     was = steps()
     lay.exclude = False
     C.view_layer.update()       # (each act in the window sends one; the add-on's timer has not run yet)
@@ -277,7 +279,7 @@ def test_excluded_shown_and_moved_at_once():
     C.view_layer.update()
     timer()
     assert steps()[:len(was)] == was and len(steps()) == len(was) + shown + 1, (shown, [(s[1], s[3][:200]) for s in steps()[len(was):]])
-    typed, n = at(idb, path), len(hist().entries)
+    typed, n = at(idb, path), len(steps())
     walk(lambda: at(idb, path) if idb() else None, n)
     assert at(idb, path) == typed
     one(lambda: put(idb, path, (1, 2, 4)))
@@ -285,27 +287,29 @@ def test_excluded_shown_and_moved_at_once():
 
 def test_slow_drag_is_like_one_without_keys():
     made = []
-    for keyed in (False, True):
-        idb, path, hand = ready("light")
+    for name, keyed in (("light", False), ("light", True), ("location", False), ("location", True)):
+        idb, path, hand = ready(name)
         if not keyed:
             idb().animation_data_clear()
             timer()
         datarec._RECENT.clear()
         was = steps()
         for i in range(6):
-            put(idb, path, hand + i)
+            put(idb, path, hand + i if name == "light" else [x + i for x in hand])
         made.append(len(steps()) - len(was))
         assert steps()[:len(was)] == was
-    assert made[0] == made[1], made
+    assert made == [1] * 4, made
 
 
 def test_played_away_and_back():
     idb, path, hand = ready()
     before = at(idb, path)
     one(lambda: put(idb, path, hand))
-    typed, n = at(idb, path), len(hist().entries)
+    typed, n = at(idb, path), len(steps())
     one(lambda: (frame(9), frame(5)), 0)
     assert at(idb, path) == before
+    runtime.goto(C, 1)      # (at its own place the frames played over it)
+    timer()
     seen = walk(lambda: at(idb, path))
     assert (seen[n - 1], seen[n]) == (before, typed), (seen, before, typed)
     one(lambda: put(idb, path, (1, 2, 4)))
