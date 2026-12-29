@@ -15,6 +15,7 @@ from .materials import material_owner_map
 KEY = ("hand", "body:hand")      # (an older Hindsight passes over what begins with "body:" and over an adapter it doesn't know)
 PLAYS = [0]             # how many frames Blender has played
 LOOKED: dict = {}       # uid -> (PLAYS then, was it evaluated, {slot: number typed}, {slot: number that stood})
+HIDE_GEN = [None]       # runtime._GEN when what is hidden was looked at last
 NOTE = [False]          # a file was opened, or Blender undid something: what stands now is nobody's change
 
 
@@ -92,7 +93,8 @@ def take(idb, uid: str, held: dict, others=()):
     same = plays == PLAYS[0]
     stay = before if same or not was else {}
     hand = any(stay.get(s) != v for s, v in typed.items()) or same and was and any(s in slots and s not in typed for s in before)
-    LOOKED[uid] = PLAYS[0], evaluated, typed, {s: x[3] for s, x in slots.items()}
+    played = evaluated and all(v == c or s in typed for s, (_x, _p, _i, v, c) in slots.items())     # (shown again: not before a frame)
+    LOOKED[uid] = PLAYS[0], played, typed, {s: x[3] for s, x in slots.items()}
     return (held, typed) if hand or others and typed != held else None
 
 
@@ -106,6 +108,16 @@ def first_looks(uids, dirty) -> None:
             u = NOTE[0].pop()
             if u not in LOOKED and u not in dirty and (x := idmap.find(u)) is not None:
                 take(x, u, {})
+
+
+def note_hidden(gen, dirty) -> None:
+    """What was hidden since the last tick: no frame plays it from now on, so what stands in it now is nobody's change later."""
+    if gen == HIDE_GEN[0]:      # gen: runtime._GEN. Blender tells of everything that is hidden
+        return
+    HIDE_GEN[0] = gen
+    for u, (plays, played, typed, stood) in list(LOOKED.items()):
+        if played and stood and u not in dirty and isinstance(x := idmap.find(u), bpy.types.Object) and not x.visible_get():
+            LOOKED[u] = PLAYS[0], False, typed if plays == PLAYS[0] else {}, {s: y[3] for s, y in _look(x)[1].items()}
 
 
 def standing(idb, held: dict) -> dict:
