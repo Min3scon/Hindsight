@@ -6,7 +6,10 @@ import math
 
 import bpy
 
+from .. import idmap
 from .drivers import _fcurves, _live, driven_slots
+from .idprops import _owns_data
+from .materials import material_owner_map
 
 KEY = ("hand", "body:hand")      # (an older Hindsight passes over what begins with "body:" and over an adapter it doesn't know)
 PLAYS = [0]             # how many frames Blender has played
@@ -21,12 +24,19 @@ def frame_played(_scene, depsgraph=None) -> None:
 
 
 def _blocks(idb) -> list:
-    """The datablocks recorded with this one, each at its own place."""
+    """The datablocks recorded with this one, each at its own place, and the data or material they belong to."""
     data = getattr(idb, "data", None)
-    out = [idb, data, getattr(data, "shape_keys", None), getattr(idb, "node_tree", None)]
+    out = [(idb, None), (data, data), (getattr(data, "shape_keys", None), data), (getattr(idb, "node_tree", None), None)]
     for s in getattr(idb, "material_slots", ()):
-        out += [s.material, getattr(s.material, "node_tree", None)]
+        out += [(s.material, s.material), (getattr(s.material, "node_tree", None), s.material)]
     return out
+
+
+def _owns(idb, x) -> bool:
+    """Is this the one of its users that records it (two objects with one light: one step)."""
+    if isinstance(x, bpy.types.Material):
+        return material_owner_map().get(x.as_pointer()) == idmap.uid_of(idb)
+    return x is None or _owns_data(idb, x)
 
 
 def _slot(x, p: str) -> tuple:
@@ -54,11 +64,11 @@ def _look(idb) -> tuple:
     """Is all of it evaluated, {slot: (datablock, path, index, what stands, what its F-curve gives)}. Not where an NLA strip,
     an influence or a driver has a say: there the curve doesn't tell what Blender gave."""
     out, evaluated, dg = {}, True, bpy.context.view_layer.depsgraph
-    for n, x in enumerate(_blocks(idb)):
+    for n, (x, of) in enumerate(_blocks(idb)):
         ad = getattr(x, "animation_data", None)
-        if ad is None or ad.action is None:
+        if ad is None or ad.action is None or not _owns(idb, of):
             continue
-        evaluated = evaluated and x.evaluated_get(dg).is_evaluated
+        evaluated = evaluated and dg is not None and x.evaluated_get(dg).is_evaluated     # (None: nothing was played yet)
         if getattr(ad, "action_influence", 1.0) != 1.0 or ad.use_tweak_mode or ad.use_nla and any(not t.mute and t.strips for t in ad.nla_tracks):
             continue
         driven = driven_slots(x)
@@ -83,6 +93,13 @@ def take(idb, uid: str, held: dict, others=()):
     hand = any(stay.get(s) != v for s, v in typed.items()) or same and was and any(s in slots and s not in typed for s in before)
     LOOKED[uid] = PLAYS[0], evaluated, typed, {s: x[3] for s, x in slots.items()}
     return (held, typed) if hand or others and typed != held else None
+
+
+def standing(idb, held: dict) -> dict:
+    """What stands typed after Blender's undo, which plays nothing; of a hidden one, which no frame plays, what was held."""
+    if isinstance(idb, bpy.types.Object) and not idb.visible_get():
+        return held
+    return {s: v for s, (_x, _p, _i, v, c) in _look(idb)[1].items() if v != c}
 
 
 def write(idb, uid: str, typed: dict) -> None:

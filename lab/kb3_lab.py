@@ -10,7 +10,8 @@ def go(tree, script, *a):
     out = r.stdout.splitlines()
     rows = [x for x in out if x.startswith("RESULT")]
     if not rows:        # a test file
-        rows = ["RESULT TEST " + os.path.basename(script) + " " + os.path.basename(tree[0]) + " | " + x[:420] for x in out if any(w in x for w in ("FAIL", "Error", "passed", "failed", "ALL"))][:14] or ["RESULT TEST nothing said " + " / ".join(out[-3:])]
+        import re; both = r.stdout + r.stderr
+        rows = ["RESULT TEST %s | %s | lines %s" % (os.path.basename(script), " ".join(x.split("FAIL", 1)[1].strip()[:60] for x in out if "FAIL" in x)[:900] or "no FAIL", re.findall(os.path.basename(script).replace(".", "[.]") + '", line ([0-9]+)', both)[:60])] + ["RESULT TEST " + x[:160] for x in both.splitlines() if x.startswith(("AssertionError", "TypeError", "KeyError"))][:14]
     print("\n".join(rows), "" if r.returncode in (0, 3221225477, -11) else "\nRESULT RED rc %s seed %s " % (r.returncode, seed) + (r.stderr[-700:]).replace("\n", " / "), flush=True)
 def beta2():
     d = os.path.join(here, "beta2"); url = "https://github.com/Min3scon/Hindsight"

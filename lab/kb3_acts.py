@@ -9,7 +9,7 @@ TREE = os.path.basename(hindsight.__file__.replace(chr(92), "/").split("/hindsig
 def say(*a): print("RESULT", V, NAME, TREE, *a); sys.stdout.flush()
 def new(f):
     datarec._RECENT.clear(); was = m.steps(); f(); m.timer(); now = m.steps()
-    return len(now) - len(was), "kept" if now[:len(was)] == was else "CHANGED", [x[3][:150] for x in now[len(was):]][:2]
+    return len(now) - len(was), "kept" if now[:len(was)] == was else "CHANGED", [x[3][:420] for x in now[len(was):]][:2]
 def cur(): h = m.hist(); return h.cursor, len(h.entries)
 def places(show, first):
     was = m.steps(); n = len(was); seen, bad = {}, []
@@ -70,7 +70,7 @@ def gone():
             if callable(getattr(mod, f, None)): real[f] = getattr(mod, f); setattr(mod, f, lambda *a, _f=f, **k: (said.append((_f, str(a)[:160])), real[_f](*a, **k))[1])
     idb, path, hand = m.ready("location"); new(lambda: setattr(idb(), path, hand)); bpy.ops.object.select_all(action="SELECT"); say("deleted", new(lambda: bpy.ops.object.delete())[:2]); say(places(lambda: m.at(idb, path) if D.objects.get("Cube") else None, 5)[1])
     step = next((h.step(i) for h in runtime.reg().histories.values() for i in range(len(h.entries)) if any(r.adapter == "hand" for r in h.step(i).records or ())), None)
-    once = {k: set() for k in ("left", "gone")}; keep = persistence._once; persistence._once = lambda op: once; persistence._was_tied(step, None); persistence._once = keep; say("a typed step says gone:", once, "| said:", said[:6])
+    import collections; once = collections.defaultdict(set); keep = persistence._once; persistence._once = lambda op: once; persistence._was_tied(step, None); persistence._once = keep; say("a typed step says gone:", once, "| said:", said[:6])
 def strip():
     for how in ("influence", "nla"):
         idb, path, hand = m.ready("location"); ad = idb().animation_data
