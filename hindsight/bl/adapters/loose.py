@@ -442,6 +442,8 @@ def _make_loose_again(values: dict, recorded=None) -> None:
                 note_name(idb, meta[1])
                 if meta[2]:
                     idb.use_fake_user = True
+                if kind in ("lm", "lw") and v.get("tree") is not None and idb.node_tree is None:
+                    idb.use_nodes = True              # Blender 4.2: a new one has no node tree
             except Exception as e:
                 refused(("loose_new", kind, str(e)), f"could not make {meta[1]} again: {e}", e)
     _snapshots_back(values, recorded)
