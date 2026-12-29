@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include: [{"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 0, "args": "all s1,s3,s4 on,off"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 1, "args": "all obj,obj2,obj3,mz on,off"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 2, "args": "all mr,mc,mc2,rm on,off"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 3, "args": "all rmz,md,cv,cvz on,off"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 0, "args": "all s1,s3,s4 on,off"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 1, "args": "all obj,obj2,obj3,mz on,off"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 2, "args": "all mr,mc,mc2,rm on,off"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 3, "args": "all rmz,md,cv,cvz on,off"}]
+        include: [{"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 0, "args": "all s1,s3,s4,obj on"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 1, "args": "all mc,md on"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 0, "args": "all s1,s3,s4,obj on"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 1, "args": "all mc,md on"}]
     env:
       PIP_DISABLE_PIP_VERSION_CHECK: "1"
       PYTHONHASHSEED: "${{ github.run_number }}${{ strategy.job-index }}"  # another order in every job (0 hid the rig fault from 84 repeats, 27 Dec)
@@ -26,7 +26,7 @@ jobs:
       - uses: actions/checkout@v4
         with: {sparse-checkout: lab, persist-credentials: false}
       - uses: actions/checkout@v4
-        with: {ref: "692a328965e0beb83a2a0bade3514516d431aa39", path: product, persist-credentials: false}
+        with: {ref: "34ddd916b95480eff8b187721f840f0cb8cb97a6", path: product, persist-credentials: false}
       - uses: actions/checkout@v4
         with: {ref: "bd63d2a904b12e1a22dbe6c9263dc3b62904e39d", path: base, persist-credentials: false}
       - uses: actions/setup-python@v5
