@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include: [{"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 0, "args": "mods"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 1, "args": "cons"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 2, "args": "data"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 3, "args": "nodes"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 4, "args": "scene"}, {"version": "4.5", "bpy": "4.5.*", "py": "3.11", "n": 0, "args": "mods"}, {"version": "4.5", "bpy": "4.5.*", "py": "3.11", "n": 1, "args": "cons"}, {"version": "4.5", "bpy": "4.5.*", "py": "3.11", "n": 2, "args": "data"}, {"version": "4.5", "bpy": "4.5.*", "py": "3.11", "n": 3, "args": "nodes"}, {"version": "4.5", "bpy": "4.5.*", "py": "3.11", "n": 4, "args": "scene"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 0, "args": "mods"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 1, "args": "cons"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 2, "args": "data"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 3, "args": "nodes"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 4, "args": "scene"}]
+        include: [{"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 0, "args": "test 11"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 1, "args": "test 12"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 2, "args": "price"}, {"version": "4.5", "bpy": "4.5.*", "py": "3.11", "n": 0, "args": "test 11"}, {"version": "4.5", "bpy": "4.5.*", "py": "3.11", "n": 1, "args": "test 12"}, {"version": "4.5", "bpy": "4.5.*", "py": "3.11", "n": 2, "args": "price"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 0, "args": "test 11"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 1, "args": "test 12"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 2, "args": "price"}]
     env:
       PIP_DISABLE_PIP_VERSION_CHECK: "1"
       PYTHONHASHSEED: "${{ github.run_number }}${{ strategy.job-index }}"  # another order in every job (0 hid the rig fault from 84 repeats, 27 Dec)
@@ -26,7 +26,7 @@ jobs:
       - uses: actions/checkout@v4
         with: {sparse-checkout: lab, persist-credentials: false}
       - uses: actions/checkout@v4
-        with: {ref: "8e61aef5e15abeb55fa798f780c19cd9eed469bb", path: product, persist-credentials: false}
+        with: {ref: "57c986703d95e8f09621fad673c655b0b8fd207a", path: product, persist-credentials: false}
       - uses: actions/checkout@v4
         with: {ref: "8e61aef5e15abeb55fa798f780c19cd9eed469bb", path: base, persist-credentials: false}
       - uses: actions/setup-python@v5
@@ -43,7 +43,7 @@ jobs:
           unzip -q base/hindsight/wheels/*manylinux*x86_64.whl -d base-eng
       - name: The part
         env:
-          SCRIPT: "on_probe.py"
+          SCRIPT: "on_lab.py"
           ARGS: ${{ matrix.args }}
           PYTHONPATH: ${{ github.workspace }}/product:${{ github.workspace }}/eng
         run: |
