@@ -390,7 +390,7 @@ if __name__ == "__main__":
                   test_first_save_after_a_v1_journal_starts_it_again, test_moved_without_its_folder,
                   test_saved_without_its_folder, test_steps_made_without_its_folder, test_folder_not_read_after_the_save,
                   test_steps_made_after_the_update_stay_when_the_slider_goes_back, test_history_folder_file_saved_out_of_memory,
-                  test_a_newer_hindsights_folder_stays_pointed_at):
+                  test_a_newer_hindsights_folder_stays_pointed_at, test_old_steps_are_told_which_mesh_they_are_of):
             H.run(t)
     finally:
         shutil.rmtree(TMP, ignore_errors=True)
