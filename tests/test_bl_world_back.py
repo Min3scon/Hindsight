@@ -226,4 +226,6 @@ def test_a_file_an_older_version_made():
 
 
 if __name__ == "__main__":
-    H.run(test_the_world_is_there_at_every_place, test_a_file_an_older_version_made)
+    H.run(test_the_world_is_there_at_every_place)
+    H.run(test_a_file_an_older_version_made)
+    H.finish()
