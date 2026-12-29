@@ -23,7 +23,7 @@ from ..core.step import SNAPSHOTS_KEY, has_records
 from ..core.types import DATA, MISSING, DataChange, Entry, Step
 from .prefs import value as _pref
 from . import adapters, guard, idmap, log, rigmark
-from .adapters import keyed
+from .adapters import hand, keyed
 
 SETTLE = 0.3
 CONTINUE = 1.5               # a "Change" step is continued, not followed by another, if the next update comes this soon
@@ -953,6 +953,11 @@ def tick(flush: bool = False) -> None:
     if not idle:
         adapters.objects.note_unheld(_rt()._GEN[0])
         check_exclusion()
+        if hand.NOTE[0]:
+            hand.NOTE[0] = False
+            for u in tracked_uids():
+                if (x := idmap.find(u)) is not None:
+                    hand.take(x, u, {})
         if _SCENES_SEEN[0] is None and _SCENES_SEEN[1] != (n := (len(rt.reg().everything), len(rt.reg().disabled))):
             if any(map(is_tracked, bpy.data.scenes)):
                 _scenes_made([])        # #1125: the scenes there are when recording begins: the first act may be a new one
@@ -1437,6 +1442,13 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
         if changes and not (made or gone):
             _owner_moves(st, changes, uid)         # (made or deleted: everything comes or goes with it)
         keyed.own_numbers(uid, st.values, changes, new)      # (after it: an action that only came with its owner is no change)
+        if not gone:        # #944
+            held = st.values.get(hand.KEY, {})
+            typed = hand.take(idb, uid, held, changes)
+            if typed:
+                changes[hand.KEY] = typed
+            if typed or held:
+                new[hand.KEY] = typed[1] if typed else held
         if changes:
             adapters.drop_changed_refs(uid, changes)
         if changes and uid in _BODIES and isinstance(idb, bpy.types.Object):
@@ -1816,6 +1828,8 @@ NOT_ALL_SHOWN_TEXT = "Could not show all of this step on '{}': what is missing s
 
 _PLAYED: dict = {}      # datablock whose keyframes or drivers this jump wrote -> its recorded values, did it write a driver?
 
+_TYPED: dict = {}       # datablock that shows, or may lose, what was typed over its keyframes in this jump -> its state (#944)
+
 
 def let_drivers_run() -> None:
     """The end of a jump that wrote keyframes or drivers. A step made before #681 or #715 doesn't hold the value its
@@ -1870,6 +1884,13 @@ def let_drivers_run() -> None:
                     adapters.ADAPTERS[aid].write(idb, vals, lambda path, aid=aid: _recorded(st, aid, path))
                 except Exception as e:
                     _adapter_failed(aid, e, "apply")
+        if _TYPED:      # #944: last, or the keyframes play over it
+            with contextlib.suppress(Exception):
+                bpy.context.view_layer.update()
+            for uid, st in _TYPED.items():
+                if (idb := idmap.find(uid)) is not None:
+                    hand.write(idb, uid, st.values.get(hand.KEY, {}))
+            _TYPED.clear()
         for tree in trees:
             try:
                 keyed.settle_curves(*tree)
@@ -1951,6 +1972,10 @@ def write(idb, st: MeshState, data_keys: dict, shape: bool = False) -> None:
                 st.values[k] = [u for u in now[k] if u not in waits] if inv else now[k]
     if adapters._movie_playing() and (held := st.values.pop(_SETTINGS, None)):     # #989: a frame leaves them alone
         _KEPT.setdefault(idmap.uid_of(idb), [adapters.scene_settings(idb), held, None])[1] = held
+    if "hand" in data_keys or st.values.get(hand.KEY) and idmap.uid_of(idb) in _PLAYED:
+        _TYPED[idmap.uid_of(idb)] = st
+    if any(p in ("collections", adapters.keys.COLL_SETTINGS) for ps in data_keys.values() for p in ps):     # Blender plays what comes back
+        _TYPED.update((u, _state(u)) for u, x in hand.LOOKED.items() if x[2] and x[0] == hand.PLAYS[0])
     _DIRTY.pop(idmap.uid_of(idb), None)
     objects = st.values.get(("scene", "objects")) if "objects" in data_keys.get("scene", ()) else None
     if isinstance(objects, (list, tuple, set, frozenset)):
@@ -2502,6 +2527,8 @@ def on_undo(direction: str = "undo") -> None:
     idmap.forget()
     adapters.forget_materials()
     with idmap.frame():
+        hand.LOOKED.clear()
+        hand.NOTE[0] = True
         return _on_undo(direction)
 
 
@@ -2841,6 +2868,8 @@ def make_mesh(name: str, mu, snap, rest, me=None):
 
 
 def forget() -> None:
+    hand.LOOKED.clear()
+    hand.NOTE[0] = True
     _DIRTY.clear()
     _WALKS.clear()
     _SWITCHES.clear()
