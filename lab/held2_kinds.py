@@ -143,6 +143,8 @@ def child():
         res["same_steps"] = steps() == was
     else:
         s = int(what)
+        with D.libraries.load(f"{folder}/at{s}.blend") as (there, _):
+            print("INFILE", s, [n for c in ("textures", "lights", "images", "worlds", "materials") for n in getattr(there, c) if not n.startswith(HELD)])
         bpy.ops.wm.open_mainfile(filepath=f"{folder}/at{s}.blend")
         left, n0 = aside(), end(); look()
         res = {"n0": n0, "left": [a[0] for a in left], "steps": steps(), "n": end(), "after": {}, "at": runtime.scrub_info(C)["pos"]}
@@ -204,6 +206,8 @@ def main():
                 bad[v, s] = diff
                 kinds = {}
                 for p, k, f, d in diff: kinds.setdefault(f"{k}: {f}", []).append(int(p))
+                infile = [l for l in open(f"{E['HS_OUT']}/{v}-{s}.txt").read().splitlines() if l.startswith("INFILE")]
+                print("SHORT", v, infile, "steps", a["n0"], a["n"], "missing", sorted({(d[0], d[1]) for d in diff if d[2] == "missing"}))
                 print("RESULT", v, "saved at", s, "opened at", a["at"], "left in the file", len(a["left"]), "taken again", a["took_again"], "steps same",
                       a["steps"] == b["steps"], a["same_steps"], "n", a["n"], "work on +", a["work_on"], "MADE", a["n0"], a["grew"][:4], new_ones(b["steps"], a["last"]), "THEN", new_ones(a["last"], a["worked"]), "DIFFERENT", {k: sorted(set(x)) for k, x in kinds.items()}, [d[3] for d in diff if d[3]][:3])
     for (v, s), diff in bad.items():
