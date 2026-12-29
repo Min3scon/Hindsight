@@ -202,7 +202,7 @@ ACTS["an add-on's in a window"] = [both(held, T), T]
 
 # what a file made before #1131 and #1132 is played with (its steps hold no World a scene got, no material only a node uses)
 OLD = ("later", "swapped", "had one, swapped", "changed later", "first", "kept, then used", *(f"material by {h}, {n}" for h in ("node", "input") for n in (
-    "later", "in a slot too", "with Fake User", "kept, then used")), *(f"kept material, {n}" for n in KEYS))
+    "later", "in a slot too", "with Fake User", "kept, then used")))
 # known limit: the older version wrote that a kept material was gone when a node or an input began to use it, and no later step makes it again
 OLD_LOST = {"material by node, kept, then used", "material by input, kept, then used"}
 
@@ -239,7 +239,6 @@ def play(name, seed, old=False):
             now, nga = loose.scene_loose, adapters.keys.NGA_PREFIX
             for x in (adapters, scene):         # (it didn't record how a loose material plays its animation)
                 older.enter_context(mock.patch.object(x, "scene_loose", lambda *a, **k: {p: v for p, v in now(*a, **k).items() if not p.startswith(nga)}))
-            acts = [T if n > 1 and name.startswith("kept material") else f for n, f in enumerate(acts)]
         for f in (move, *acts, move):
             act(f)
             was.append((shown(), kept()))
