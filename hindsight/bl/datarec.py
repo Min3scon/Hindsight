@@ -1136,7 +1136,8 @@ def _diff(old: dict, new: dict, hidden: dict | None = None) -> dict:
             failed.add(aid)
             continue
         (out if changed else hidden)[k] = (a, b)
-    if any(_plays(k[1]) for k in out.keys() - _moves_only(out)):       # (another object records the action now: no change)
+    if any(_plays(k[1]) and not (k[1].startswith(adapters.WORLDP_PREFIX) and any(v is MISSING for v in out[k]))      # (a World given or given up)
+           for k in out.keys() - _moves_only(out)):       # (another object records the action now: no change)
         # #681, #682: a value that a driver or a keyframe takes over or gives back goes with the step that does it
         out.update((k, ch) for k, ch in hidden.items() if not adapters.same(*ch, k[1]))
         hidden.clear()
