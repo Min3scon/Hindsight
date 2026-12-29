@@ -225,8 +225,8 @@ def test_real_changes_without_hindsight_are_a_step():
             assert get() == a, (a, get())
             reopen(lambda: put(b))
             now = steps()
-            own = 1 + (back and len(cursors()) > 1)       # (one back: every history goes to its end, and the scene's frame_end on screen is a step too)
-            assert len(set(now) - set(was)) == own and set(was) <= set(now), (a, b, back, set(now) ^ set(was))
+            backs = {s for s in set(now) - set(was) if s[2].startswith("Back to ")}      # (one back: the change comes after Back to that place)
+            assert len(set(now) - set(was) - backs) == 1 and bool(backs) == back and set(was) <= set(now), (a, b, back, set(now) ^ set(was))
             for at in (0, END):
                 slider(at)
                 assert steps() == now, (a, b, back, at, set(steps()) ^ set(now))

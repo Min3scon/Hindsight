@@ -725,7 +725,7 @@ def test_values_typed_after_a_far_stroke():
             H.fake_stroke(ob, 90, n=3)
             shape = H.snapshot(ob)
             step = runtime.commit(ob)
-            assert (h.cursor, len(h.entries)) == (n + 1, n + 1), (what, h.cursor, len(h.entries), n)
+            assert (h.cursor, len(h.entries)) == (n + 2, n + 2), (what, h.cursor, len(h.entries), n)
             assert bool(step.records) == bool(along), (what, "the stroke's step holds the value made with it")
             seq, far = step.seq, tuple(ob.location)
             for axis, value in typed:
@@ -733,9 +733,10 @@ def test_values_typed_after_a_far_stroke():
                 ob.location[axis] = value
                 bpy.context.view_layer.update()
             wait(3)
-            assert h.entries[n].seq == seq, what
+            assert h.entries[n + 1].seq == seq, what
+            H.went_back(n, n - 12, after=1 + len(want))
             shown = [far] + [(w if isinstance(w, tuple) else (w, far[1])) + far[2:] for w in want]
-            got = places(ob, n + 1, lambda: (plain(tuple(ob.location)), H.assert_same(H.snapshot(ob), shape, what)))
+            got = places(ob, n + 2, lambda: (plain(tuple(ob.location)), H.assert_same(H.snapshot(ob), shape, what)))
             assert [g[0] for g in got] == [plain(x) for x in shown], (what, got, shown)
 
 
@@ -765,8 +766,9 @@ def test_a_drag_right_after_a_far_stroke_in_global():
         wait(3)
         own, g = steps_of("One")[0] - first, globaltl.global_length(runtime.reg())
         print(f"RESULT {bpy.app.version_string[:3]} a drag right after a far stroke: own {own}, places {g - n}", flush=True)
-        assert (own, g) == (1, n + 2), (own, g, n)
-        for i, want in ((n + 1, shown[0]), (n + 2, shown[1]), (n + 1, shown[0])):
+        assert (own, g) == (1, n + 3), (own, g, n)
+        H.went_back(n, n - 13, after=2, look=read)
+        for i, want in ((n + 2, shown[0]), (n + 3, shown[1]), (n + 2, shown[0])):
             runtime.goto(bpy.context, i)
             H.assert_same(read(), want, f"place {i} of {n + 2}")
     finally:

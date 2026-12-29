@@ -204,7 +204,8 @@ def test_rename_after_a_slider_move():
         look()
         act(lambda: None)
         new = [(h, i) for h in runtime.reg().histories.values() for i, e in enumerate(h.entries) if (h.uid, e.seq) not in was]
-        assert len(new) == 1, (seed, len(new))
+        assert [h.entries[i].meta["label"] for h, i in new][:-1] == ["Back to the start"], (seed, len(new))
+        new = new[-1:]
         keys = {str(p) for h, i in new for r in (h.entries[i].step or h.step(i)).records for p in r.changes}
         assert all(any(x in k for k in keys) for x in ("@lx:", "@lm:")), (seed, keys)
 
@@ -364,15 +365,18 @@ def test_changed_by_somebody_else_during_a_drag():
                 act(f)
             bpy.context.scene.hindsight.use_global = True
             had, was, n = said(word), {u: list(v) for u, v in steps().items()}, sum(map(len, steps().values()))
-            bar(way(0), cancel, change)
+            path, rows = way(0), runtime.scrub_info(bpy.context)["len"]
+            bar(path, cancel, change)
             got = said(word) - had, sum(map(len, steps().values())) - n
             if word in ("Zz", "Zm", "Zg", "gone", "gone group"):
                 ok = got[1] == 2 and ("gone" in word or got[0] >= 1)
             else:
-                ok = got == (1, 2 if word == "'hide'" else 1)       # (2: O had later steps and stays as it is by a step of its own)
+                ok = got == (1, 2)       # the change, and before it Back to the place the bar was at
             ok = ok and all(list(steps()[u])[:len(v)] == v for u, v in was.items())        # nothing ahead of a change goes
             if not ok:
                 bad.append((word, others, cancel, got))
+            runtime.goto(bpy.context, rows + 2)
+            H.went_back(rows, path[2])
     assert not bad, bad
 
 
