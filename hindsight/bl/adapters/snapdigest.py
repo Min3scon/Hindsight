@@ -97,6 +97,7 @@ def _dna_info(raw: bytes, blocks: list) -> tuple:
     # struct 0 is the SDNA number of raw data (4.2 names it `Link`, 5.x an empty struct): no layout to read
     ptrs = {k: (tlen[t], *(np.array(x, dtype=np.int64) for x in ptr_offsets(t)))
             for t, (k, _) in strc.items() if k}
+    ptrs["preview"] = next((k for t, (k, _) in strc.items() if types[t] == b"PreviewImage"), None)
     return tuple(k for t, (k, _) in strc.items() if types[t] in _LEFT_OUT), ptrs
 
 
@@ -123,12 +124,14 @@ def _digest(raw: bytes, blocks: list, info: tuple = ((), {})) -> Digest:
     left_out = info[0]
     addr = np.array([int.from_bytes(raw[p + 8:p + 16], "little") for p, _, _ in blocks], dtype=np.uint64)
     sdna = [int.from_bytes(raw[p + so:p + so + 4], "little", signed=True) for p, _, _ in blocks]
+    # a preview is Blender's own, made while something is looked at; not one a person chose (flag[2], byte 16: PRV_USER_EDITED)
+    sdna_out = [s in left_out or s == info[1].get("preview") and not (raw[p + hs + 16] | raw[p + hs + 18]) & 2 for (p, _, _), s in zip(blocks, sdna)]
     held = set()
-    for (p, _, n), s in zip(blocks, sdna):
-        if s in left_out:
+    for (p, _, n), s, out in zip(blocks, sdna, sdna_out):
+        if out:
             held.update(np.frombuffer(raw, np.uint64, (n - hs) // 8, p + hs)[_ptr_words(n - hs, info, s)].tolist())
-    left = [c in _NOT_OWN or s in left_out or (c == b"DATA" and int(a) in held)
-            for (p, c, _), s, a in zip(blocks, sdna, addr)]
+    left = [c in _NOT_OWN or out or (c == b"DATA" and int(a) in held)
+            for (p, c, _), out, a in zip(blocks, sdna_out, addr)]
     num = np.cumsum([not x for x in left], dtype=np.uint64) * np.array([not x for x in left], dtype=np.uint64)
     order = np.argsort(addr)
     keys = addr[order]
