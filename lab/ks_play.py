@@ -24,11 +24,11 @@ print("K7", name, "product", hindsight.__file__[-45:], bpy.app.version_string, "
 def timer():
     C.view_layer.update(); runtime._tick_once(); datarec.tick(); C.view_layer.update()
 def rows(x):
-    return [(e.meta.get("label"), e.target[:4], (e.meta.get("extra") or {}).get("mesh")) for e in runtime.history_of(x).entries]
+    return [(e.meta.get("seq"), e.meta.get("kind"), e.meta.get("label"), (e.meta.get("extra") or {}).get("mesh")) for e in runtime.history_of(x).entries]
 def stroke(o, k):
     C.view_layer.objects.active = o; H.enter(o, "SCULPT"); H.fake_stroke(o, k, n=20); H.commit(o); H.enter(o, "OBJECT"); timer()
 def say(what, x):
-    if not diag: return
+    return
     h = runtime.history_of(x); u = runtime.obj_uid(x) if hasattr(runtime, "obj_uid") else h.uid; st = runtime._STATES.get(u); p = x.data.as_pointer()
     print("K7", name, "STATE", what, "at", h.cursor if h else None, "of", len(h.entries) if h else None, "state", (st.counts.get("POINT") or st.counts) if st else None, "screen", len(x.data.vertices), "of-this-mesh", datarec._MESH_OF.get(u) == p,
           "owner", datarec._MESH_OWNER.get(p) == u, "switch waits", u in datarec._SWITCHES, "dirty", u in datarec._DIRTY, "back/ahead", datarec._of_another_mesh(h) if h else None, flush=True)
@@ -47,7 +47,7 @@ def main():
     for q in [*range(n, -1, -1), *range(n + 1), n, n]:
         pass
         try:
-            runtime.goto(C, q); say(f"to {q}", x); timer(); say(f"to {q}+timer", x); out.append(f"{q}>{runtime.scrub_info(C)['pos']}/{len(x.data.vertices)}")
+            runtime.goto(C, q); say(f"to {q}", x); timer(); (q == n and print("K7", name, "ROWS at", q, rows(x), "shape", round(float(H.snapshot(x)["position|POINT|FLOAT_VECTOR"].sum()), 4), flush=True)); out.append(f"{q}>{runtime.scrub_info(C)['pos']}/{len(x.data.vertices)}")
         except Exception as err:
             out.append(f"{q}>ERR {err!r:.90} {[f'{f.name}:{f.lineno}' for f in traceback.extract_tb(err.__traceback__)][-3:]}")
     print("K7", name, "RESULT", "SHORT" if h.cursor != n else "reaches", "same rows", before == [e.id if hasattr(e, "id") else id(e) for e in h.entries], " ".join(out), flush=True)

@@ -537,7 +537,8 @@ def _refresh_mesh_users(read=None, kept=()) -> None:
             # #643: in Edit Mode too: the operator that leaves it may change the mesh before it is looked at again
             ahead = next_switch(h, uid, h.cursor) if h is not None and read is None else None
             if ahead is None and read is None and mine is not None and mine.counts and h is not None \
-                    and (_of_another_mesh(h) or _left_now(h, mine, ob)):
+                    and (_left_now(h, mine, ob) or _of_another_mesh(h) and not any(     # (a mesh step ahead with no switch before it is of this mesh)
+                        e.target == uid and e.meta.get("kind") != DATA for e in h.entries[h.cursor:])):
                 # #157: its history holds another mesh's steps (before a change of mesh): the switch of its mesh state
                 # is a step of this operation (_commit), so going back past it plays them on that mesh's state
                 _SWITCHES[uid] = mine.to_snapshot()
