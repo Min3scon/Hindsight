@@ -1,7 +1,6 @@
 """satread_play.py all SEED : every case in its own process on both trees | one CASE. Prints RESULT lines."""
 import os, subprocess, sys, tempfile
-CASES = ("newfile", "newfile0", "addon", "addonmid", "scopemid", "full", "linked", "append", "two", "delete", "play",
-         "swap", "swapfast", "noidundo", "globaloff", "u_sus", "u_mus", "u_mum", "u_msuus")
+CASES = ("newfile", "newfile0", "two", "addonmid", "scopemid", "mfull", "mlinked", "full", "linked", "sceneonly", "swap")
 W, B = os.environ["HS_W"], os.environ.get("HS_BASE")
 if sys.argv[1] == "all":
     s = sys.argv[2]
@@ -13,7 +12,7 @@ if sys.argv[1] == "all":
                 out = r.stdout + r.stderr
             except subprocess.TimeoutExpired:
                 out = "TIMEOUT"
-            l = [x for x in out.splitlines() if x.startswith("RESULT")] or [f"RESULT DIED {c} " + out[-500:].replace("\n", " | ")]
+            l = [x for x in out.splitlines() if x.startswith("RESULT")] or [f"RESULT DIED {c} " + " | ".join([x for x in out.splitlines() if "Error" in x or "line " in x][-3:])]
             print("\n".join(f"{x} [{t} seed {s}]" for x in l), flush=True)
     os._exit(0)
 W = os.environ["SAT_TREE"]; sys.path.insert(0, W)
@@ -26,6 +25,7 @@ datarec.push_undo = lambda message="": bool(bpy.ops.ed.undo_push(message=message
 tree = hindsight.__file__.replace(os.sep, "/").split("/")[-3]
 bad, log, want = [], [], {}
 glob = V != "globaloff"
+AN, MN = ("Cube", "Scene") if V.startswith("newfile") else ("A", "Main")
 
 
 def win(): return C.window_manager.windows[0]
@@ -62,14 +62,14 @@ def new_scene(kind="NEW", name="T1"):
 
 
 def cube():
-    T = D.scenes["T1"]
+    T = D.scenes["T1"]; win().scene = T
     with C.temp_override(window=win(), scene=T, view_layer=T.view_layers[0]): bpy.ops.mesh.primitive_cube_add()
     C.view_layer.update(); max(T.objects, key=lambda o: o.session_uid).name = "TB"
 
 
 def move(): D.objects["TB"].location.x += 2
-def move_a(): D.objects["A"].location.y += 1
-def main_front(): win().scene = D.scenes["Main"]; C.view_layer.update(); tick()
+def move_a(): D.objects[AN].location.y += 1
+def main_front(): win().scene = D.scenes[MN]; C.view_layer.update(); tick()
 def three(): did("New Scene", new_scene); did("Add Cube", cube); did("Move", move)
 
 
@@ -98,8 +98,8 @@ if V == "append":
 if V.startswith("newfile"):
     bpy.ops.wm.read_homefile(use_factory_startup=True)
     log.append(f"handler {any(f is runtime.on_load_post for f in bpy.app.handlers.load_post)} global by itself {C.scene.hindsight.use_global}")
-    C.scene.name = "Main"; o = next(x for x in D.objects if x.type == "MESH"); o.name = "A"
     allglobal()
+elif V == "sceneonly": datarec.set_file_tracked(False); datarec.set_tracked(D.scenes["Main"], True)
 elif V in ("swap", "swapfast", "noidundo"):
     datarec.set_file_tracked(False); datarec.set_tracked(D.objects["A"], True)
     if V == "noidundo":
@@ -132,8 +132,9 @@ elif V == "scopemid":
     prefs.FORCE["record_scope"] = OFF; tick(); new_scene(); allglobal(); bpy.ops.ed.undo_push(message="x"); quiet("off")
     prefs.FORCE["record_scope"] = "EVERYTHING"; main_front(); quiet("on again")
     want.clear(); want[places()] = shown(); did("Move A", move_a); did("Add Cube", cube); did("Move", move)
-elif V in ("full", "linked"):
-    did("New Scene", lambda: new_scene("FULL_COPY" if V == "full" else "LINK_COPY")); did("Add Cube", cube); did("Move", move)
+elif V in ("full", "linked", "mfull", "mlinked"):
+    if V[0] == "m": did("Move A", move_a)
+    did("New Scene", lambda: new_scene("FULL_COPY" if "full" in V else "LINK_COPY")); did("Add Cube", cube); did("Move", move)
 elif V == "append":
     did("Append", lambda: bpy.ops.wm.append(directory=lib + "/Scene/", filename="X")); log.append("X here " + str("X" in D.scenes))
     did("Move XO", lambda: setattr(D.objects["XO"].location, "x", 3)); three()
