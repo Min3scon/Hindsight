@@ -220,6 +220,9 @@ def take_state(uid: str, rec, old, same):
     return new
 
 
+LAST: list = [set()]        # what used_by_others found last
+
+
 def used_by_others() -> set:
     """#1132: pointers of the materials that something else than a slot uses (a node, a modifier's input): no object records
     them. Not one that an object that isn't recorded, a custom property of an object, or a brush uses. Kept for one recorder frame."""
@@ -233,6 +236,7 @@ def used_by_others() -> set:
     by = bpy.data.user_map(subset=by) if by else {}
     other = lambda x, m: idmap.uid_of(x) in tracked and m not in x.values() if isinstance(x, bpy.types.Object) else not (hasattr(x, "materials") or isinstance(x, bpy.types.Brush))
     out = {m.as_pointer() for m, us in by.items() if any(other(x, m) for x in us)}
+    LAST[0] = out
     if fc is not None:
         fc["mat_else"] = out
     return out
