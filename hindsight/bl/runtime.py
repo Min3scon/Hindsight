@@ -3920,17 +3920,17 @@ def _back_to(h) -> tuple:
 def _back_steps(h, stood: int, states: dict, kept: dict, bases: dict) -> int:
     """h was played to its end in memory (states): a step of its own leads from there back to where it stood (kept), whole and
     from the states alone, so that the change after it is an ordinary step. bases: the Multires
-    meshes there. 0: it can't be told apart (Multires added or applied on the way, a change of mesh)."""
+    meshes there. 0: it can't be told apart (Multires added or applied on the way, a mesh it recorded itself after a change of mesh)."""
     name, number, group = _BACK[0]
     if states.keys() != kept.keys() or any((bases[m] is None) != (m not in multires._BASE) for m in kept):
         return 0
-    steps, seen = [], set()
+    steps, seen, swapped = [], set(), set()
     for m, (st, snap, values) in kept.items():
         if id(st) in seen:          # linked objects have one state for their one mesh: one Back
             continue
         seen.add(id(st))
         changes = datarec._diff(st.values, values)
-        if ("rna", "data") in changes or MISSING in changes.get(("scene", datarec.adapters.SCENE_NAME), ()):
+        if MISSING in changes.get(("scene", datarec.adapters.SCENE_NAME), ()):
             return 0
         was, now = ((x if isinstance(x, (list, tuple)) else ()) for x in changes.get(("scene", "objects"), ((), ())))
         for o in set(was) ^ set(now):       # #532: with its body, as the last step that added or deleted it has it, or it can't come back
@@ -3941,6 +3941,13 @@ def _back_steps(h, stood: int, states: dict, kept: dict, bases: dict) -> int:
                 changes["scene", k] = (body, MISSING) if o in was else (MISSING, body)
         made = Step(seq=0, label=name, mode="OBJECT", target=m, time=time.time(), kind=DATA, records=[], extra={})
         end = st.to_snapshot()
+        if ("rna", "data") in changes and (end.counts or snap.counts):      # another mesh: as datarec records going back to the one it left
+            # shortcut: only while another object records that mesh, so the state stayed of its own (#156); for a mesh it recorded itself
+            # (a switch, #157) or Multires, find what each mesh was left as
+            if bases[m] or any(e.target == m and datarec.is_switch(e.meta) for e in h.entries[stood:]):
+                return 0
+            made.extra["mesh"] = datarec.READ
+            swapped.add(m)
         if bases[m] and bases[m][0] != multires._BASE[m][0]:        # the whole mesh, as a visit's step has it
             made.kind, made.extra["multires"] = TOPO, 1
             made.before, made.after = (Snapshot(dict(x.counts), {multires.MR_KEY: b[1]})
@@ -3985,6 +3992,9 @@ def _back_steps(h, stood: int, states: dict, kept: dict, bases: dict) -> int:
         st.values = dict(values)
         if bases[m]:
             multires._BASE[m] = bases[m]
+        if m in swapped and (o := find_object(m)) is not None:      # its state is of this mesh now: read again, the change would be in no step
+            datarec._MESH_OF[m] = o.data.as_pointer()
+            datarec._SWITCHES.pop(m, None)
     return max(1, len(steps))
 
 
