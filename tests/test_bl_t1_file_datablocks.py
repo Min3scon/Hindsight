@@ -880,6 +880,7 @@ if __name__ == "__main__":
                       test_going_back_over_a_duplicate_takes_its_action_away,
                       test_digest_leaves_out_the_runtime_fields_of_an_id,
                       test_digest_leaves_out_what_is_after_the_end_of_a_name,
+                      test_digest_reads_an_empty_path_as_empty_whatever_is_after_its_end,
                       test_digest_leaves_out_what_is_after_the_end_of_a_string,
                       test_digest_reads_every_byte_of_a_long_string]:
         H.run(t)
