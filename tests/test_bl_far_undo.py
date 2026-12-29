@@ -55,9 +55,9 @@ def back_and_forth(mode, far):
     n = runtime.scrub_info(C)["len"]
     assert n == start + 16, (n, start)
     H.enter(a, "OBJECT")
-    before = H.snapshot(a)
     if far:
         runtime.goto(C, start + 1)
+    before, n = H.snapshot(a), n + far          # far: "Back to step" is a place of its own, before the change
     H.enter(a, mode)
     change(a, mode, 900)
     assert where() == ("A", mode, n + 1, n + 1), where()
@@ -70,6 +70,9 @@ def back_and_forth(mode, far):
     assert runtime.step(C, -1)
     H.enter(bpy.data.objects["A"], "OBJECT")
     H.assert_same(H.snapshot(bpy.data.objects["A"]), before, "the place before")
+    if far:
+        runtime.goto(C, n + 1)
+        H.went_back(n - 1, start + 1)
 
 
 def test_a_change_at_the_end():
