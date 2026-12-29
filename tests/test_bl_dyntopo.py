@@ -865,7 +865,9 @@ def test_a_redo_out_of_a_visit_is_recognised_when_its_uv_maps_read_empty():
         one_undo_list()
         for c in clicks:
             at = click(c)
-        if at != (len(at[1]), ["Dyntopo"] * len(at[1])) or not at[1]:
+        if "Back to the start" in at[1]:         # 4.2 undoes the whole visit: the stroke is a second one, behind the first
+            H.went_back(1, 0)
+        elif at != (len(at[1]), ["Dyntopo"] * len(at[1])) or not at[1]:
             out.append(f"{clicks}: {at}")
         for keys in ("u" * len(clicks), "r" * len(clicks)) if back else ():
             for c in keys:
