@@ -820,7 +820,7 @@ def test_work_on_the_others_cuts_nothing_of_the_one_that_cannot_be_shown():
                 runtime.goto(bpy.context, len(runtime._groups(runtime._visible_uids())) - 1)
                 assert len(was) == 5 and steps("B") == (4, 5), (why, steps("B"))
                 R.stroke(b, 40, {})         # not the seed of the step ahead: that would be its shape again, and no step
-                assert len(numbers(ub)) == 6 and numbers(ub)[:5] == was, (why, was, numbers(ub))
+                assert len(numbers(ub)) == 7 and numbers(ub)[:5] == was, (why, was, numbers(ub))     # "Back to step" and the stroke
                 assert numbers(ua) == live, (why, "a step on B")
                 if deleted:
                     bpy.data.objects.remove(a)
