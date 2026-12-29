@@ -249,7 +249,7 @@ def _join(context, A, others, kept) -> bool:
     # (7) the JOIN step
     step = Step(seq=R.new_seq(), label="Join", mode="OBJECT", target=a_uid, time=time.time(),
                 kind=JOIN, before=a_before, after=after,
-                extra={"members": infos, "map_attr": MAP_ATTR,
+                extra={"of": idmap.claim(A.data), "members": infos, "map_attr": MAP_ATTR,
                        "target_materials": a_mats_before,
                        "target_materials_after": _mat_names(A.data),
                        SNAPSHOTS_KEY: snaps})
@@ -385,7 +385,7 @@ def record_members(h, found, states, label) -> int:
             snaps = {m: states[m].to_snapshot() for m in uids}
         step = runtime._number(Step(
             seq=0, label=label, mode="OBJECT", target=target, time=time.time(), kind=JOIN, before=before, after=now,
-            extra={"members": infos, "unjoin": unjoin, SNAPSHOTS_KEY: snaps, "target_materials": _mat_names(a.data),
+            extra={"of": idmap.claim(a.data), "members": infos, "unjoin": unjoin, SNAPSHOTS_KEY: snaps, "target_materials": _mat_names(a.data),
                    "target_materials_after": _mat_names(a.data)}))
         at = h.cursor
         h.push(step)

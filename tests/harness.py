@@ -1,4 +1,5 @@
 """Headless test helpers. Import after inserting the repo root into sys.path."""
+import functools
 import os
 import shutil
 import sys
@@ -175,6 +176,72 @@ def old_cut(h):
             h.morph_target = None
         runtime._journal("TRUNC", {"hist": h.uid, "keep": at, "alone": True})
     return n
+
+
+OF_SEEN: dict = {}      # (place, test) -> how often a step's stamp and the recorder's own answer disagreed
+
+
+def check_of() -> None:
+    """Every step that holds shape names its mesh (extra["of"]). For each object's last one up to the slider: do the other
+    answers to "which mesh is its state of" agree? HS_OF=assert: a disagreement is an error; HS_OF=off: not looked."""
+    from hindsight.bl import datarec
+    if not runtime.reg():
+        return
+    objs = {u: o for o in bpy.data.objects if o.type == "MESH" and (u := o.get(runtime.idmap.UID_PROP))}
+    for h in runtime.reg().all():
+        for u in h.members:
+            o = objs.get(u)
+            e = next((e for e in reversed(h.entries[:h.cursor]) if e.target == u and (
+                e.kind != "DATA" or datarec.is_switch(e.meta))), None)
+            if o is None or e is None or runtime.is_paused(u):
+                continue
+            x, st, ptr = e.meta.get("extra") or {}, runtime._STATES.get(u), o.data.as_pointer()
+            of, on = x.get("of"), o.data.get(runtime.idmap.UID_PROP)
+            waits = u in datarec._DIRTY or u in datarec._MESH_DIRTY or u in datarec._SWITCHES
+            found = [("no stamp", not of),
+                     ("1 _MESH_OWNER", of != on and datarec._MESH_OWNER.get(ptr) == u and not waits),
+                     ("2 _MESH_OF", of != on and datarec._MESH_OF.get(u) == ptr and not waits),
+                     ("3 _SWITCHES", of == on and u in datarec._SWITCHES),
+                     # shortcut: a walk over all steps, so only in short histories
+                     ("5 _of_another_mesh", len(h.entries) < 200 and h.members == [u] and datarec._of_another_mesh(h) != (of != on)),
+                     ("9 counts", of == on and not waits and o.mode == "OBJECT" and st is not None and bool(st.counts) and "multires" not in x
+                      and st.counts.get("POINT") != len(o.data.vertices))]
+            for place in (p for p, wrong in found if wrong):
+                f, test = sys._getframe(), "?"
+                while f is not None:
+                    test, f = (f.f_code.co_name if f.f_code.co_name.startswith("test_") else test), f.f_back
+                OF_SEEN[place, test] = OF_SEEN.get((place, test), 0) + 1
+                if OF_SEEN[place, test] == 1:
+                    line = f"OF-MESH {place} | {os.path.basename(sys.argv[0])} {test} | {h.uid} step {e.seq} of {of} on {on}"
+                    print(line, flush=True)
+                    if os.environ.get("HS_OF_LOG"):
+                        with open(os.environ["HS_OF_LOG"], "a", encoding="utf-8") as log:
+                            print(line, file=log)
+                if os.environ.get("HS_OF") == "assert":
+                    raise AssertionError(f"{place}: step {e.seq} is of mesh {of}, its object is on {on}")
+
+
+def _then_check(mod, name) -> None:
+    f = getattr(mod, name)
+
+    @functools.wraps(f)
+    def checked(*a, **k):
+        depth[0] += 1
+        try:
+            r = f(*a, **k)
+        finally:
+            depth[0] -= 1
+        if not depth[0]:        # a commit inside a jump is half way
+            check_of()
+        return r
+    setattr(mod, name, checked)
+
+
+depth = [0]
+if os.environ.get("HS_OF") != "off":
+    from hindsight.bl import datarec as _datarec  # noqa: E402
+    for _m, _n in ((runtime, "commit"), (runtime, "goto"), (_datarec, "commit")):
+        _then_check(_m, _n)
 
 
 def went_back(n, *to, after=1, look=None):

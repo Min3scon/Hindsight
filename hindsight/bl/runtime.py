@@ -789,7 +789,7 @@ def _observe(obj, st: MeshState, full: bool, label: str, mode: str, me=None, dee
             # No shapes rather than shapes that never existed (going back rebuilds them from positions)
             before = {k: v for k, v in before.items() if not k.startswith(meshio.SK_PREFIX)}
         return Step(seq=0, label=label or "Topology Change", mode=mode, target=uid, time=time.time(),
-                    kind=TOPO, before=Snapshot(dict(st.counts), before), after=after)
+                    kind=TOPO, before=Snapshot(dict(st.counts), before), after=after, extra={"of": idmap.claim(obj.data)})
     # D-f: a Weight Paint stroke is a step of the vertex group weights (every group, NaN where a
     # vertex is not a member); objects recorded with Record everything read them with the rest
     wp = not ext and mode == "WEIGHT_PAINT" and len(getattr(obj, "vertex_groups", ())) > 0
@@ -832,7 +832,8 @@ def _observe(obj, st: MeshState, full: bool, label: str, mode: str, me=None, dee
     meshio.keep_buffers(keys)
     if not deltas:
         return None
-    return Step(seq=0, label=label, mode=mode, target=uid, time=time.time(), kind=DELTA, deltas=deltas)
+    # of: the mesh this shape was read from (claimed: a copy answers to the original's id until then)
+    return Step(seq=0, label=label, mode=mode, target=uid, time=time.time(), kind=DELTA, deltas=deltas, extra={"of": idmap.claim(obj.data)})
 
 
 def _apply_to_state(st: MeshState, step: Step) -> None:
@@ -2899,7 +2900,8 @@ def _outside_step(ob, uid, st, extras: bool) -> Step:
     step = None if extras else _observe(ob, st, True, OUTSIDE_LABEL, "OBJECT")
     if step is None:
         step = Step(seq=0, label=OUTSIDE_LABEL, mode="OBJECT", target=uid, time=time.time(), kind=TOPO,
-                    before=st.to_snapshot(), after=meshio.read_snapshot(ob.data, ob=ob, extras=extras or extras_on(ob)))
+                    before=st.to_snapshot(), after=meshio.read_snapshot(ob.data, ob=ob, extras=extras or extras_on(ob)),
+                    extra={"of": idmap.claim(ob.data)})
     return _number(step)
 
 
@@ -4007,6 +4009,8 @@ def _back_steps(h, stood: int, states: dict, kept: dict, bases: dict) -> int:
                 made.kind = DELTA
                 made.deltas = [d for k, a, b in differ if (d := D.diff(k, np.zeros_like(b) if a is None else a, np.zeros_like(a) if b is None else b,
                                                                       (a is not None, b is not None))) is not None]
+        if made.kind != DATA or SNAPSHOTS_KEY in made.extra:       # kept is of the mesh used at place stood
+            made.extra["of"] = values.get(("rna", "data")) or ((o := find_object(m)) and idmap.claim(o.data))
         by: dict = {}
         for (a, path), ch in changes.items():
             by.setdefault(a, {})[path] = ch

@@ -1463,7 +1463,7 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
             # #157: before, its mesh state was of another mesh; after, of this one as it was (a visit D189 compares is
             # the next step). Crossing it writes nothing (runtime._crossings)
             switch = Step(seq=rt.reg().new_seq(), label=label, mode="OBJECT", target=uid, time=_now(), kind=DATA,
-                          extra={"mesh": "switched", SNAPSHOTS_KEY: {"before": sw, "after": st.to_snapshot()}})
+                          extra={"mesh": "switched", "of": idmap.claim(idb.data), SNAPSHOTS_KEY: {"before": sw, "after": st.to_snapshot()}})
             if ("rna", "data") not in changes:
                 place(h, switch)
                 switch = None   # D231: else after this operation's change of mesh (next_switch: its steps are before)
