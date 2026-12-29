@@ -1,5 +1,6 @@
 """#1131: a scene's World is never lost on the way over the slider: every place shows the World the scene had there, by name
-and by content, from every way there; also when the same jump crosses the making of a text or a picture."""
+and by content, from every way there; also when the same jump crosses the making of a text or a picture.
+#1132: nor is a material that only a node or a modifier's input uses."""
 import os, sys, tempfile; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import bpy
 import tests.harness as H
@@ -68,22 +69,78 @@ def glob():
     C.scene.hindsight.use_global = not C.scene.hindsight.use_global
 
 
+def mat(name="Ma", fake=False, red=0.25):
+    m = D.materials.new(name)
+    m.use_nodes = True
+    m.diffuse_color = (red, 0.5, 0.75, 1)
+    m.use_fake_user = fake
+    return m
+
+
+def group():
+    g = D.node_groups.new("Gr", "GeometryNodeTree")
+    g.interface.new_socket("Geometry", in_out="OUTPUT", socket_type="NodeSocketGeometry")
+    g.interface.new_socket("Ma", in_out="INPUT", socket_type="NodeSocketMaterial")
+    g.nodes.new("GeometryNodeSetMaterial")
+    D.objects["O"].modifiers.new("G", "NODES").node_group = g
+
+
+def the_socket():
+    return next(n for n in D.node_groups["Gr"].nodes if n.bl_idname == "GeometryNodeSetMaterial").inputs["Material"]
+
+
+def the_input():
+    md = D.objects["O"].modifiers["G"]
+    key = next(i.identifier for i in md.node_group.interface.items_tree if i.name == "Ma")
+    return (getattr(md.properties.inputs, key), "value") if bpy.app.version >= (5, 2, 0) else (md, key)
+
+
+def by_node(m):
+    the_socket().default_value = m
+
+
+def by_input(m):
+    o, key = the_input()
+    setattr(o, key, m) if key == "value" else o.__setitem__(key, m)
+    D.objects["O"].update_tag()
+
+
+def mats():
+    o, key = the_input()
+    return [m and (m.name, [round(v, 3) for v in m.diffuse_color], m.node_tree and len(m.node_tree.nodes))
+            for m in (the_socket().default_value, getattr(o, key) if key == "value" else o.get(key), *D.objects["O"].data.materials)]
+
+
+def paint():
+    D.materials["Ma"].diffuse_color = (0.9, 0.5, 0.75, 1)
+
+
+def slot():
+    D.objects["O"].data.materials.append(D.materials["Ma"])
+
+
 second = lambda: S("Second", red=0.5)
 ACTS = {"later": [S, T], "at once": [both(S, T)], "a picture": [S, picture], "at once, a picture": [both(S, picture)],
         "another loose World": [S, lambda: world("Loose", fake=True) and None], "operator": [operator, T],
         "swapped": [S, second, T], "had one, swapped": [None, S, T], "had one, a picture at once": [None, both(S, picture)],
         "taken off": [None, drop, T], "changed later": [S, T, red], "first": [T, S, red], "kept, then used": [keep, use, T],
         "with Fake User": [lambda: S(fake=True), T], "with Fake User alone": [lambda: S(fake=True)]}
+for how, put in (("node", by_node), ("input", by_input)):
+    one = lambda put=put, **k: put(mat(**k))
+    ACTS |= {f"material by {how}, {n}": a for n, a in {
+        "later": [one, T], "at once": [both(one, T)], "changed": [one, T, paint], "in a slot too": [one, slot, T],
+        "swapped": [one, lambda one=one: one(name="Other", red=0.5), T], "with Fake User": [lambda one=one: one(fake=True), T],
+        "kept, then used": [lambda: mat(fake=True) and None, lambda put=put: put(D.materials["Ma"]), T]}.items()}
 
 
 def shown():
     w = C.scene.world
     return (round(D.objects["O"].location.x, 3), w and (w.name, [round(v, 3) for v in w.color], sorted(
-        (n.name, round(n.outputs[0].default_value, 3) if n.type == "VALUE" else 0) for n in w.node_tree.nodes) if w.node_tree else None))
+        (n.name, round(n.outputs[0].default_value, 3) if n.type == "VALUE" else 0) for n in w.node_tree.nodes) if w.node_tree else None), mats())
 
 
 def kept():
-    return sorted(w.name for w in D.worlds if w.use_fake_user and not w.name.startswith("."))
+    return sorted(w.name for w in (*D.worlds, *D.materials) if w.use_fake_user and not w.name.startswith("."))
 
 
 def play(name, seed, say=None):
@@ -92,6 +149,7 @@ def play(name, seed, say=None):
     seeded(seed)
     prefs.FORCE["record_scope"] = "EVERYTHING"
     C.scene.collection.objects.link(D.objects.new("O", D.meshes.new("M")))
+    group()
     acts = list(ACTS[name])
     if acts[0] is None:
         C.scene.world = world("Before", red=0.125)

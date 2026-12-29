@@ -1136,8 +1136,7 @@ def _diff(old: dict, new: dict, hidden: dict | None = None) -> dict:
             failed.add(aid)
             continue
         (out if changed else hidden)[k] = (a, b)
-    if any(_plays(k[1]) and not (k[1].startswith(adapters.WORLDP_PREFIX) and any(v is MISSING for v in out[k]))      # (a World given or given up)
-           for k in out.keys() - _moves_only(out)):       # (another object records the action now: no change)
+    if any(_plays(k[1]) for k in out.keys() - _moves_only(out)):       # (another object records the action now: no change)
         # #681, #682: a value that a driver or a keyframe takes over or gives back goes with the step that does it
         out.update((k, ch) for k, ch in hidden.items() if not adapters.same(*ch, k[1]))
         hidden.clear()
@@ -2214,7 +2213,7 @@ _GROUPS_IN = weakref.WeakKeyDictionary()       # a step -> the node groups' path
 def _groups_in(h, i: int):
     e, K = h.entries[i], adapters.keys
     if (ps := _GROUPS_IN.get(e)) is None and (s := h.step(i) if has_records(e) else ()) is not None:
-        ps = _GROUPS_IN[e] = {p for r in getattr(s, "records", None) or () for p in r.changes if p.startswith((K.NG_PREFIX, K.NGA_PREFIX, K.META_PREFIX, K.WORLD_PREFIX, K.LWORLD_PREFIX))}
+        ps = _GROUPS_IN[e] = {p for r in getattr(s, "records", None) or () for p in r.changes if p.startswith((*adapters.loose._LOOSE_REC.values(), *adapters.loose._OWNED_REC.values(), K.NGA_PREFIX, K.META_PREFIX))}
         # #1131: a World a scene got or gave up in a step that doesn't hold it (made by an older version)
         ps |= {NOT_HELD + u for r in getattr(s, "records", None) or () for u in _worlds_changed(r.changes.get("settings")) if K.WORLD_PREFIX + u not in ps}
     return ps or ()
