@@ -1162,7 +1162,7 @@ def test_a_stroke_the_timer_meets_first_is_a_step():
     for dyn in (False, True):
         for act in ("late", "late save", "late fails"):
             try:
-                assert put_back_after(act, dyn) == 1, "no step"
+                assert put_back_after(act, dyn) == 2, "not Back to step and the stroke"
             except AssertionError as e:
                 bad.append((act, dyn, str(e)[:90]))
     assert not bad, bad
@@ -1175,7 +1175,7 @@ def test_a_mesh_waiting_to_be_put_back_cuts_no_step():
 
 def test_a_change_before_the_mesh_is_put_back_is_a_step():
     for act in ("x", "operator"):
-        assert put_back_after(act) == 1, act
+        assert put_back_after(act) == 2, act             # "Back to step" and the change
 
 
 def test_a_visit_that_changes_nothing_leaves_nothing():

@@ -1432,8 +1432,9 @@ def test_a_deleted_object_back_while_its_name_is_taken():
     before = _lengths()
     T.translate("A", (0, 0, 1)).run()
     L.tick_like("move A")
-    changed = {k for k, v in _lengths().items() if before.get(k) != v}
-    assert changed == {runtime.reg().history_for(idmap.uid_of(bpy.data.objects["A"])).uid}, changed
+    changed = {k: [e.load().label for e in runtime.reg().histories[k].entries[before.get(k, 0):]] for k, v in _lengths().items() if before.get(k) != v}
+    ha, hs = (runtime.history_of(o) for o in (bpy.data.objects["A"], C.scene))
+    assert changed == {ha.uid: ["move A"], hs.uid: ["Back to the start"]}, (changed, ha.uid, hs and hs.uid)
 
 
 def mesh_steps(ob) -> int:

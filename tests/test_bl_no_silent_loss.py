@@ -713,16 +713,18 @@ def test_back_stays_with_the_stroke_it_belongs_to():
     for change in (stroke, move, join):
         a, b, shown = far_back_with_b(lambda b, k: H.fake_stroke(b, 60 + k, n=40))
         assert runtime.commit(a, label="Sculpt") is not None
+        shown.insert(-1, shown[1])          # "Back to step 1", then the far stroke
         end, hists = runtime.scrub_info(C)["len"], [runtime.history_of(o) for o in (a, b)]
+        assert len(shown) == end + 1, (len(shown), end)
         had = [[e.seq for e in h.entries] for h in hists]
-        assert hists[1].entries[-1].meta["label"] == runtime.BACK_LABEL
+        assert (hists[1].entries[-1].meta.get("extra") or {}).get("back") == 1, "B has no Back to step 1"
         runtime.step(C, -1)
         change(a, b)
-        shown[end + 1:] = [[H.snapshot(o) for o in (a, b)]]
+        shown[end + 1:] = [shown[end - 1], [H.snapshot(o) for o in (a, b)]]
         assert [[e.seq for e in h.entries][:len(w)] for h, w in zip(hists, had)] == had, change
         info = runtime.scrub_info(C)
-        assert info["pos"] == info["len"] > end, (change, info)
-        for i, want in ((end, shown[end]), (end - 1, shown[end - 1]), (0, shown[0]), (info["len"], shown[-1])):
+        assert info["pos"] == info["len"] == end + 2, (change, info)
+        for i, want in reversed(list(enumerate(shown))):
             runtime.goto(C, i)
             for o, w in zip((a, b), want):
                 H.assert_same(H.snapshot(o), w, f"{change.__name__}, place {i}, {o.name}")
@@ -754,7 +756,7 @@ def test_a_deleted_object_that_cannot_be_played_does_not_stop_a_far_stroke():
         assert runtime.commit(a, label="Sculpt") is not None, "the stroke on A is recorded"
     finally:
         again()
-    assert (len(ha.entries), len(hb.entries)) == (13, 2) and hb.waits and hb.enabled
+    assert (len(ha.entries), len(hb.entries), bool(hb.waits), hb.enabled) == (14, 2, True, True), (len(ha.entries), len(hb.entries), hb.waits, hb.enabled)
 
 
 def test_steps_that_waited_before_a_put_back_still_wait():
@@ -934,7 +936,7 @@ def test_another_object_that_was_played_already_is_as_on_screen():
         assert runtime.commit(a, label="Sculpt") is None
     finally:
         datarec.catch_up = real
-    assert failed and failed[0] == n[1], "B was not at its end: proves nothing"
+    assert failed and failed[0] == n[1] + 1, "B was not at its end, its new Back to step: proves nothing"
     assert not [x for x in runtime._REG.all() if x.waits], "a history still waits"
     timer(3)
     assert (len(ha.entries), len(hb.entries)) == n, ("a step nobody made", len(ha.entries), len(hb.entries), n)
