@@ -177,6 +177,39 @@ def old_cut(h):
     return n
 
 
+def went_back(n, *to, after=1, look=None):
+    """The slider holds the n steps there were, then for each place N in `to` one "Back to step N" and the change made there (the last of
+    them followed by after - 1 more steps). Each Back place shows what place N shows: look(), by default every object's mesh, transforms
+    and modifiers. The slider makes, changes and cuts no step, and ends where it was."""
+    from hindsight.bl import datarec
+    from hindsight.core import globaltl
+
+    def seen():
+        return {o.name: ([tuple(r) for r in o.matrix_basis], [m.name for m in o.modifiers],
+                         {k: (v.shape, v.tobytes()) for k, v in snapshot(o).items()} if o.type == "MESH" else None) for o in C.scene.objects}
+
+    def steps():
+        return [(h.uid, e.seq, e.target, globaltl.back_number(e), repr(e.meta.get("label"))) for h in runtime.reg().all() for e in h.entries]
+
+    def show(place):
+        runtime.goto(C, place)
+        runtime._tick_once()
+        C.view_layer.update()
+        datarec.tick()
+        return look()
+    C, look = bpy.context, look or seen
+    info, rows, now, end = runtime.scrub_info(C), steps(), look(), n + 2 * len(to) + after - 1
+    assert info["pos"] == info["len"] == end, (info, "not", end, rows)
+    own = runtime.reg().all() if info["global"] else [runtime.history_of(C.object)]
+    backs = {globaltl._group_key(e) for h in own for e in h.entries if globaltl.back_number(e) is not None}
+    assert len(backs) == len(to), (len(backs), "times Back, not", len(to), rows)
+    for i, place in enumerate(to):
+        want, got = show(place), show(n + 2 * i + 1)
+        assert got == want, f"Back to step {place}, place {n + 2 * i + 1}, shows something else"
+    assert show(end) == now, "the last place shows something else after the slider was away"
+    assert steps() == rows, ("the slider changed the steps", rows, steps())
+
+
 def snapshot(obj):
     snap = meshio.read_snapshot(obj.data, sculpt_only=False)
     return {k: v.copy() for k, v in snap.arrays.items()}

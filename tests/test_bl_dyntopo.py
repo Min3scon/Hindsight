@@ -127,10 +127,9 @@ def test_a_change_after_going_back_comes_after_the_later_steps():
     runtime.goto(C, 1)
     in_object_mode(ob, move)
     runtime.commit(ob)
-    h = runtime.history_of(ob)
-    assert len(h.entries) == n + 1 and h.cursor == n + 1, (len(h.entries), h.cursor)
-    states.append(read(ob))
-    for pos in (1, n + 1, *range(n, -1, -1), n + 1):
+    H.went_back(n, 1, look=lambda: read(ob))
+    states += [states[1], read(ob)]             # "Back to step 1", then the change
+    for pos in (1, n + 2, *range(n + 1, -1, -1), n + 2):
         runtime.goto(C, pos)
         assert read(ob) == states[pos], pos
     print("PASS test_a_change_after_going_back_comes_after_the_later_steps")
@@ -145,8 +144,8 @@ def test_a_change_behind_many_steps_puts_dyntopo_on_and_off():
     assert not ob.use_dynamic_topology_sculpting
     H.fake_stroke(ob, 700, n=20)
     assert runtime.commit(ob) is not None
-    assert (h.cursor, len(h.entries)) == (n + 1, n + 1), (h.cursor, len(h.entries))
-    for pos, on in ((n, True), (n + 1, False), (0, False), (n + 1, False)):
+    H.went_back(n, 0, look=lambda: (read(ob), ob.use_dynamic_topology_sculpting))
+    for pos, on in ((n, True), (n + 1, False), (n + 2, False), (0, False), (n + 2, False)):
         runtime.goto(C, pos)
         assert ob.use_dynamic_topology_sculpting == on, ("Dyntopo state", pos, on)
     print("PASS test_a_change_behind_many_steps_puts_dyntopo_on_and_off")
@@ -168,7 +167,9 @@ def test_dyntopo_switched_off_behind_many_steps():
         assert runtime.commit(ob) is not None
     else:
         assert states[-1] != states[1], "4.2 renumbers the points"
-    assert (h.cursor, len(h.entries)) == (n + 1, n + 1), (h.cursor, len(h.entries))
+    H.went_back(n, 1, look=lambda: read(ob))
+    n += 1
+    states.insert(n, states[1])                 # "Back to step 1", before the change
     assert h.entries[-1].meta["extra"].get("dyn") == [1, 0], h.entries[-1].meta["extra"].get("dyn")
     for pos in [*range(n + 1, -1, -1), *range(n + 2)]:
         runtime.goto(C, pos)
@@ -1235,7 +1236,9 @@ def test_a_visit_that_changes_nothing_leaves_nothing():
         H.fake_stroke(ob, 5)
         if runtime.commit(ob) is None:
             bad.append("the stroke after it is no step")
-        meshes.append(mesh(ob))
+        if back:
+            H.went_back(steps, at, look=lambda: {k: v.tobytes() for k, v in mesh(ob).arrays.items()})
+        meshes += [meshes[at]] * back + [mesh(ob)]
         last = len(meshes) - 1
         for pos in (*range(last, -1, -1), *range(last + 1)):
             runtime.goto(C, pos)
