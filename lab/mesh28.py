@@ -1,0 +1,93 @@
+# mesh28.py I/N [ACT,ACT] : the 28 acts of mesh-design section 5 on three trees (bd63d2a9, 000ad506, ours); one process per act. NOT YET RUN ONCE.
+# RESULT line: tree act glob|own plain|reopen right|WRONG|ERROR why
+# ops: s:E stroke  S:E smooth  t:E:B take B's mesh  T:E:n take the mesh named n  d:C linked duplicate of E  u:C single user  x:E delete  c:E new datablock
+#      m:C modifier applied  e:E points added in Edit Mode  g:N slider (-1 = one back)  a:E active  z Ctrl+Z  r redo  f save + reopen  F the same, but all before it by bd63d2a9
+import hashlib, os, pickle, subprocess, sys, traceback
+ACTS = {1: "s:E t:E:B s:E s:E", 2: "s:E t:E:B x:B s:E", 3: "s:E t:E:B x:B s:E", 4: "s:E T:E:n g:-1 S:E", 5: "s:B s:E t:E:B g:-1 S:E", 6: "s:E T:E:n g:-1 s:E",
+        7: "s:E d:C s:C", 8: "d:C s:E s:C s:E s:C", 9: "s:E d:C u:C s:C", 10: "d:C s:E s:C g:-1 m:C", 11: "d:C x:E s:C s:C", 12: "s:E d:C x:E s:C g:0", 13: "d:C x:E z s:E",
+        14: "d:C u:C z s:C", 15: "d:C u:C z r s:C", 16: "s:E t:E:B s:E z z s:E", 17: "s:E T:E:n f g:0", 18: "s:E t:E:B g:-1 f s:E", 19: "s:E t:E:B s:E T:E:e s:E",
+        20: "s:B t:E:B s:E s:B s:E s:B a:E g:-2", 21: "s:B t:E:B s:E s:B s:E s:B a:E g:-2 s:B", 22: "s:E c:E s:E", 23: "d:C m:C g:-1", 24: "d:C e:E a:C",
+        25: "s:E T:E:n s:E F s:E", 26: "s:B s:E t:E:B s:E s:B F", 27: "d:C s:E x:E g:-1 s:C", 28: "s:E t:E:B s:E s:E"}
+if len(sys.argv) < 5:
+    k, n = map(int, sys.argv[1].split("/")); W, B = os.environ["HS_W"], os.environ["HS_BASE"]; trees = {"ours": (W, os.environ["HS_ENG"])}
+    for s in ("bd63d2a998", "000ad50600") if 0 else ("bd63d2a9", "000ad506"):      # shas.txt in keep-short has the full ones: git fetch needs FULL shas
+        full = next((l.strip() for l in open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "mb_shas.txt")) if l.startswith(s)), s); t = os.path.join(os.path.dirname(W), "t_" + s)
+        for a in (("fetch", "-q", "--depth", "1", "origin", full), ("worktree", "add", "-q", "--detach", t, full)): subprocess.run(["git", "-C", W, *a], check=True)
+        trees[s] = (t, os.environ["HS_BASE_ENG" if s == "bd63d2a9" else "HS_ENG"])
+    todo = [(a, g, f) for a in ACTS for g in ("glob", "own") for f in ("plain", "reopen") if not (a == 2 and g == "own" or a in (3,) and g == "glob" or a == 27 and g == "own")]
+    for a, g, f in [x for x in todo if len(sys.argv) < 3 or str(x[0]) in sys.argv[2].split(",")][k::n]:
+        for name, (t, eng) in trees.items():
+            file = os.path.abspath(f"m28_{a}_{g}_{f}_{name}.blend"); runs = [(name, t, eng, "2")]
+            if "F" in ACTS[a].split(): runs.insert(0, ("bd63d2a9", *trees["bd63d2a9"], "1"))
+            for nm, tt, en, half in runs:
+                e = dict(os.environ, PYTHONPATH=tt + os.pathsep + en, PYTHONHASHSEED=str(a * 7 + k), BROWSER="true")
+                try: r = subprocess.run([sys.executable, __file__, tt, nm, str(a), g, f, half, file], env=e, capture_output=True, text=True, errors="replace", timeout=240); out = r.stdout
+                except subprocess.TimeoutExpired: out = f"RESULT {nm} {a} {g} {f} ERROR timeout"
+                print("\n".join(l[:330] for l in out.splitlines() if l.startswith(("RESULT", "OF-MESH"))) or f"RESULT {nm} {a} {g} {f} ERROR died {r.returncode} {r.stderr[-200:]!r}", flush=True)
+    print("END", sys.argv[1], flush=True); sys.exit(0)
+tree, name, act, g, f, half, file = sys.argv[1:8]; act = int(act); sys.path.insert(0, tree)
+import bpy, hindsight, tests.harness as H
+from hindsight.bl import datarec, runtime, prefs
+assert os.path.normcase(os.path.realpath(hindsight.__file__)).startswith(os.path.normcase(os.path.realpath(tree))), hindsight.__file__
+C, O, glob, pic, went = bpy.context, bpy.data.objects, g == "glob", {}, [None]
+def timer(): C.view_layer.update(); runtime._tick_once(); datarec.tick(); C.view_layer.update()
+def pos(): i = runtime.scrub_info(C); return i["pos"], i["len"]
+def rows(): return {(h.uid, e.seq): (e.target, repr(e.meta.get("label"))) for h in runtime.reg().all() for e in h.entries}
+def look():
+    obs = [o for o in O if o.type == "MESH"] if glob else [C.object]
+    return {o.name: (len(o.data.vertices), hashlib.md5(b"".join(k.encode() + v.tobytes() for k, v in sorted(H.snapshot(o).items()))).hexdigest()[:6],
+                     sorted(x.name for x in O if x.data == o.data) if glob else 0) for o in obs}
+def active(o):
+    C.view_layer.objects.active = o
+    for x in C.view_layer.objects: x.select_set(x == o)
+def note(label, o=None):
+    if o: active(o)
+    old = went[0]
+    C.view_layer.update(); datarec.commit(label); timer(); bpy.ops.ed.undo_push(message=label)
+    p, n = pos()
+    if old and old[0] < old[1] and p > old[1]: pic[old[1] + 1] = pic.get(old[0])      # the Back shows the place it goes back to
+    pic[p] = look(); went[0] = (p, n)
+def save(): bpy.ops.wm.save_as_mainfile(filepath=file); bpy.ops.wm.open_mainfile(filepath=file); timer(); bpy.ops.ed.undo_push(message="open")
+def do(op):
+    k, *a = op.split(":"); o = O.get(a[0]) if a else None
+    if k == "s": active(o); H.enter(o, "SCULPT"); H.fake_stroke(o, len(rows()) + 3, n=9); H.commit(o); H.enter(o, "OBJECT"); note("Stroke", o)
+    elif k == "S": o.data.polygons.foreach_set("use_smooth", [True] * len(o.data.polygons)); o.data.update(); note("Shade Smooth", o)
+    elif k == "t": o.data = O[a[1]].data; note("Link", o)
+    elif k == "T": o.data = bpy.data.meshes[a[1]]; note("Link", o)
+    elif k == "d": c = O["E"].copy(); c.name = a[0]; C.collection.objects.link(c); note("Duplicate Linked", c)
+    elif k in "uc": o.data = o.data.copy(); note("Make Single User" if k == "u" else "Convert", o)
+    elif k == "x": O.remove(o); active(next(x for x in O if x.type == "MESH" and x.name != "B") if a[0] != "B" else O["E"]); note("Delete")
+    elif k == "m": active(o); o.data = o.data.copy(); o.modifiers.new("D", "DISPLACE").strength = .3; C.view_layer.update(); bpy.ops.object.modifier_apply(modifier="D"); note("Apply Modifier", o)
+    elif k == "e": active(o); bpy.ops.object.mode_set(mode="EDIT"); bpy.ops.mesh.select_all(action="SELECT"); bpy.ops.mesh.subdivide(); bpy.ops.object.mode_set(mode="OBJECT"); note("Subdivide", o)
+    elif k == "a": active(o); timer(); pic.clear() if not glob else None; went[0] = pos(); pic[pos()[0]] = look()
+    elif k == "g": p, n = pos(); runtime.goto(C, p + int(a[0]) if a[0][0] == "-" else int(a[0])); timer(); went[0] = pos()
+    elif k in "zr": (bpy.ops.ed.undo if k == "z" else bpy.ops.ed.redo)(); timer(); went[0] = pos()
+    elif k == "f": save(); went[0] = pos()
+def walk(tag):
+    before, (p0, n), bad = rows(), pos(), []
+    for q in [*range(n, -1, -1), *range(n + 1)]:
+        try: runtime.goto(C, q); timer()
+        except Exception as e: bad.append(f"{tag} ERR at {q} {e!r:.80} {[z.name for z in traceback.extract_tb(e.__traceback__)][-3:]}"); continue
+        if pos()[0] != q: bad.append(f"{tag} stops {pos()} not {q}")
+        elif q in pic and pic[q] is not None and look() != pic[q]: bad.append(f"{tag} at {q} {look()} not {pic[q]}")
+    if rows() != before: bad.append(f"{tag} steps gone {sorted(set(before) - set(rows()))} new {sorted(set(rows()) - set(before))}")
+    return bad
+try:
+    ops = ACTS[act].split(); cut = ops.index("F") if "F" in ops else None
+    if cut is None or half == "1":
+        H.fresh(); C.scene.hindsight.use_global = glob; prefs.FORCE["record_scope"] = "EVERYTHING"; datarec.set_file_tracked(True)
+        H.make_mesh(30 if act == 28 else 80, name="B", location=(3, 0, 0)); E = H.make_mesh(30, name="E"); E.data.name = "e"; l = H.make_mesh(80, name="L"); l.data.name = "n"; m = l.data; m.use_fake_user = act not in (17,); O.remove(l); E.data.use_fake_user = act == 19
+        active(E); note("Add"); ops = ops[:cut]
+    else: H.fresh(); prefs.FORCE["record_scope"] = "EVERYTHING"; bpy.ops.wm.open_mainfile(filepath=file); pic.update(pickle.load(open(file + ".pic", "rb"))); active(O["E"]); timer(); went[0] = pos(); ops = ops[cut + 1:]
+    for op in ops:
+        had = rows(); do(op)
+        if op[0] not in "zr" and set(had) - set(rows()): print("RESULT", name, act, g, f, "WRONG", op, "cut", sorted(set(had) - set(rows())), flush=True); os._exit(0)
+    if half == "1": bpy.ops.wm.save_as_mainfile(filepath=file); pickle.dump(pic, open(file + ".pic", "wb")); os._exit(0)
+    if f == "reopen": save()
+    bad = walk("walk"); o = C.object; had = rows()
+    do("s:" + o.name)       # and it goes on working
+    if set(had) - set(rows()) or len(rows()) != len(had) + 1: bad.append(f"after: {len(had)} rows, now {len(rows())}")
+    bad += walk("after")
+    print("RESULT", name, act, g, f, ("ERROR " if any(" ERR " in b for b in bad) else "WRONG ") + str(len(bad)) + " | " + " | ".join(bad[:2]) if bad else "right", flush=True)
+except BaseException as e: print("RESULT", name, act, g, f, "ERROR act", repr(e)[:120], [f"{z.name}:{z.lineno}" for z in traceback.extract_tb(e.__traceback__)][-4:], flush=True)
+sys.stdout.flush(); os._exit(0)
