@@ -340,7 +340,7 @@ def test_a_stroke_after_going_far_back_in_global_is_the_only_new_step():
     timer()
     now = {o: steps(o) for o in "AE"}
     print("RESULT far stroke in Global", {o: (len(was[o]), len(now[o])) for o in "AE"})
-    assert now["A"] == was["A"] and now["E"][:-1] == was["E"], (was, now)
+    assert now["A"] == was["A"] and now["E"][:-2] == was["E"] and now["E"][-2:] == ["Back to step 4", "Sculpt"], (was, now)
     for k in (0, 4, len(globaltl.global_groups(runtime.reg()))):
         runtime.global_goto(C, k, True)
         timer()
@@ -710,11 +710,16 @@ def test_a_driver_that_breaks_and_runs_again_makes_no_step_and_hides_none():
             do(label, fn)
             assert all(list(steps(o))[:len(was[o])] == was[o] for o in "AE"), (name, label, "a step went or changed")
             made.append((label, *(len(steps(o)) - len(was[o]) for o in "AE")))
-        want = [("breaks", 0, 1), ("typed", 1, 0), ("typed there", 1, 0), ("beside", 1, 0), ("runs again", 0, 1),
-                ("breaks again", 0, 1), ("typed again", 1, 0)]
-        go("A", len(steps("A")) - 2)
-        if made != want or round(value(name), 3) != 0.3:
-            bad.append((name, made, value(name)))
+        want = [("breaks", 0, 1), ("typed", 1, 0), ("typed there", 2, 0), ("beside", 1, 0), ("runs again", 0, 1),
+                ("breaks again", 0, 1), ("typed again", 1, 0)]      # typed there: "Back to step 1" and the value
+        at, shown = len(steps("A")), {}
+        for k in (*range(at, 0, -1), *range(1, at + 1)):
+            go("A", k)
+            shown.setdefault(k, set()).add(round(value(name), 3))
+        go("A", at - 2)
+        if (made != want or round(value(name), 3) != 0.3 or len(steps("A")) != at
+                or [shown[k] for k in (at - 4, at - 2, at)] != [{0.7}, {0.3}, {0.6}] or shown[at - 3] != shown[1]):
+            bad.append((name, made, value(name), shown))
     assert not bad, bad
 
 

@@ -3942,7 +3942,8 @@ def _back_steps(h, stood: int, states: dict, kept: dict, bases: dict) -> int:
         if id(st) in seen:          # linked objects have one state for their one mesh: one Back
             continue
         seen.add(id(st))
-        changes = datarec._diff(st.values, values)
+        changes = datarec._diff(st.values, values, hidden := {})
+        changes.update((k, ch) for k, ch in hidden.items() if not datarec.adapters.same(*ch, k[1]))     # #715: whose a value is, too
         if MISSING in changes.get(("scene", datarec.adapters.SCENE_NAME), ()):
             return 0
         was, now = ((x if isinstance(x, (list, tuple)) else ()) for x in changes.get(("scene", "objects"), ((), ())))

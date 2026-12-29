@@ -1399,6 +1399,7 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
             late.add(uid)            # #731: nothing another step points at: after the drag it joins,
             targets.append(uid)      # else the drag would get a second step
             return
+        left = dict(_LEFT.get(uid, ()))
         _driver_broke(uid, st, changes, hidden)      # (once for each commit: it notes what the driver left)
         if label == rt.OUTSIDE_LABEL and not any(_plays(k[1]) for k in changes):
             # #715: just opened, Blender calls a broken driver valid until it has run it: the value stays as saved
@@ -1421,6 +1422,7 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
             # made after going back: after the last step, one place in Global with what else this operation changed
             n, was_group = len(h.entries), rt.OP_GROUP[0]
             rt.OP_GROUP[0] = group or [op_first]
+            _LEFT[uid] = left           # after_later commits this change, so it asks again whose it is
             try:
                 played = rt.after_later(h, idb, label)
                 op_first = rt.OP_GROUP[0][0]
