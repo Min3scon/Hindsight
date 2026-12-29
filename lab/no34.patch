@@ -1,0 +1,24 @@
+diff --git a/hindsight/bl/runtime.py b/hindsight/bl/runtime.py
+index 34b86256..322032aa 100644
+--- a/hindsight/bl/runtime.py
++++ b/hindsight/bl/runtime.py
+@@ -3957,7 +3957,8 @@ def _back_steps(h, stood: int, states: dict, kept: dict, bases: dict) -> int:
+         seen.add(id(st))
+         changes = datarec._diff(st.values, values, hidden := {})
+         changes.update((k, ch) for k, ch in hidden.items() if not datarec.adapters.same(*ch, k[1]))     # #715: whose a value is, too
+-        if MISSING in changes.get(("scene", datarec.adapters.SCENE_NAME), ()):
++        there = changes.get(("scene", datarec.adapters.SCENE_NAME), ())
++        if there and there[1] is MISSING:       # not there on screen
+             return 0
+         was, now = ((x if isinstance(x, (list, tuple)) else ()) for x in changes.get(("scene", "objects"), ((), ())))
+         for o in set(was) ^ set(now):       # #532: with its body, as the last step that added or deleted it has it, or it can't come back
+@@ -3966,7 +3967,8 @@ def _back_steps(h, stood: int, states: dict, kept: dict, bases: dict) -> int:
+                          for v in r.changes.get(k, ()) if v is not MISSING), None)
+             if body is not None:
+                 changes["scene", k] = (body, MISSING) if o in was else (MISSING, body)
+-        made = Step(seq=0, label=name, mode="OBJECT", target=m, time=time.time(), kind=DATA, records=[], extra={})
++        made = Step(seq=0, label=name, mode="OBJECT", target=m, time=time.time(), kind=DATA, records=[],
++                    extra={"scene": "made"} if MISSING in there else {})
+         end = st.to_snapshot()
+         if ("rna", "data") in changes and (end.counts or snap.counts):      # another mesh: as datarec records going back to the one it left
+             if bases[m]:        # shortcut: no Back with Multires, until its base is kept for each mesh
