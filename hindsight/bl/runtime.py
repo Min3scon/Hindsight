@@ -2002,7 +2002,7 @@ def _crossings(h, pos: int, states: dict, movers, at: dict):
             datarec._MESH_OF.pop(target, None)      # its state is of a mesh it doesn't use: read again (D44)
             back.add(target)
     yield cross(pos)
-    for ob in map(find_object, back) if h.cursor == pos else ():      # ... until the change of mesh before the switch went back too:
+    for ob in map(find_object, back) if h.cursor == pos and not datarec._of_another_mesh(h) else ():      # ... until the change of mesh before the switch went back too:
         if ob is not None:                      # what changes in it now is a change, not what its state starts from
             datarec._MESH_OF[obj_uid(ob)] = ob.data.as_pointer()
 
