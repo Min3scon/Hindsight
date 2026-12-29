@@ -1988,8 +1988,6 @@ def _crossings(h, pos: int, states: dict, movers, at: dict):
             return                      # a step before the switch, or the switch itself, can't be crossed
         cross(i + 1 if fwd else i)
         target = es[i].target
-        if target in states:            # D197: a DATA step with no records, so its state is set here
-            states[target].set_snapshot(step.extra[SNAPSHOTS_KEY]["after" if fwd else "before"])
         ob = find_object(target)
         if fwd and ob is not None:
             datarec._MESH_OF[target] = ob.data.as_pointer()
@@ -3917,10 +3915,25 @@ def _back_to(h) -> tuple:
     return f"Back to step {pos}" if pos else "Back to the start", globaltl._group_key(e) if e is not None else globaltl.start_number(h)
 
 
+def _mesh_left(h, stood: int, m, mesh):
+    """The state of mesh (its uid), which m used at place stood, as m's last switch (#157) after it left it. None: no switch"""
+    left, of, uses = None, mesh, mesh
+    for i in range(stood, len(h.entries)):
+        x = h.entries[i].meta.get("extra") or {}
+        if h.entries[i].target != m or not x.get("mesh") or (step := h.step(i)) is None:
+            continue
+        if datarec.is_switch(h.entries[i].meta):
+            left = step.extra[SNAPSHOTS_KEY]["before"] if of == mesh else left
+            of = uses
+        for rec in step.records:
+            uses = rec.changes["data"][1] if rec.adapter == "rna" and "data" in rec.changes else uses
+    return left
+
+
 def _back_steps(h, stood: int, states: dict, kept: dict, bases: dict) -> int:
     """h was played to its end in memory (states): a step of its own leads from there back to where it stood (kept), whole and
     from the states alone, so that the change after it is an ordinary step. bases: the Multires
-    meshes there. 0: it can't be told apart (Multires added or applied on the way, a mesh it recorded itself after a change of mesh)."""
+    meshes there. 0: it can't be told apart (Multires added or applied on the way, or a change of mesh with it)."""
     name, number, group = _BACK[0]
     if states.keys() != kept.keys() or any((bases[m] is None) != (m not in multires._BASE) for m in kept):
         return 0
@@ -3942,12 +3955,21 @@ def _back_steps(h, stood: int, states: dict, kept: dict, bases: dict) -> int:
         made = Step(seq=0, label=name, mode="OBJECT", target=m, time=time.time(), kind=DATA, records=[], extra={})
         end = st.to_snapshot()
         if ("rna", "data") in changes and (end.counts or snap.counts):      # another mesh: as datarec records going back to the one it left
-            # shortcut: only while another object records that mesh, so the state stayed of its own (#156); for a mesh it recorded itself
-            # (a switch, #157) or Multires, find what each mesh was left as
-            if bases[m] or any(e.target == m and datarec.is_switch(e.meta) for e in h.entries[stood:]):
+            if bases[m]:        # shortcut: no Back with Multires, until its base is kept for each mesh
                 return 0
-            made.extra["mesh"] = datarec.READ
             swapped.add(m)
+            left = _mesh_left(h, stood, m, values.get(("rna", "data")))
+            if left is None:    # another object records that mesh, so the state stayed of its own (#156)
+                made.extra["mesh"] = datarec.READ
+            else:               # it recorded that mesh itself: that one whole (nothing wrote it on the way here), the switch, what differs
+                made.kind, made.before, made.after, made.extra["mesh"] = TOPO, end, end, datarec.LEFT
+                data = {}
+                for (a, path), ch in changes.items():
+                    data.setdefault(a, {})[path] = ch
+                made.records = [datarec.DataChange(a, m, ch) for a, ch in sorted(data.items())]
+                steps += [made, Step(seq=0, label=name, mode="OBJECT", target=m, time=time.time(), kind=DATA, records=[],
+                                     extra={"mesh": "switched", SNAPSHOTS_KEY: {"before": end, "after": left}})]
+                made, changes, end = Step(seq=0, label=name, mode="OBJECT", target=m, time=time.time(), kind=DATA, records=[], extra={}), {}, left
         if bases[m] and bases[m][0] != multires._BASE[m][0]:        # the whole mesh, as a visit's step has it
             made.kind, made.extra["multires"] = TOPO, 1
             made.before, made.after = (Snapshot(dict(x.counts), {multires.MR_KEY: b[1]})
@@ -4070,12 +4092,17 @@ def _commit_paused(h, label, always, waits) -> int:
         states = {**{m: ensure_state(o) for m, o in found.items()}, **{m: _STATES[m] for m in others}}
         was, kept = h.cursor, {m: (st, st.to_snapshot(), dict(st.values)) for m, st in states.items()}
         bases = {m: multires._BASE.get(m) for m in kept}
+        live = {}       # its state is of a new mesh that has no step yet (#157's switch waits): the later steps go on from the one it left
+        for m, (st, snap, values) in kept.items():
+            if m in datarec._SWITCHES:
+                live[m], kept[m] = snap, (st, datarec._SWITCHES[m], values)
+                st.set_snapshot(datarec._SWITCHES[m])
 
         def back():
             h.cursor = was
             states.clear()              # a join or separate on the way changed which objects there are
             for m, (st, snap, values) in kept.items():
-                st.set_snapshot(snap)
+                st.set_snapshot(live.get(m, snap))
                 st.values = dict(values)
                 states[m] = st
         stuck, h.stuck, h._span = h.stuck, None, None       # #628: what can't be shown can mostly still be played in memory
@@ -4120,6 +4147,9 @@ def _commit_paused(h, label, always, waits) -> int:
                 multires.rebase(m, st.light[multires.MR_KEY])
         if _BACK[0] is not None:
             n += _back_steps(h, was, states, kept, bases)
+        for m, snap in live.items():
+            datarec._SWITCHES[m] = kept[m][0].to_snapshot()
+            kept[m][0].set_snapshot(snap)
         n += joinsep.record_members(h, found, states, label)
     for m, o in found.items():
         s = None

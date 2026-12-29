@@ -331,14 +331,14 @@ def test_every_kind_of_change_while_back():
     assert not bad, bad
 
 
-def test_a_change_while_back_before_another_mesh():
-    """Three changes of B's mesh, B gets A's mesh (which A records), the slider back to place `to`, a change: the Back shows B's own mesh as at that place, every other place what it showed, and
+def _before_another_mesh(mesh, later=False):
+    """Three changes of B's mesh, B gets another mesh (later: and a change of that), the slider back to place `to`, a change: the Back shows B's own mesh as at that place, every other place what it showed, and
     the slider makes no step."""
     bad = []
     for glob in (False, True):
         for ticks in (True, False):
             for to in (0, 1, 3):
-                for act in ("mesh", "move"):
+                for act in ("mesh", "move", "another"):
                     tag = f"global {glob} ticks {ticks} to {to} {act}"
                     H.fresh(); C.scene.hindsight.use_global = glob
                     a, b = H.make_mesh(300, name="A"), H.make_mesh(400, name="B")
@@ -352,33 +352,60 @@ def test_a_change_while_back_before_another_mesh():
                     shown = {base: scene()}
                     for x in (0.5, 1.5, 2.5):
                         shift(x); shown[info()[0]] = scene()
-                    b.data = a.data
+                    b.data = mesh(a)
                     L.tick_like("link"); tick()
                     shown[info()[1]] = scene()
+                    if later:
+                        shift(3.5); tick(); shown[info()[1]] = scene()
                     was, n = steps(), info()[1]
                     runtime.goto(C, base + to, final=True)
                     if ticks: tick()
                     if act == "mesh": shift(7.0)
-                    else: b.location.x = 9.0; L.tick_like("move")
+                    elif act == "move": b.location.x = 9.0; L.tick_like("move")
+                    else: b.data = a.data.copy(); L.tick_like("link")
                     tick()
                     backs = [e for e in runtime.history_of(b).entries if globaltl.back_number(e) is not None]
-                    if not backs or info() != (n + 2, n + 2) or any(steps().get(k) != v for k, v in was.items()):
+                    ops = {(e.meta.get("extra") or {}).get("op", e.meta.get("seq")) for e in backs}
+                    # a change of mesh is two entries of the object's own list (#157), so a Back over one has up to three: one operation, its last one shows the place
+                    at = n + (1 if glob else len(backs))
+                    if len(ops) != 1 or info()[0] != info()[1] or not at < info()[1] <= at + (2 if act == "another" and not glob else 1) or any(
+                            steps().get(k) != v for k, v in was.items()):
                         bad.append((tag, "after the change", info(), n, len(backs), [v[0] for v in steps().values()]))
-                    shown[n + 1], shown[info()[1]] = shown.get(base + to), scene()
+                    shown[at], shown[info()[1]] = shown.get(base + to), scene()
                     now, last = steps(), info()[1]
                     for p in [*range(last, base - 1, -1), *range(base, last + 1), last - 1]:
                         runtime.goto(C, p, final=True); tick()
                         if p in shown and (info()[0] != p or scene() != shown[p]):
                             bad.append((tag, "place", p, "of", last, info()))
-                        if p == last - 1 and b.data != own:
+                        if p == at and b.data != own:
                             bad.append((tag, "the Back has another mesh"))
                     if steps() != now:
                         bad.append((tag, "the slider made or changed a step", len(now), len(steps())))
+                    runtime.goto(C, last, final=True); tick()
+                    shift(9.0); tick()
+                    if info() != (last + 1, last + 1) or any(steps().get(k) != v for k, v in now.items()):
+                        bad.append((tag, "going on working", info(), last))
     for x in bad: print("KJ", x)
     assert not bad, bad[:4]
 
 
+def test_a_change_while_back_before_another_mesh():
+    """another object records the mesh"""
+    _before_another_mesh(lambda a: a.data)
+
+
+def test_a_change_while_back_before_a_mesh_of_its_own():
+    """nobody else records it (a copy, Remesh, a modifier applied to a shared mesh)"""
+    _before_another_mesh(lambda a: a.data.copy())
+
+
+def test_a_change_while_back_before_a_mesh_of_its_own_that_changed():
+    _before_another_mesh(lambda a: a.data.copy(), later=True)
+
+
 H.run(test_a_change_while_back_before_another_mesh)
+H.run(test_a_change_while_back_before_a_mesh_of_its_own)
+H.run(test_a_change_while_back_before_a_mesh_of_its_own_that_changed)
 H.run(test_a_change_while_back_gets_a_back_place_before_it)
 H.run(test_step_back_a_change_at_a_back_and_an_empty_back)
 H.run(test_a_back_is_the_same_after_a_reopen)

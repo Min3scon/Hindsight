@@ -444,6 +444,8 @@ class History:
         target = entry.target
         kind = step.kind
         if kind == DATA:
+            if (entry.meta.get("extra") or {}).get("mesh") == "switched":       # #157: from here on the state is of another mesh
+                st.set_snapshot(step.extra[SNAPSHOTS_KEY]["after" if forward else "before"])
             return
         if kind == DELTA:
             if step.deltas:

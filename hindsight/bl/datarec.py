@@ -447,10 +447,11 @@ def _of_another_mesh(h) -> bool:
 
 def _left_now(h, st, ob) -> bool:
     """D231: ob changed mesh in this operation (its values name the mesh it used) and its steps up to its cursor are of
-    the mesh it used, so its state is too: reading it from the new one is #157's switch"""
+    the mesh it used, so its state is too: reading it from the new one is #157's switch. Gone back, the steps ahead go on
+    from that state, also with none before (runtime.commit_paused)"""
     was = st.values.get(("rna", "data"))
     es = h.entries[:h.cursor]
-    return isinstance(was, str) and idmap.find(was) is not ob.data and _mesh_steps(es, len(es), True)
+    return isinstance(was, str) and idmap.find(was) is not ob.data and (h.future_count() > 0 or _mesh_steps(es, len(es), True))
 
 
 def _switch_of(h, i: int, j: int) -> bool:
