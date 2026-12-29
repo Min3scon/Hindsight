@@ -473,6 +473,45 @@ def test_a_change_while_back_before_a_mesh_of_its_own_that_changed():
     _before_another_mesh(lambda a: a.data.copy(), later=True)
 
 
+def _timer():
+    C.view_layer.update(); runtime._tick_once(); datarec.tick(); C.view_layer.update()
+
+
+def test_the_slider_up_over_another_objects_mesh_whose_owner_is_deleted():
+    """E is sculpted, takes B's mesh, B is deleted, E is sculpted again: the slider reaches every place, twice, and makes and cuts no step"""
+    from hindsight.bl import prefs
+    for glob in (False, True):
+        H.fresh(); C.scene.hindsight.use_global = glob
+        prefs.FORCE["record_scope"] = "EVERYTHING"; datarec.set_file_tracked(True)
+        try:
+            b, e = H.make_mesh(80, name="B"), H.make_mesh(30, name="E", location=(3, 0, 0))
+            datarec.commit("Add"); _timer()
+
+            def stroke(k):
+                C.view_layer.objects.active = e; H.enter(e, "SCULPT"); H.fake_stroke(e, k, n=20); H.commit(e); H.enter(e, "OBJECT"); _timer()
+
+            def there():
+                return runtime.scrub_info(C)["pos"], H.snapshot(e)["position|POINT|FLOAT_VECTOR"].tobytes()
+
+            def steps():
+                return [(h.uid, x.seq, repr(x.meta.get("label"))) for h in runtime.reg().all() for x in h.entries]
+            stroke(5)
+            e.data = b.data; C.view_layer.update(); datarec.commit("Link"); _timer()
+            bpy.data.objects.remove(b); C.view_layer.update(); datarec.commit("Delete B"); _timer()
+            stroke(7)
+            runtime.goto(C, runtime.scrub_info(C)["len"]); _timer()
+            n, had, seen = runtime.scrub_info(C)["len"], steps(), {}
+            for p in [*range(n, -1, -1), *range(n + 1), *range(n, -1, -1), *range(n + 1)]:
+                runtime.goto(C, p); _timer()
+                assert there()[0] == p, (glob, p, there()[0])
+                assert seen.setdefault(p, there()[1]) == there()[1], (glob, p, "another shape")
+                assert steps() == had, (glob, p, len(had), len(steps()))
+            stroke(9)
+            assert steps()[:len(had)] == had or set(had) < set(steps()), (glob, "going on working")
+        finally:
+            prefs.FORCE.pop("record_scope", None)
+
+
 def test_a_back_over_a_change_of_mesh_after_a_reopen():
     """Blender doesn't save the mesh nothing uses: the places before the Back show it all the same, and so does going on"""
     for glob in (False, True):
@@ -514,6 +553,7 @@ H.run(test_a_move_that_ctrl_z_took_back_is_not_there_at_the_end)
 H.run(test_a_scene_made_as_the_first_act_is_recorded)
 H.run(test_a_scene_that_ctrl_z_brought_back_is_there_at_the_end)
 H.run(test_a_change_while_back_before_another_mesh)
+H.run(test_the_slider_up_over_another_objects_mesh_whose_owner_is_deleted)
 H.run(test_a_back_over_a_change_of_mesh_after_a_reopen)
 H.run(test_a_change_while_back_before_a_mesh_of_its_own)
 H.run(test_a_change_while_back_before_a_mesh_of_its_own_that_changed)
