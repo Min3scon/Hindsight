@@ -7,12 +7,7 @@ if sys.argv[1] == "all":
     def one(tree, eng, name, *more):
         env = {**os.environ, "PYTHONPATH": os.pathsep.join([tree, eng]), "KS_TREE": tree}
         subprocess.run([sys.executable, __file__, "one", tree, name, *more], env=env, timeout=400)
-    one(os.environ["HS_BASE"], os.environ["HS_BASE_ENG"], "bd63d2a9", "diag")
-    for s in shas:
-        t = os.path.join(os.path.dirname(W), "t_" + s[:8])
-        git("fetch", "-q", "--depth", "1", "origin", s); git("worktree", "add", "-q", "--detach", t, s)
-        one(t, os.environ["HS_ENG"], s[:8])
-    one(W, os.environ["HS_ENG"], "HEAD", "diag")
+    one(W, os.environ["HS_ENG"], "HEAD"); one(W, os.environ["HS_ENG"], "HEADglob", "glob")
     print("K7 END all", flush=True); sys.exit(0)
 tree, name, diag = sys.argv[2], sys.argv[3], "diag" in sys.argv
 sys.path.insert(0, tree)
@@ -33,7 +28,7 @@ def say(what, x):
     print("K7", name, "STATE", what, "at", h.cursor if h else None, "of", len(h.entries) if h else None, "state", (st.counts.get("POINT") or st.counts) if st else None, "screen", len(x.data.vertices), "of-this-mesh", datarec._MESH_OF.get(u) == p,
           "owner", datarec._MESH_OWNER.get(p) == u, "switch waits", u in datarec._SWITCHES, "dirty", u in datarec._DIRTY, "back/ahead", datarec._of_another_mesh(h) if h else None, flush=True)
 def main():
-    H.fresh(); prefs.FORCE["record_scope"] = "EVERYTHING"; datarec.set_file_tracked(True)
+    H.fresh(); C.scene.hindsight.use_global = "glob" in sys.argv; prefs.FORCE["record_scope"] = "EVERYTHING"; datarec.set_file_tracked(True)
     a, b, x = (H.make_mesh(n, name=k, location=(i * 3, 0, 0)) for i, (k, n) in enumerate((("A", 300), ("B", 80), ("E", 30))))
     datarec.commit("Add"); timer(); stroke(x, 5)
     x.data = b.data; C.view_layer.update(); datarec.commit("Link"); say("linked", x); timer(); say("linked+timer", x)
@@ -44,12 +39,12 @@ def main():
     print("K7", name, "rows", rows(x), flush=True)
     before = [e.id if hasattr(e, "id") else id(e) for e in h.entries]
     out = []
-    for q in [*range(n, -1, -1), *range(n + 1), n, n]:
+    for q in [*range(n, -1, -1), *range(n + 1), *range(n, -1, -1), *range(n + 1)]:
         pass
         try:
             runtime.goto(C, q); say(f"to {q}", x); timer(); (q == n and print("K7", name, "ROWS at", q, rows(x), "shape", round(float(H.snapshot(x)["position|POINT|FLOAT_VECTOR"].sum()), 4), flush=True)); out.append(f"{q}>{runtime.scrub_info(C)['pos']}/{len(x.data.vertices)}")
         except Exception as err:
-            out.append(f"{q}>ERR {err!r:.90} {[f'{f.name}:{f.lineno}' for f in traceback.extract_tb(err.__traceback__)][-3:]}")
+            out.append(f"{q}>ERR {err!r:.90} {[f'{f.name}:{f.lineno}' for f in traceback.extract_tb(err.__traceback__)][-6:]}")
     print("K7", name, "RESULT", "SHORT" if h.cursor != n else "reaches", "same rows", before == [e.id if hasattr(e, "id") else id(e) for e in h.entries], " ".join(out), flush=True)
     if h.cursor != n: print("K7", name, "rows now", rows(x), flush=True)
 def trace(h):
