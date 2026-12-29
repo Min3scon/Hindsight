@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import contextlib
 import math
+import time
 
 import bpy
 
@@ -93,6 +94,18 @@ def take(idb, uid: str, held: dict, others=()):
     hand = any(stay.get(s) != v for s, v in typed.items()) or same and was and any(s in slots and s not in typed for s in before)
     LOOKED[uid] = PLAYS[0], evaluated, typed, {s: x[3] for s, x in slots.items()}
     return (held, typed) if hand or others and typed != held else None
+
+
+def first_looks(uids, dirty) -> None:
+    """The first look at every datablock, 20 ms of each tick (5,000 objects: a third of a second); what changed meanwhile is a commit's."""
+    if NOTE[0] is True:
+        NOTE[0] = list(uids())
+    end = time.perf_counter() + 0.02
+    with idmap.frame():
+        while NOTE[0] and time.perf_counter() < end:
+            u = NOTE[0].pop()
+            if u not in LOOKED and u not in dirty and (x := idmap.find(u)) is not None:
+                take(x, u, {})
 
 
 def standing(idb, held: dict) -> dict:

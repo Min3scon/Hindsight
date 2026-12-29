@@ -954,10 +954,7 @@ def tick(flush: bool = False) -> None:
         adapters.objects.note_unheld(_rt()._GEN[0])
         check_exclusion()
         if hand.NOTE[0]:
-            hand.NOTE[0] = False
-            for u in tracked_uids():
-                if (x := idmap.find(u)) is not None:
-                    hand.take(x, u, {})
+            hand.first_looks(tracked_uids, _DIRTY)
         if _SCENES_SEEN[0] is None and _SCENES_SEEN[1] != (n := (len(rt.reg().everything), len(rt.reg().disabled))):
             if any(map(is_tracked, bpy.data.scenes)):
                 _scenes_made([])        # #1125: the scenes there are when recording begins: the first act may be a new one
@@ -1422,9 +1419,12 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
                 hidden.clear()
                 changes = _diff(st.values, new, hidden)
         was = _SHOWN.get(uid)
-        if as_shown(uid, new, mesh_step, seen):
+        on = hand.take(idb, uid, was[0].get(hand.KEY, {})) if was and not gone else None    # #944: typed over what the undo left
+        if on:
+            _SHOWN.pop(uid)
+        elif as_shown(uid, new, mesh_step, seen):
             return
-        if was and not changes and mesh_step is None:   # an act brought back what is held: what the undo showed is a step first
+        if was and not on and not changes and mesh_step is None:   # an act brought back what is held: what the undo showed is a step first
             back.append(label)
             (new, mesh_step), label = was, "Undo in Blender"
             changes = _diff(st.values, new, hidden)
@@ -1444,7 +1444,7 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
         keyed.own_numbers(uid, st.values, changes, new)      # (after it: an action that only came with its owner is no change)
         if not gone:        # #944
             held = st.values.get(hand.KEY, {})
-            typed = hand.take(idb, uid, held, changes)
+            typed = hand.take(idb, uid, held, changes) or on and on[1] != held and (held, on[1])
             if typed:
                 changes[hand.KEY] = typed
             if typed or held:
