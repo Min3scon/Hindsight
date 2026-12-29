@@ -21,6 +21,11 @@ def steps():
     return {(h.uid, e.seq): h.step(i).label for h in runtime.reg().histories.values() for i, e in enumerate(h.entries)}
 
 
+def contents():
+    """the steps' ids with what is in them: a cut beside a made step leaves their number as it was"""
+    return sorted((h.uid, e.seq, repr(e.meta)) for h in runtime.reg().histories.values() for e in h.entries)
+
+
 def length():
     return runtime.scrub_info(bpy.context)["len"]
 
@@ -337,12 +342,79 @@ def test_brought_back_then_switched_off_and_on():
             u.close()
 
 
+def world(name):
+    """a script's new scene: in it an object, on it a material, in that a node group whose value has two keys"""
+    sc, me = bpy.data.scenes.new(name), bpy.data.meshes.new(name)
+    me.from_pydata([(0, 0, 0), (1, 0, 0), (0, 1, 0)], [], [(0, 1, 2)])
+    sc.collection.objects.link(bpy.data.objects.new(name, me))
+    g, ma = bpy.data.node_groups.new(name, "ShaderNodeTree"), bpy.data.materials.new(name)
+    ma.use_nodes = True
+    ma.node_tree.nodes.new("ShaderNodeGroup").node_tree = g
+    me.materials.append(ma)
+    out = g.nodes.new("ShaderNodeValue").outputs[0]
+    for v, frame in ((0.25, 1), (0.75, 20)):
+        out.default_value = v
+        out.keyframe_insert("default_value", frame=frame)
+
+
+def jump(g):
+    runtime.global_goto(bpy.context, g, True)
+    look()
+
+
+def test_a_scene_with_a_driver_after_a_jump_that_ran_drivers():
+    """seam of let_drivers_run (it makes a state for every scene it asks) and _scenes_undone (a scene with a state was
+    switched off): deleted by a script and brought back by Ctrl+Z, the scene is still recorded"""
+    for before in (False, True):            # the scene is older than the recording
+        H.fresh()
+        prefs.FORCE["record_scope"] = "EVERYTHING"
+        H.make_mesh(8, name="O")
+        u = RealUndo()
+        try:
+            def scene():
+                bpy.data.scenes.new("A").driver_add("gravity", 2).driver.expression = "-3"
+            if before:
+                scene()
+            L.track_all()
+            datarec.set_file_tracked(True)      # track_all leaves a scene that is there already off
+            datarec.finish_operation("set up")
+            look()
+            bpy.context.scene.hindsight.use_global = True
+            move()
+            if not before:
+                act(scene)
+            act(lambda: world("B"))
+            top = length()
+            was = contents()
+            jump(0)
+            jump(top)
+            check((before, "the slider: no step"), contents() == was)
+            bpy.ops.ed.undo_push(message="B")
+            made = act(lambda: bpy.data.scenes.remove(bpy.data.scenes["A"]))
+            check((before, "deleted: one step", made), made == (["Delete Scene"], 0))
+            made = act(bpy.ops.ed.undo)
+            check((before, "Ctrl+Z: back, no step", made), made == ([], 0) and "A" in bpy.data.scenes)
+            i = runtime.scrub_info(bpy.context)
+            ahead = i["len"] - i["pos"]         # Ctrl+Z put the slider back over the deletion: work there takes its place
+            for v in (77, 88):
+                made = act(lambda: (setattr(bpy.data.scenes["A"], "frame_end", v), datarec.finish_operation("Frame End")))
+                check((before, v, "still recorded", made, ahead), made == (["Frame End"], ahead))
+                ahead = 0
+            top = length()
+            for g, end in ((top - 1, 77), (top, 88)):      # (values only: this jump still makes a step, an object's Hidden, until #1021's cure is in)
+                jump(g)
+                check((before, g, "the slider shows it"), bpy.data.scenes["A"].frame_end == end)
+        finally:
+            u.close()
+
+
 if __name__ == "__main__":
     datarec._now = lambda: CLOCK[0]
     for t in (test_every_kind_is_one_step_at_once, test_forward_over_the_making, test_a_scene_blenders_undo_brings_is_no_new_one,
               test_two_scenes_are_two_steps, test_deleted_by_a_script, test_ctrl_z_makes_no_step,
               test_made_while_the_slider_stands_in_the_past, test_save_and_open_and_a_scene_at_once, test_switched_off_and_on,
               test_work_in_a_scene_ctrl_z_brought_back, test_work_in_a_scene_from_before_recording, test_a_deletion_ctrl_z_took_back,
-              test_sculpting_only_after_ctrl_z, test_brought_back_then_switched_off_and_on):
+              test_sculpting_only_after_ctrl_z, test_brought_back_then_switched_off_and_on,
+              test_a_scene_with_a_driver_after_a_jump_that_ran_drivers):
         H.run(t)
     H.finish()

@@ -30,7 +30,14 @@ def off_and_closed_on(name, n=3):
     path = os.path.join(TMP, name + ".blend")
     bpy.ops.wm.save_as_mainfile(filepath=path)
     old = steps()
+    update()
+    assert len(old) >= n and not steps()
+    return ob, path, old
+
+
+def update(off=lambda: None):
     persistence.unregister()
+    off()
     persistence._OFF_IN[0] = set()              # the new version's module has never seen this file
     runtime.set_registry(persistence.Registry())
     real = persistence.bpy
@@ -39,8 +46,6 @@ def off_and_closed_on(name, n=3):
         persistence.register()
     finally:
         persistence.bpy = real
-    assert len(old) >= n and not steps()
-    return ob, path, old
 
 
 def in_file(path):
@@ -221,6 +226,78 @@ def test_an_update_while_hindsight_is_off_leaves_no_old_code():
         vars(hindsight).update(top)
         persistence.has_data, persistence._OFF_IN = had, box
         box[0] = off
+
+
+def test_two_scenes_and_a_picture_in_a_node_group():
+    """the seam with #1067: unregister() cleans the table of paths, and no after-save half follows it"""
+    from hindsight.bl import datarec, prefs
+    from tests import t1_gate_lib as L
+    from tests.test_bl_no_paths import WHO, raw_names
+    from tests.test_bl_script_scenes import look
+    t = os.path.realpath(tempfile.mkdtemp(prefix=WHO.decode())).replace("\\", "/")
+    f, pic = f"{t}/p/f.blend", f"{t}/up/pic.png"
+    os.makedirs(f"{t}/p"), os.makedirs(f"{t}/up")
+    H.fresh()
+    prefs.FORCE["record_scope"] = "EVERYTHING"
+    H.make_mesh(8, name="O")
+    i = bpy.data.images.new("made", 4, 4)
+    i.filepath_raw, i.file_format = pic, "PNG"
+    i.save()
+    bpy.data.images.remove(i)
+
+    def did(what):
+        what()
+        bpy.context.view_layer.update()
+        datarec.finish_operation("act")
+        look()
+
+    def picture():
+        n = bpy.data.node_groups.new("G", "ShaderNodeTree").nodes.new("ShaderNodeTexImage")
+        n.image = bpy.data.images.load(bpy.path.relpath(pic))
+
+    def held():
+        return {(h.uid, e.seq): repr(e.meta) for h in runtime.reg().all() for e in h.entries}
+
+    def right():
+        q = bpy.data.node_groups["G"].nodes[0].image.filepath
+        assert q[:2] == "//" and os.path.samefile(bpy.path.abspath(q), pic), q
+    try:
+        L.track_all()
+        datarec.finish_operation("start")
+        look()
+        bpy.ops.wm.save_as_mainfile(filepath=f, compress=False)
+        did(lambda: setattr(bpy.data.objects["O"].location, "x", 1.0))
+        did(lambda: bpy.data.scenes.new("Second"))
+        did(picture)
+        did(lambda: setattr(bpy.data.scenes["Second"], "frame_end", 99))
+        old = held()
+        assert len(old) >= 4 and runtime.reg().files, (len(old), "no step names the picture")
+        own = {(c, x) for c, _a, x in raw_names(f)}
+
+        def off():      # Blender's own save, while Hindsight is off
+            bpy.ops.wm.save_mainfile(compress=False)
+            assert {(c, x) for c, _a, x in raw_names(f)} <= own, ("off", sorted(raw_names(f))[:2])
+        update(off)
+        look()
+        bpy.ops.wm.save_mainfile(compress=False)
+        assert not {x for x in raw_names(f) if x[0] != b"GLOB"}, sorted(raw_names(f))[:2]
+        bpy.ops.wm.open_mainfile(filepath=f)
+        look()
+        now = held()
+        assert old.items() <= now.items() and len(now) == len(old), (len(old), len(now), "steps lost, changed or made")
+        right()
+        for g in (0, 99):
+            runtime.global_goto(bpy.context, g, True)
+            look()
+            assert held() == now, (g, "the slider made, cut or changed a step")
+        right()
+        assert bpy.data.scenes["Second"].frame_end == 99
+        for v in (77, 88):
+            n = len(held())
+            did(lambda: setattr(bpy.data.scenes["Second"], "frame_end", v))
+            assert len(held()) == n + 1 and now.items() <= held().items(), (v, "an edit after it is one step")
+    finally:
+        prefs.FORCE.pop("record_scope", None)
 
 
 for fn in [f for n, f in list(globals().items()) if n.startswith("test_")]:
