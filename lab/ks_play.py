@@ -7,7 +7,7 @@ if sys.argv[1] == "all":
     def one(tree, eng, name, *more):
         env = {**os.environ, "PYTHONPATH": os.pathsep.join([tree, eng]), "KS_TREE": tree}
         subprocess.run([sys.executable, __file__, "one", tree, name, *more], env=env, timeout=400)
-    one(os.environ["HS_BASE"], os.environ["HS_BASE_ENG"], "bd63d2a9")
+    one(os.environ["HS_BASE"], os.environ["HS_BASE_ENG"], "bd63d2a9", "diag")
     for s in shas:
         t = os.path.join(os.path.dirname(W), "t_" + s[:8])
         git("fetch", "-q", "--depth", "1", "origin", s); git("worktree", "add", "-q", "--detach", t, s)
@@ -27,22 +27,27 @@ def rows(x):
     return [(e.meta.get("label"), e.target[:4], (e.meta.get("extra") or {}).get("mesh")) for e in runtime.history_of(x).entries]
 def stroke(o, k):
     C.view_layer.objects.active = o; H.enter(o, "SCULPT"); H.fake_stroke(o, k, n=20); H.commit(o); H.enter(o, "OBJECT"); timer()
+def say(what, x):
+    if not diag: return
+    h = runtime.history_of(x); u = runtime.obj_uid(x) if hasattr(runtime, "obj_uid") else h.uid; st = runtime._STATES.get(u); p = x.data.as_pointer()
+    print("K7", name, "STATE", what, "at", h.cursor if h else None, "of", len(h.entries) if h else None, "state", (st.counts.get("POINT") or st.counts) if st else None, "screen", len(x.data.vertices), "of-this-mesh", datarec._MESH_OF.get(u) == p,
+          "owner", datarec._MESH_OWNER.get(p) == u, "switch waits", u in datarec._SWITCHES, "dirty", u in datarec._DIRTY, "back/ahead", datarec._of_another_mesh(h) if h else None, flush=True)
 def main():
     H.fresh(); prefs.FORCE["record_scope"] = "EVERYTHING"; datarec.set_file_tracked(True)
     a, b, x = (H.make_mesh(n, name=k, location=(i * 3, 0, 0)) for i, (k, n) in enumerate((("A", 300), ("B", 80), ("E", 30))))
     datarec.commit("Add"); timer(); stroke(x, 5)
-    x.data = b.data; C.view_layer.update(); datarec.commit("Link"); timer()
-    bpy.data.objects.remove(b); C.view_layer.update(); datarec.commit("Delete B"); timer()
+    x.data = b.data; C.view_layer.update(); datarec.commit("Link"); say("linked", x); timer(); say("linked+timer", x)
+    bpy.data.objects.remove(b); C.view_layer.update(); datarec.commit("Delete B"); say("deleted", x); timer(); say("deleted+timer", x)
     stroke(x, 7)
-    C.view_layer.objects.active = x; timer()
+    C.view_layer.objects.active = x; timer(); say("stroked", x)
     n = runtime.scrub_info(C)["len"]; h = runtime.history_of(x)
     print("K7", name, "rows", rows(x), flush=True)
     before = [e.id if hasattr(e, "id") else id(e) for e in h.entries]
     out = []
     for q in [*range(n, -1, -1), *range(n + 1), n, n]:
-        if diag and q == n and h.cursor == n - 1: trace(h)
+        pass
         try:
-            runtime.goto(C, q); timer(); out.append(f"{q}>{runtime.scrub_info(C)['pos']}/{len(x.data.vertices)}")
+            runtime.goto(C, q); say(f"to {q}", x); timer(); say(f"to {q}+timer", x); out.append(f"{q}>{runtime.scrub_info(C)['pos']}/{len(x.data.vertices)}")
         except Exception as err:
             out.append(f"{q}>ERR {err!r:.90} {[f'{f.name}:{f.lineno}' for f in traceback.extract_tb(err.__traceback__)][-3:]}")
     print("K7", name, "RESULT", "SHORT" if h.cursor != n else "reaches", "same rows", before == [e.id if hasattr(e, "id") else id(e) for e in h.entries], " ".join(out), flush=True)
