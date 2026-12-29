@@ -31,7 +31,7 @@ def child():
             for x in getattr(D, c):
                 if not x.name.startswith(HELD): x.preview_ensure()
 
-    def steps(): return {k.uid: [(e.seq, str(getattr(e, "label", ""))) for e in k.entries] for k in runtime.reg().histories.values() if k.entries}
+    def steps(): return {k.uid: [(e.seq, str(e.meta.get("label")), str(e.meta)[:200]) for e in k.entries] for k in runtime.reg().histories.values() if k.entries}
 
     def val(v): return [round(x, 4) for x in v] if hasattr(v, "__len__") and not isinstance(v, str) else round(v, 4) if isinstance(v, float) else str(v)
 
@@ -49,6 +49,7 @@ def child():
         for c in COLLS:
             for x in getattr(D, c):
                 if x.name.startswith(HELD): continue
+                if c == "meshes" and not x.users: continue
                 r = {"users": [x.users, x.use_fake_user]}
                 t = getattr(x, "node_tree", None) if c in ("materials", "worlds") else x if c == "node_groups" else None
                 if t is not None:
@@ -143,22 +144,28 @@ def child():
     else:
         s = int(what)
         bpy.ops.wm.open_mainfile(filepath=f"{folder}/at{s}.blend")
-        left = aside(); look()
-        res = {"left": [a[0] for a in left], "steps": steps(), "n": end(), "after": {}, "at": runtime.scrub_info(C)["pos"]}
+        left, n0 = aside(), end(); look()
+        res = {"n0": n0, "left": [a[0] for a in left], "steps": steps(), "n": end(), "after": {}, "at": runtime.scrub_info(C)["pos"]}
         order = [s, *range(end() + 1)]
         more = list(range(end() + 1)); random.Random(int(seed)).shuffle(more)
-        took = set()
+        took, grew = set(), []
         for p in order + more:
-            bar([p]); pictures()
+            e0 = end(); bar([p]); e1 = end(); pictures(); look()
+            if end() != e0: grew.append([p, e0, e1, end()])
             c = content()
             took |= {k for k, _, sid in left for x in getattr(D, k) if x.session_uid == sid and not x.name.startswith(HELD)}
             if res["after"].setdefault(p, c) != c: res.setdefault("second", {})[p] = c
-        res["took_again"], res["same_steps"] = sorted(took), steps() == res["steps"]
+        res["took_again"], res["same_steps"], res["grew"], res["last"] = sorted(took), steps() == res["steps"], grew, steps()
         bar([end()]); k = sum(map(len, steps().values()))
         u = RealUndo(); u.op("move", lambda: T.translate("O", (0, 0, 1)).run()); look(); u.close()
-        res["work_on"] = sum(map(len, steps().values())) - k
+        res["worked"] = steps(); res["work_on"] = sum(map(len, steps().values())) - k
     json.dump(res, open(f"{folder}/{what}.json", "w"))
     H.finish()
+
+
+def new_ones(a, b):
+    a, b = ({(k, *map(str, e)) for k, v in x.items() for e in v} for x in (a, b))
+    return ["+ " + " ".join(e)[:260] for e in sorted(b - a)][:4] + ["- " + " ".join(e)[:260] for e in sorted(a - b)][:4]
 
 
 def main():
@@ -188,7 +195,8 @@ def main():
                 diff = []
                 for when in ("after", "second"):
                     for p, c in a.get(when, {}).items():
-                        old = b["before"][p]
+                        old = b["before"].get(p)
+                        if old is None: continue
                         for k in sorted({*old, *c}):
                             x, y = old.get(k), c.get(k)
                             if x is None or y is None: diff.append((p, k, "missing" if y is None else "extra", ""))
@@ -197,7 +205,7 @@ def main():
                 kinds = {}
                 for p, k, f, d in diff: kinds.setdefault(f"{k}: {f}", []).append(int(p))
                 print("RESULT", v, "saved at", s, "opened at", a["at"], "left in the file", len(a["left"]), "taken again", a["took_again"], "steps same",
-                      a["steps"] == b["steps"], a["same_steps"], "n", a["n"], "work on +", a["work_on"], "DIFFERENT", {k: sorted(set(x)) for k, x in kinds.items()})
+                      a["steps"] == b["steps"], a["same_steps"], "n", a["n"], "work on +", a["work_on"], "MADE", a["n0"], a["grew"][:4], new_ones(b["steps"], a["last"]), "THEN", new_ones(a["last"], a["worked"]), "DIFFERENT", {k: sorted(set(x)) for k, x in kinds.items()}, [d[3] for d in diff if d[3]][:3])
     for (v, s), diff in bad.items():
         if v.startswith("new"):
             for o in ("base0", "base60"):
