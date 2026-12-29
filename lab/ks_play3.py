@@ -7,7 +7,10 @@ if sys.argv[1] == "all":
     def one(tree, eng, name, *more):
         env = {**os.environ, "PYTHONPATH": os.pathsep.join([tree, eng]), "KS_TREE": tree}
         subprocess.run([sys.executable, __file__, "one", tree, name, *more], env=env, timeout=400)
-    one(W, os.environ["HS_ENG"], "HEAD"); one(W, os.environ["HS_ENG"], "HEADglob", "glob")
+    one(os.environ["HS_BASE"], os.environ["HS_BASE_ENG"], "BASEglob", "glob")
+    for s in shas:
+        t = os.path.join(os.path.dirname(W), "t_" + s[:8]); git("fetch", "-q", "--depth", "1", "origin", s); git("worktree", "add", "-q", "--detach", t, s); one(t, os.environ["HS_ENG"], s[:8] + "glob", "glob")
+    one(W, os.environ["HS_ENG"], "HEADglob", "glob")
     print("K7 END all", flush=True); sys.exit(0)
 tree, name, diag = sys.argv[2], sys.argv[3], "diag" in sys.argv
 sys.path.insert(0, tree)
