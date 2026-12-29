@@ -2619,6 +2619,12 @@ def _on_undo(direction: str):
         key = ("scene", adapters.SCENE_NAME)
         # a scene that came or went: everything comes or goes with it (no ownership moves, see _commit)
         diff = _diff(st.values, vals) if (key in st.values) != (key in vals) else _data_diff(st.values, vals)
+        held = st.values.get(hand.KEY, {})
+        if idb is not None and (typed := hand.standing(idb, held)) != held:      # #944
+            diff[hand.KEY] = held, typed
+            vals = {**vals, hand.KEY: typed}
+        elif held:
+            vals = {**vals, hand.KEY: held}
         if (diff or mesh_step is not None) and h is not None and h.uid not in moved and not kept:
             # the direction Blender went first: after a step that returned to an earlier state,
             # both neighbours can match
@@ -2705,9 +2711,13 @@ def _records_match(step, uid, diff: dict, inverse: bool) -> bool:
         if r.target != uid:
             continue
         for p, (o, n) in r.changes.items():
-            if p.startswith("body:"):
+            if p.startswith("body:") and r.adapter != "hand":
                 continue        # stored with the step, never read back from Blender (see _diff)
             want[(r.adapter, p)] = (n, o) if inverse else (o, n)
+    if hand.KEY in diff and hand.KEY not in want:       # a frame played over it since
+        diff = {k: v for k, v in diff.items() if k != hand.KEY}
+        if not diff and step.kind == DATA:
+            return False
     if set(want) != set(diff):
         return False
     for k, (o, n) in want.items():
