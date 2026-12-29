@@ -1114,6 +1114,8 @@ def _diff(old: dict, new: dict, hidden: dict | None = None) -> dict:
         if k[1].startswith("body:"):
             continue        # stored with creation and deletion steps, never read back from Blender
         if b is MISSING:
+            if k[1].startswith(adapters.keys.LPROPS_PREFIX) and isinstance(a, dict) and idmap.HELD in (a.get("idprops") or ()):
+                continue    # a file saved before holds what a slider move had set aside (adapters/core.py set_aside): never in the file
             kd = adapters.kind_of(*k)
             if kd is not None and not adapters.kind_on(kd):
                 continue    # a kind switched off isn't read; that isn't a removal (a path of no kind is always read: D152)
