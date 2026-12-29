@@ -88,6 +88,7 @@ def child(mode, case, path, seed):
             if len(r["see"]) < 3: r["see"].append([p, s[1] and [s[1][0], s[1][4:]], [[w[0], w[4:]] for w in s[2]]])
             for i in range(3):
                 if s[i] != was[p][i]: wrong.setdefault(str(p), set()).add(i)
+                if i == 1 and s[1] and was[p][1] and s[1] != was[p][1] and len(r.setdefault("diff", [])) < 2: r["diff"].append([p, bpy.context.scene.frame_current, [[u, v] for u, v in zip(s[1], was[p][1]) if u != v]])
         r["jumps"] = [x[1:] for x in names() if x not in now]; r["gone"] = [x[1:] for x in now if x not in names()]
         r["wrong"] = {p: "".join(map(str, sorted(v))) for p, v in wrong.items()}; r["steps"] = len(made); out[at] = r
     print("GOT " + json.dumps(out), flush=True); os._exit(0)
@@ -103,12 +104,12 @@ def sub(t, *a, seed):
 if sys.argv[1] == "child": child(*sys.argv[2:])
 elif sys.argv[1] == "look":
     for m in ("d6a9357e", "new"):
-        for case in ("usedfake keyed", "usedfake plain"):
-            for seed in "12345678":
+        for case in ("usedfake keyed",):
+            for seed in "1237":
                 d = tempfile.mkdtemp() + "/"; g = sub(m, "make", case, d, seed=seed); json.dump(g, open(d + "made.json", "w"))
                 for t in ("new", "d6a9357e"):
                     a = sub(t, "open", case, d, seed=seed)
-                    print("ROW", m, case, seed, t, a if isinstance(a, str) else " ".join(at + " " + json.dumps(a[at]["wrong"]) for at in a), "" if isinstance(a, str) or "4" not in a["mid"]["wrong"] else "SEE " + json.dumps(a["mid"]["see"]), flush=True)
+                    print("ROW", m, case, seed, t, a if isinstance(a, str) else " ".join(at + " " + json.dumps(a[at]["wrong"]) for at in a), "" if isinstance(a, str) or "4" not in a["mid"]["wrong"] else "DIFF " + json.dumps(a["mid"].get("diff")), flush=True)
 else:
     for m in sys.argv[1:]:
         n = dict.fromkeys(("files", "same steps", "frame 0", "jumps 0", "no place worse", "all places right", "right on base"), 0)
