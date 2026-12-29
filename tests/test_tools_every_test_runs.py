@@ -15,6 +15,7 @@ NOT_RUN = {
     "t1_gate": "#494: green on 4.2, red on 5.3, where Blender makes no cut from the simulated knife clicks",
     "round_b": "#494: 1 of 3 runs red on 4.2, Blender ends with signal 11 at a million vertices, no crash text yet; green on 5.3",
     "round_d": "#494: outdated, it moves hindsight_data_bin into an old folder, and no save writes that since #64",
+    "update_open": "#1109: by hand: it needs two versions of the add-on as zips, the old one and the new one",
     "round_f_make": "#494: green, but tests_ui/round_f.py starts it together with round_f_downgrade",
     "round_f_check": "#494: as round_f_make",
     "round_f_downgrade": "#494: red on 4.2 and 5.3, beta 1 can't read a history stored as bytes (f9b4ab32) or in parts (#64)",
