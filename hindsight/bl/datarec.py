@@ -1169,10 +1169,12 @@ def _moves_only(changes: dict) -> list:
     old, new = ({m for row in v[:-1] for m in row[1:] if m} if v is not MISSING else set()
                 for v in changes.get(("object", "slots"), (MISSING, MISSING)))
     slotted = old ^ new
+    worlds = _worlds_changed(changes.get(_SETTINGS))        # #1131: and the World a scene is given or gives up
     return [k for k, (a, b) in changes.items()
             if (a is MISSING or b is MISSING) and adapters.owned_path(k[0], k[1])
             and not (assigned and k[1].startswith(adapters.ACT_PREFIX))
-            and not (k[1].startswith(_MAT_PATHS) and k[1].split(":", 1)[1].split("|", 1)[0] in slotted)]
+            and not (k[1].startswith(_MAT_PATHS) and k[1].split(":", 1)[1].split("|", 1)[0] in slotted)
+            and not (k[1].startswith((adapters.WORLD_PREFIX, adapters.WORLDP_PREFIX)) and k[1].split(":", 1)[1] in worlds)]
 
 
 def _worlds_changed(ch) -> set:
