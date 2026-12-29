@@ -1,0 +1,56 @@
+name: Blender tests
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  part:
+    name: ${{ matrix.version }}-part${{ matrix.n }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include: [{"version": "5.0.1", "bpy": "5.0.1", "py": "3.11", "n": 0, "args": "all"}, {"version": "4.5", "bpy": "4.5.*", "py": "3.11", "n": 0, "args": "all"}]
+    env:
+      PIP_DISABLE_PIP_VERSION_CHECK: "1"
+      PYTHONHASHSEED: "${{ github.run_number }}${{ strategy.job-index }}"  # another order in every job (0 hid the rig fault from 84 repeats, 27 Dec)
+      PYTHONUNBUFFERED: "1"
+      PYTHONDONTWRITEBYTECODE: "1"
+      HS_W: ${{ github.workspace }}/product
+      HS_BASE: ${{ github.workspace }}/base
+      HS_ENG: ${{ github.workspace }}/eng
+      HS_BASE_ENG: ${{ github.workspace }}/base-eng
+      HS_OUT: ${{ github.workspace }}/out
+    steps:
+      - uses: actions/checkout@v4
+        with: {sparse-checkout: lab, persist-credentials: false}
+      - uses: actions/checkout@v4
+        with: {ref: "17a0ef26fc296ab7887e61940a2514f894b47d3d", path: product, persist-credentials: false}
+      - uses: actions/checkout@v4
+        with: {ref: "bd63d2a904b12e1a22dbe6c9263dc3b62904e39d", path: base, persist-credentials: false}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.py }}
+      - name: Libraries, bpy and the engine
+        run: |
+          mkdir -p out
+          sudo apt-get update -q
+          sudo apt-get install -y -q libxi6 libxxf86vm1 libxfixes3 libxrender1 libxkbcommon0 libsm6 libice6 libgl1 libegl1 libgl1-mesa-dri
+          python -m pip install -q "bpy==${{ matrix.bpy }}"
+          python product/tools/ci/install_deps.py --python python
+          unzip -q product/hindsight/wheels/*manylinux*x86_64.whl -d eng
+          unzip -q base/hindsight/wheels/*manylinux*x86_64.whl -d base-eng
+      - name: The part
+        env:
+          SCRIPT: "ms5_lab.py"
+          ARGS: ${{ matrix.args }}
+          PYTHONPATH: ${{ github.workspace }}/product:${{ github.workspace }}/eng
+        run: |
+          set -f -o pipefail
+          python "lab/$SCRIPT" $ARGS 2>&1 | tee out/log.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ${{ matrix.version }}-part${{ matrix.n }}
+          path: out
