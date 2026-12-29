@@ -670,7 +670,7 @@ def ensure_state(obj, refresh: bool = False, force: bool = False) -> MeshState:
         st = _STATES[uid] = MeshState({}, {})
     st.mesh = idmap.claim(obj.data)
     if getattr(BODIES.get(st.mesh), "counts", None) and (
-            obj.mode == "EDIT" or not refresh or not force and is_paused(uid)):
+            obj.mode == "EDIT" or not refresh or not force and (is_paused(uid) or _mesh_owned_elsewhere(obj))):
         return st       # (mesh arrays are not readable in Edit Mode: the pre-edit baseline stays)
     if dyntopo_active(obj) and not stroke_running():
         _flush_dyntopo(obj)          # D145: the mesh as Dyntopo has it, not as it was last written back
@@ -885,7 +885,10 @@ def _write_body(mesh, keys, final: bool = True) -> list:
     users = [o for o in bpy.data.user_map(subset={me}, value_types={"OBJECT"}).get(me, ()) if o.type == "MESH"]
     if not users:
         with datarec._through_object() as through:
-            meshio.write_snapshot(me, body.to_snapshot(), ob=through(me))
+            if "__TOPO__" in keys:
+                meshio.write_snapshot(me, body.to_snapshot(), ob=through(me))
+            else:       # a whole write takes the shape keys' animation away and puts old pixels in its images
+                meshio.write_changes(me, body.arrays, keys, body.removed, ob=through(me))
         body.removed.clear()
         return []
     act = bpy.context.view_layer.objects.active      # who has it in a mode: Sculpt Mode, Dyntopo and Multires are the object's
@@ -1464,8 +1467,8 @@ def _enter(obj) -> None:
     st = _STATES.get(uid)
     if _mesh_owned_elsewhere(obj):
         # D39: a linked duplicate's mesh is recorded by its owner; this object starts from the mesh
-        # as it is (nothing done through the owner becomes a step here)
-        ensure_state(obj, refresh=obj.mode != "EDIT", force=True)
+        # as it is recorded (one Body for all who use it: read again here, a change without a step would be lost)
+        ensure_state(obj)
         return
     if obj.mode == "EDIT":
         if st is None or not st.counts:
@@ -1508,7 +1511,7 @@ def check_mode_transition() -> None:
         multires.leave(prev)              # a Multires visit is one step, taken (flush) once Sculpt Mode has ended
     if prev is not None and pmode == "EDIT" and prev.mode != "EDIT":
         if _mesh_owned_elsewhere(prev):
-            ensure_state(prev, refresh=True, force=True)    # D39: the mesh's owner records this visit
+            ensure_state(prev)      # D39: the mesh's owner records this visit: beside the Body from before it
         else:
             commit(prev, label="Edit Mode", mode="EDIT", full=True)
     elif prev is not None and pmode in RECORD_MODES and obj_uid(prev) in _DIRTY:
@@ -2075,7 +2078,6 @@ def _jump(h, pos: int, final: bool, acc: dict | None, at: dict) -> dict:
                 body = BODIES.get(v)
                 if datarec.remake_mesh(h, v, h.cursor < before) is None and body is not None and body.counts:
                     datarec.make_mesh("Mesh", v, body.to_snapshot(), None)
-                shapes.setdefault(v, set()).add("__TOPO__")
             swaps.append((ob, st, data_keys))
         elif data_keys:
             datarec.write(ob, st, data_keys, bool(mesh_keys))
