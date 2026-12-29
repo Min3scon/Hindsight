@@ -221,9 +221,9 @@ def take_state(uid: str, rec, old, same):
 
 
 LAST: list = [set()]        # what used_by_others found last
-# #1132: what can hold a material and is no part of any scene: a tool (a brush), and the program's own windows and
+# #1132: what can hold a material and is no part of any scene: a tool (a brush, its curve), a linked file, and the program's own windows and
 # their editors (only an add-on's property there holds one: Blender's own pointers don't count as users)
-_NO_SCENE = (bpy.types.Brush, bpy.types.WindowManager, bpy.types.Screen, bpy.types.WorkSpace)
+_NO_SCENE = (bpy.types.Brush, bpy.types.PaintCurve, bpy.types.Library, bpy.types.WindowManager, bpy.types.Screen, bpy.types.WorkSpace)
 
 
 def used_by_others() -> set:

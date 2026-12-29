@@ -351,8 +351,7 @@ def scene_loose(sc, claim=idmap.claim) -> dict:
             world = isinstance(m, bpy.types.World)
             out[(LWORLD_PREFIX if world else LMAT_PREFIX) + mu] = materials.material_record(m, suid)
             out[META_PREFIX + mu] = ["lw" if world else "lm", m.name, bool(m.use_fake_user), ""]
-            nt = getattr(m, "node_tree", None)          # #1132: as a group's (D146), and its own keys (its colour's)
-            out[NGA_PREFIX + mu] = {**(anim_of(nt) if nt is not None else {}), "own": anim_of(m)}
+            out[NGA_PREFIX + mu] = {**(anim_of(m.node_tree) if m.node_tree else {}), "own": anim_of(m)}    # #1132: as a group's (D146), and its own keys (its colour's)
             inv.append(mu)
             p = id_props(m, animated_paths(m) if m.animation_data is not None else None)
             if p is not _ID_EMPTY4 and p is not _ID_EMPTY5:
@@ -449,8 +448,7 @@ def _make_loose_again(values: dict, recorded=None) -> None:
                     idb.use_fake_user = True
                 if kind in ("lm", "lw") and v.get("tree") is not None and idb.node_tree is None:
                     idb.use_nodes = True              # Blender 4.2: a new one has no node tree
-                if kind == "lm":
-                    _MADE_MATS.add(uid)
+                _MADE_MATS.update([uid] if kind == "lm" else [])
             except Exception as e:
                 refused(("loose_new", kind, str(e)), f"could not make {meta[1]} again: {e}", e)
     _snapshots_back(values, recorded)
@@ -569,8 +567,7 @@ def flush_loose_removals() -> bool:
             if kind in _OFF_SCENE and not idb.use_fake_user and (kind != "collections" or uid in COLL_NAMES):
                 continue          # D174: object data with no user isn't recorded (Blender drops it at save);
                                   # D175: nor a collection a scene held (the tree writer unlinks, never removes)
-            if kind in _LOOSE_REC and (datarec.NOT_HELD + uid in (steps := steps or datarec.group_steps(True))
-                                       or not {_LOOSE_REC[kind] + uid, _OWNED_REC.get(kind, "") + uid} & steps.keys()):
+            if kind in _LOOSE_REC and (datarec.NOT_HELD + uid in (steps := steps or datarec.group_steps(True)) or not {_LOOSE_REC[kind] + uid, _OWNED_REC.get(kind, "") + uid} & steps.keys()):
                 continue          # #892, #1131, #1132: no step could make it again
             if kind in ("actions", "lm") and ((inv := _recorded_loose()) is None or uid in inv):
                 continue          # D162: data nothing uses where the jump went (or no inventory recorded)
