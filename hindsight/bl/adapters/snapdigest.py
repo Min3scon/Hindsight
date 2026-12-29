@@ -14,6 +14,8 @@ _LAST = [None, ""]         # the last DNA block and its id: nearly every snapsho
 # D156: written, but given again when the datablock is read (a file opened, a snapshot loaded); and every
 # padding field (`_pad...`, D158: 5.0 writes an action channel bag's as it was in memory)
 _ID_RUNTIME = (b"recalc", b"recalc_up_to_undo_push", b"recalc_after_undo_push", b"session_uid", b"runtime")
+# an image's, set by Blender when it draws the image or plays a film; with bit 9 of its flag (IMA_USED_FOR_RENDER)
+_IMAGE_DRAWN = (b"lastframe", b"gpuframenr", b"gpu_pass", b"gpu_layer", b"gpu_view")
 # a char array of at least this many is a name or path: Blender reads it up to its end (5.0 writes a brush
 # asset's catalog name with what is after its end as it was in memory); shorter ones can be small numbers
 _TEXT_MIN = 32
@@ -82,7 +84,9 @@ def _dna_info(raw: bytes, blocks: list) -> tuple:
                     out += range(at, at + 8 * dims, 8)
                     at += 8 * dims
                     continue
-                if (types[t] == b"ID" and nm in _ID_RUNTIME) or nm.startswith(b"_pad"):
+                if types[t] == b"Image" and nm == b"flag":
+                    offs["used"] = at + 1
+                if (types[t] == b"ID" and nm in _ID_RUNTIME) or (types[t] == b"Image" and nm in _IMAGE_DRAWN) or nm.startswith(b"_pad"):
                     run += range(at, at + tlen[ft] * dims)
                 elif types[ft] == b"char" and nm.count(b"[") == 1 and dims >= _TEXT_MIN:
                     txt.append((at, dims - {b"bNodeSocketValueString": 1, b"ImagePackedFile": 2}.get(types[t], 0)))      # (1023: a person's text, 1022: Blender's own note)
@@ -98,6 +102,7 @@ def _dna_info(raw: bytes, blocks: list) -> tuple:
     ptrs = {k: (tlen[t], *(np.array(x, dtype=np.int64) for x in ptr_offsets(t)))
             for t, (k, _) in strc.items() if k}
     ptrs["preview"] = next((k for t, (k, _) in strc.items() if types[t] == b"PreviewImage"), None)
+    ptrs["used"] = offs.get("used")
     return tuple(k for t, (k, _) in strc.items() if types[t] in _LEFT_OUT), ptrs
 
 
@@ -151,6 +156,8 @@ def _digest(raw: bytes, blocks: list, info: tuple = ((), {})) -> Digest:
         if len(run) and size:
             r = (run[None, :] + size * np.arange((n - hs) // size)[:, None]).ravel()
             words.view(np.uint8)[r[r < 8 * k]] = 0
+        if code == b"IM\0\0" and info[1].get("used"):
+            words.view(np.uint8)[info[1]["used"]] &= 0xFD
         for a, m in txt if size else ():     # a name or path: what is after its end is left out
             r = (a + size * np.arange((n - hs) // size))[:, None] + np.arange(m)
             r = r[r[:, -1] < 8 * k]

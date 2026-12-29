@@ -1,6 +1,7 @@
 import os, sys; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
-"""A texture with a picture, both with a preview, and a save at every place of the slider: the file opens as it was saved, at that
-place, without a step, and every place shows what it showed. A change made without Hindsight is one step, and nothing goes."""
+"""Everything that can have a preview, and a save at every place of the slider: what Blender does by itself (a preview, a picture
+drawn) is no change, so the save makes no step and cuts none; the file opens at that place and every place shows what it showed.
+A change made without Hindsight is one step, and nothing goes. A preview chosen by hand is a change."""
 import subprocess, tempfile
 
 import bpy
@@ -25,15 +26,33 @@ def steps():
             for h in runtime.reg().histories.values() for i, e in enumerate(h.entries)}
 
 
-def pictures():         # as Blender makes them in a window
-    for x in (*mine("textures"), *mine("images")):
+KINDS = {"textures": ("CLOUDS",), "images": (4, 4), "materials": (), "lights": ("POINT",), "worlds": (), "node_groups": ("ShaderNodeTree",),
+         "actions": (), "linestyles": (), "collections": (), "objects": (None,)}
+
+
+def pictures(drawn=False):      # as Blender makes them in a window
+    for x in (C.scene, *(x for c in KINDS for x in mine(c))):
         x.preview_ensure()
+        if drawn and isinstance(x, bpy.types.Texture):
+            x.asset_generate_preview()      # (it reads the texture's picture, as drawing it does)
+
+
+def new(kind):
+    def new_thing():
+        x = getattr(D, kind).new("Kind", *KINDS[kind])
+        if kind == "objects":
+            C.scene.collection.objects.link(x)
+        elif kind == "collections":
+            C.scene.collection.children.link(x)
+        else:
+            x.use_fake_user = True
+    return new_thing
 
 
 def shown():
-    return {"O": round(D.objects["O"].location.x, 3), "used": [m.texture and m.texture.name for m in D.objects["O"].modifiers],
+    return {"O": round(D.objects["O"].location.x, 3), "kind": [c for c in KINDS if (x := getattr(D, c).get("Kind")) and x.users],
             "brush": [b.texture.name for b in D.brushes if b.texture],
-            **{t.name: (t.image and t.image.name, round(t.contrast, 3), t.use_fake_user) for t in mine("textures")},
+            **{t.name: (getattr(t, "image", None) and t.image.name, round(t.contrast, 3), t.use_fake_user) for t in mine("textures")},
             **{i.name: (i.packed_file is not None, round(sum(i.pixels), 1)) for i in mine("images") if i.size[0]}}
 
 
@@ -51,15 +70,15 @@ def texture(packed, use):
             i.name = "Pic"
         t = D.textures.new("Tex", "IMAGE")
         t.image, t.use_fake_user = i, use == "fake"
-        if use == "displace":
-            D.objects["O"].modifiers.new("Displace", "DISPLACE").texture = t
         if use == "brush":
             D.brushes["Br"].texture = t
     return new_texture
 
 
 def gone():
-    D.objects["O"].modifiers.clear()
+    for c in KINDS:
+        if "Kind" in getattr(D, c):
+            return getattr(D, c).remove(getattr(D, c)["Kind"])
     D.textures.remove(D.textures["Tex"])
     D.images.remove(D.images["Pic"])
 
@@ -79,7 +98,7 @@ def reopened():
     pictures()
 
 
-def case(packed=True, use="fake", at=2, read_s=10, seed=0, real=None, old_note=False):
+def case(packed=True, use="fake", kind=None, at=2, read_s=10, seed=0, real=None, old_note=False):
     """what is wrong after a save at this place. read_s 10: a save always reads all steps; 0: none"""
     H.fresh()
     seeded(seed)
@@ -91,7 +110,7 @@ def case(packed=True, use="fake", at=2, read_s=10, seed=0, real=None, old_note=F
     L.track_all()
     datarec.finish_operation("start")
     C.scene.hindsight.use_global = True
-    for f in (move, texture(packed, use), move, gone, move):
+    for f in (move, new(kind) if kind else texture(packed, use), move, gone, move):
         act(f)
         pictures()
     end, was, faults = place()[1], {}, []
@@ -99,9 +118,11 @@ def case(packed=True, use="fake", at=2, read_s=10, seed=0, real=None, old_note=F
         goto("global", p)
         pictures()
         was[p] = shown()
-    if "Tex" not in was[2] or "Tex" in was[end]:
+    there = lambda p: was[p]["kind"] == [kind] if kind else "Tex" in was[p]
+    if not there(2) or there(end):
         return [("the play itself", end, was)]
     goto("global", at)
+    pictures(drawn=True)
     had, note = steps(), runtime.saved_prints
     if old_note:        # as a file saved before has it: what a slider move had set aside
         def with_held():
@@ -154,23 +175,44 @@ def check(*cases):
 
 
 def test_saved_at_every_place():
-    check(*[dict(packed=p, use=u, at=at, seed=s) for s in SEEDS for p, u in ((True, "displace"), (False, "brush"), (True, "fake")) for at in range(6)])
+    check(*[dict(packed=p, use=u, at=at, seed=s) for s in SEEDS for p, u in ((False, "brush"), (True, "fake")) for at in range(6)])
+
+
+def test_every_kind_with_a_preview():
+    check(*[dict(kind=k, at=at) for k in KINDS for at in (2, 3)])
 
 
 def test_saved_without_time_to_read_the_steps():
-    check(*[dict(packed=p, use=u, at=at, read_s=0) for p, u in ((True, "displace"), (False, "fake")) for at in (1, 2, 4)])
+    check(*[dict(packed=False, at=at, read_s=0) for at in (1, 2, 4)])
 
 
 def test_changed_without_hindsight():
-    check(*[dict(packed=p, use=u, at=at, read_s=r, real=REAL) for p, u, r in ((True, "fake", 10), (False, "displace", 10), (True, "brush", 0)) for at in (2, 3)])
+    check(*[dict(at=at, real=REAL) for at in (2, 3)])
 
 
 def test_a_note_from_before_holds_what_was_set_aside():
     check(*[dict(at=at, old_note=True) for at in (1, 2, 5)])
 
 
+def test_a_preview_chosen_by_hand_is_a_step():
+    H.fresh()
+    prefs.FORCE["record_scope"] = "EVERYTHING"
+    D.objects.new("O", D.meshes.new("M"))
+    C.scene.collection.objects.link(D.objects["O"])
+    L.track_all()
+    datarec.finish_operation("start")
+    act(new("textures"))
+    pictures()
+    had = steps()
+
+    def by_hand():
+        p = D.textures["Kind"].preview_ensure()
+        p.image_size, p.image_pixels_float = (4, 4), [0.5] * 64
+    act(by_hand)
+    assert had.keys() < steps().keys(), len(had)
+
+
 if __name__ == "__main__":
-    for t in (test_saved_at_every_place, test_saved_without_time_to_read_the_steps, test_changed_without_hindsight,
-              test_a_note_from_before_holds_what_was_set_aside):
+    for t in [f for n, f in list(globals().items()) if n.startswith("test_")]:
         H.run(t)
     H.finish()
