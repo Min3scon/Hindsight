@@ -202,8 +202,12 @@ def test_what_blender_makes_a_picture_of_is_set_aside_not_removed():
     """#1035: Blender's preview thread reads on in a removed datablock: one with a preview stays, hidden, without a user."""
     import os
     import tempfile
-    from hindsight.bl import idmap
+    from hindsight.bl import idmap, persistence
     from hindsight.bl.adapters import core, loose, materials
+    two_objects(False)
+    C.view_layer.objects.active.location.x += 1
+    look()
+    assert any(h.entries for h in runtime.reg().all()), "a step for the save to read"
     m, im, plain = bpy.data.materials.new("Seen"), bpy.data.images.new("Pic", 4, 4), bpy.data.materials.new("Unseen")
     m.use_nodes = True
     m.node_tree.nodes.new("ShaderNodeTexImage").image = im
@@ -220,7 +224,13 @@ def test_what_blender_makes_a_picture_of_is_set_aside_not_removed():
     loose._remove("images", im, True)
     assert "Pic" not in bpy.data.images and m not in loose._loose_mats() and im not in list(loose._ids("images"))
     path = os.path.join(tempfile.mkdtemp(), "saved.blend")
-    bpy.ops.wm.save_as_mainfile(filepath=path, copy=True)
+    was_s, persistence.READ_S = persistence.READ_S, 0       # a slow computer: the save has no time to read what the steps name
+    persistence._READ.clear()
+    persistence._NAMED.clear()
+    try:
+        bpy.ops.wm.save_as_mainfile(filepath=path, copy=True)
+    finally:
+        persistence.READ_S = was_s
     with bpy.data.libraries.load(path) as (there, _):
         left = [n for n in (*there.materials, *there.images) if n.startswith(core.HELD)]
     assert not left, f"in the saved file: {left}"
