@@ -366,9 +366,8 @@ def _before_another_mesh(mesh, later=False):
                     tick()
                     backs = [e for e in runtime.history_of(b).entries if globaltl.back_number(e) is not None]
                     ops = {(e.meta.get("extra") or {}).get("op", e.meta.get("seq")) for e in backs}
-                    # a change of mesh is two entries of the object's own list (#157), so a Back over one has up to three: one operation, its last one shows the place
-                    at = n + (1 if glob else len(backs))
-                    if len(ops) != 1 or info()[0] != info()[1] or not at < info()[1] <= at + (2 if act == "another" and not glob else 1) or any(
+                    at = n + 1          # one row, also across a change of mesh
+                    if len(ops) != 1 or len(backs) != 1 or info()[0] != info()[1] or not at < info()[1] <= at + (2 if act == "another" and not glob else 1) or any(
                             steps().get(k) != v for k, v in was.items()):
                         bad.append((tag, "after the change", info(), n, len(backs), [v[0] for v in steps().values()]))
                     shown[at], shown[info()[1]] = shown.get(base + to), scene()

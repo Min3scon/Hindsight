@@ -1986,8 +1986,11 @@ def _crossings(h, pos: int, states: dict, movers, at: dict):
         step = h.step(i) if h.cursor == (i if fwd else i + 1) else None
         if step is None:
             return                      # a step before the switch, or the switch itself, can't be crossed
-        cross(i + 1 if fwd else i)
+        b, part = cross(i + 1 if fwd else i)
         target = es[i].target
+        if step.records:                # a Back over a change of mesh (_back_steps): the switch with its change of mesh is written
+            yield b, {**part, target: part.get(target, set()) | {"__TOPO__"}}
+            continue
         ob = find_object(target)
         if fwd and ob is not None:
             datarec._MESH_OF[target] = ob.data.as_pointer()
@@ -2086,7 +2089,7 @@ def _jump(h, pos: int, final: bool, acc: dict | None, at: dict) -> dict:
     # #156, #164): they use one now, or (D233) change mesh in between. _owner_merge writes them
     crossed = h.entries[min(h.cursor, pos):max(h.cursor, pos)]
     swapped = {e.target for e in crossed if (e.meta.get("extra") or {}).get("mesh")}
-    movers = {e.target for e in crossed if e.meta.get("kind") != DATA and e.target in states}
+    movers = {e.target for e in crossed if (e.meta.get("kind") != DATA or "back" in (e.meta.get("extra") or {})) and e.target in states}
     movers = {m for m in movers if m in swapped or datarec.mesh_owned_elsewhere(find_object(m))}
     for b, part in _crossings(h, pos, states, movers, at):
         for target, keys in part.items():
@@ -2106,7 +2109,7 @@ def _jump(h, pos: int, final: bool, acc: dict | None, at: dict) -> dict:
             # D44: steps that change which mesh the object uses: its mesh steps are of the later mesh, so that one is
             # written (going back, before it goes back to the earlier mesh; going forward, after it uses the later one),
             # unless another object records the later mesh: then they are of the earlier one (#156: Ctrl+L)
-            relink_last = False
+            relink_last, left = False, None
             swaps = "data" in data_keys.get("rna", ())
             if swaps:
                 v = st.values.get(("rna", "data"))
@@ -2115,6 +2118,13 @@ def _jump(h, pos: int, final: bool, acc: dict | None, at: dict) -> dict:
                 later = ob.data if h.cursor < b else idmap.find(v) if isinstance(v, str) else None
                 mine = later is None or datarec._MESH_OWNER.get(later.as_pointer()) in (None, target)
                 relink_last = (h.cursor < b) == (mine and datarec.next_switch(h, target, max(b, h.cursor)) is None)
+                own = h.step(min(b, h.cursor)) if abs(h.cursor - b) == 1 and datarec.is_switch(h.entries[min(b, h.cursor)].meta) else None
+                if own is not None:     # a Back's: going back, the later mesh is put as the change of mesh before it left it
+                    relink_last = h.cursor < b
+                    if (me := idmap.find(v)) is not None:
+                        datarec._MESH_OF[target] = me.as_pointer()
+                    if relink_last:
+                        left = MeshState(own.extra[SNAPSHOTS_KEY]["left"].counts, own.extra[SNAPSHOTS_KEY]["left"].arrays)
                 if ob.mode == "EDIT":       # Blender doesn't change the mesh of an object in Edit Mode
                     with suspended(), bpy.context.temp_override(object=ob, active_object=ob):
                         bpy.ops.object.mode_set(mode="OBJECT")
@@ -2140,7 +2150,7 @@ def _jump(h, pos: int, final: bool, acc: dict | None, at: dict) -> dict:
                 _DYN_WANT[target] = _dyn_at(h, pos)
             merged = _owner_merge(ob, target, st, mesh_keys, at["held"].get(target))
             if merged is not False:
-                _write_state(ob, merged or st, mesh_keys, final)
+                _write_state(ob, merged or left or st, mesh_keys, final)
             elif final:
                 log.warn(OWNER_EDITED_TEXT.format(obj=ob.name, owner=datarec.mesh_owner_name(ob)))
             _after_mesh_write(ob, merged is not False)
@@ -2152,6 +2162,9 @@ def _jump(h, pos: int, final: bool, acc: dict | None, at: dict) -> dict:
             if relink_last:
                 datarec.write(ob, st, data_keys, True)
                 wrote_data = True
+                if left is not None and datarec._MESH_OWNER.get(ob.data.as_pointer()) in (None, target):
+                    _write_state(ob, st, mesh_keys, final)      # it stood where the slider was at the change: at its end again
+                    _after_mesh_write(ob, True)
     if acc is None:
         datarec.jump_written()
         datarec.let_drivers_run()       # (before the jump goes onto Blender's undo stack)
@@ -3922,11 +3935,11 @@ def _mesh_left(h, stood: int, m, mesh):
         x = h.entries[i].meta.get("extra") or {}
         if h.entries[i].target != m or not x.get("mesh") or (step := h.step(i)) is None:
             continue
+        for rec in step.records:
+            uses = rec.changes["data"][1] if rec.adapter == "rna" and "data" in rec.changes else uses
         if datarec.is_switch(h.entries[i].meta):
             left = step.extra[SNAPSHOTS_KEY]["before"] if of == mesh else left
             of = uses
-        for rec in step.records:
-            uses = rec.changes["data"][1] if rec.adapter == "rna" and "data" in rec.changes else uses
     return left
 
 
@@ -3962,15 +3975,13 @@ def _back_steps(h, stood: int, states: dict, kept: dict, bases: dict) -> int:
             left = _mesh_left(h, stood, m, values.get(("rna", "data")))
             if left is None:    # another object records that mesh, so the state stayed of its own (#156)
                 made.extra["mesh"] = datarec.READ
-            else:               # it recorded that mesh itself: that one whole (nothing wrote it on the way here), the switch, what differs
-                made.kind, made.before, made.after, made.extra["mesh"] = TOPO, end, end, datarec.LEFT
-                data = {}
-                for (a, path), ch in changes.items():
-                    data.setdefault(a, {})[path] = ch
-                made.records = [datarec.DataChange(a, m, ch) for a, ch in sorted(data.items())]
-                steps += [made, Step(seq=0, label=name, mode="OBJECT", target=m, time=time.time(), kind=DATA, records=[],
-                                     extra={"mesh": "switched", SNAPSHOTS_KEY: {"before": end, "after": left}})]
-                made, changes, end = Step(seq=0, label=name, mode="OBJECT", target=m, time=time.time(), kind=DATA, records=[], extra={}), {}, left
+            else:               # it recorded that mesh itself: the switch (#157) that holds its change of mesh too, crossed as one (_crossings)
+                was_on = st.values["rna", "data"]
+                made.extra.update({"mesh": "switched", SNAPSHOTS_KEY: {"before": end, "after": snap, "left": left, was_on: end}})
+                if (me := idmap.find(was_on)) is not None and not me.users:     # #160: Blender won't save it: for remake_mesh
+                    with datarec._through_object() as through:
+                        made.extra["mesh_left"] = [was_on, me.name, *datarec._mesh_rest(me, end, through)]
+                end = snap
         if bases[m] and bases[m][0] != multires._BASE[m][0]:        # the whole mesh, as a visit's step has it
             made.kind, made.extra["multires"] = TOPO, 1
             made.before, made.after = (Snapshot(dict(x.counts), {multires.MR_KEY: b[1]})
