@@ -13,7 +13,7 @@ from .idprops import anim_of, id_props, write_anim_of, write_id_props
 from .keys import (
     COLL_SETTINGS, COMP_TREE, INV_GROUPS, LOOSE_PREFIXES, META_PREFIX, NGA_PREFIX, NG_PREFIX,
     SCENE_NAME, WORLDP_PREFIX, WORLD_PREFIX)
-from .loose import _make_loose_again, _queue_left_action, _queue_loose_removals, _snapshots_back, scene_loose, write_loose
+from .loose import _LOOSE_GONE, _make_loose_again, _queue_left_action, _queue_loose_removals, _snapshots_back, scene_loose, write_loose
 from .materials import capture_tree, group_owner_map, group_record, write_group, write_material, write_tree
 from .objects import _leave_scene, _other_colls, _own_colls, _recreate_object, _shape_recorded, finish_remade
 
@@ -78,6 +78,9 @@ class SceneAdapter(Adapter):
                 if ng is not None:
                     write_anim_of(ng, v)
         _queue_loose_removals(idb, values)        # D152: what was made since goes after the jump
+        for path, v in values.items():
+            if v is MISSING and path.startswith(WORLD_PREFIX):       # #1131: a World made with this scene's use of it: a Fake User would keep it
+                _LOOSE_GONE.setdefault(path[len(WORLD_PREFIX):], "lw")
         if COMP_TREE in values and isinstance(values[COMP_TREE], dict) and getattr(idb, "node_tree", None) is not None:
             try:
                 write_tree(idb.node_tree, values[COMP_TREE])

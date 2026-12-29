@@ -567,7 +567,7 @@ def flush_loose_removals() -> bool:
             if kind == "lw" and (datarec.NOT_HELD + uid in (steps := steps or datarec.group_steps(True))
                                  or not {LWORLD_PREFIX + uid, WORLD_PREFIX + uid} & steps.keys()):
                 continue          # #1131: nor this one
-            if kind in ("actions", "lm") and ((inv := _recorded_loose()) is None or uid in inv):
+            if kind in ("actions", "lm", "lw") and ((inv := _recorded_loose()) is None or uid in inv):
                 continue          # D162: data nothing uses where the jump went (or no inventory recorded)
             if kind == "actions":
                 with contextlib.suppress(Exception):
