@@ -2213,7 +2213,7 @@ _GROUPS_IN = weakref.WeakKeyDictionary()       # a step -> the node groups' path
 def _groups_in(h, i: int):
     e, K = h.entries[i], adapters.keys
     if (ps := _GROUPS_IN.get(e)) is None and (s := h.step(i) if has_records(e) else ()) is not None:
-        ps = _GROUPS_IN[e] = {p for r in getattr(s, "records", None) or () for p in r.changes if p.startswith((K.NG_PREFIX, K.NGA_PREFIX, K.META_PREFIX, K.WORLD_PREFIX, K.LWORLD_PREFIX))}
+        ps = _GROUPS_IN[e] = {p for r in getattr(s, "records", None) or () for p in r.changes if p.startswith((*adapters.loose._LOOSE_REC.values(), *adapters.loose._OWNED_REC.values(), K.NGA_PREFIX, K.META_PREFIX))}
         # #1131: a World a scene got or gave up in a step that doesn't hold it (made by an older version)
         ps |= {NOT_HELD + u for r in getattr(s, "records", None) or () for u in _worlds_changed(r.changes.get("settings")) if K.WORLD_PREFIX + u not in ps}
     return ps or ()

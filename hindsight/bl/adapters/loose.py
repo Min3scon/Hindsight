@@ -15,7 +15,7 @@ from .core import HELD, SHOWN, keep_paint, note_name, refused, set_aside, take_a
 from .idprops import _ID_EMPTY4, _ID_EMPTY5, id_props, write_id_props
 from .keys import (
     COLL_NAMES, DNA_PREFIX, IDPROPS_KEY, INV_GROUPS, INV_LOOSE, LMAT_PREFIX, LOOSE_PREFIXES, LPROPS_PREFIX,
-    LWORLD_PREFIX, META_PREFIX, NG_PREFIX, SNAP_PREFIX, SYSPROPS_KEY, TEXT_PREFIX, WORLD_PREFIX, _MAT_CACHE, _TOOLS, tools)
+    LWORLD_PREFIX, MAT_PREFIX, META_PREFIX, NG_PREFIX, SNAP_PREFIX, SYSPROPS_KEY, TEXT_PREFIX, WORLD_PREFIX, _MAT_CACHE, _TOOLS, tools)
 from .materials import group_owner_map, material_owner_map, write_material
 from .snapdigest import state_of, take_state, _DINFO, _digest, _dna_digest, _dna_info, _heads  # noqa: F401 (tests)
 
@@ -87,9 +87,16 @@ def _ids(name: str):
 def _loose_mats():
     """D151's materials and worlds: only those a fake user keeps. One without even that isn't kept: a save
     leaves it out (#104: a reopen then counted it as deleted). (#116: not in _unused, which a jump uses to
-    take away what it went back over the making of, kept or not.)"""
+    take away what it went back over the making of, kept or not.)
+    #1132: and a material something else than a slot uses (a node, a modifier's input): no object records it."""
+    from .. import datarec
     kept = lambda i: i.use_fake_user and _unused(i)
-    return [m for m in bpy.data.materials if kept(m)] + [w for w in bpy.data.worlds if kept(w)]
+    owned, tracked = material_owner_map(), datarec.tracked_uids()
+    by = {m for m in bpy.data.materials if m.library is None and not _unused(m) and m.as_pointer() not in owned}
+    by = bpy.data.user_map(subset=by) if by else {}
+    # (not one an object that isn't recorded, or a brush, uses)
+    other = lambda x: idmap.uid_of(x) in tracked if isinstance(x, bpy.types.Object) else not (hasattr(x, "materials") or isinstance(x, bpy.types.Brush))
+    return [m for m in bpy.data.materials if kept(m) or any(map(other, by.get(m, ())))] + [w for w in bpy.data.worlds if kept(w)]
 
 
 def _snappable(name, idb) -> bool:
@@ -405,6 +412,7 @@ def write_loose(path: str, v) -> None:
 
 _LOOSE_COLL = {"tx": "texts", "lm": "materials", "lw": "worlds", "ng": "node_groups"}
 _LOOSE_REC = {"tx": TEXT_PREFIX, "lm": LMAT_PREFIX, "lw": LWORLD_PREFIX, "ng": NG_PREFIX}
+_OWNED_REC = {"lm": MAT_PREFIX, "lw": WORLD_PREFIX}      # the same, recorded with the object or scene that uses it
 _LOOSE_GONE: dict = {}      # uid -> kind: made after the position a jump went to; removed when the jump is done
 
 
@@ -562,11 +570,9 @@ def flush_loose_removals() -> bool:
             if kind in _OFF_SCENE and not idb.use_fake_user and (kind != "collections" or uid in COLL_NAMES):
                 continue          # D174: object data with no user isn't recorded (Blender drops it at save);
                                   # D175: nor a collection a scene held (the tree writer unlinks, never removes)
-            if kind == "ng" and NG_PREFIX + uid not in (steps := steps or datarec.group_steps(True)):
-                continue          # #892: no step could make it again
-            if kind == "lw" and (datarec.NOT_HELD + uid in (steps := steps or datarec.group_steps(True))
-                                 or not {LWORLD_PREFIX + uid, WORLD_PREFIX + uid} & steps.keys()):
-                continue          # #1131: nor this one
+            if kind in _LOOSE_REC and (datarec.NOT_HELD + uid in (steps := steps or datarec.group_steps(True))
+                                       or not {_LOOSE_REC[kind] + uid, _OWNED_REC.get(kind, "") + uid} & steps.keys()):
+                continue          # #892, #1131, #1132: no step could make it again
             if kind in ("actions", "lm", "lw") and ((inv := _recorded_loose()) is None or uid in inv):
                 continue          # D162: data nothing uses where the jump went (or no inventory recorded)
             if kind == "actions":
