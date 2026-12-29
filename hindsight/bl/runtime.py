@@ -1975,7 +1975,7 @@ def _crossings(h, pos: int, states: dict, movers, at: dict):
     which mesh an object's mesh state is of is crossed on its own and writes nothing: what is written before it is
     of the mesh it leaves, what is written after it of the mesh it starts. D233: at has the
     cursor and the mesh state of each of movers before the part (for _owner_merge and _put_right)"""
-    es, fwd = h.entries, pos > h.cursor
+    es, fwd, back = h.entries, pos > h.cursor, set()
 
     def cross(to):
         at.update(cursor=h.cursor, states=states, held={m: states[m].to_snapshot() for m in movers})
@@ -1996,7 +1996,11 @@ def _crossings(h, pos: int, states: dict, movers, at: dict):
             datarec._MESH_OF[target] = ob.data.as_pointer()
         else:
             datarec._MESH_OF.pop(target, None)      # its state is of a mesh it doesn't use: read again (D44)
+            back.add(target)
     yield cross(pos)
+    for ob in map(find_object, back) if h.cursor == pos else ():      # ... until the change of mesh before the switch went back too:
+        if ob is not None:                      # what changes in it now is a change, not what its state starts from
+            datarec._MESH_OF[obj_uid(ob)] = ob.data.as_pointer()
 
 
 def _goto_history(h, pos: int, final: bool, acc: dict | None = None) -> dict:
