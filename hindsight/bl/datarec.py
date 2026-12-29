@@ -1897,7 +1897,8 @@ def write(idb, st: MeshState, data_keys: dict, shape: bool = False) -> None:
                     failed[aid] = set(adapters.REFUSED[before[0]:])
         if any(_plays(p) for ps in data_keys.values() for p in ps):
             uid = idmap.uid_of(idb)
-            _PLAYED[uid] = (st, adapters.core.DRIVERS_WRITTEN[0] != drivers or _PLAYED.get(uid, (0, False))[1])
+            # (before 5.0 also with keyframes only: Blender plays them after the jump, over a number a driver left: #694)
+            _PLAYED[uid] = (st, bpy.app.version < (5, 0) or adapters.core.DRIVERS_WRITTEN[0] != drivers or _PLAYED.get(uid, (0, False))[1])
         if any(not f.driver.is_valid for f in getattr(getattr(idb, "animation_data", None), "drivers", ())):
             keyed = adapters.animated_slots(idb)        # (a keyframe under the broken driver plays: it is not tried again)
             for k in [(aid, p) for aid, ps in data_keys.items() for p in ps if p not in keyed]:     # (4.2: its modifier was gone)
