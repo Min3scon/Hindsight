@@ -1005,7 +1005,11 @@ def _shared_owner(obj, uid):
         key = (o.name,)
         if best is None or key < best[0]:
             best = (key, o, ou)
-    return (best[1], best[2]) if best else None
+    if best is None:
+        return None
+    first = _REG.history_for(best[2]).members[0]     # best can be a linked duplicate that only joined: its state is empty
+    o = find_object(first)
+    return (o, first) if o is not None and o.data == me else (best[1], best[2])
 
 
 def _leave_shared(obj, uid) -> None:
