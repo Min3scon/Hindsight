@@ -24,8 +24,9 @@ def tick():
 
 def scene():
     C.view_layer.update()
-    return tuple((o.name, tuple(round(v, 3) for v in (*o.location, *o.scale)), tuple(round(c, 3) for v in o.data.vertices for c in v.co))
-                 for o in sorted(bpy.data.objects, key=lambda o: o.name) if o.type == "MESH")
+    return tuple((o.name, tuple(round(v, 3) for v in (*o.location, *o.scale)), tuple(round(c, 3) for v in o.data.vertices for c in v.co)
+                  , sum(q.use_smooth for q in o.data.polygons))
+                 for o in sorted(bpy.data.objects, key=lambda o: o.name) if o.type == "MESH" and o.users_scene) + tuple(sorted(s.name for s in bpy.data.scenes))
 
 
 def steps():
@@ -38,9 +39,9 @@ def info():
 
 
 class Play:
-    def __init__(self, glob):
+    def __init__(self, glob, names=("KB", "KA")):
         L.fresh_scene(); C.scene.hindsight.use_global = glob
-        self.names = ("KB", "KA")
+        self.names = names
         for n in self.names:
             bpy.ops.mesh.primitive_uv_sphere_add(segments=8, ring_count=5, location=(3 * (n == "KA"), 0, 0)); C.object.name = n
         L.track_all(); bpy.ops.ed.undo_push(message="start"); tick()
@@ -52,7 +53,8 @@ class Play:
 
     def act(self, kind, i, name="KA"):
         o = bpy.data.objects[name]
-        if kind == "stroke":
+        if callable(kind): kind(o); kind = kind.__name__
+        elif kind == "stroke":
             for v in list(o.data.vertices)[i * 3:i * 3 + 3]: v.co.y += 1 + i
             o.data.update(); o.update_tag()
         elif kind == "move": o.location.x += 1 + i
@@ -60,6 +62,23 @@ class Play:
         C.view_layer.update(); bpy.ops.ed.undo_push(message=kind); L.tick_like(kind); tick()
         self.pushed()
         self.want[info()[0]] = scene()
+
+    def on(self, kind, i=0, name="KA"):
+        """The act, and what every act must do: no older step goes or changes, one new place, or two after going back and for a mesh of its own (own list): the first shows what was there."""
+        pre, was, (p, n) = scene(), steps(), info()
+        self.act(kind, i, name)
+        two = p < n or kind is own_mesh and not C.scene.hindsight.use_global
+        if info() != (n + 1 + two,) * 2: self.bad.append(f"{kind} {name}: {p} of {n} became {info()}")
+        if two: self.want[n + 1] = pre
+        if [e for e in was if steps().get(e) != was[e]]: self.bad.append(f"{kind} {name}: an older step went or changed")
+
+    def done(self, tag):
+        """At the end what the person had; every place; going on working; every place again."""
+        person = scene()
+        self.goto(info()[1]); self.look("the end", person); self.walk()
+        self.on("move", 5); self.on("stroke", 6); self.walk()
+        print("ROW", "FAIL" if self.bad else "PASS", tag, "; ".join(self.bad[:5]))
+        return [(tag, b) for b in self.bad]
 
     def undo(self, d=-1):
         (bpy.ops.ed.undo if d < 0 else bpy.ops.ed.redo)()
@@ -113,6 +132,36 @@ def play(kind, how, glob):
 def test_a_change_while_back_gets_a_back_place_before_it():
     bad = [(kind, how, glob) for kind in ("stroke", "move", "value") for how in ("undo", "slider") for glob in (False, True) if play(kind, how, glob)]
     assert not bad, bad
+
+
+def own_mesh(o): o.data = o.data.copy()
+def shade_smooth(o): pick(o.name); assert bpy.ops.object.shade_smooth() == {"FINISHED"}
+def script(o): o.data.vertices[0].co.z += 3; o.data.update()
+
+
+def apply_scale(o):
+    pick(o.name); o.scale = (1.5, 1, 1)
+    assert bpy.ops.object.transform_apply(location=False, rotation=False) == {"FINISHED"}
+
+
+def test_a_change_in_object_mode_right_after_going_back_over_a_change_of_mesh():
+    """#1124: it was taken for the mesh's starting state and got no step"""
+    bad = []
+    for glob in (False, True):
+        for change in (shade_smooth, apply_scale, script):
+            p = Play(glob)
+            p.on("stroke", 0); p.on(own_mesh); p.on("stroke", 1)
+            p.goto(p.base + 1); p.look("back"); p.on(change)
+            bad += p.done(f"{change.__name__} global {glob}")
+    assert not bad, bad[:4]
+
+
+def test_a_move_that_ctrl_z_took_back_is_not_there_at_the_end():
+    """#1122: move A, move B, Ctrl+Z, move C: the end showed B moved"""
+    p = Play(True, ("KC", "KB", "KA"))
+    p.on("move", 0); p.on("move", 1, "KB"); p.undo(); p.on("move", 2, "KC")
+    bad = p.done("objects")
+    assert not bad, bad[:4]
 
 
 def sculpted(glob, cancel=False):
@@ -438,6 +487,8 @@ def test_a_back_over_a_change_of_mesh_after_a_reopen():
             assert info() == (last + 1, last + 1) and all(steps().get(k) == v for k, v in was.items()), (glob, stand, info(), last)
 
 
+H.run(test_a_change_in_object_mode_right_after_going_back_over_a_change_of_mesh)
+H.run(test_a_move_that_ctrl_z_took_back_is_not_there_at_the_end)
 H.run(test_a_change_while_back_before_another_mesh)
 H.run(test_a_back_over_a_change_of_mesh_after_a_reopen)
 H.run(test_a_change_while_back_before_a_mesh_of_its_own)

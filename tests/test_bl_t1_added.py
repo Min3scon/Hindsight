@@ -1041,6 +1041,9 @@ def test_a_mesh_made_again_keeps_its_animation():
         for f, v in ((1, 0.1), (10, 0.5)):
             e.data["glow"] = v
             e.data.keyframe_insert('["glow"]', frame=f)
+        # Raised starts at its keyframe's 0.0: the 1.0 typed last is gone at the next view layer update or frame change, and
+        # before 5.0 a jump updates the view layer itself (#694), so nobody ever sees it at a place
+        bpy.context.scene.frame_set(1)
         played[:] = [e.data.animation_data.action.name, e.data.shape_keys.animation_data.action.name]
     played = []
     for own in (False, True):
