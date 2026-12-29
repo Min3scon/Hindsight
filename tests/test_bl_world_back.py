@@ -1,5 +1,6 @@
 """#1131: a scene's World is never lost on the way over the slider: every place shows the World the scene had there, by name
-and by content, from every way there; also when the same jump crosses the making of a text or a picture."""
+and by content, from every way there; also when the same jump crosses the making of a text or a picture.
+#1132: nor is a material that only a node or a modifier's input uses."""
 import contextlib, os, sys, tempfile; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from unittest import mock
 
@@ -8,6 +9,7 @@ import tests.harness as H
 from tests import t1_gate_lib as L
 from tests.test_bl_evening_rest import act, goto, look, move, seeded
 from hindsight.bl import datarec, prefs, runtime
+from hindsight.bl.adapters import loose
 
 C, D = bpy.context, bpy.data
 
@@ -126,10 +128,18 @@ ACTS = {"later": [S, T], "at once": [both(S, T)], "a picture": [S, picture], "at
         "swapped": [S, second, T], "had one, swapped": [None, S, T], "had one, a picture at once": [None, both(S, picture)],
         "taken off": [None, drop, T], "changed later": [S, T, red], "first": [T, S, red], "kept, then used": [keep, use, T],
         "with Fake User": [lambda: S(fake=True), T], "with Fake User alone": [lambda: S(fake=True)]}
+for how, put in (("node", by_node), ("input", by_input)):
+    one = lambda put=put, **k: put(mat(**k))
+    ACTS |= {f"material by {how}, {n}": a for n, a in {
+        "later": [one, T], "at once": [both(one, T)], "changed": [one, T, paint], "in a slot too": [one, slot, T],
+        "swapped": [one, lambda one=one: one(name="Other", red=0.5), T], "with Fake User": [lambda one=one: one(fake=True), T],
+        "kept, then used": [lambda: mat(fake=True) and None, lambda put=put: put(D.materials["Ma"]), T]}.items()}
 
-# what a file made before #1131 is played with (its steps hold no World a scene got)
-OLD = ("later", "swapped", "had one, swapped", "changed later")
-OLD_LOST = set()
+# what a file made before #1131 and #1132 is played with (its steps hold no World a scene got, no material only a node uses)
+OLD = ("later", "swapped", "had one, swapped", "changed later", *(f"material by {h}, {n}" for h in ("node", "input") for n in (
+    "later", "in a slot too", "with Fake User", "kept, then used")))
+# known limit: the older version wrote that a kept material was gone when a node or an input began to use it, and no later step makes it again
+OLD_LOST = {"material by node, kept, then used", "material by input, kept, then used"}
 
 
 def shown():
@@ -159,6 +169,7 @@ def play(name, seed, old=False):
     was = [(shown(), kept())]
     with contextlib.ExitStack() as older:
         if old:
+            older.enter_context(mock.patch.object(loose, "used_by_others", set))
             older.enter_context(mock.patch.object(datarec, "_worlds_changed", lambda ch: set()))
         for f in (move, *acts, move):
             act(f)

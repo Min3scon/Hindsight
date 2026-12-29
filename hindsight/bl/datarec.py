@@ -2285,6 +2285,14 @@ def resolve_missing_refs() -> None:
                     st.values.update({("scene", p): v for p, v in adapters.scene_loose(sc).items()})
     if _USED or adapters.MISSING_REFS:
         _make_waited_groups()
+    made, adapters.loose._MADE_MATS = adapters.loose._MADE_MATS, set()
+    for u, st in list(_rt()._STATES.items()) if made else ():       # #1132: a node or an input written before its material was made again is empty
+        keys = {}
+        for (aid, p), v in (st.values or {}).items() if st is not None else ():
+            if aid != "scene" and isinstance(v, (dict, list, tuple)) and any(m in str(v) for m in made):
+                keys.setdefault(aid, set()).add(p)
+        if keys and (idb := idmap.find(u)) is not None:
+            write(idb, st, keys)
     if not adapters.MISSING_REFS:
         adapters.drop_recreated_orphans()
         return
