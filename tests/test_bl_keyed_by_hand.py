@@ -34,7 +34,7 @@ def frame(n):
 
 def at(idb, path):
     v = idb().path_resolve(path)
-    return [round(x, 3) for x in v] if hasattr(v, "__len__") else round(v, 3)
+    return v if isinstance(v, str) else [round(x, 3) for x in v] if hasattr(v, "__len__") else round(v, 3)
 
 
 def cube(name="Cube"):
@@ -75,13 +75,34 @@ def quat():
     return get, "rotation_quaternion", ((1, 0, 0, 0), (0, 1, 0, 0)), (0.0, 0.0, 1.0, 0.0)
 
 
-KINDS = {"location": lambda: (cube(), "location", ((0, 0, 0), (9, 9, 9)), (5.0, 6.0, 7.0)),
+def modifier():
+    get = cube()
+    get().modifiers.new("S", "SUBSURF")
+    return get, 'modifiers["S"].show_viewport', (False, True), True
+
+
+def custom():
+    get = cube()
+    get()["p"] = 1.0
+    return get, '["p"]', (1.0, 2.0), 5.0
+
+
+KINDS = {"switch": lambda: (cube(), "hide_render", (False, True), True), "modifier switch": modifier, "custom property": custom,
+         "enum": lambda: (cube(), "display_type", ("WIRE", "BOUNDS"), "SOLID"), "whole number": lambda: (cube(), "pass_index", (1, 9), 20), "location": lambda: (cube(), "location", ((0, 0, 0), (9, 9, 9)), (5.0, 6.0, 7.0)),
          "euler": lambda: (cube(), "rotation_euler", ((0, 0, 0), (1, 1, 1)), (0.5, 0.6, 2.0)),
          "quaternion": quat, "scale": lambda: (cube(), "scale", ((1, 1, 1), (2, 2, 2)), (3.0, 4.0, 5.0)),
          "light": light, "material": material, "shape key": shape_key, "bone": bone}
 
 
+def half(v):
+    return not v if isinstance(v, bool) else "WIRE" if isinstance(v, str) else v // 2 if isinstance(v, int) else v / 2 if isinstance(v, float) else [x / 2 for x in v]
+
+
 def put(idb, path, v):
+    if path.startswith('["'):
+        idb()[path[2:-2]] = v
+        idb().update_tag()
+        return timer()
     owner, _dot, name = path.rpartition(".")
     setattr(idb().path_resolve(owner) if owner else idb(), name, v)
     timer()
@@ -132,7 +153,7 @@ def kind(name):
     typed, n = show(), len(steps())
     seen = walk(show, first)
     assert (seen[n - 1], seen[n]) == (before, typed), (seen, before, typed)
-    one(lambda: put(idb, path, [x / 2 for x in hand] if isinstance(hand, tuple) else hand / 2))
+    one(lambda: put(idb, path, half(hand)))
     one(lambda: idb().keyframe_insert(path))
     walk(show, first)
     one(lambda: (frame(9), frame(5)), 0)
@@ -285,6 +306,42 @@ def test_excluded_shown_and_moved_at_once():
     one(lambda: put(idb, path, (1, 2, 4)))
 
 
+def test_typed_then_out_or_hidden():
+    for out in (True, False):
+        for name in ("location", "light"):
+            idb, path, hand = ready(name)
+            col = D.collections.new("Out")
+            C.scene.collection.children.link(col)
+            ob = C.view_layer.objects.active
+            for c in list(ob.users_collection):
+                c.objects.unlink(ob)
+            col.objects.link(ob)
+            timer()
+            frame(9)
+            datarec._RECENT.clear()
+            one(lambda: put(idb, path, hand), 1, (out, name))
+            typed, n = at(idb, path), len(steps())
+            datarec._RECENT.clear()
+            one(lambda: (setattr(C.view_layer.layer_collection.children["Out"], "exclude", True) if out else setattr(ob, "hide_viewport", True), frame(10)), 1, (out, name))      # (taking it out tells the timer nothing by itself)
+            for _ in range(2):
+                for pos in (n, n + 1, n - 1, n, n + 1):
+                    was = steps()
+                    runtime.goto(C, pos)
+                    timer()
+                    assert steps() == was and (pos != n or at(idb, path) == typed), (out, name, pos, at(idb, path), typed)
+            runtime.goto(C, n)
+            timer()
+            one(lambda: put(idb, path, half(hand)), 1, (out, name))
+            datarec._RECENT.clear()
+            lay = C.view_layer.layer_collection.children["Out"]
+            was = steps()
+            lay.exclude = True
+            timer()
+            lay.exclude = False
+            timer()
+            assert not [s for s in steps()[len(was):] if path in s[3]], "out and in: Blender plays its keyframes, nobody changed it"
+
+
 def test_slow_drag_is_like_one_without_keys():
     made = []
     for name, keyed in (("light", False), ("light", True), ("location", False), ("location", True)):
@@ -321,6 +378,6 @@ if __name__ == "__main__":
         test.__name__ = "test_" + name.replace(" ", "_")
         H.run(test)
     for t in (test_other_axis, test_same_number_at_another_frame, test_auto_key_and_two_at_once, test_the_animation_makes_none, test_reopen, test_reopen_and_changed_at_once, test_undo_and_redo,
-              test_render_and_frames_played, test_excluded_shown_and_moved_at_once, test_slow_drag_is_like_one_without_keys, test_played_away_and_back):
+              test_render_and_frames_played, test_excluded_shown_and_moved_at_once, test_typed_then_out_or_hidden, test_slow_drag_is_like_one_without_keys, test_played_away_and_back):
         H.run(t)
     H.finish()

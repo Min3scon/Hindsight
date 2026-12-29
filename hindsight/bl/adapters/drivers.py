@@ -73,6 +73,7 @@ def with_current(v, cur):
 
 BY_HAND: dict = {}           # session_uid of a datablock -> {(RNA path, index): what its F-curve gives there now}
 STOOD: dict = {}             # session_uid -> what stood there, not played, when it was first seen at this frame (just shown again, just opened)
+PLAYS = [0]                  # how many frames Blender has played
 PLAIN = [False]              # read as if nothing stood changed by hand
 
 
@@ -80,8 +81,29 @@ PLAIN = [False]              # read as if nothing stood changed by hand
 def frame_played(_scene, depsgraph=None) -> None:
     """Blender played what it evaluates at this frame: only a hand changes that now (what is hidden keeps the values of another frame)."""
     if depsgraph is not None and depsgraph.mode == "VIEWPORT":
+        PLAYS[0] += 1
         STOOD.clear()
         STOOD.update(dict.fromkeys([u.id.original.session_uid for u in depsgraph.updates], ()))
+
+
+def _slot(idb, p: str) -> tuple:
+    """Who holds what an F-curve plays, its name there, is it a custom property (its name stands in brackets)."""
+    custom = p.endswith('"]')
+    owner, _dot, name = p[:-2].rpartition('["') if custom else p.rpartition(".")
+    return idb.path_resolve(owner) if owner else idb, bpy.utils.unescape_identifier(name) if custom else name, custom
+
+
+def _played_as(idb, p: str, v, c: float):
+    """What Blender makes of the number a curve gives: a switch, a whole number and a choice from a list are cut off, all are clamped."""
+    r, name, custom = _slot(idb, p)
+    if type(v) is bool:
+        return c > 1.0 - 1.2e-7
+    if type(v) is str:
+        return next((e.identifier for e in r.bl_rna.properties[name].enum_items if e.value == int(c)), v)
+    if not custom:
+        lo, hi = (r.slider_min, r.slider_max) if hasattr(r, "slider_max") else (r.bl_rna.properties[name].hard_min, r.bl_rna.properties[name].hard_max)
+        c = min(max(c, lo), hi)
+    return int(c) if type(v) is int else c
 
 
 def _by_hand(idb, curves) -> dict:
@@ -92,20 +114,17 @@ def _by_hand(idb, curves) -> dict:
         if idb.evaluated_get(dg).is_evaluated:          # (what is disabled or excluded isn't played: nobody changed it)
             frame, stood = dg.scene_eval.frame_current_final, STOOD.setdefault(idb.session_uid, seen)
             for f in curves:
-                p, i, c = f.data_path, f.array_index, f.evaluate(frame)
-                v = idb.path_resolve(p)
-                v = v if type(v) in (float, int, bool, str) else v[i]
-                if type(v) is float and not math.isclose(v, c, rel_tol=1e-6, abs_tol=1e-6):
-                    owner, _dot, name = p.rpartition(".")
-                    r = (idb.path_resolve(owner) if owner else idb)
-                    lo, hi = ((r.slider_min, r.slider_max) if hasattr(r, "slider_max") else
-                              (r.bl_rna.properties[name].hard_min, r.bl_rna.properties[name].hard_max) if "[" not in name else (c, c))
-                    c = min(max(c, lo), hi)             # (Blender clamps what a curve plays)
-                    if not math.isclose(v, c, rel_tol=1e-6, abs_tol=1e-6):
-                        if stood is seen:
-                            seen[p, i] = v
-                        elif (p, i) not in stood or stood[p, i] != v:
-                            out[p, i] = c
+                with contextlib.suppress(Exception):    # (a curve of something that is gone says nothing about the others)
+                    p, i, c = f.data_path, f.array_index, f.evaluate(frame)
+                    v = idb.path_resolve(p)
+                    v = v if type(v) in (float, int, bool, str) else v[i]
+                    if type(v) is str or not math.isclose(v, c, rel_tol=1e-6, abs_tol=1e-6):
+                        c = _played_as(idb, p, v, c)
+                        if v != c and (type(v) is not float or not math.isclose(v, c, rel_tol=1e-6, abs_tol=1e-6)):
+                            if stood is seen:
+                                seen[p, i] = v
+                            elif (p, i) not in stood or stood[p, i] != v:
+                                out[p, i] = c
     return out
 
 
@@ -113,13 +132,14 @@ def play(idb) -> None:
     """What stands changed by hand gets what its F-curve gives."""
     animated_slots(idb)
     for (p, i), c in BY_HAND.get(idb.session_uid, {}).items():
-        owner, _dot, name = p.rpartition(".")
-        r = idb.path_resolve(owner) if owner else idb
-        v = getattr(r, name)
-        if type(v) is float:
-            setattr(r, name, c)
-        else:
+        r, name, custom = _slot(idb, p)
+        v = r[name] if custom else getattr(r, name)
+        if type(v) not in (float, int, bool, str):
             v[i] = c
+        elif custom:
+            r[name] = c
+        else:
+            setattr(r, name, c)
 
 
 def animated_slots(idb) -> dict:

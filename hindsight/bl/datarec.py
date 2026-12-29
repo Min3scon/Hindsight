@@ -1147,6 +1147,11 @@ _OPENED = [False]     # a file was just opened: what stands in it is nobody's ch
 _HELD: dict = {}      # datablock -> {key: the frame it was changed at by hand, over its keyframes (None: played away)}
 
 
+def _here() -> tuple:
+    """The frame, and how often Blender has played one."""
+    return bpy.context.scene.frame_current_final, adapters.drivers.PLAYS[0]
+
+
 def _forget_read() -> None:
     for c in (adapters._VAL_CACHE, adapters._MAT_CACHE, adapters._OBMAT_CACHE, adapters._EXT_CACHE, adapters._BONES_CACHE, adapters._GEOM_CACHE):
         c.clear()
@@ -1177,14 +1182,16 @@ def _typed(idb) -> dict:
 
 def _by_hand(uid, idb, st, new, changes, hidden) -> None:
     """A keyed value changed by hand is a step, once (#944); what the animation plays over it is none, but the next step holds it."""
-    now, held, at = _typed(idb), _HELD.get(uid, {}), bpy.context.scene.frame_current_final
+    now, held, at = _typed(idb), _HELD.get(uid, {}), _here()
     for k in [k for k in now if k in new]:
         if held.get(k) != at or k in hidden:
             changes[k] = (st.values.get(k, now[k]), new[k])
             hidden.pop(k, None)
             _RECENT.pop(uid, None)      # (it goes on with no step before it: that one may have set the key)
-    for k in held.keys() & new.keys() - now.keys() - changes.keys() if changes else ():
-        if st.values.get(k, new[k]) != new[k]:
+    dg = bpy.context.view_layer.depsgraph
+    back = at in held.values() and all(x.evaluated_get(dg).is_evaluated for x in _blocks(idb))     # (nothing was played since: a hand set it back to what its curve gives)
+    for k in held.keys() & new.keys() - now.keys() - changes.keys():
+        if (changes or back and held[k] == at) and st.values.get(k, new[k]) != new[k]:
             changes[k] = (st.values[k], new[k])
             hidden.pop(k, None)
     held = {**({} if changes else dict.fromkeys(held)), **dict.fromkeys(now, at)}
@@ -1872,6 +1879,7 @@ NOT_ALL_SHOWN_TEXT = "Could not show all of this step on '{}': what is missing s
 
 
 _PLAYED: dict = {}      # datablock whose keyframes or drivers this jump wrote -> its recorded values, did it write a driver?
+_AGAIN: set = set()     # those this jump may show again: Blender plays the keyframes over what was changed by hand (#944)
 
 
 def let_drivers_run() -> None:
@@ -1906,7 +1914,7 @@ def let_drivers_run() -> None:
                 k = ("scene", adapters.keys.NG_PREFIX + (idmap.uid_of(g) or ""))
                 trees += [(u, v, k, g, _rt().reg().history_for(u)) for s in bpy.data.scenes if (u := idmap.uid_of(s)) and k in (v := _state(u).values or {})]
         for uid, (st, driver) in played:
-            held = {k for k, v in _HELD.get(uid, {}).items() if v is not None}
+            held = {k for k, v in _HELD.get(uid, {}).items() if v is not None} | (st.values.keys() if uid in _AGAIN else set())
             if (driver or held) and not ran:      # (only then: else 4.2 plays the keyframes over them)
                 ran = True
                 with contextlib.suppress(Exception):
@@ -1916,17 +1924,24 @@ def let_drivers_run() -> None:
             if idb is None:
                 continue
             back, left = {}, _LEFT.get(uid, {})
+            for x in _blocks(idb) if uid in _AGAIN else ():
+                adapters.animated_slots(x)
             aids, hidden = {"rna", "object", *(k[0] for k in left), *(k[0] for k in held)}, {}
             new = capture(idb, aids)
             left.update((k, new.get(k) if adapters.ANIMATED in repr(st.values.get(k)) else adapters.ANIMATED) for k in left)
             for (aid, p), (a, b) in [*_diff(st.values, new, hidden).items(), *((k, v) for k, v in hidden.items() if k in held)]:
-                if aid in aids and MISSING not in (a, b):
+                if aid in aids and MISSING not in (a, b) and (a != adapters.ANIMATED or uid not in _AGAIN):
                     back.setdefault(aid, {})[p] = a
             for aid, vals in back.items():
                 try:
                     adapters.ADAPTERS[aid].write(idb, vals, lambda path, aid=aid: _recorded(st, aid, path))
                 except Exception as e:
                     _adapter_failed(aid, e, "apply")
+            if back and uid in _AGAIN:
+                for x in _blocks(idb):
+                    adapters.animated_slots(x)
+                _HELD[uid] = {**_HELD.get(uid, {}), **dict.fromkeys(_typed(idb), _here())}
+        _AGAIN.clear()
         for tree in trees:
             try:
                 keyed.settle_curves(*tree)
@@ -1941,6 +1956,12 @@ def write(idb, st: MeshState, data_keys: dict, shape: bool = False) -> None:
     """Write the recorded values of the given paths back to the datablock."""
     rt = _rt()
     uid, blocks = idmap.uid_of(idb), _blocks(idb)
+    if any(p in ("collections", adapters.keys.COLL_SETTINGS) for ps in data_keys.values() for p in ps):
+        dg = bpy.context.view_layer.depsgraph
+        for u in tracked_uids():
+            if _state(u).values and any(not x.evaluated_get(dg).is_evaluated for x in _blocks(idmap.find(u))):
+                _AGAIN.add(u)
+                _PLAYED.setdefault(u, (_state(u), False))
     for x in blocks:
         adapters.animated_slots(x)
     if typed := _typed(idb):        # #944: the keyframes play again; what else stands by hand is written with it
@@ -1981,7 +2002,7 @@ def write(idb, st: MeshState, data_keys: dict, shape: bool = False) -> None:
         typed = _typed(idb)
         held = {k: None for k in _HELD.pop(uid, ()) if k[1] not in data_keys.get(k[0], ())}
         if typed or held:
-            _HELD[uid] = {**held, **dict.fromkeys(typed, bpy.context.scene.frame_current_final)}
+            _HELD[uid] = {**held, **dict.fromkeys(typed, _here())}
         if any(_plays(p) for ps in data_keys.values() for p in ps):
             _PLAYED[uid] = (st, adapters.core.DRIVERS_WRITTEN[0] != drivers or _PLAYED.get(uid, (0, False))[1])
         if any(not f.driver.is_valid for f in getattr(getattr(idb, "animation_data", None), "drivers", ())):
