@@ -356,7 +356,7 @@ def scene_loose(sc, claim=idmap.claim) -> dict:
                 out[LPROPS_PREFIX + mu] = p
     for name in _PROP_COLLS:
         for idb in _ids(name) if name in _OFF_SCENE else getattr(bpy.data, name, ()):
-            if idb.library is not None or (name == "texts" and idb.name == TEXT_NAME):
+            if idb.library is not None or idb.name.startswith(HELD) or (name == "texts" and idb.name == TEXT_NAME):
                 continue
             p = id_props(idb)
             if p is _ID_EMPTY4 or p is _ID_EMPTY5:
