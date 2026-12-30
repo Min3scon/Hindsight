@@ -37,7 +37,7 @@ def stroke(ob, seed, after):
     had, at, was = (seqs(ob), h.cursor, H.snapshot(ob)) if h is not None else ([], 0, None)
     H.fake_stroke(ob, seed, n=80)
     assert H.commit(ob) is not None, f"no step for seed {seed}"
-    if at < len(had):
+    if at < len(had) and len(seqs(ob)) > len(had) + 1:      # with a join on the way there is no Back (the tests here say how many steps)
         went_after(ob, had, at, was, after)
     h = runtime.history_of(ob)
     after[h.entries[h.cursor - 1].seq] = H.snapshot(ob)
@@ -971,7 +971,7 @@ def test_any_change_before_the_steps_are_shown_goes_after_them():
             now = [e.seq for e in h.entries]
             assert (now[:len(live)], h.cursor) == (live, len(now)), (case, live, now, h.cursor)
             assert then != "other" or bpy.data.objects[apart].location.x == 7, f"{case}: the other change is gone"
-            stays = then == "other" and everyone        # Global: by a step of its own it stays as it was on screen
+            stays = then == "other" and (everyone or what == "scene")       # Global, and a scene with any change (#532): by a step of its own it stays as it was on screen
             backs = [globaltl.cursor_at(h, n, i) for i, e in enumerate(h.entries) if (n := globaltl.back_number(e)) is not None]
             assert len(now) == len(live) + (2 if then == "same" else stays), (case, live, now)
             assert backs == [len(live) - 2] * (then == "same" or stays), (case, live, now, backs)     # the place on screen before the change
