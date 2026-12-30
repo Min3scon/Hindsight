@@ -75,7 +75,8 @@ def acts():
     return out
 
 
-if sys.argv[1] == "child":
+if __name__ != "__main__": pass
+elif sys.argv[1] == "child":
     print("GOT " + json.dumps(price(int(sys.argv[3]), int(sys.argv[4])) if sys.argv[2] == "price" else acts()), flush=True); os._exit(0)
 elif sys.argv[1] == "price":
     got = {"NEW": [], "BASE": []}
