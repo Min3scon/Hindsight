@@ -442,7 +442,7 @@ class History:
             j, of = i, e.of
             while j < n:
                 x = entries[j]       # its of and blob read in place: two calls for each step are a third of a long jump
-                if x.step is not None or x.target != target or ((x.meta.get("extra") or {}).get("of") or x.stamp) != of or x.meta.get("kind", DELTA) != DELTA:
+                if x.step is not None or x.target != target or ((x.meta.get("extra") or {}).get("of") or x.stamp) != of or x.meta.get("kind", DELTA) != DELTA or x.copy:
                     break
                 b = x._bc[0]
                 if type(b) is not bytes:
@@ -498,7 +498,12 @@ class History:
             if u is not None and snap is not None and not getattr(bodies.get(u), "counts", None):
                 bodies[u] = Body({}, {})
                 bodies[u].set_snapshot(snap)
-        return step.kind in (DATA, JOIN) or bool(getattr(bodies.get(e.of), "counts", None))
+        counts = getattr(bodies.get(e.of), "counts", None)
+        if e.stamp and step.kind == DELTA and counts and not e.copy:     # the mesh was guessed, and it has fewer points than the step moves
+            parts = ((d.idx, d.key.split("|")) for d in step.deltas or () if len(d.idx))
+            if any(len(k) > 1 and int(idx[-1]) >= counts.get(k[1], int(idx[-1]) + 1) for idx, k in parts):
+                return False
+        return step.kind in (DATA, JOIN) or bool(counts)
 
     @staticmethod
     def _cross(entry: Entry, step: Step, forward: bool, states: dict, join_hook, changed: dict, shapes: dict, bodies: dict) -> None:
@@ -536,7 +541,7 @@ class History:
                 touched(u, {TOPO_MARK})
             return
         if kind == DELTA:
-            for d in step.deltas or ():
+            for d in () if entry.copy else step.deltas or ():
                 bodies[entry.of].apply_delta(d, forward)
                 touched(entry.of, {d.key})
             return

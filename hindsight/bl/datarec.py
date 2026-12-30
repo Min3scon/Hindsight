@@ -18,7 +18,7 @@ import bpy
 from ..core import globaltl
 from ..core.history import BODIES, DATA_MARK, Body, MeshState, known
 from ..core.native import ENGINE as _ENGINE
-from ..core.types import DATA, MISSING, DataChange, Entry, Step
+from ..core.types import DATA, DELTA, MISSING, DataChange, Entry, Step
 from .prefs import value as _pref
 from . import adapters, guard, idmap, log, rigmark
 from .adapters import keyed
@@ -499,6 +499,48 @@ def stamp_old(h, saved: dict) -> None:
                 # a switch can stand right before its operation's change of mesh (D231)
                 of = was if m == LEFT else next((v[1] for j, v in moves.items() if j > i and _switch_of(h, i, j)), uses) if switch else uses
                 e.stamp = of if isinstance(of, str) else None
+
+
+COPY_SECONDS = 5.0      # the copy was written by the tick after the stroke; nobody makes the same change from another object that fast
+
+
+def _same_change(a, b) -> bool:
+    """Two (entry, history, place) hold the same change to the bit, made by one operation"""
+    if abs((a[0].meta.get("time") or 0) - (b[0].meta.get("time") or 0)) > COPY_SECONDS:
+        return False
+    x, y = (sorted(getattr(h.step(i), "deltas", None) or (), key=lambda d: d.key) for _e, h, i in (a, b))
+    return bool(x) and len(x) == len(y) and all(
+        (p.key, p.op, tuple(p.exists)) == (q.key, q.op, tuple(q.exists)) and p.idx.tobytes() == q.idx.tobytes()
+        and p.vals.shape == q.vals.shape and p.vals.tobytes() == q.vals.tobytes() for p, q in zip(x, y))
+
+
+def stamp_copies(histories) -> None:
+    """Older builds could write one stroke on a shared mesh into the list of each object that uses it. After stamp_old:
+    such a copy keeps its row and moves nothing (Entry.copy), as the mesh has one Body now. It also tells which mesh a
+    list is of that names none (its object is deleted). In memory only."""
+    es = sorted(((e, h, i) for h in histories for i, e in enumerate(h.entries) if e.kind != DATA), key=lambda t: t[0].seq)
+    for learn in (True, False):
+        leads = {}          # mesh, or the list when nobody can tell -> (its last stroke, the objects whose lists have it)
+        for t in es:
+            e, h, _i = t
+            hit = None
+            if e.kind == DELTA and not (e.meta.get("extra") or {}).get("of"):
+                hit = next((v for k, v in leads.items() if e.target not in v[1] and v[0][0].kind == DELTA
+                            and (e.of == k or learn and (e.of is None) != (v[0][0].of is None)) and _same_change(v[0], t)), None)
+            if hit is None:
+                leads[e.of or e.target] = (t, {e.target})
+                continue
+            hit[1].add(e.target)
+            if not learn:
+                e.copy = True
+            elif e.of != hit[0][0].of:
+                e, h, _i = t if e.of is None else hit[0]
+                mine = [x for x in h.entries if x.target == e.target]
+                if not any((x.meta.get("extra") or {}).get("mesh") for x in mine):
+                    of = t[0].of or hit[0][0].of
+                    for x in mine:
+                        if x.of is None and x.kind != DATA:
+                            x.stamp = of
 
 
 def next_switch(h, uid: str, i: int):
