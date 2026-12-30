@@ -67,7 +67,7 @@ if sys.argv[1] == "out":
                     print("RESULT", who, seed, x[:330], flush=True)
 else:
     for seed in sys.argv[2:] or ["3"]:
-        for f in ("core_native_steps", "bl_outside_change_limits", "bl_quick_two", "bl_crash_attacks", "bl_v1_move_in"):
+        for f in ("core_native_steps", "bl_v1_move_in"):
             lines, rc = run("ours", seed, f"W/tests/test_{f}.py")
             print("RESULT", "file", f, seed, "rc", rc, "FAIL lines", sum("FAIL" in x for x in lines), flush=True)
             for i, x in enumerate(lines):
