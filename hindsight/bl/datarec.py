@@ -2008,9 +2008,10 @@ def write(idb, st: MeshState, data_keys: dict, shape: bool = False) -> None:
         differs = _diff(st.values, now)     # (it also takes in what an older version's record doesn't hold)
         # What Blender has after our own write is its answer (refused, corrected, a setting this version doesn't have, a path
         # with its own slashes: #901) and the baseline now: the next look doesn't record the difference as a step.
-        # Only what was written: what differs beside it is somebody's change
+        # Only what was written: what differs beside it is somebody's change. And never a number a driver or keyframe has:
+        # one whose source is gone plays again when that is back
         wrote = {(aid, p) for aid, ps in data_keys.items() for q in ps for p in (q, *adapters.DEPENDENTS.get(q, ()))}
-        left = {k: b for k, (_a, b) in differs.items() if k in wrote}
+        left = {k: b for k, (a, b) in differs.items() if k in wrote and (k[0] in failed or adapters.ANIMATED not in repr(a))}
         bad = [k for k in left if failed.get(k[0], set()) & {None, k[1]}]
         if bad or whole:
             part = shape or any(isinstance(st.values.get(k), dict) for k in bad) or 0 < len(bad) < sum(map(len, data_keys.values()))
