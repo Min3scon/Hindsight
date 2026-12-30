@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include: [{"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 0, "args": "own test_bl_recovery - cut"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 1, "args": "own test_bl_recovery - lose"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 2, "args": "own test_bl_recovery - opencut"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 3, "args": "own test_bl_recovery - openlose"}]
+        include: [{"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 0, "args": "own test_bl_crash_lost_record"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 1, "args": "own test_bl_fingerprint"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 2, "args": "own test_bl_journal_codec"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 3, "args": "own test_bl_outside_change_limits"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 4, "args": "own test_bl_outside_change_records"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 5, "args": "own test_bl_own_ids"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 6, "args": "own test_bl_recorder"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 7, "args": "own test_bl_t1_outside"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 8, "args": "own test_bl_two_blenders"}]
     env:
       PIP_DISABLE_PIP_VERSION_CHECK: "1"
       PYTHONHASHSEED: "${{ github.run_number }}${{ strategy.job-index }}"  # another order in every job (0 hid the rig fault from 84 repeats, 27 Dec)
