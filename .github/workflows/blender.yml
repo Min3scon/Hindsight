@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include: [{"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 0, "args": "prof 500"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 1, "args": "prof 50"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 0, "args": "prof 500"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 1, "args": "prof 50"}]
+        include: [{"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 0, "args": "price 50 50"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 1, "args": "price 500 500"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 2, "args": "price 500 0"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 3, "args": "acts x"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 0, "args": "price 50 50"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 1, "args": "price 500 500"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 2, "args": "price 500 0"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 3, "args": "acts x"}]
     env:
       PIP_DISABLE_PIP_VERSION_CHECK: "1"
       PYTHONHASHSEED: "${{ github.run_number }}${{ strategy.job-index }}"  # another order in every job (0 hid the rig fault from 84 repeats, 27 Dec)
