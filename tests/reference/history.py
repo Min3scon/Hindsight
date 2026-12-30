@@ -16,7 +16,7 @@ def _steps(entries: list, states: dict):
 
 
 class History(_h.History):
-    def goto(self, pos: int, states: dict, join_hook=None, bodies: dict | None = None) -> dict:
+    def goto(self, pos: int, states: dict, join_hook=None) -> dict:
         n = len(self.entries)
         pos = max(0, min(int(pos), n))
         changed: dict = {}
@@ -27,6 +27,6 @@ class History(_h.History):
             entries = [self.entries[i] for i in order]
             for entry, step in zip(entries, _steps(entries, states)):
                 if step is not None:       # None: object not being moved, skipped without unpacking
-                    self._cross(entry, step, forward, states, join_hook, changed, {}, bodies)
+                    self._cross(entry, step, forward, states, join_hook, changed)
         self.cursor = pos
         return changed
