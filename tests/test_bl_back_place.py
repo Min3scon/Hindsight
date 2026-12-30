@@ -428,7 +428,7 @@ def lift(ob, seed):
 
 def edit(ob, seed):
     """The base mesh changed in Edit Mode."""
-    H.enter(ob, "EDIT"); tick()
+    import bmesh; H.enter(ob, "EDIT"); tick()
     bm = bmesh.from_edit_mesh(ob.data); bm.verts.ensure_lookup_table(); bm.verts[seed * 7].co *= 1.3; bmesh.update_edit_mesh(ob.data)
     H.enter(ob, "OBJECT"); tick()
 
