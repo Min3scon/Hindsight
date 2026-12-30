@@ -26,7 +26,7 @@ jobs:
       - uses: actions/checkout@v4
         with: {sparse-checkout: lab, persist-credentials: false}
       - uses: actions/checkout@v4
-        with: {ref: "74ea399d6b43318d61c17bf23d8761d7b2396318", path: product, persist-credentials: false}
+        with: {ref: "e80efed6979b7cbfbdea01e3453a0b94856f1b05", path: product, persist-credentials: false}
       - uses: actions/checkout@v4
         with: {ref: "acc7d7cc36e7cf4537e39a17654466e1e431c5d2", path: base, persist-credentials: false}
       - uses: actions/setup-python@v5
