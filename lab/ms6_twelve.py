@@ -22,6 +22,10 @@ if plant not in ("none", "base"):
     p, a, b = P[plant]; s = open(W + p, encoding="utf-8").read()
     assert not a or s.count(a) == 1, s.count(a)
     open(W + p, "w", encoding="utf-8", newline="\n").write(s.replace(a, b) if a else s + b)
+if seeds == "file":
+    r = subprocess.run([sys.executable, "-u", W + "../tests/" + f + ".py"], cwd=os.environ["HS_W"], capture_output=True, text=True, errors="replace")
+    t = (r.stdout + r.stderr).splitlines()
+    print("WHOLE", plant, f, "rc", r.returncode, "of", len(t), [l[:200] for l in t if tests in l or "AssertionError" in l][-4:], t[-1][:120]); sys.exit()
 lo, hi = map(int, seeds.split("-"))
 e = dict(os.environ, ONE_SEEDS=" ".join(map(str, range(lo, hi + 1))))
 r = subprocess.run([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), "ms1_p_one.py"), "base" if base else "none", tests, f], env=e, capture_output=True, text=True, errors="replace")
