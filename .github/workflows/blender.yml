@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include: [{"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 0, "args": "mt6_see ours test_two_changes_of_mesh_in_a_row,test_an_edit_with_a_change_of_mesh_after_one_onto_a_mesh_nothing_records,test_blenders_undo_of_that_step"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 1, "args": "mt6_see p5854 test_two_changes_of_mesh_in_a_row,test_an_edit_with_a_change_of_mesh_after_one_onto_a_mesh_nothing_records,test_blenders_undo_of_that_step"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 2, "args": "mt6_see base test_two_changes_of_mesh_in_a_row,test_an_edit_with_a_change_of_mesh_after_one_onto_a_mesh_nothing_records,test_blenders_undo_of_that_step"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 3, "args": "mt6_real ours"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 4, "args": "mt6_real base"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 5, "args": "one pfb test_a_linked_duplicate_keeps_its_edits_of_the_mesh_left"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 6, "args": "one none test_a_linked_duplicate_keeps_its_edits_of_the_mesh_left"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 7, "args": "one base test_a_linked_duplicate_keeps_its_edits_of_the_mesh_left"}]
+        include: [{"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 0, "args": "five test_bl_t1_added,test_bl_outside_change_cases 1"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 1, "args": "five test_bl_t1_added,test_bl_outside_change_cases 8"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 2, "args": "five test_bl_recovery 1"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 3, "args": "five test_bl_recovery 8"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 4, "args": "five test_bl_one_door,test_bl_back_place 1"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 5, "args": "five test_bl_one_door,test_bl_back_place 8"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 0, "args": "five test_bl_t1_added,test_bl_outside_change_cases 1"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 1, "args": "five test_bl_t1_added,test_bl_outside_change_cases 8"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 2, "args": "five test_bl_recovery 1"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 3, "args": "five test_bl_recovery 8"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 4, "args": "five test_bl_one_door,test_bl_back_place 1"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 5, "args": "five test_bl_one_door,test_bl_back_place 8"}]
     env:
       PIP_DISABLE_PIP_VERSION_CHECK: "1"
       PYTHONHASHSEED: "${{ github.run_number }}${{ strategy.job-index }}"  # another order in every job (0 hid the rig fault from 84 repeats, 27 Dec)
@@ -26,7 +26,7 @@ jobs:
       - uses: actions/checkout@v4
         with: {sparse-checkout: lab, persist-credentials: false}
       - uses: actions/checkout@v4
-        with: {ref: "dba9fb25930f5713858a9b1d6fc85446f8db2960", path: product, persist-credentials: false}
+        with: {ref: "525b8e5242e100ad28cc8470d79776daa4137ed0", path: product, persist-credentials: false}
       - uses: actions/checkout@v4
         with: {ref: "acc7d7cc36e7cf4537e39a17654466e1e431c5d2", path: base, persist-credentials: false}
       - uses: actions/setup-python@v5
