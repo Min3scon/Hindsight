@@ -16,6 +16,7 @@ import tests.harness as H
 from tests import oracle as O
 from tests import t1_ops as T
 from hindsight.bl import adapters, datarec, guard, idmap, runtime, selfcheck
+from hindsight.core import globaltl
 from hindsight.bl import log, prefs
 
 C = bpy.context
@@ -291,14 +292,20 @@ def test_changes_while_off_come_after_the_later_steps():
         H.commit(ob)
     h = runtime.reg().history_for(runtime.obj_uid(ob))
     runtime._goto_history(h, 1, True)               # 11 steps ahead of the cursor
+    first = H.snapshot(ob)
     had = [e.seq for e in h.entries]
     guard.fail("recorder", RuntimeError("injected fault"))
     H.fake_stroke(ob, 20)                           # made while the recorder is off
     off = H.snapshot(ob)
     selfcheck.run_checks(retry_failed=True)
     assert guard.ok("recorder")
-    assert [e.seq for e in h.entries][:-1] == had and h.entries[-1].meta.get("label") == "Changes While Off" and h.cursor == 13
+    # nothing is replaced: all 12 stay, then "Back to step 1", then the change
+    assert [e.seq for e in h.entries][:-2] == had and h.entries[-1].meta.get("label") == "Changes While Off" and h.cursor == 14
+    assert globaltl.back_number(h.entries[-2]) == had[0] and all(globaltl.back_number(e) is None for e in h.entries if e is not h.entries[-2])
     assert all((H.snapshot(ob)[k] == v).all() for k, v in off.items())
+    for at, shape in ((13, first), (1, first), (14, off)):
+        runtime._goto_history(h, at, True)
+        assert h.cursor == at and all((H.snapshot(ob)[k] == v).all() for k, v in shape.items()), at
 
 
 

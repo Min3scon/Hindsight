@@ -2,7 +2,11 @@
 import os, sys, traceback
 sys.path.insert(0, os.environ["HS_W"] + "/tests")
 import bpy
-from tests import test_bl_back_place as B, harness as H
+from tests import harness as H
+run0, fin0 = H.run, H.finish
+H.run = H.finish = lambda *a: None
+from tests import test_bl_back_place as B
+H.run, H.finish = run0, fin0
 from hindsight.bl import runtime
 from hindsight.core import globaltl
 import mr_patch

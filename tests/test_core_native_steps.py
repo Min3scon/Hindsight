@@ -222,7 +222,8 @@ def outcome(fn):
 def run_twins(entries, start, cursor, plan, label):
     """Runs the same gotos on one twin per engine; all must agree after every jump. #309 changed one thing on
     purpose: at a step that can't be read the reference raises and keeps its cursor, so its states aren't those of the
-    cursor any more; goto now stops beside the step. The states must be the same, and from there the way back exact."""
+    cursor any more; goto now stops beside the step. The states must be those of a
+    reference that only went to that place, and from there the way back exact."""
     twins = []
     for name, cls in ENGINES:
         h, states = twin(entries, start, cursor, cls)
@@ -235,7 +236,10 @@ def run_twins(entries, start, cursor, plan, label):
         ref = res[-1]
         if ref[1][0] == "err" and all(r[1][0] == "ok" and r[2] != pos for r in res[:-1]):
             for r, (name, cls, h, states) in zip(res[:-1], twins):
-                assert r[3] == ref[3], (label, step_no, pos, name, "state differs")
+                # (the reference can have put on a part of the step before it raised: ours must be the steps before it, whole)
+                clean = twin(entries, start, cursor, ENGINES[-1][1])
+                goto(clean[0], r[2], clean[1])
+                assert clean[0].cursor == r[2] and r[3] == state_key(clean[1]), (label, step_no, pos, name, "state differs")
                 i = r[2] if pos > r[2] else r[2] - 1
                 e = h.entries[i]
                 # by_hand guesses the mesh of each step: one that moves a point the mesh doesn't have is a wall there (_ready)
