@@ -416,7 +416,7 @@ def base_visit(ob, seed):
     H.enter(ob, "SCULPT"); tick()
     with runtime.suspended():
         bpy.ops.object.mode_set(mode="OBJECT")
-        for v in ob.data.vertices[seed * 20:seed * 20 + 30]: v.co *= 1.1
+        for v in ob.data.vertices[seed * 12:seed * 12 + 30]: v.co *= 1.1
         ob.data.update(); bpy.ops.object.mode_set(mode="SCULPT")
     H.enter(ob, "OBJECT"); tick()
 
@@ -460,6 +460,29 @@ def test_a_multires_sculpt_while_back_over_others():
             if steps() != was: bad.append((*tag, "the slider made or changed a step", [x for k, x in steps().items() if was.get(k) != x][:3]))
     print("BAD", len(bad), *bad[:12], sep="\n  ")
     assert not bad, bad[:4]
+
+
+def test_a_back_is_named_by_its_place_in_the_list_shown():
+    """Made in one list, read in the other: the row's number is the place the row goes to. The recorded step stays as it is."""
+    for made_in in (True, False):
+        Play(made_in)
+        for n in ("KB", "KB", "KA", "KA", "KB", "KA"): move(n, 1); C.view_layer.update(); L.tick_like("move"); tick()
+        pick("KA"); tick()
+        runtime.goto(C, info()[0] - 2, final=True); tick()
+        move("KA", 2); C.view_layer.update(); L.tick_like("move"); tick()
+        was, seen = steps(), set()
+        for glob in (True, False):
+            C.scene.hindsight.use_global = glob; pick("KA"); tick()
+            rows = {pos: name for pos, name, _here in runtime.step_list(C, 99)}
+            backs = {pos: name for pos, name in rows.items() if name.startswith("Back to")}
+            assert len(backs) == 1, (made_in, glob, rows)
+            for pos, name in backs.items():
+                runtime.goto(C, pos, final=True); tick(); shown = scene()
+                n = 0 if name == "Back to the start" else int(name.rsplit(" ", 1)[1])
+                runtime.goto(C, n, final=True); tick()
+                assert scene() == shown and n < pos, (made_in, glob, name, "goes to another place", rows)
+                seen.add(name)
+        assert len(seen) == 2 and steps() == was, (made_in, seen, "the lists have to differ, the steps not")
 
 
 def _before_another_mesh(mesh, later=False):
@@ -580,6 +603,7 @@ H.run(test_a_change_while_back_before_a_mesh_of_its_own_that_changed)
 H.run(test_a_change_while_back_gets_a_back_place_before_it)
 H.run(test_step_back_a_change_at_a_back_and_an_empty_back)
 H.run(test_a_back_is_the_same_after_a_reopen)
+H.run(test_a_back_is_named_by_its_place_in_the_list_shown)
 H.run(test_every_kind_of_change_while_back)
 H.run(test_a_multires_sculpt_while_back_over_others)
 H.finish()
