@@ -517,7 +517,7 @@ def history_vertex_reach(h, state, target_uid: str):
                 e = h.entries[i]
                 if e.kind == JOIN:
                     break
-                if e.target != target_uid:
+                if e.target != target_uid or e.copy:
                     continue
                 changed = []
                 step = h.step(i)
@@ -568,7 +568,7 @@ def history_extents_multi(h, state, target_uid: str, bases, tans, batch: int = 6
                 e = h.entries[i]
                 if e.kind == JOIN:
                     break
-                if e.target != target_uid:
+                if e.target != target_uid or e.copy:
                     continue
                 changed = []
                 step = h.step(i)

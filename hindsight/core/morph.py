@@ -43,7 +43,7 @@ def target_positions(h, state: MeshState, target_uid: str):
             kind = e.kind
             if kind == JOIN:
                 return None
-            if e.target != target_uid:
+            if e.target != target_uid or e.copy:
                 continue
             if kind == TOPO:
                 return None
