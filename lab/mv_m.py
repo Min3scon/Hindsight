@@ -67,7 +67,7 @@ def say(tag):
     print("ML", tag, bpy.app.version_string[:5], "file", ".".join(map(str, bpy.data.version[:2])), "made", len(MADE), who[:4], " ; ".join("%s: %s" % (k, ", ".join(list(v)[:14])) for k, v in kinds.items())); MADE.clear()
 j = persistence.journal_path(blend)
 print("ML record there", os.path.exists(j), "product", runtime.__file__.split("/")[-4])
-bpy.ops.wm.open_mainfile(filepath=blend); tick()
+bpy.ops.wm.open_mainfile(filepath=blend); bpy.context.scene.hindsight.use_global = True; tick()
 if bpy.data.filepath != blend: print("ML NOT OPENED")
 say("OPEN")
 def state(): return sorted((h.uid, e.seq, str(e.meta.get("label"))) for h in runtime.reg().all() for e in h.entries)

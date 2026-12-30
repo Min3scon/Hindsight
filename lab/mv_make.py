@@ -1,4 +1,5 @@
 import bpy
+from hindsight.bl import datarec
 
 
 def make(blend, tick):
@@ -31,12 +32,15 @@ def make(blend, tick):
     C.scene.collection.objects.link(cam)
     w = C.scene.world = D.worlds.new("Sky")
     w.use_nodes = True
-    tick()
+    C.view_layer.update()
+    for i in (o, lamp, sun, cam, C.scene):
+        datarec.set_tracked(i, True)
+    datarec.finish_operation("baseline")
 
     def step(change):
         change()
-        o.update_tag()
-        tick()
+        C.view_layer.update()
+        datarec.finish_operation("Step")
     step(lambda: setattr(o.location, "x", 1.0))
     step(lambda: setattr(o.modifiers["Bevel"], "width", 0.3))
     step(lambda: setattr(m, "diffuse_color", (1, 0, 0, 1)))
