@@ -2005,7 +2005,7 @@ def write(idb, st: MeshState, data_keys: dict, shape: bool = False) -> None:
     sync_missing_refs(idb, st, data_keys)
     if failed or any(type(st.values.get((aid, p))) is dict for aid, ps in data_keys.items() for p in ps):
         now = capture(idb)
-        st.values = rt.turned(st.values, now)       # (#901: only what changes was written: a path beside it stays as it is)
+        st.values = rt.turned(st.values, now, wrote=True)       # (#901: only what changes was written: a path beside it stays as it is)
         differs = _diff(st.values, now)     # (it also takes in what an older version's record doesn't hold)
     if failed:
         # what it really has is its baseline now: the next look at it doesn't record the difference as a step

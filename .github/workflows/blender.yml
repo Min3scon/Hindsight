@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include: [{"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 0, "args": "ml_n duplicated dup_moved"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 0, "args": "ml_n duplicated dup_moved"}]
+        include: [{"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 0, "args": "ml_t two_lists beta2_upgrade keyed_number steps_stay"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 1, "args": "ml_t back_place driver_back driver_walk mesh_kin t1_added"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 2, "args": "ml_t no_silent_loss recovery outside"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 3, "args": "ml_o main two_lists/duplicated/scene.blend beta2/one_scene.blend"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 4, "args": "ml_o ours two_lists/duplicated/scene.blend beta2/one_scene.blend beta2/two_scenes.blend older_builds/beta2_both/scene.blend older_builds/v2/scene.blend old_records/land_bpy42.blend older_builds/ramps/ramp_53.blend"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 0, "args": "ml_t two_lists beta2_upgrade keyed_number steps_stay"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 1, "args": "ml_t back_place driver_back driver_walk mesh_kin t1_added"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 2, "args": "ml_t no_silent_loss recovery outside"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 3, "args": "ml_o main two_lists/duplicated/scene.blend beta2/one_scene.blend"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 4, "args": "ml_o ours two_lists/duplicated/scene.blend beta2/one_scene.blend beta2/two_scenes.blend older_builds/beta2_both/scene.blend older_builds/v2/scene.blend old_records/land_bpy42.blend older_builds/ramps/ramp_53.blend"}]
     env:
       PIP_DISABLE_PIP_VERSION_CHECK: "1"
       PYTHONHASHSEED: "${{ github.run_number }}${{ strategy.job-index }}"  # another order in every job (0 hid the rig fault from 84 repeats, 27 Dec)
@@ -26,7 +26,7 @@ jobs:
       - uses: actions/checkout@v4
         with: {sparse-checkout: lab, persist-credentials: false}
       - uses: actions/checkout@v4
-        with: {ref: "195ce834072ed4c3ee5ff610b0eb01fbeea43ccf", path: product, persist-credentials: false}
+        with: {ref: "c0bf1f03e12975063527a50f7591659ca5b1018d", path: product, persist-credentials: false}
       - uses: actions/checkout@v4
         with: {ref: "bd63d2a904b12e1a22dbe6c9263dc3b62904e39d", path: base, persist-credentials: false}
       - uses: actions/setup-python@v5
