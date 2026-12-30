@@ -202,4 +202,7 @@ def run(d):
             d.shot(kind + "_" + case)
             yield from key()
             say(case + " Ctrl+Z")
-            yield from is_at(case, (3, ()) if case == "esc2" else (2, ()), (3 if case == "esc2" else 2, 3))
+            if case == "esc2" and bpy.app.version < (5, 0):     # 4.2 keeps an undo entry for the escaped stroke, also without the add-on
+                yield from is_at(case, (3, (4,)), (4, 4))
+            else:
+                yield from is_at(case, (3, ()) if case == "esc2" else (2, ()), (3 if case == "esc2" else 2, 3))

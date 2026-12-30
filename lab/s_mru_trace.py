@@ -114,6 +114,7 @@ def run(d):
         yield from plain(d)
     else:
         patch()
+        d.args["kind"] = "mr"
         key = d.key
 
         def keyed(*a, **k):
