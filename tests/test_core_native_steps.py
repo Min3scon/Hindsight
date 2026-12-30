@@ -236,9 +236,11 @@ def run_twins(entries, start, cursor, plan, label):
         if ref[1][0] == "err" and all(r[1][0] == "ok" and r[2] != pos for r in res[:-1]):
             for r, (name, cls, h, states) in zip(res[:-1], twins):
                 assert r[3] == ref[3], (label, step_no, pos, name, "state differs")
-                e = h.entries[r[2] if pos > r[2] else r[2] - 1]
+                i = r[2] if pos > r[2] else r[2] - 1
+                e = h.entries[i]
                 # by_hand guesses the mesh of each step: one that moves a point the mesh doesn't have is a wall there (_ready)
-                too_big = h.stuck is e and e.stamp and ref[1][1] == "ValueError" and re.search(r"index \d+ out of range", ref[1][2]) and h.reach()[1] == r[2] < pos
+                too_big = (ref[1][1] == "ValueError" and re.search(r"index \d+ out of range", ref[1][2]) and e.stamp and h.step(i) is not None
+                           and not h._ready(i, h.step(i), pos > i, {e.of: states[e.target].body}))
                 assert e.sound is False or too_big, (label, step_no, pos, name, r[2], ref[1])
                 goto(h, cursor, states)
                 assert state_key(states) == state_key(twin(entries, start, cursor, cls)[1]), (label, name, "way back")
