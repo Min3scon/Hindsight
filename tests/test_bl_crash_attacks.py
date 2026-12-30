@@ -455,19 +455,20 @@ def test_after_a_jump_that_could_not_put_a_value_back_recording_goes_on():
             runtime.goto(bpy.context, n)
             with mock.patch.object(type(adapters.ADAPTERS[aid]), "write", side_effect=ValueError("planted")):
                 runtime.goto(bpy.context, n - 1)
-            was = tuple(ob.location)
+            was, seqs = tuple(ob.location), [e.seq for e in h.entries]
             if aid == "rna":
                 ob.location.y = 3
             else:
                 ob.constraints.new("LIMIT_SCALE")
             bpy.context.view_layer.update()
-            assert len(datarec.commit("The person")) == 1, (change.__name__, "not recorded")
-            assert (len(h.entries), h.cursor) == (n + 1, n + 1), (change.__name__, "not after the last step")
-            runtime.goto(bpy.context, n)
-            assert (tuple(ob.location), len(ob.constraints)) == (was, there), (change.__name__, "undo goes further")
+            assert datarec.commit("The person"), (change.__name__, "not recorded")
+            kept_and_back(h, seqs)
+            assert h.cursor == n + 2, (change.__name__, "not after the last step")
+            runtime.goto(bpy.context, n + 1)        # what was on screen before the person's change
+            assert (tuple(ob.location), len(ob.constraints)) == (was, there), (change.__name__, "undo goes further", tuple(ob.location), len(ob.constraints), was, there)
             runtime.goto(bpy.context, n - 1)
             assert (ob.location.x, len(ob.constraints)) == (0, int(change is removed)), (change.__name__, "the step before")
-            runtime.goto(bpy.context, n + 1)
+            runtime.goto(bpy.context, n + 2)
             assert ob.location.y == 3 if aid == "rna" else ob.constraints[-1].type == "LIMIT_SCALE", change.__name__
         finally:
             guard.reset()
@@ -647,11 +648,19 @@ def test_a_step_that_is_damaged_still_gets_the_wall_that_keeps_it():
     H.fresh()
     h = waiting("A", 2)
     ob = bpy.data.objects["A"]
+    seqs, two = [e.seq for e in h.entries], H.snapshot(ob)
     ob.data.vertices[0].co.z += 5
     ob.data.update()
+    now = H.snapshot(ob)
     with mock.patch.object(Entry, "load", side_effect=ValueError("planted")):
         runtime.commit(ob)
-    assert runtime.is_wall(h.entries[5]._bc[0]) and len(h.entries) == h.cursor == 7, (h, h.reach())
+    assert runtime.is_wall(h.entries[5]._bc[0]) and len(h.entries) == h.cursor == 8, (h, h.reach())
+    kept_and_back(h, seqs + [h.entries[5].seq])
+    H.assert_same(H.snapshot(ob), now)
+    assert h.reach() == (6, 8), ("the change can't be undone", h, h.reach(), [e.sound for e in h.entries])
+    for place, shape in (7, two), (8, now):
+        runtime._goto_history(h, place, True)
+        H.assert_same(H.snapshot(ob), shape, f"place {place}")
 
 
 def test_short_of_memory_on_the_way_back_puts_no_wall_after_a_crash():

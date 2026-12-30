@@ -212,7 +212,7 @@ def test_a_stroke_below_the_save_and_a_step_that_cannot_be_played():
         stroke(a)
         now = B.state()["A"]
         # two steps: behind one that can't be played the mesh as it was on screen is kept first, then the stroke
-        assert now[:7] == was["A"] and len(now) == 10 and "recorded after them" in runtime._TOLD[0], (why, now, was, runtime._TOLD)
+        assert now[:7] == was["A"] and len(now) == 9 and "recorded after them" in runtime._TOLD[0], (why, now, was, runtime._TOLD)
         persistence.current_journal().flush()
         opened(path)
         a, note = bpy.data.objects["A"], sayings()
