@@ -17,7 +17,7 @@ import bpy
 import tests.harness as H
 from hindsight.bl import cleanup, datarec, runtime, persistence, joinsep
 from hindsight.bl import prefs
-from hindsight.core import journal, persist, step
+from hindsight.core import globaltl, journal, persist, step
 from hindsight.core.types import SETTINGS, JOIN
 
 C = bpy.context
@@ -33,10 +33,25 @@ def setup():
 
 def stroke(ob, seed, after):
     """One recorded stroke; after[step number] is the mesh right after it."""
+    h = runtime.history_of(ob)
+    had, was = (seqs(ob), H.snapshot(ob)) if h is not None else ([], None)
     H.fake_stroke(ob, seed, n=80)
     assert H.commit(ob) is not None, f"no step for seed {seed}"
     h = runtime.history_of(ob)
+    after.update({e.seq: was for e in h.entries[len(had):] if globaltl.back_number(e) is not None})     # "Back to step N": what was on screen
     after[h.entries[h.cursor - 1].seq] = H.snapshot(ob)
+
+
+def went_after(ob, had, at, was, after):
+    """One change was made while the steps `had` stood with the slider at `at` and the shape `was`: all of them are still there, in
+    order, then "Back to step N" for that place and with that shape, then the change (Choice 19). -> the two new steps"""
+    h = runtime.history_of(ob)
+    new, n = h.entries[len(had):], len(had)
+    backs = [globaltl.back_number(e) for e in new]
+    assert seqs(ob)[:n] == had and (len(new), h.cursor) == (2, n + 2), (had, at, seqs(ob), h.cursor)
+    assert backs[0] is not None and backs[1] is None and globaltl.cursor_at(h, backs[0], n) == at, (had, at, seqs(ob), backs)
+    after[new[0].seq], after[new[1].seq] = was, H.snapshot(ob)
+    return [e.seq for e in new]
 
 
 def start(tag, n, name=NAME):
@@ -86,6 +101,9 @@ def check(ob, after, file_state):
         if i > first:
             H.assert_same(H.snapshot(ob), after[h.entries[i - 1].seq], f"position {i}")
     H.assert_same(H.snapshot(ob), file_state, "back at the saved position")
+    for i, e in enumerate(h.entries):           # and "Back to step N" still names the place it looks like
+        if (n := globaltl.back_number(e)) is not None and (at := globaltl.cursor_at(h, n, i)) > first:
+            H.assert_same(after[e.seq], after[h.entries[at - 1].seq], f"step {e.seq} says back to position {at}")
 
 
 def notes():
@@ -136,7 +154,7 @@ def test_delete_earlier_steps_past_the_saved_step():
     assert runtime.delete_past(C, ob) == 3
     stroke(ob, 50, after)           # recorded at the state after step 3; step 4 stays before it
     live = seqs(ob)
-    assert live[:-1] == all4[3:] and len(live) == 2
+    assert live[:1] == all4[3:] and len(live) == 3      # step 4, Back to after step 3, the stroke
     ob = crash(path)
     h = runtime.history_of(ob)
     # the step before the saved state goes, the two that lead to where the session went on stay
@@ -183,15 +201,15 @@ def test_new_branch_below_the_saved_step():
     stroke(ob, 50, after)
     stroke(ob, 51, after)
     live = seqs(ob)
-    assert live[:5] == saved and len(live) == 7
+    assert live[:5] == saved and len(live) == 8  # Back to step 2, then the two strokes
     ob = interrupt(path)
     h = runtime.history_of(ob)
     assert seqs(ob) == live and h.cursor == 5, (seqs(ob), h.cursor)
     check(ob, after, file_state)                 # a script that jumps makes no step
     assert seqs(ob) == live and not notes(), (seqs(ob), notes())
     stroke(ob, 60, after)                        # what it changes goes after the steps that wait
-    live.append(seqs(ob)[-1])
-    assert seqs(ob) == live and live[-1] not in saved, (seqs(ob), live)
+    assert seqs(ob)[:8] == live and len(seqs(ob)) == 10, (seqs(ob), live)
+    live = seqs(ob)
     for _ in range(2):                           # and a second interruption brings all of them back, as often as it happens
         interrupt(path)
         opened(path)
@@ -213,6 +231,7 @@ def test_branch_at_or_after_the_saved_step_is_recovered():
     runtime.goto(C, 3)              # back to the saved state itself: nothing the file needs goes
     stroke(ob, 52, after)
     live = seqs(ob)
+    assert len(live) == 7, live     # 3 saved, 2 strokes, Back to step 3, the stroke
     ob = interrupt(path)
     h = runtime.history_of(ob)
     assert seqs(ob) == live and h.cursor == 3, (seqs(ob), h.cursor)
@@ -281,7 +300,7 @@ def test_the_same_closed_without_saving_opens_as_saved():
         stroke(ob, 70, after)
 
     wrong = []
-    for act, n, at, ahead in ((past, 4, 1, 1), (clear, 3, 3, 2), (clear_else, 3, 3, 0), (twice, 5, 5, 6), (again, 5, 5, 7)):
+    for act, n, at, ahead in ((past, 4, 1, 2), (clear, 3, 3, 2), (clear_else, 3, 3, 0), (twice, 5, 5, 6), (again, 5, 5, 8)):
         setup()
         ob, after, path = start("closed_" + act.__name__, n)
         runtime.goto(C, at)
@@ -311,7 +330,7 @@ def test_second_interruption_starts_from_the_recovered_history():
     runtime.goto(C, 3)
     stroke(ob, 70, after)           # comes after the recovered steps
     live = seqs(ob)
-    assert live[:-1] == first, live
+    assert live[:6] == first and len(live) == 8, live
     ob = crash(path)
     h = runtime.history_of(ob)
     assert seqs(ob) == live and h.cursor == 0, (seqs(ob), h.cursor)
@@ -807,18 +826,20 @@ def test_a_change_by_a_script_goes_after_the_recovered_steps():
         if how == "saved unchanged first":
             bpy.ops.wm.save_mainfile()
             assert (seqs(ob), h.cursor) == (live, 3), (how, seqs(ob), h.cursor)
+        was = H.snapshot(ob)
         H.fake_stroke(ob, 90, n=80)
         mine = H.snapshot(ob)
         if how == "stroke":
             assert H.commit(ob) is not None
         bpy.ops.wm.save_mainfile()
         H.assert_same(H.snapshot(ob), mine, f"{how}: the scene jumped")
+        now = live + went_after(ob, live, 3, was, after)
         ob = interrupt(path)
         h = runtime.history_of(ob)
-        assert (len(h.entries), h.cursor) == (8, 8), (how, seqs(ob), h.cursor)
+        assert (seqs(ob), h.cursor) == (now, 9), (how, seqs(ob), h.cursor)
         H.assert_same(H.snapshot(ob), mine, f"{how}: opened again")
         H.enter(ob, "SCULPT")
-        shapes_from(ob, after, live)
+        shapes_from(ob, after, now)
         H.assert_same(H.snapshot(ob), mine, f"{how}: the newest position")
 
 
@@ -872,7 +893,8 @@ def test_the_file_counts_as_changed_once_the_steps_are_played():
 
 def test_a_change_before_the_steps_are_shown_goes_after_them():
     """In a window the steps are played by a timer. Another add-on changes the mesh before that, with and without a
-    save (#572): the file and the session keep every step, and the change is the last one."""
+    save (#572): the file and the session keep every step, and the change is the last one, behind "Back to step 3". After a
+    second crash all of them are there again."""
     for saves in (True, False):
         setup()
         live, after, path = crashed(f"before_{saves}")
@@ -882,15 +904,21 @@ def test_a_change_before_the_steps_are_shown_goes_after_them():
         h.waits = False             # as in a window: only the background sets it on opening
         with mock.patch.object(bpy.app.timers, "register", lambda fn, **_k: timers.append(fn)):
             runtime.show_recovered(set(live[3:]))
+            was = H.snapshot(ob)
             H.fake_stroke(ob, 90, n=80)
             mine = H.snapshot(ob)
             if saves:
                 bpy.ops.wm.save_mainfile()
-                assert (seqs(ob)[:7], len(h.entries)) == (live, 8), ("the save cut them", seqs(ob), live)
+                assert (seqs(ob)[:7], len(h.entries)) == (live, 9), ("not every step is there after the save", seqs(ob), live)
             assert timers[0]() is None
-        assert (seqs(ob)[:7], len(h.entries), h.cursor, h.waits) == (live, 8, 8, False), (saves, seqs(ob), h.cursor)
+        now = live + went_after(ob, live, 3, was, after)
+        assert not h.waits, (saves, h)
         H.assert_same(H.snapshot(ob), mine, "the change is on screen")
-        shapes_from(ob, after, live)
+        shapes_from(ob, after, now)
+        ob = crash(path)
+        assert (seqs(ob), runtime.history_of(ob).cursor) == (now, 9 if saves else 3), (saves, seqs(ob), runtime.history_of(ob).cursor)
+        H.enter(ob, "SCULPT")
+        shapes_from(ob, after, now)
 
 
 def test_any_change_before_the_steps_are_shown_goes_after_them():
@@ -942,12 +970,14 @@ def test_any_change_before_the_steps_are_shown_goes_after_them():
             now = [e.seq for e in h.entries]
             assert (now[:len(live)], h.cursor) == (live, len(now)), (case, live, now, h.cursor)
             assert then != "other" or bpy.data.objects[apart].location.x == 7, f"{case}: the other change is gone"
-            stays = then == "other" and everyone        # Global: by a step of its own it stays as it was on screen
-            assert len(now) == len(live) + (then == "same" or stays), (case, live, now)
+            stays = then == "other" and (everyone or what == "scene")       # Global, and a scene with any change (#532): by a step of its own it stays as it was on screen
+            backs = [globaltl.cursor_at(h, n, i) for i, e in enumerate(h.entries) if (n := globaltl.back_number(e)) is not None]
+            assert len(now) == len(live) + (2 if then == "same" else stays), (case, live, now)
+            assert backs == [len(live) - 2] * (then == "same" or stays), (case, live, now, backs)     # the place on screen before the change
             find, attr, _of = things[what]
             on_screen = getattr(find(), attr)[0]
             assert abs(on_screen - (1. if then == "same" else .4 if stays else .8)) < 1e-6, f"{case}: {on_screen} is on screen"
-            for pos, x in enumerate((.2, .4, .6, .8) + ((1.,) if then == "same" else (.4,) if stays else ()), 1):   # one step back from 1.0: #596
+            for pos, x in enumerate((.2, .4, .6, .8) + ((.4, 1.) if then == "same" else (.4,) if stays else ()), 1):   # one step back from 1.0: #596
                 runtime._goto_history(h, pos, True)
                 assert abs(getattr(find(), attr)[0] - x) < 1e-6, (case, pos, x, getattr(find(), attr)[0])
 

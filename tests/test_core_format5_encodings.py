@@ -20,6 +20,7 @@ from hindsight.core import step as S
 from hindsight.core.history import History, MeshState
 from hindsight.core.registry import Registry
 from hindsight.core.types import DELTA, POSITION_KEY, Entry, Step
+from tests.by_hand import goto
 from tests.f5_unknown import UNKNOWN, as_encoding, steps as _steps, swap_step
 
 N = native.ENGINE
@@ -116,11 +117,11 @@ def test_unknown_step_opens_plays_back_and_saves_back_byte_for_byte():
     assert len(h.entries) == 6 and h.cursor == 6 and h.entries[2].meta["label"] == "Stroke 3"
     assert h.reach() == (3, 6) and not h.held()
     states = _state(6)
-    h.goto(4, states)
+    goto(h, 4, states)
     assert h.cursor == 4 and np.array_equal(states["objA"].arrays[POSITION_KEY], POS[4])
-    h.goto(0, states)
+    goto(h, 0, states)
     assert h.cursor == 3 and np.array_equal(states["objA"].arrays[POSITION_KEY], POS[3]), h.cursor
-    h.goto(6, states)
+    goto(h, 6, states)
     assert h.cursor == 6 and np.array_equal(states["objA"].arrays[POSITION_KEY], POS[6])
     index2, parts2 = P.registry_to_format5(reg)
     assert P.SAVE_WORK["encoded"] == 0, P.SAVE_WORK
@@ -140,9 +141,9 @@ def test_unknown_step_after_the_cursor_holds_the_history():
     assert reg.load_report["unknown"] == [{"uid": UID, "members": ["objA"], "n": 1, "held": True}]
     assert h.held() and h.reach() == (0, 4)
     states = _state(3)
-    h.goto(0, states)
+    goto(h, 0, states)
     assert h.cursor == 0 and np.array_equal(states["objA"].arrays[POSITION_KEY], POS[0])
-    h.goto(6, states)
+    goto(h, 6, states)
     assert h.cursor == 4 and np.array_equal(states["objA"].arrays[POSITION_KEY], POS[4]), h.cursor
     plain = _reopen(*P.registry_to_format5(_history(3)))
     assert plain.load_report["unknown"] == [] and not plain.histories[UID].held()
