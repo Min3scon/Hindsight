@@ -439,25 +439,27 @@ class History:
                 i += 1                 # object not being moved: skipped without unpacking
                 continue
             blobs = []
-            j = i
+            j, of = i, e.of
             while j < n:
-                x = entries[j]
-                if x.step is not None or x.target != target or x.of != e.of or x.meta.get("kind", DELTA) != DELTA:
+                x = entries[j]       # its of and blob read in place: two calls for each step are a third of a long jump
+                if x.step is not None or x.target != target or ((x.meta.get("extra") or {}).get("of") or x.stamp) != of or x.meta.get("kind", DELTA) != DELTA:
                     break
-                b = x.blob
+                b = x._bc[0]
+                if type(b) is not bytes:
+                    b = x.blob
                 if type(b) is not bytes:
                     break
                 blobs.append(b)
                 j += 1
             if blobs:
-                body = bodies.get(e.of)
+                body = bodies.get(of)
                 if body is None or not body.counts:
                     self._stop(e, forward, bodies)
                     break
                 done, keys = run(blobs, body.light, forward)      # deltas: channels only (R069)
                 if keys:
                     changed.setdefault(target, set()).update(keys)
-                    shapes.setdefault(e.of, set()).update(keys)
+                    shapes.setdefault(of, set()).update(keys)
                     body.removed.difference_update(keys)
                 i += done
                 if done < len(blobs):

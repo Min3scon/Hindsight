@@ -125,7 +125,7 @@ def inner(mode, *a):
             H.fresh(); C.scene.hindsight.use_global = glob
             for k, x in ((300, "A"), (400, "B"), (500, "C")): H.make_mesh(k, name=x)
             O = bpy.data.objects; C.view_layer.objects.active = O["B"]
-            ms = {x: O[x].data.name for x in "ABC"}; L.track_all(); tick()
+            ms = {x: O[x].data.name for x in "ABC"}; L.track_all(); bpy.ops.ed.undo_push(message="start"); tick()
             for m in ms.values(): bpy.data.meshes[m].use_fake_user = True
             tick()
             now = lambda: tuple((x, len(O[x].data.vertices), round(O[x].data.vertices[0].co.x, 2)) for x in "ABC")

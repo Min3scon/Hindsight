@@ -25,7 +25,7 @@ index 46c13211..e963acac 100644
 +    H.fresh(); C.scene.hindsight.use_global = False
 +    a, b, c = (H.make_mesh(n, name=x) for n, x in ((300, "A"), (400, "B"), (500, "C")))
 +    C.view_layer.objects.active = b
-+    L.track_all(); tick()
++    L.track_all(); bpy.ops.ed.undo_push(message="start"); tick()
 +    meshes = {x: o.data for x, o in (("A", a), ("C", c))}      # B's own has no user on the way
 +
 +    def now():

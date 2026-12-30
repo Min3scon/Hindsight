@@ -14,12 +14,17 @@ from hindsight.core.step import WALL, with_encoding
 from hindsight.core.types import (
     POSITION_KEY, MASK_KEY, EDGE_VERTS_KEY, ChannelDelta, Snapshot, Step, DELTA, TOPO, JOIN, DATA,
 )
-from tests.by_hand import goto
+from tests import by_hand
 
 sys.path.insert(0, os.path.dirname(__file__))   # tests/: the reference copies (Blender's --python adds no path)
 from reference import framing as RF  # noqa: E402
 
 A, B = "objA", "objB"
+
+
+def goto(h, pos, states):
+    by_hand.goto(h, pos, states)
+    assert h.cursor == pos, (h.cursor, pos)      # a walk that stops short checks another place
 
 
 def close(a, b, tol=1e-9):
