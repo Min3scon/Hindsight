@@ -16,7 +16,7 @@ import time
 import bpy
 
 from ..core import globaltl
-from ..core.history import BODIES, DATA_MARK, MeshState, known
+from ..core.history import BODIES, DATA_MARK, Body, MeshState, known
 from ..core.native import ENGINE as _ENGINE
 from ..core.types import DATA, MISSING, DataChange, Entry, Step
 from .prefs import value as _pref
@@ -2629,8 +2629,7 @@ def prime() -> None:
             e = left_at(h) if h is not None and mesh_owned_elsewhere(idb) else None
             step = h.step(h.entries.index(e)) if e is not None else None
             if step is not None:
-                # #160: its steps up to its cursor are of the mesh it used before a change of mesh (#156): its mesh
-                # state is of that one, as in the session that saved it (it was read from the mesh it uses now)
+                # #160: its steps up to its cursor are of the mesh it used before a change of mesh (#156)
                 was = next((r.changes["data"][0] for r in step.records
                             if r.adapter == "rna" and "data" in r.changes), None)
                 snap = ((step.extra or {}).get("_snapshots") or {}).get(was)
@@ -2638,8 +2637,8 @@ def prime() -> None:
                 if me is not None:      # a file saved before #160: that mesh as it is now
                     from . import meshio
                     snap = meshio.read_snapshot(me)
-                if snap is not None:
-                    _rt()._STATES[uid] = MeshState(snap.counts, snap.arrays, v := _state(uid).values, _rt().mesh_of(uid, v))
+                if snap is not None and not getattr(BODIES.get(was), "counts", None):
+                    BODIES[was] = Body(snap.counts, snap.arrays)    # that mesh's own shape: never the one it uses now
 
 
 def left_at(h):
