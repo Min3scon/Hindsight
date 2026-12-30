@@ -93,6 +93,52 @@ def runtime_curves(ad):
     return [f for la in act.layers for st in la.strips for bag in st.channelbags for f in bag.fcurves]
 
 
+from hindsight.bl.adapters import keyed
+
+
+def num(rec):
+    v = rec.get("tree", {}).get("node", {}).get("Value") if isinstance(rec, dict) else None
+    return None if not isinstance(v, dict) or "out" not in v else ("%.4f" % v["out"]) + ("c" if "curve" in v else "")
+
+
+def nums(vals):
+    return next((num(v) for k, v in vals.items() if isinstance(v, dict) and str(k[1]).startswith("@mat:") and num(v)), None)
+
+
+def owns():
+    return [(num(r), {n: str(v)[:7] for n, v in o.items()}) for r, o in keyed._OWN.values()]
+
+
+def wrap(name, before, after):
+    f = getattr(keyed, name)
+
+    def g(*a, **k):
+        x = before(*a, **k)
+        r = f(*a, **k)
+        if x is not None:
+            print("SAY  .", name, x, "=>", after(r, *a, **k), "own", owns(), "end", [(str(e[0])[:0] + str(getattr(e[0][0], "seq", "?")), e[0][1], e[1]) for e in keyed._END.values()], flush=True)
+        return r
+    setattr(keyed, name, g)
+
+
+def ch(changes):
+    return [(k[1][:12], num(a), num(b)) for k, (a, b) in changes.items()]
+
+
+wrap("take_curves", lambda idb, uid, vals, new: (idb.name, nums(vals), nums(new)) if nums(new) else None, lambda r, idb, uid, vals, new: (r, nums(vals)))
+wrap("own_numbers", lambda uid, vals, changes, new: (nums(vals), ch(changes)) if nums(new) and changes else None, lambda r, uid, vals, changes, new: ch(changes))
+wrap("settle_curves", lambda uid, vals, k, nt, h: (num(vals[k]), K_out()[0]) if num(vals[k]) else None, lambda r, uid, vals, k, nt, h: (num(vals[k]), K_out()[0]))
+ap0 = datarec.MeshState.apply_record if hasattr(datarec, "MeshState") else None
+if ap0:
+    def ap(self, r, fwd, *a, **k):
+        was = nums(self.values)
+        x = ap0(self, r, fwd, *a, **k)
+        if was != nums(self.values):
+            print("SAY  . apply_record", fwd, was, "=>", nums(self.values), flush=True)
+        return x
+    datarec.MeshState.apply_record = ap
+
+
 done0, go0, frame0 = S.K.done, S.K.go, None
 
 
