@@ -1024,7 +1024,7 @@ def test_a_colour_with_one_keyed_channel_typed_and_keyed_whole_in_one_go():
 @both
 def test_an_undo_no_step_shows_holds_the_number_of_the_step_before():
     """Two acts at two frames in one step, Ctrl+Z takes back one: no step shows that. Then the act again: "Undo in Blender"
-    is a step first, and the place before it shows what was there, not what the curve played at the undo's frame."""
+    is a step first; the number typed is at its place, the curve plays at the others."""
     def metal(v):
         next(n for n in D.materials["Paint"].node_tree.nodes if n.bl_idname == "ShaderNodeBsdfPrincipled").inputs["Metallic"].default_value = v
     assert typed(0.7) == 1
@@ -1054,7 +1054,7 @@ def test_an_undo_no_step_shows_holds_the_number_of_the_step_before():
     for at in (-1, -2, -3, None, -2, None):
         go(at)
         done()
-        shows(was[-1 if at is None else at - 1])
+        shows(0.7 if at == -3 else curve().evaluate(C.scene.frame_current))       # (what the curve plays now, not at the frame of the step)
     there_and_back()
 
 
@@ -1170,6 +1170,7 @@ def test_every_kind_shows_the_curve_at_every_place_and_frame():
                 assert steps() == made, (kind, frame, at, "cut", made - steps(), "made", steps() - made)
 
 
+@both
 def test_a_number_typed_shows_at_its_place_and_the_curve_at_the_others():
     """At frame 10 0.7 is typed, not keyed; then other frames and another setting: 0.7 is right at the place it was typed, at no other."""
     C.scene.frame_set(5)

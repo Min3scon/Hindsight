@@ -136,7 +136,6 @@ def _kept(curve, v, w) -> bool:
     return v == w
 
 
-@guard.guarded("keyed")
 def mark_curves(uid, vals, changes, new, h) -> None:
     """A step is about to be made: mark on both sides the numbers that are the curve's, or a jump there at another frame shows
     the one of the frame it was made at. The person's is a number typed, until a curve plays over it."""

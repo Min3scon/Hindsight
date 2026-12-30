@@ -1548,7 +1548,10 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
             if is_scene:
                 _BODY_DIRTY.clear()
             return
-        keyed.mark_curves(uid, st.values, changes, new, h)
+        try:
+            keyed.mark_curves(uid, st.values, changes, new, h)
+        except Exception as e:      # (not guarded: two errors for one act would switch the keyed numbers off too soon)
+            log.error_once(("keyed", str(e)), f"could not tell a curve's number from a typed one: {e}", e)
         by_adapter: dict = {}
         for (a, path), ch in changes.items():
             by_adapter.setdefault(a, {})[path] = ch
