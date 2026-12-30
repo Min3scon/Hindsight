@@ -1,5 +1,6 @@
 """#1131: a scene's World is never lost on the way over the slider: every place shows the World the scene had there, by name
-and by content, from every way there; also when the same jump crosses the making of a text or a picture."""
+and by content, from every way there; also when the same jump crosses the making of a text or a picture.
+#1132: nor is a material that only a node or a modifier's input uses."""
 import contextlib, os, sys, tempfile; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from unittest import mock
 
@@ -7,7 +8,8 @@ import bpy
 import tests.harness as H
 from tests import t1_gate_lib as L
 from tests.test_bl_evening_rest import act, goto, look, move, seeded
-from hindsight.bl import datarec, prefs, runtime
+from hindsight.bl import adapters, datarec, prefs, runtime
+from hindsight.bl.adapters import loose, scene
 
 C, D = bpy.context, bpy.data
 
@@ -70,26 +72,149 @@ def glob():
     C.scene.hindsight.use_global = not C.scene.hindsight.use_global
 
 
+def mat(name="Ma", fake=False, red=0.25):
+    m = D.materials.new(name)
+    m.use_nodes = True
+    m.diffuse_color = (red, 0.5, 0.75, 1)
+    m.use_fake_user = fake
+    return m
+
+
+def group():
+    g = D.node_groups.new("Gr", "GeometryNodeTree")
+    g.interface.new_socket("Geometry", in_out="OUTPUT", socket_type="NodeSocketGeometry")
+    g.interface.new_socket("Ma", in_out="INPUT", socket_type="NodeSocketMaterial")
+    g.nodes.new("GeometryNodeSetMaterial")
+    D.objects["O"].modifiers.new("G", "NODES").node_group = g
+
+
+def the_socket():
+    return next(n for n in D.node_groups["Gr"].nodes if n.bl_idname == "GeometryNodeSetMaterial").inputs["Material"]
+
+
+def the_input():
+    md = D.objects["O"].modifiers["G"]
+    key = next(i.identifier for i in md.node_group.interface.items_tree if i.name == "Ma")
+    return (getattr(md.properties.inputs, key), "value") if bpy.app.version >= (5, 2, 0) else (md, key)
+
+
+def by_node(m):
+    the_socket().default_value = m
+
+
+def by_input(m):
+    o, key = the_input()
+    setattr(o, key, m) if key == "value" else o.__setitem__(key, m)
+    D.objects["O"].update_tag()
+
+
+def mats():
+    o, key = the_input()
+    return [m and (m.name, [round(v, 3) for v in m.diffuse_color], m.node_tree and len(m.node_tree.nodes))
+            for m in (the_socket().default_value, getattr(o, key) if key == "value" else o.get(key), *D.objects["O"].data.materials)]
+
+
+def paint():
+    D.materials["Ma"].diffuse_color = (0.9, 0.5, 0.75, 1)
+
+
+def slot():
+    D.objects["O"].data.materials.append(D.materials["Ma"])
+
+
+def node(kind="ShaderNodeValue"):
+    nt = D.materials["Ma"].node_tree
+    return next((n for n in nt.nodes if n.bl_idname == kind), None) or nt.nodes.new(kind)
+
+
+def keys(x, path):
+    """keyframes at 1 and 20; the person's own number comes back at frame 1"""
+    x.keyframe_insert(path, frame=1)
+    v = getattr(x, path) if path[0] != "[" else x["p"]
+    new = [0.9, *v[1:]] if hasattr(v, "__len__") else 0.9
+    x.__setitem__("p", new) if path[0] == "[" else setattr(x, path, new)
+    x.keyframe_insert(path, frame=20)
+    C.scene.frame_set(1)
+
+
+def keyed_prop():
+    D.materials["Ma"]["p"] = 0.5
+    keys(D.materials["Ma"], '["p"]')
+
+
+def driver():
+    node("ShaderNodeBsdfPrincipled").inputs["Roughness"].driver_add("default_value").driver.expression = "frame * 0.01"
+
+
+KEYS = {"keyed colour": lambda: keys(D.materials["Ma"], "diffuse_color"), "keyed node": lambda: keys(node().outputs[0], "default_value"),
+        "keyed input": lambda: keys(node("ShaderNodeBsdfPrincipled").inputs["Roughness"], "default_value"), "keyed property": keyed_prop, "driver": driver}
+
+
+def plays():
+    """a frame change, one and then an operation, Play over 20 frames: no step"""
+    for f in (7, 3):
+        C.scene.frame_set(f)
+        look()
+        datarec.finish_operation("Select")
+        look()
+    for f in (*range(1, 21), 1):
+        C.scene.frame_set(f)
+        datarec.tick()
+    datarec.finish_operation("Select")
+    look()
+
+
+def held():
+    """an add-on's own material in the window manager, a screen and a workspace: no part of any scene"""
+    for name, coll in (("WindowManager", D.window_managers), ("Screen", D.screens), ("WorkSpace", D.workspaces)):
+        setattr(getattr(bpy.types, name), "test_held", bpy.props.PointerProperty(type=bpy.types.Material))
+        for x in coll[:1]:
+            x.test_held = D.materials.new("." + name)
+    datarec.finish_operation("Select")
+    look()
+
+
+def played():
+    """the keyframes and drivers of the material"""
+    m, out = D.materials.get("Ma"), []
+    for x in (m, m.node_tree) if m else ():
+        if ad := x and x.animation_data:
+            out += [(f.data_path, f.array_index, len(f.keyframe_points)) for f in (adapters._fcurves(ad.action, getattr(ad, "action_slot", None)) if ad.action else ())]
+            out += [(d.data_path, d.driver.expression) for d in ad.drivers]
+    return sorted(out, key=str)
+
+
 second = lambda: S("Second", red=0.5)
 ACTS = {"later": [S, T], "at once": [both(S, T)], "a picture": [S, picture], "at once, a picture": [both(S, picture)],
         "another loose World": [S, lambda: world("Loose", fake=True) and None], "operator": [operator, T],
         "swapped": [S, second, T], "had one, swapped": [None, S, T], "had one, a picture at once": [None, both(S, picture)],
         "taken off": [None, drop, T], "changed later": [S, T, red], "first": [T, S, red], "kept, then used": [keep, use, T],
         "with Fake User": [lambda: S(fake=True), T], "with Fake User alone": [lambda: S(fake=True)]}
+for how, put in (("node", by_node), ("input", by_input)):
+    one = lambda put=put, **k: put(mat(**k))
+    ACTS |= {f"material by {how}, {n}": a for n, a in {
+        "later": [one, T], "at once": [both(one, T)], "changed": [one, T, paint], "in a slot too": [one, slot, T],
+        "swapped": [one, lambda one=one: one(name="Other", red=0.5), T], "with Fake User": [lambda one=one: one(fake=True), T],
+        "kept, then used": [lambda: mat(fake=True) and None, lambda put=put: put(D.materials["Ma"]), T]}.items()}
+    ACTS |= {f"material by {how}, {n}": [one, k, both(plays, T)] for n, k in KEYS.items()}
+ACTS |= {f"kept material, {n}": [lambda: mat(fake=True) and None, k, both(plays, T)] for n, k in KEYS.items()}
+ACTS["an add-on's in a window"] = [both(held, T), T]
 
-# what a file made before #1131 is played with (its steps hold no World a scene got)
-OLD = ("later", "swapped", "had one, swapped", "changed later", "first", "kept, then used")
-OLD_LOST = set()
+# what a file made before #1131 and #1132 is played with (its steps hold no World a scene got, no material only a node uses)
+OLD = ("later", "swapped", "had one, swapped", "changed later", "first", "kept, then used", *(f"material by {h}, {n}" for h in ("node", "input") for n in (
+    "later", "in a slot too", "with Fake User", "kept, then used")))
+# known limit: the older version wrote that a kept material was gone when a node or an input began to use it, and no later step makes it again
+OLD_LOST = {"material by node, kept, then used", "material by input, kept, then used"}
 
 
 def shown():
     w = C.scene.world
     return (round(D.objects["O"].location.x, 3), w and (w.name, [round(v, 3) for v in w.color], sorted(
-        (n.name, round(n.outputs[0].default_value, 3) if n.type == "VALUE" else 0) for n in w.node_tree.nodes) if w.node_tree else None))
+        (n.name, round(n.outputs[0].default_value, 3) if n.type == "VALUE" else 0) for n in w.node_tree.nodes) if w.node_tree else None), mats(), played())
 
 
 def kept():
-    return sorted(w.name for w in D.worlds if w.use_fake_user and not w.name.startswith("."))
+    return sorted(w.name for w in (*D.worlds, *D.materials) if w.use_fake_user and not w.name.startswith("."))
 
 
 def play(name, seed, old=False):
@@ -98,6 +223,7 @@ def play(name, seed, old=False):
     seeded(seed)
     prefs.FORCE["record_scope"] = "EVERYTHING"
     C.scene.collection.objects.link(D.objects.new("O", D.meshes.new("M")))
+    group()
     acts = list(ACTS[name])
     if acts[0] is None:
         C.scene.world = world("Before", red=0.125)
@@ -108,7 +234,11 @@ def play(name, seed, old=False):
     was = [(shown(), kept())]
     with contextlib.ExitStack() as older:
         if old:
+            older.enter_context(mock.patch.object(loose, "used_by_others", set))
             older.enter_context(mock.patch.object(datarec, "_worlds_changed", lambda ch: set()))
+            now, nga = loose.scene_loose, adapters.keys.NGA_PREFIX
+            for x in (adapters, scene):         # (it didn't record how a loose material plays its animation)
+                older.enter_context(mock.patch.object(x, "scene_loose", lambda *a, **k: {p: v for p, v in now(*a, **k).items() if not p.startswith(nga)}))
         for f in (move, *acts, move):
             act(f)
             was.append((shown(), kept()))

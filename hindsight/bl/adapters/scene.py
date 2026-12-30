@@ -76,7 +76,10 @@ class SceneAdapter(Adapter):
             if path.startswith(NGA_PREFIX) and isinstance(v, dict):
                 ng = idmap.find(path[len(NGA_PREFIX):])
                 if ng is not None:
-                    write_anim_of(ng, v)
+                    nt = getattr(ng, "node_tree", ng)        # (#1132: a material's or a World's tree)
+                    if nt is not None:
+                        write_anim_of(nt, v)
+                    write_anim_of(ng, v.get("own") or {})
         _queue_loose_removals(idb, values)        # D152: what was made since goes after the jump
         if COMP_TREE in values and isinstance(values[COMP_TREE], dict) and getattr(idb, "node_tree", None) is not None:
             try:

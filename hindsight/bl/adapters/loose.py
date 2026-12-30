@@ -12,12 +12,13 @@ from ...core.types import MISSING
 from .. import idmap, log
 from . import core, materials
 from .core import HELD, SHOWN, keep_paint, note_name, refused, set_aside, take_again
-from .idprops import _ID_EMPTY4, _ID_EMPTY5, id_props, write_id_props
+from .drivers import animated_paths
+from .idprops import _ID_EMPTY4, _ID_EMPTY5, anim_of, id_props, write_id_props
 from .keys import (
     COLL_NAMES, DNA_PREFIX, IDPROPS_KEY, INV_GROUPS, INV_LOOSE, LMAT_PREFIX, LOOSE_PREFIXES, LPROPS_PREFIX,
-    LWORLD_PREFIX, MAT_PREFIX, META_PREFIX, NG_PREFIX, SNAP_PREFIX, SYSPROPS_KEY, TEXT_PREFIX, WORLD_PREFIX, _MAT_CACHE, _TOOLS, tools)
+    LWORLD_PREFIX, MAT_PREFIX, META_PREFIX, NGA_PREFIX, NG_PREFIX, SNAP_PREFIX, SYSPROPS_KEY, TEXT_PREFIX, WORLD_PREFIX, _MAT_CACHE, _TOOLS, tools)
 from .materials import group_owner_map, material_owner_map, write_material
-from .snapdigest import state_of, take_state, _DINFO, _digest, _dna_digest, _dna_info, _heads  # noqa: F401 (tests)
+from .snapdigest import state_of, take_state, used_by_others, LAST, _DINFO, _digest, _dna_digest, _dna_info, _heads  # noqa: F401 (tests)
 
 
 LOOSE_READ_MAX = 32        # unused materials and worlds read again per operation, in turn (see forget_loose_data)
@@ -84,12 +85,12 @@ def _ids(name: str):
     return [coll[int(i)] for i in np.flatnonzero(unused & fake if name in _DATA_COLLS else unused)]
 
 
-def _loose_mats():
+def _loose_mats(other=None):
     """D151's materials and worlds: only those a fake user keeps. One without even that isn't kept: a save
     leaves it out (#104: a reopen then counted it as deleted). (#116: not in _unused, which a jump uses to
-    take away what it went back over the making of, kept or not.)"""
-    kept = lambda i: i.use_fake_user and _unused(i)
-    return [m for m in bpy.data.materials if kept(m)] + [w for w in bpy.data.worlds if kept(w)]
+    take away what it went back over the making of, kept or not.) And a material only a node or an input uses (#1132)."""
+    kept, other = lambda i: i.use_fake_user and _unused(i), used_by_others() if other is None else other
+    return [m for m in bpy.data.materials if kept(m) or m.as_pointer() in other] + [w for w in bpy.data.worlds if kept(w)]
 
 
 def _snappable(name, idb) -> bool:
@@ -350,8 +351,9 @@ def scene_loose(sc, claim=idmap.claim) -> dict:
             world = isinstance(m, bpy.types.World)
             out[(LWORLD_PREFIX if world else LMAT_PREFIX) + mu] = materials.material_record(m, suid)
             out[META_PREFIX + mu] = ["lw" if world else "lm", m.name, bool(m.use_fake_user), ""]
+            out[NGA_PREFIX + mu] = {**(anim_of(m.node_tree) if m.node_tree else {}), "own": anim_of(m)}    # #1132: as a group's (D146), and its own keys (its colour's)
             inv.append(mu)
-            p = id_props(m)
+            p = id_props(m, animated_paths(m) if m.animation_data is not None else None)
             if p is not _ID_EMPTY4 and p is not _ID_EMPTY5:
                 out[LPROPS_PREFIX + mu] = p
     for name in _PROP_COLLS:
@@ -406,6 +408,7 @@ def write_loose(path: str, v) -> None:
 _LOOSE_COLL = {"tx": "texts", "lm": "materials", "lw": "worlds", "ng": "node_groups"}
 _LOOSE_REC = {"tx": TEXT_PREFIX, "lm": LMAT_PREFIX, "lw": LWORLD_PREFIX, "ng": NG_PREFIX}
 _OWNED_REC = {"lm": MAT_PREFIX, "lw": WORLD_PREFIX}      # the same, recorded with the object or scene that uses it
+_MADE_MATS: set = set()     # materials this jump made again: datarec writes what uses them once more
 _LOOSE_GONE: dict = {}      # uid -> kind: made after the position a jump went to; removed when the jump is done
 
 
@@ -445,6 +448,7 @@ def _make_loose_again(values: dict, recorded=None) -> None:
                     idb.use_fake_user = True
                 if kind in ("lm", "lw") and v.get("tree") is not None and idb.node_tree is None:
                     idb.use_nodes = True              # Blender 4.2: a new one has no node tree
+                _MADE_MATS.update([uid] if kind == "lm" else [])
             except Exception as e:
                 refused(("loose_new", kind, str(e)), f"could not make {meta[1]} again: {e}", e)
     _snapshots_back(values, recorded)
@@ -563,9 +567,8 @@ def flush_loose_removals() -> bool:
             if kind in _OFF_SCENE and not idb.use_fake_user and (kind != "collections" or uid in COLL_NAMES):
                 continue          # D174: object data with no user isn't recorded (Blender drops it at save);
                                   # D175: nor a collection a scene held (the tree writer unlinks, never removes)
-            if kind in _LOOSE_REC and (datarec.NOT_HELD + uid in (steps := steps or datarec.group_steps(True))
-                                       or not {_LOOSE_REC[kind] + uid, _OWNED_REC.get(kind, "") + uid} & steps.keys()):
-                continue          # #892, #1131: no step could make it again
+            if kind in _LOOSE_REC and (datarec.NOT_HELD + uid in (steps := steps or datarec.group_steps(True)) or not {_LOOSE_REC[kind] + uid, _OWNED_REC.get(kind, "") + uid} & steps.keys()):
+                continue          # #892, #1131, #1132: no step could make it again
             if kind in ("actions", "lm") and ((inv := _recorded_loose()) is None or uid in inv):
                 continue          # D162: data nothing uses where the jump went (or no inventory recorded)
             if kind == "actions":
@@ -585,7 +588,7 @@ def forget_loose_data() -> None:
     with contextlib.suppress(Exception):
         if not len(bpy.data.materials) and not len(bpy.data.worlds):
             return
-        loose = _loose_mats()
+        loose = _loose_mats(LAST[0])       # (as last looked up: looking takes 7 ms with 500 materials)
         n = len(loose)
         if n <= LOOSE_READ_MAX:
             pick = loose
