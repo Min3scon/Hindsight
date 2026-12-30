@@ -86,6 +86,31 @@ def info(d):
         return mod("runtime").scrub_info(bpy.context)
 
 
+def places(d):
+    """The slider's places in order: [(ids of the steps made there, label, the place a "Back to step N" is a copy of, else None)]."""
+    rt, gt = mod("runtime"), importlib.import_module(f"{PKG}.core.globaltl")
+    with d.override():
+        if rt.use_global(bpy.context):
+            rows = [[rt.reg().histories[uid].entries[i] for _n, uid, i in g] for g in rt._groups(rt._visible_uids())]
+        else:
+            rows = [[e] for e in rt.history_of(bpy.context.active_object).entries]
+    out = []
+    for i, row in enumerate(rows):
+        back = next((b for e in row if (b := gt.back_number(e)) is not None), None)
+        at = None if back is None else sum(gt._group_key(r[0]) <= back for r in rows[:i])
+        out.append((tuple(sorted(e.seq for e in row)), row[0].meta.get("label"), at))
+    return out
+
+
+def went_after(d, had, at):
+    """Whether the change made at place at came after all the places had: those by id and name, "Back to step N", the change."""
+    now, i = places(d), info(d)
+    name = f"Back to step {at}" if at else "Back to the start"
+    d.log("places before", had, "now", now, i)
+    return (now[:len(had)] == had and [(r[1], r[2]) for r in now[len(had):-1]] == [(name, at)] and now[-1][2] is None
+            and i["pos"] == i["len"] == len(now) == len(had) + 2)
+
+
 def slider_layout(d):
     win, area, reg, ui, space = d.view3d()
     sc = mod("scrubber")

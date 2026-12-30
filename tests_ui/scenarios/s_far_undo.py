@@ -1,6 +1,7 @@
 """#755: Global history, a stroke far back (the later steps move another object), then Ctrl+Z and Ctrl+Shift+Z with real
 keys: Sculpt Mode and the ball stay, the stroke goes and comes back. The same after a normal stroke, and with the object's
-own history. Blender's undo stack is printed at every point."""
+own history. The far stroke comes after "Back to step 1", all steps before it stay, and at the end every place shows what it
+showed when it was made. Blender's undo stack is printed at every point."""
 import contextlib
 import io
 
@@ -28,9 +29,30 @@ def run(d):
     yield 0.5
     bpy.context.scene.hindsight.use_global = True
 
+    shown = {}                  # id of a step -> the ball and the place of the other object right after it
+
+    def note():
+        for i in C.places(d)[C.info(d)["pos"] - 1][0]:
+            shown.setdefault(i, (mesh_hash(ball), round(other.location.x, 4)))
+
     def strokes(n):
         for k in range(n):
             yield from C.real_stroke(d, k)
+            note()
+
+    def walk(what):
+        """Every place, back to the first and forward again. With the ball's own history the other object stands still."""
+        rows, wrong = C.places(d), []
+        every = range(1, len(rows) + 1)
+        for pos in (*reversed(every), *every):
+            with d.override():
+                rt.goto(bpy.context, pos)
+            yield 0.02
+            now, was = (mesh_hash(ball), round(other.location.x, 4)), shown.get(rows[pos - 1][0][0])
+            if was is None or now[0] != was[0] or (C.info(d)["global"] and now[1] != was[1]):
+                wrong.append((pos, rows[pos - 1], now, was))
+        d.check(what + ": every place shows what it showed", not wrong, wrong[:4])
+        d.check(what + ": the slider made and cut no step", C.places(d) == rows, C.places(d))
 
     def look(what):
         out = io.StringIO()
@@ -59,13 +81,14 @@ def run(d):
     yield 0.4
     other.location.x += 1.0
     yield 1.0
+    note()
     C.set_mode(d, "SCULPT")
     yield 0.6
     yield from strokes(1)
     yield from back_and_forth("normal stroke")
     for use_global in (True, False):
         bpy.context.scene.hindsight.use_global = use_global
-        n = C.info(d)["len"]
+        what, had = "far stroke, " + ("Global" if use_global else "own history"), C.places(d)
         C.set_mode(d, "OBJECT")
         yield 0.4
         with d.override():
@@ -76,6 +99,12 @@ def run(d):
             ball.select_set(True)
         C.set_mode(d, "SCULPT")
         yield 0.6
+        at_1 = mesh_hash(ball), round(other.location.x, 4)
         yield from C.real_stroke(d, 3)
-        d.check("the far stroke is recorded", C.info(d)["len"] == n + 1, C.info(d))
-        yield from back_and_forth("far stroke, " + ("Global" if use_global else "own history"))
+        now = C.places(d)
+        d.check(what + ": the stroke is recorded after all the others and Back to step 1", C.went_after(d, had, 1), (had, now))
+        shown.update({i: at_1 for i in now[-2][0]})
+        note()
+        yield from back_and_forth(what)
+        d.check(what + ": Ctrl+Z and redo made and cut no step", C.places(d) == now, C.places(d))
+        yield from walk(what)

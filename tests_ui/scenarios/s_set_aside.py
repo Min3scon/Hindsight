@@ -2,7 +2,7 @@
 
 case=aside    saved, saved again, three strokes, killed. Then the first save is put back under the file's name: the bar
               says that the steps are kept. Then the second one is: they are back, ahead on the slider, and the bar says
-              so before the next stroke replaces them
+              so. The next stroke goes after them, behind a "Back to step N"
 case=noundo   saved, three strokes with Blender's Global Undo off, killed; opened with it off: the strokes are played,
               the file counts as changed and the next stroke goes after them
 
@@ -19,6 +19,7 @@ import bpy
 import common as C
 import s_crash
 import s_crash_more as M
+from s_round_b_features import mesh_hash
 
 
 def _at():
@@ -75,18 +76,21 @@ def make(d, path, case):
     else:
         bpy.context.preferences.edit.use_global_undo = False
     saved = _at()
+    shapes = [mesh_hash(bpy.data.objects["Blob"])]          # at the save, and after each stroke that is not saved
     for k in range(3):
         yield from _stroke(d, k)
+        shapes.append(mesh_hash(bpy.data.objects["Blob"]))
     d.check("three strokes after the save are three steps", _at() == [saved[0] + 3] * 2 and saved[0] >= 2, (first, saved, _at()))
     with open(path + ".json", "w") as fh:
-        json.dump([first, saved], fh)
+        json.dump([first, saved, C.places(d), shapes], fh)
     yield 0.5
     d.crash_now()
 
 
 def check(d, path, case):
     with open(path + ".json") as fh:
-        first, saved = json.load(fh)
+        first, saved, made, shapes = json.load(fh)
+    made = [(tuple(ids), label, at) for ids, label, at in made]
     bar, real = [], bpy.types.WorkSpace.status_text_set
 
     def told(self, text):
@@ -110,12 +114,24 @@ def check(d, path, case):
         d.shot("back")
         words = ("3 unsaved steps", "brought back, ahead on the slider", "Save the file to keep them.")
         d.check("the steps are back, ahead of where the file was saved", _at() == [saved[0], saved[0] + 3], (saved, _at()))
+        M._activate(d, "Blob", "SCULPT")
+        d.check("they are the steps that were made, by id and name", C.places(d) == made, (made, C.places(d)))
         yield 12.0
         d.check("the bar says that they are ahead, for 15 seconds",
                 len(_seconds(bar, *words)) == 1 and _seconds(bar, *words)[0] >= 14, (_seconds(bar, *words), bar))
         yield from _stroke(d, 1)
-        d.check("the next stroke is recorded, in their place, as was said", _at() == [saved[0] + 1] * 2, (saved, _at()))
+        d.check("the next stroke is recorded after them and a Back to where the file was saved", C.went_after(d, made, saved[0]),
+                (saved, _at(), made, C.places(d)))
         d.shot("stroke")
+        ob, now, seen = bpy.data.objects["Blob"], C.places(d), []
+        shapes += [shapes[0], mesh_hash(ob)]                # the Back, the stroke
+        for pos in range(saved[0], len(now) + 1):
+            with d.override():
+                C.mod("runtime").goto(bpy.context, pos)
+            seen.append(mesh_hash(ob))
+            yield 0.05
+        d.check("each of them shows what it showed before the crash, the Back what the save showed",
+                seen == shapes and shapes[-1] != shapes[0] and C.places(d) == now, (seen, shapes, C.places(d)))
     else:
         bpy.context.preferences.edit.use_global_undo = False
         yield from _open(d, path)

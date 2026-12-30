@@ -77,7 +77,7 @@ def run(d):
     # ---------------------------------------------------------------- many later steps are kept
     for k in range(8):
         yield from C.real_stroke(d, k)
-    n = C.info(d)["len"]
+    had, newest = C.places(d), mesh_hash(a)
     with d.override():
         rt.goto(bpy.context, 1)
     yield 0.2
@@ -85,9 +85,18 @@ def run(d):
     yield from C.real_stroke(d, 1)
     yield 0.4
     d.shot("later_steps_kept")
-    d.check("a stroke with 10+ later steps is recorded after them", C.info(d)["len"] == C.info(d)["pos"] == n + 1,
-            C.info(d))
-    d.check("...and stays on the mesh", mesh_hash(a) != states[1])
+    d.check("a stroke with 10+ later steps is recorded after them and Back to step 1", len(had) > 10 and C.went_after(d, had, 1),
+            (had, C.places(d)))
+    stroke = mesh_hash(a)
+    d.check("...and stays on the mesh", stroke != states[1])
+    now, seen = C.places(d), []
+    for pos in (len(had), len(had) + 1, 4, len(now)):
+        with d.override():
+            rt.goto(bpy.context, pos)
+        seen.append(mesh_hash(a))
+        yield 0.05
+    d.check("...the newest of them, Back to step 1, a step far back and the stroke show what they showed",
+            seen == [newest, states[1], states[4], stroke] and C.places(d) == now, (seen, newest, states, stroke))
 
     # ---------------------------------------------------------------- Movie Mode
     activate(d, a, "OBJECT")
