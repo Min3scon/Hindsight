@@ -52,6 +52,9 @@ class HINDSIGHT_OT_step_forward(bpy.types.Operator):
         description="When there is no later step, run Blender's own redo instead")
 
     def execute(self, context):
+        obj = _ctx_active(context)
+        if self.native_fallback and runtime.multires.unrecorded(obj) and not runtime.undo_is_blenders(obj, +1):
+            return {'CANCELLED'}         # as in Blender: after a new stroke there is nothing to redo
         if _step(self, context, +1):
             return {'FINISHED'}
         return _fallback(self, context, +1, bpy.ops.ed.redo, "End of the history")

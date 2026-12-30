@@ -12,7 +12,7 @@ from mathutils import Vector
 
 import common as C
 
-CASES = ("iv", "iv_redo", "i", "row", "ii", "ii_redo", "iii", "three", "three_redo", "esc", "esc2", "menu")
+CASES = ("iv", "iv_redo", "i", "row", "ii", "ii_redo", "iii", "three", "three_redo", "esc", "esc2", "menu", "redo_wait", "undo_in", "jump_in")
 N = 4000
 _k = np.arange(N) + 0.5
 _z, _a = 1 - 2 * _k / N, np.pi * (1 + 5 ** 0.5) * _k
@@ -168,6 +168,19 @@ def run(d):
                 yield from is_at(case + " to the end", (3, ()), (3, 3))
             else:
                 yield from is_at(case, (1, (4, 5) if case == "ii_redo" else (4,)), (2, 2))
+        elif case in ("redo_wait", "undo_in", "jump_in"):
+            if case == "undo_in":                    # Blender's undo goes back into the visit just left
+                yield from key()
+            elif case == "jump_in":
+                yield from mode("SCULPT")
+            yield from goto(first + 1)
+            yield from strokes(*((4,) if case == "undo_in" else (4, 5)))
+            if case == "redo_wait":                  # nothing to redo after a new stroke: the key does nothing
+                yield from key(shift=True)
+            if case != "undo_in":
+                yield from key()
+            say(case + " done")
+            yield from is_at(case, (1, (4,)), (2, 2))
         elif case in ("three", "three_redo"):
             yield from strokes(4, 5, 6)
             for _ in range(3):
