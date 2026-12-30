@@ -919,8 +919,12 @@ def _write_mesh(obj, mesh, st: Body, keys, final: bool) -> None:
             is_active = bpy.context.view_layer.objects.active == obj
             if mode != "OBJECT" and is_active and IN_HANDLER[0]:
                 # Mode switches inside a frame/depsgraph handler crash Blender: defer to a timer.
-                def _later():
-                    _write_body(mesh, {*keys, "__TOPO__"}, final)       # as its Body is then
+                removed = set(st.removed)
+
+                def _later():       # as its Body is then; a whole write would take a Multires object's sculpted levels away
+                    if (body := BODIES.get(mesh)) is not None:
+                        body.removed.update(removed - body.arrays.keys())
+                    _write_body(mesh, keys, final)
                     return None
                 bpy.app.timers.register(_later, first_interval=0.0)
                 st.removed.clear()
@@ -1937,7 +1941,7 @@ def _played_multires(h, obj, st, on: bool) -> None:
         elif step := _observe(copy, st, True, "", "OBJECT", of=st.mesh_id):
             # the copy's mesh has an id of its own, and no Body: obj's goes on it, and never on obj's own mesh
             _write_mesh(copy, step.extra["of"], st.body, {d.key for d in step.deltas} | set(st.removed) if step.kind == DELTA else {"__TOPO__"}, True)
-        raw =multires._mesh_bytes(copy)
+        raw = multires._mesh_bytes(copy)
     obj_uid(obj)        # the id is its own again, not the copy's
     multires.rebase(uid, multires.pack(raw), raw)
 
