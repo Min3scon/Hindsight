@@ -2669,8 +2669,9 @@ def step_list(context, around: int = 12) -> list:
 
             def label(k):                            # one position per operation, named after what the person did
                 es = [h.entries[i] for _seq, hid, i in groups[k] if (h := _REG.histories.get(hid))]
-                if (back := next((b for e in es if (b := globaltl.back_number(e)) is not None), None)) is not None:
-                    return _back_name(sum(globaltl._group_key(_REG.histories[g[0][1]].entries[g[0][2]]) <= back for g in groups[:k]))
+                if any(globaltl.back_number(e) is not None for e in es):
+                    place = globaltl.back_place([_REG.histories[u] for u in {t[1] for g in groups for t in g}], globaltl._group_key(es[0]))
+                    return _back_name(place and sum(globaltl._group_key(_REG.histories[g[0][1]].entries[g[0][2]]) <= place for g in groups[:k]))
                 names = [e.meta.get("label", "Step") for e in es] or ["Step"]
                 return next((x for x in names if x != BACK_LABEL), names[0])
         else:
@@ -4004,8 +4005,11 @@ BACK_LABEL = globaltl.BACK_LABEL
 _BACK = [None]          # while after_recovered runs: (the name of the Back steps, place N's number, their OP_GROUP)
 
 
-def _back_name(place: int) -> str:
-    """A Back is named by its place in the list that is shown: a step keeps the number of the list it was made in."""
+def _back_name(place) -> str:
+    """A Back is named by its place in the list that is shown: a step keeps the number of the list it was made in. None: no place
+    of that list shows the same."""
+    if place is None:
+        return "Back to an earlier step"
     return f"Back to step {place}" if place else "Back to the start"
 
 

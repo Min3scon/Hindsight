@@ -429,6 +429,12 @@ def lift(ob, seed):
 def test_a_multires_sculpt_while_back_over_others():
     """The Back holds two whole meshes with all their levels: every level is compared, at every place, both ways."""
     bad = []
+
+    def seen(ob):       # in Sculpt Mode Blender gives the mesh without its levels: read with the mode left
+        if ob.mode != "SCULPT": return M.mesh_hash(ob)
+        with runtime.suspended():
+            bpy.ops.object.mode_set(mode="OBJECT"); x = M.mesh_hash(ob); bpy.ops.object.mode_set(mode="SCULPT")
+        return x
     for glob, track in ((False, True), (True, True), (False, False), (True, False)):
         for last in (base_visit, M.visit) + (lift,) * track:
             ob = M.setup(); C.scene.hindsight.use_global = glob
@@ -437,12 +443,13 @@ def test_a_multires_sculpt_while_back_over_others():
             tick(); bpy.ops.ed.undo_push(message="start"); base = info()[0]
 
             def act(do, seed):
+                if do is lift and ob.mode == "SCULPT": H.enter(ob, "OBJECT"); tick()
                 do(ob, seed); C.view_layer.update(); L.tick_like(do.__name__); tick(); bpy.ops.ed.undo_push(message=do.__name__)
-                shown.append(M.mesh_hash(ob))
+                shown.append(seen(ob))
 
             def look(p, why):
-                if info()[0] - base != p or M.mesh_hash(ob) != shown[p]:
-                    bad.append((*tag, why, p, info(), [q for q, x in enumerate(shown) if x == M.mesh_hash(ob)]))
+                if info()[0] - base != p or seen(ob) != shown[p]:
+                    bad.append((*tag, why, p, info(), [q for q, x in enumerate(shown) if x == seen(ob)]))
             act(base_visit, 1); act(M.visit, 2); act(last, 3)
             for back, more in ((1, (base_visit, M.visit)), (2, (M.visit, last))):
                 runtime.goto(C, base + back, final=True); tick(); look(back, "back")
@@ -463,12 +470,13 @@ def test_a_multires_sculpt_while_back_over_others():
 
 
 def test_a_back_is_named_by_its_place_in_the_list_shown():
-    """Made in one list, read in the other: the row's number is the place the row goes to. The recorded step stays as it is."""
-    for made_in in (True, False):
+    """Made in one list, read in the other: the row's number is the place that shows the same, no number where none does.
+    The recorded step stays as it is."""
+    for made_in, order, far in [(g, *x) for g in (True, False) for x in ((("KB", "KB", "KA", "KA", "KB", "KA"), 2), (("KB", "KA", "KB", "KA"), 1))]:
         Play(made_in)
-        for n in ("KB", "KB", "KA", "KA", "KB", "KA"): move(n, 1); C.view_layer.update(); L.tick_like("move"); tick()
+        for n in order: move(n, 1); C.view_layer.update(); L.tick_like("move"); tick()
         pick("KA"); tick()
-        runtime.goto(C, info()[0] - 2, final=True); tick()
+        runtime.goto(C, info()[0] - far, final=True); tick()
         move("KA", 2); C.view_layer.update(); L.tick_like("move"); tick()
         was, seen = steps(), set()
         for glob in (True, False):
@@ -478,10 +486,16 @@ def test_a_back_is_named_by_its_place_in_the_list_shown():
             assert len(backs) == 1, (made_in, glob, rows)
             for pos, name in backs.items():
                 runtime.goto(C, pos, final=True); tick(); shown = scene()
+                seen.add(name)
+                if name == "Back to an earlier step":
+                    for p in range(pos):
+                        runtime.goto(C, p, final=True); tick()
+                        assert scene() != shown, (made_in, glob, "no number, but place", p, "shows the same", rows)
+                    assert glob and not made_in and far == 2, (made_in, glob, "no number", rows)
+                    continue
                 n = 0 if name == "Back to the start" else int(name.rsplit(" ", 1)[1])
                 runtime.goto(C, n, final=True); tick()
                 assert scene() == shown and n < pos, (made_in, glob, name, "goes to another place", rows)
-                seen.add(name)
         assert len(seen) == 2 and steps() == was, (made_in, seen, "the lists have to differ, the steps not")
 
 

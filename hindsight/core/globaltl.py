@@ -41,6 +41,21 @@ def cursor_at(h, number, end=None) -> int:
     return sum(_group_key(e) <= number for e in h.entries[:end])
 
 
+def back_place(hists, key):
+    """The number of the earlier place that shows what the list of hists shows right after the operation key, a Back. None: no
+    place does (made in one object's list, others have gone on since)."""
+    lo, hi = 0, key
+    for h in hists:
+        c = cursor_at(h, key)
+        while c and (back := back_number(h.entries[c - 1])) is not None:
+            c = cursor_at(h, back, c - 1)
+        if c:
+            lo = max(lo, _group_key(h.entries[c - 1]))
+        if c < len(h.entries):
+            hi = min(hi, _group_key(h.entries[c]))
+    return lo if lo < hi else None
+
+
 def beside(h, redo: bool) -> list:
     """(index, inverse) of the steps Blender's undo or redo may have crossed from here, the likely one first. A Back stands where N
     does: an undo there goes on from N, and a redo at N comes to the change after a Back to it."""

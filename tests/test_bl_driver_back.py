@@ -263,6 +263,45 @@ def right(what):
     assert not bad, f"{len(bad)}:\n" + "\n".join(bad)
 
 
+def test_a_driver_that_a_later_step_broke_works_before_it():
+    """Broken by a step, a change made while the slider is back before and after that step: at every place and frame the driver works
+    or not as it did there."""
+    bad = []
+    for glob in (False, True):
+        for back in (1, 3):
+            H.fresh(); bpy.ops.mesh.primitive_cube_add(); box = C.object; C.scene.hindsight.use_global = glob
+            c = box.driver_add("scale", 2).driver; c.expression = "0.5 + frame / 100"
+            prefs.FORCE["record_scope"] = "EVERYTHING"; datarec.set_tracked(box, True)
+
+            def tick():
+                C.view_layer.update(); runtime._tick_once(); datarec.tick(); C.view_layer.update()
+
+            def info(): return runtime.scrub_info(C) or {"pos": 0, "len": 0}
+
+            def act(do):
+                do(); tick(); datarec.finish_operation("Act"); tick(); works.append(box.animation_data.drivers[0].driver.expression.startswith("0.5"))
+
+            def shift(): box.location.x += 1
+
+            def spoil(): box.animation_data.drivers[0].driver.expression = "nothing_of_this_name + 1"
+            tick(); tick(); base, works = info()["pos"], [True]
+            for do in (shift, shift, spoil, shift): act(do)
+            runtime.goto(C, info()["pos"] - back, final=True); tick()
+            works.append(works[4 - back]); act(shift)
+            assert info()["len"] - base == len(works) - 1 == 6 and works == [True, True, True, False, False, back == 3, back == 3], (glob, back, info(), works)
+            for f in (5, 16, 1):
+                C.scene.frame_set(f); tick()
+                for p in (*range(6, -1, -1), *range(7), 3, 2, 4, 2, 5, 3):
+                    runtime.goto(C, base + p, final=True)
+                    for when in ("at once", "later"):
+                        d, z = box.animation_data.drivers[0].driver, box.evaluated_get(C.evaluated_depsgraph_get()).scale[2]
+                        if d.expression.startswith("0.5") != works[p] or works[p] and (not d.is_valid or abs(z - 0.5 - f / 100) > 1e-4):
+                            bad.append((glob, back, f, p, when, d.expression[:9], d.is_valid, round(z, 3)))
+                        tick()
+    print("BAD", len(bad), *bad[:8], sep="\n  ")
+    assert not bad, bad[:3]
+
+
 def test_a_driver_that_is_the_last_step():
     right("fewest")
 
@@ -432,7 +471,7 @@ if __name__ == "__main__":
             print("RESULT", "WRONG" if wrong else "right", label, *[w[:260] for w in wrong[:4]], sep=" | ", flush=True)
         sys.stdout.flush()
         os._exit(0)
-    for test in (test_a_driver_that_is_the_last_step, test_a_driver_changed_muted_and_removed,
+    for test in (test_a_driver_that_a_later_step_broke_works_before_it, test_a_driver_that_is_the_last_step, test_a_driver_changed_muted_and_removed,
                  test_a_driver_on_a_keyed_channel, test_a_driver_whose_source_is_deleted,
                  test_a_step_from_before_681_is_not_cut, test_a_step_from_before_681_leaves_a_hidden_object_as_driven,
                  test_a_modifier_with_a_keyframe_keeps_what_its_driver_left,
