@@ -2,8 +2,8 @@
 import os, sys; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import contextlib
 import tempfile
-import bmesh
 import bpy
+import bmesh
 import tests.harness as H
 from hindsight.bl import datarec, idmap, prefs, runtime, warnings
 
@@ -272,6 +272,8 @@ def undone_after(names, mode):
     first = nothing_seen(names)
     far, was = cursors(names), ids()
     with real_undo():
+        push = datarec.push_undo            # a text says which side of the jump Blender stands on
+        datarec.push_undo = lambda message="": (bpy.data.texts.new("jump"), push(message))[1]
         go("E", first)
         near = cursors(names)
         assert all(n < f for n, f in zip(near, far)) and z("b") == 0.0, (near, far, z("b"))
@@ -294,12 +296,18 @@ def undone_after(names, mode):
         assert cursors(names) == near, ("stroke", cursors(names), near)
         steps = ids()
         assert was <= steps, "a step was cut"
-        way = [("undo", near)] * (1 if mode == "OBJECT" else 2) + [("undo", far)]
-        way += [("redo", near)] * len(way)
-        for i, (back, want) in enumerate(way + way):
+
+        def step(back):
             blenders(back)
-            got = cursors(names)
-            assert (got, z("b"), was <= ids()) == (want, 0.0, True), (names, mode, i, back, "stand at", got, "not", want, z("b"))
+            got, want = cursors(names), near if "jump" in bpy.data.texts else far
+            assert (got, z("b"), was <= ids()) == (want, 0.0, True), (names, mode, back, "stand at", got, "not", want, z("b"))
+        n = 0
+        while "jump" in bpy.data.texts:
+            step("undo")
+            n += 1
+        assert n > 1, "the first Ctrl+Z takes the stroke alone"
+        for back in ["redo"] * n + ["undo"] * n + ["redo"] * n:
+            step(back)
         bpy.ops.object.mode_set(mode="OBJECT")
     tick()
     put("E", 0.7)                       # and they go on working there
