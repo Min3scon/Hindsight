@@ -340,7 +340,8 @@ def ids_in_use() -> set:
         used.update(idmap._owner)
     if _TRACK["mode"] in TRACK_MODES:
         used.add(_TRACK["uid"])
-    return used
+    # and the mesh each of them uses: its Body is kept under that id (without it the next stroke has nothing to be compared with)
+    return used | {m for u in used & _STATES.keys() for m in (_STATES[u].mesh, _STATES[u].mesh_id) if m}
 
 
 def drop_unused_uids() -> int:
@@ -1933,9 +1934,10 @@ def _played_multires(h, obj, st, on: bool) -> None:
         multires.restore(copy, last_step.after.arrays[multires.MR_KEY] if last is not None else multires._BASE[uid][1])
         if on:
             _read_back(copy, st)
-        elif step := _observe(copy, st, True, "", "OBJECT"):
-            _revert(copy, st, step)
-        raw = multires._mesh_bytes(copy)
+        elif step := _observe(copy, st, True, "", "OBJECT", of=st.mesh_id):
+            # the copy's mesh has an id of its own, and no Body: obj's goes on it, and never on obj's own mesh
+            _write_mesh(copy, step.extra["of"], st.body, {d.key for d in step.deltas} | set(st.removed) if step.kind == DELTA else {"__TOPO__"}, True)
+        raw =multires._mesh_bytes(copy)
     obj_uid(obj)        # the id is its own again, not the copy's
     multires.rebase(uid, multires.pack(raw), raw)
 
