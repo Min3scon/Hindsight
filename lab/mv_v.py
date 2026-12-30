@@ -5,6 +5,8 @@ t = open(f, encoding="utf-8").read()
 def put(t, a, b): assert t.count(a) == 1, (t.count(a), a); return t.replace(a, b)
 if v == "old":
     t = put(open(os.environ["HS_BASE"] + "/hindsight/bl/datarec.py", encoding="utf-8").read(), "now, wrote=True)", "now, other=True)")
+if v == "nowait":
+    t = put(t, "    was = repr(a)\n    return path", "    return False\n    return path")
 if v == "rec":
     t = put(t, "if k in wrote and (k[0] in failed or k[1]", "if k in wrote and (k[0] in failed or type(a) is dict and k[1]")
 if os.environ.get("TRACE"):

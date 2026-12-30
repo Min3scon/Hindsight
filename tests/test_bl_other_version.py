@@ -90,7 +90,64 @@ def test_a_change_without_hindsight_is_a_step():
         assert shown() == (0.0, 50.0, 0.0), shown()
 
 
+# What the slider may not take for Blender's own (in 4.2 the file is of the same version, elsewhere of another)
+def test_a_change_just_before_a_slider_move_is_recorded():
+    open_file(copied())
+    n, paint = len(steps()), bpy.data.materials["Paint"]
+    paint.diffuse_color = (0.0, 0.9, 0.0, 1.0)      # (no timer between)
+    runtime.goto(bpy.context, 0)
+    tick()
+    assert len(steps()) > n, "the change is lost"
+    seen = set()
+    for q in range(runtime.scrub_info(bpy.context)["len"] + 1):
+        runtime.goto(bpy.context, q)
+        tick()
+        seen.add(shown()[0])
+    assert 0.9 in seen, seen
+    walk()
+
+
+def driven(idb, path, text, source=None):
+    f = idb.driver_add(path)
+    if source:
+        v = f.driver.variables.new()
+        v.name, v.type = "far", "TRANSFORMS"
+        v.targets[0].id, v.targets[0].transform_type = source, "LOC_X"
+    f.driver.expression = text
+    tick()
+
+
+def rough():
+    return next(n for n in bpy.data.materials["Paint"].node_tree.nodes if n.type == "BSDF_PRINCIPLED").inputs["Roughness"]
+
+
+def test_a_driver_that_writes_makes_no_step_and_stays():
+    open_file(copied())
+    driven(rough(), "default_value", "0.4")
+    driven(bpy.data.lights["Its light"], "energy", "20 + 2")
+    walk()
+    assert abs(rough().default_value - 0.4) < 1e-5 and bpy.data.lights["Its light"].energy == 22.0, (rough().default_value, shown())
+
+
+def test_a_driver_whose_source_comes_back_plays_again():
+    open_file(copied())
+    bpy.data.objects["Sun"].location.x = 5.0
+    tick()
+    driven(rough(), "default_value", "far * 0.125", bpy.data.objects["Sun"])
+    driven(bpy.data.lights["Its light"], "energy", "far * 2", bpy.data.objects["Sun"])
+    there = runtime.scrub_info(bpy.context)["len"]
+    bpy.data.objects.remove(bpy.data.objects["Sun"])
+    tick()
+    for _ in range(2):
+        walk()
+        runtime.goto(bpy.context, there)
+        tick()
+        assert abs(rough().default_value - 0.625) < 1e-5 and bpy.data.lights["Its light"].energy == 10.0, (rough().default_value, shown())
+
+
 if __name__ == "__main__":
-    for t in (test_a_file_as_it_was_saved_gets_no_step, test_a_change_without_hindsight_is_a_step):
+    for t in (test_a_file_as_it_was_saved_gets_no_step, test_a_change_without_hindsight_is_a_step,
+              test_a_change_just_before_a_slider_move_is_recorded, test_a_driver_that_writes_makes_no_step_and_stays,
+              test_a_driver_whose_source_comes_back_plays_again):
         H.run(t)
     H.finish()
