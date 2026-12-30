@@ -2140,11 +2140,12 @@ def _jump(h, pos: int, final: bool, acc: dict | None, at: dict) -> dict:
     # out of Edit Mode before the lists: leaving it makes a shape key again that the list took away (#987)
     objs = {m: ob for m in states if (ob := find_object(m)) is not None}
     editors = [e for m, ob in objs.items() if ob.type == "MESH" and idmap.uid_of(ob.data) in shapes and (e := _leave_edit(ob))]
-    fps = [m for m, ob in objs.items() if pushing and ob.mode == "OBJECT" and ob.type == "MESH" and m in datarec.tracked_uids()
-           and idmap.uid_of(ob.data) in shapes]
-    for m in fps:
-        if m not in meshes and (not ids or objs[m].session_uid in ids):
-            meshes[m] = [mesh_fingerprint(objs[m]), None, objs[m].data.name]     # D205: the mesh written
+    for me in [x for u in shapes if isinstance(x := idmap.find(u), bpy.types.Mesh)] if pushing else ():
+        # all its users, before the jump's first write of it: noted at each one's own move it is a shape on the way
+        for ob in objs.values() if me.users == 1 else bpy.data.user_map(subset={me}, value_types={"OBJECT"}).get(me, ()):
+            if ob.data == me and ob.mode == "OBJECT" and (m := obj_uid(ob)) in datarec.tracked_uids() and m not in meshes and (
+                    not ids or ob.session_uid in ids):
+                meshes[m] = [mesh_fingerprint(ob), None, me.name]       # D205: the mesh written
     swaps = []
     for target, keys in changes.items():
         ob = _find_any(target)
@@ -2183,10 +2184,6 @@ def _jump(h, pos: int, final: bool, acc: dict | None, at: dict) -> dict:
         if ob.type == "MESH" and ob.data is not None:
             datarec._MESH_OF[obj_uid(ob)] = ob.data.as_pointer()
             _after_mesh_write(ob, True)
-    if not ids:
-        for m in fps:
-            if m in meshes and (ob := find_object(m)) is not None:
-                meshes[m][1] = mesh_fingerprint(ob)
     for editor in editors:
         with suspended(), bpy.context.temp_override(object=editor, active_object=editor):
             bpy.ops.object.mode_set(mode="EDIT")
@@ -2257,9 +2254,7 @@ def push_drag(context) -> None:
         return
     held = _leave_edit_for_push(context, True)
     if context.mode == "OBJECT" and datarec.push_undo():
-        obs = {u: find_object(u) for u in d["meshes"]}
-        datarec.note_jump(d["hists"], d["pre"], _recorded_values(), {
-            u: [m[0], mesh_fingerprint(obs[u], me=datarec._written(obs[u], m[2:])), *m[2:]] for u, m in d["meshes"].items() if obs[u]})
+        datarec.note_jump(d["hists"], d["pre"], _recorded_values(), d["meshes"])
     _reenter_edit(context, held)
 
 

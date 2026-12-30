@@ -2328,13 +2328,15 @@ def mark_changed() -> None:
 def note_jump(hists: dict, values_before: dict, values_after: dict, meshes: dict | None = None, movie=None) -> None:
     """Remember a jump that was pushed onto Blender's undo stack (see on_undo). hists: history uid
     -> [cursor before, cursor after, length] for every history the jump moved; meshes: object uid ->
-    [mesh fingerprint before, after] for every recorded mesh it wrote. Jumps undone in Blender and
+    [mesh fingerprint before, None, mesh name] for every recorded mesh it wrote; after is read here, now it is done. Jumps undone in Blender and
     not redone are dropped: a new jump starts a new line of redo. movie: of Create time lapse, whose frames move the
     cursors on without a jump of their own (they needn't be where it left them): movie.lapse_mark before and after."""
     drop_undone_jumps()
-    of = _rt().reg().histories
+    rt = _rt()
+    of = rt.reg().histories
+    meshes = {u: [m[0], rt.mesh_fingerprint(ob, me=_written(ob, m[2:])) if (ob := rt.find_object(u)) else None, *m[2:]] for u, m in (meshes or {}).items()}
     _JUMPS.append({"hists": {k: [*v[:2], _steps(of.get(k))] for k, v in hists.items()}, "vb": values_before,
-                   "va": values_after, "meshes": dict(meshes or {}), "undone": False, "movie": movie})
+                   "va": values_after, "meshes": meshes, "undone": False, "movie": movie})
     del _JUMPS[:-_jumps_max()]
 
 

@@ -321,7 +321,7 @@ def _emulate_blender_undo(group, direction):
         saved.update(_saved_states(h))
         at[h.uid] = h.cursor
     for _seq, h, i in (steps[::-1] if direction == "undo" else steps):
-        runtime._goto_history(h, i if direction == "undo" else i + 1, True)
+        runtime.goto_exact({h.uid: i if direction == "undo" else i + 1}, True)     # this operation's own steps, no kin
     for _seq, h, _i in steps:
         h.cursor = at[h.uid]
     _restore_states(saved)

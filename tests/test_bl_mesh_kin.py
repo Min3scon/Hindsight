@@ -241,9 +241,33 @@ def test_blenders_undo_of_such_a_jump():
         datarec.push_undo, datarec.PUSH_IN_BACKGROUND[0] = push, False
 
 
+def test_a_stroke_undone_after_a_jump_that_changed_nothing():
+    """The shape is the same at both ends of the jump: Ctrl+Z of C's stroke after it isn't taken for the jump's."""
+    start(E="b", B="b", C="c")
+    alone("E", 0.5)
+    alone("B", 0.0)
+    push = datarec.push_undo
+    datarec.push_undo, datarec.PUSH_IN_BACKGROUND[0] = lambda message="": bool(bpy.ops.ed.undo_push(message=message)), True
+    try:
+        bpy.ops.ed.undo_push(message="before")
+        go("E", len(hist("E").entries) - 1)
+        back = {n: hist(n).cursor for n in "EB"}
+        assert all(back[n] == len(hist(n).entries) - 1 for n in "EB") and z("b") == 0.0, (back, z("b"))
+        put("C", 0.3)
+        bpy.ops.ed.undo_push(message="stroke")
+        was, top = ids(), hist("C").cursor
+        bpy.ops.ed.undo()
+        tick()
+        assert ids() == was and z("c") == 0.0 and z("b") == 0.0, (z("c"), z("b"))
+        assert ({n: hist(n).cursor for n in "EB"}, hist("C").cursor) == (back, top - 1), (back, top, [hist(n).cursor for n in "EBC"])
+    finally:
+        datarec.push_undo, datarec.PUSH_IN_BACKGROUND[0] = push, False
+
+
 if __name__ == "__main__":
     for t in (test_every_place_of_both, test_both_go_to_the_same_time, test_a_stroke_on_the_other_one_while_both_are_back,
               test_a_chain_and_a_history_without_steps_of_the_mesh, test_movie_mode_takes_both,
-              test_saved_in_the_middle_and_opened, test_blenders_undo_of_such_a_jump):
+              test_saved_in_the_middle_and_opened, test_blenders_undo_of_such_a_jump,
+              test_a_stroke_undone_after_a_jump_that_changed_nothing):
         H.run(t)
     H.finish()
