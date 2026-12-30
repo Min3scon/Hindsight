@@ -356,7 +356,7 @@ def test_a_history_that_is_off_stays_where_it_is():
     h = runtime.history_of(ob)
     h.goto(1, {h.uid: runtime.ensure_state(ob)})
     with runtime.suspended():
-        runtime._write_state(ob, runtime.ensure_state(ob), {d.key for d in h.step(1).deltas})
+        runtime._write_body(runtime.ensure_state(ob).mesh_id, {d.key for d in h.step(1).deltas})
     H.fake_stroke(ob, 700, n=60)
     assert runtime.commit(ob) is not None
     assert (h.cursor, len(h.entries)) == (14, 14), (h.cursor, len(h.entries))

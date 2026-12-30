@@ -64,10 +64,10 @@ class Play:
         self.want[info()[0]] = scene()
 
     def on(self, kind, i=0, name="KA"):
-        """The act, and what every act must do: no older step goes or changes, one new place, or two after going back and for a mesh of its own (own list): the first shows what was there."""
+        """The act, and what every act must do: no older step goes or changes, one new place, or two after going back: the first shows what was there."""
         pre, was, (p, n) = scene(), steps(), info()
         self.act(kind, i, name)
-        two = p < n or kind is own_mesh and not C.scene.hindsight.use_global
+        two = p < n
         if info() != (n + 1 + two,) * 2: self.bad.append(f"{kind} {name}: {p} of {n} became {info()}")
         if two: self.want[n + 1] = pre
         if [e for e in was if steps().get(e) != was[e]]: self.bad.append(f"{kind} {name}: an older step went or changed")
