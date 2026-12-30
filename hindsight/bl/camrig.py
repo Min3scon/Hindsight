@@ -414,15 +414,14 @@ def _history_extents(ob, uid, bases, tans):
     h = runtime.history_of(ob) if uid is not None else None
     if h is None or not h.entries:
         return None
-    st = runtime._STATES.get(uid) or runtime.ensure_state(ob)
-    others, kin = runtime.framed_lists(h, st)
-    sig = (len(h.entries), h.entries[0].seq, h.entries[-1].seq, others,
+    sig = (len(h.entries), h.entries[0].seq, h.entries[-1].seq,
            np.asarray(bases, np.float64).tobytes(), np.asarray(tans, np.float64).tobytes())
     hit = _PAST.get((h.uid, uid))
     if hit is None or hit[0] != sig:
+        st = runtime._STATES.get(uid) or runtime.ensure_state(ob)
         ext = None
         if st is not None and st.counts:
-            ext = framing.history_extents_multi(h, st, uid, bases, tans, kin=kin)
+            ext = framing.history_extents_multi(h, st, uid, bases, tans)
             pos = st.light.get(POSITION_KEY)
             here = framing.extents_multi(pos, bases, tans) if pos is not None else None
             if ext is None or here is None:
@@ -708,11 +707,10 @@ def _measure_deformed(ob, ev, bs, local_basis, tx, ty):
     st = runtime._STATES.get(uid) or runtime.ensure_state(ob)
     if st is None or not st.counts:
         return None
-    others, kin = runtime.framed_lists(h, st)
-    sig = (len(h.entries), h.entries[0].seq, h.entries[-1].seq, h.cursor, others)
+    sig = (len(h.entries), h.entries[0].seq, h.entries[-1].seq, h.cursor)
     hit = _REACH.get((h.uid, uid))
     if hit is None or hit[0] != sig:
-        hit = _REACH[(h.uid, uid)] = (sig, framing.history_vertex_reach(h, st, uid, kin))
+        hit = _REACH[(h.uid, uid)] = (sig, framing.history_vertex_reach(h, st, uid))
     rho = hit[1]
     pos0 = st.light.get(POSITION_KEY)
     if rho is None or pos0 is None or len(rho) != len(bs) or pos0.size != bs.size:
@@ -1099,9 +1097,9 @@ def _at_every_step(measure) -> bool:
                 if (sc.frame_current, sc.frame_subframe) != frame_was:
                     sc.frame_set(frame_was[0], subframe=frame_was[1])
                 runtime.global_goto(ctx, here, False)
-                # cursors the timeline can't name: as they were, all at once
-                if off := {h.uid: was[h.uid] for h in runtime.reg().histories.values() if h.cursor != was.get(h.uid, h.cursor)}:
-                    runtime.goto_exact(off, False)
+                for h in runtime.reg().histories.values():     # a cursor the timeline can't name: as it was
+                    if h.cursor != was.get(h.uid, h.cursor):
+                        runtime._goto_history(h, was[h.uid], False)
             finally:
                 bpy.app.handlers.frame_change_post.remove(seen)
                 runtime.goto._movie = movie

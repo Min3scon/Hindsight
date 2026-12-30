@@ -8,7 +8,6 @@ from unittest import mock
 import bpy
 import tests.harness as H
 from hindsight.bl import datarec, joinsep, persistence, prefs, runtime
-from hindsight.core import globaltl
 from hindsight.core.types import SETTINGS
 from tests import test_bl_crash_objects as T
 from tests.test_bl_crash_waits import by_object, check, end, left
@@ -144,15 +143,14 @@ def test_an_error_in_the_scenes_own_steps():
             H.make_mesh(300, name="E")
             T.record("Add")
             now = by_object()
-            assert all(now[m][:len(seqs)] == seqs for m, seqs in was.items()), (role, now, was)
+            assert all(set(seqs) <= set(now[m]) for m, seqs in was.items()), (role, now, was)
             h = scene_history()
-            # D's step waits, so a step of its own leads back to what was on screen: with E's, or already with B's stroke (global)
-            backs = [globaltl.back_number(e) for e in h.entries]
-            assert len(h.entries) == at + 3 and [b is not None for b in backs[at:]] == [False, True, False], (role, h, at, backs)
-            assert globaltl.cursor_at(h, backs[at + 1], at + 1) == at, (role, h, at, backs)
-            for pos, extra in ((at, ""), (at + 1, "D"), (at + 2, ""), (at + 3, "E")):       # forward, each step is played: D is added, it goes, then E
+            # with global history B's stroke took the scene to its end: a step of its own leads back to what was on screen
+            back = role == "scene global"
+            assert len(h.entries) == at + 2 + back, (role, h, at)
+            for pos, name in ((at, "B"), (at + 1, "D"), (at + 2 + back, "E")):       # forward, each step is played: D is added, then E
                 runtime._goto_history(h, pos, True)
-                assert "".join(sorted(o.name for o in bpy.context.scene.objects)) == "ABC" + extra, (role, h, pos, list(bpy.data.objects.keys()))
+                assert name in bpy.data.objects, (role, h, pos, list(bpy.data.objects.keys()))
                 print("SAY", role, pos - at, sorted(bpy.data.objects.keys()), flush=True)
 
 

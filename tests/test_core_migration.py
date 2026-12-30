@@ -15,7 +15,6 @@ import numpy as np
 from hindsight.core import delta, persist, step as stepmod
 from hindsight.core.history import MeshState
 from hindsight.core.types import ADD, DELTA, Entry, Step
-from tests.by_hand import goto
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 FIX = os.path.join(HERE, "fixtures")
@@ -53,7 +52,7 @@ def check_all_positions(reg, label, extra=None):
         rnd.shuffle(order)
         obj = h.members[0]                       # steps are keyed by the object, not the history
         for pos in order + [n]:
-            goto(h, pos, {obj: ms})
+            h.goto(pos, {obj: ms})
             want = (extra or {}).get(uid) if pos == n and extra else expected(uid, pos)
             assert same(ms, want), (label, uid, pos)
 

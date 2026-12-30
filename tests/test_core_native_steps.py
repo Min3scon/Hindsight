@@ -15,7 +15,6 @@ damaged blobs. apply_steps itself is also fed hostile input directly (any thread
 import os, sys; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import tests.runner as R
 import json
-import re
 import struct
 import subprocess
 
@@ -30,7 +29,6 @@ from hindsight.core.types import (                              # noqa: E402
     ADD, CHANNEL_TYPES, DATA, DELTA, MISSING, POSITION_KEY, TOPO, XOR,
     ChannelDelta, DataChange, Entry, Snapshot, Step, key_dtype, key_width, make_key,
 )
-from tests.by_hand import goto
 
 LIB = native.ENGINE
 KEYS = [make_key(f"c_{t.lower()}", "POINT", t) for t in CHANNEL_TYPES]
@@ -230,19 +228,14 @@ def run_twins(entries, start, cursor, plan, label):
     for step_no, pos in enumerate(plan):
         res = []
         for name, cls, h, states in twins:
-            o = outcome(lambda: goto(h, pos, states))
+            o = outcome(lambda: h.goto(pos, states))
             res.append((name, o, h.cursor, state_key(states)))
         ref = res[-1]
         if ref[1][0] == "err" and all(r[1][0] == "ok" and r[2] != pos for r in res[:-1]):
             for r, (name, cls, h, states) in zip(res[:-1], twins):
                 assert r[3] == ref[3], (label, step_no, pos, name, "state differs")
-                i = r[2] if pos > r[2] else r[2] - 1
-                e = h.entries[i]
-                # by_hand guesses the mesh of each step: one that moves a point the mesh doesn't have is a wall there (_ready)
-                too_big = (ref[1][1] == "ValueError" and re.search(r"index \d+ out of range", ref[1][2]) and e.stamp and h.step(i) is not None
-                           and not h._ready(i, h.step(i), pos > i, {e.of: states[e.target].body}))
-                assert e.sound is False or too_big, (label, step_no, pos, name, r[2], ref[1])
-                goto(h, cursor, states)
+                assert h.entries[r[2] if pos > r[2] else r[2] - 1].sound is False, (label, step_no, pos, name, r[2])
+                h.goto(cursor, states)
                 assert state_key(states) == state_key(twin(entries, start, cursor, cls)[1]), (label, name, "way back")
             return twins
         for r in res[:-1]:
@@ -283,10 +276,10 @@ def test_ends_are_exact():
     for seed in range(4):
         entries, start, cur = build(50 + seed, n_steps=200, n=2000, targets=("A",), mix=False)
         h, states = twin(entries, start, 0)
-        goto(h, len(entries), states)
+        h.goto(len(entries), states)
         for k, v in cur["A"].items():
             assert states["A"].arrays[k].tobytes() == v.tobytes(), (seed, k)
-        goto(h, 0, states)
+        h.goto(0, states)
         for k, v in start["A"].arrays.items():
             assert states["A"].arrays[k].tobytes() == v.tobytes(), (seed, k)
         run_twins(entries, start, 0, [200, 0, 137, 3, 200, 199, 0], f"plain {seed}")
@@ -424,7 +417,7 @@ def test_empty_records_count_as_changed():
         entries.append(Entry(blob=stepmod.step_to_bytes(st, "zstd"), meta=st.meta()))
     run_twins(entries, start, 0, [6, 0, 4, 3, 2, 6], "empty record")
     h, states = twin(entries, start, 0)
-    assert set(goto(h, 6, states)["A"]) == {KEYS[0], KEYS[4]}
+    assert set(h.goto(6, states)["A"]) == {KEYS[0], KEYS[4]}
 
 
 def test_hostile_calls():
@@ -505,7 +498,7 @@ def test_hostile_calls():
             stp = stepmod.step_from_bytes(b)
             hh = RefHistory("A")
             hh.entries = [Entry(stp)]
-            goto(hh, 1, {stp.target: MeshState({"POINT": 1000}, ref)})   # the header may name another
+            hh.goto(1, {stp.target: MeshState({"POINT": 1000}, ref)})   # the header may name another
             assert a[key].tobytes() == ref[key].tobytes(), (stp.deltas, b[:80])
             agree += 1
         else:
