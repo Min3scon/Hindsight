@@ -702,6 +702,23 @@ def test_the_slider_changes_between_two_multires_objects():
     print("PASS test_the_slider_changes_between_two_multires_objects")
 
 
+def test_an_empty_layer_is_no_change():
+    """#1144: the undone first stroke with a mask or face set leaves its layer behind with nothing in it."""
+    ob = setup()
+    raw = multires._mesh_bytes(ob)
+    base = (multires.hash_of(raw), multires.pack(raw))
+    now = lambda: multires.differs(ob, multires._mesh_bytes(ob), base)
+    for name, kind, where, empty, full in ((".sculpt_face_set", "INT", "FACE", 1, 2), (".hide_poly", "BOOLEAN", "FACE", False, True)):
+        a = ob.data.attributes.new(name, kind, where)
+        a.data.foreach_set("value", [empty] * len(a.data))
+        assert not now(), name + ": an empty layer counts as a change"
+        a = ob.data.attributes[name]
+        a.data[3].value = full
+        assert now(), name + ": one face of the layer is not seen"
+        ob.data.attributes.remove(ob.data.attributes[name])
+    print("PASS test_an_empty_layer_is_no_change")
+
+
 def test_digest_tells_two_materials_apart():
     """Two slots exchanged are a change; either material written under another address is none."""
     H.fresh()
@@ -743,7 +760,7 @@ if __name__ == "__main__":
               test_record_everything_takes_no_mesh_step_after_a_visit, test_record_everything_keeps_an_object_mode_change,
               test_a_jump_ends_before_a_damaged_multires_step,
               test_a_long_jump_restores_one_snapshot, test_jumps_in_sculpt_mode_over_an_object_mode_change,
-              test_sculpt_mode_the_slider_entered_is_left, test_the_slider_changes_between_two_multires_objects):
+              test_an_empty_layer_is_no_change, test_sculpt_mode_the_slider_entered_is_left, test_the_slider_changes_between_two_multires_objects):
         H.run(t)
     prefs.FORCE["record_multires"] = None
     H.finish()

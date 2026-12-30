@@ -20,6 +20,8 @@ import os
 import tempfile
 
 import bpy
+import collections
+
 import numpy as np
 
 from ..core import codec
@@ -276,13 +278,32 @@ def hash_of(raw: bytes, into: list | None = None) -> bytes:
 _TAKEN: set = set()       # uids with a stroke of the running visit that Ctrl+Z took back: redo is Blender's
 
 
-def differs(obj, raw: bytes, base) -> bool:
+def _no_empty(a: list, b: list, white: bool) -> list:
+    """a's raw blocks without those b has none of, as far as they hold a layer's default: an undone first stroke
+    leaves its layer behind, empty (mask and hidden 0, face sets 1, with their names; white: a colour layer too)."""
+    more = collections.Counter(map(len, a))
+    more.subtract(collections.Counter(map(len, b)))
+    names = (b".sculpt_face_set", b".sculpt_mask", b".hide_vert", b".hide_edge", b".hide_poly")
+    out = []
+    for k in reversed(a):
+        w = k[:len(k) // 4 * 4].view(np.uint32) if more[len(k)] > 0 else k[:0]
+        if len(k) and more[len(k)] > 0 and (
+                not k.any() or k.tobytes().rstrip(b"\0") in names or len(k) % 4 == 0 and (
+                    (w == 1).all() or white and ((w == 0x3F800000).all() or (w == 0xFFFFFFFF).all()))):
+            more[len(k)] -= 1
+        else:
+            out.append(k)
+    return out[::-1]
+
+
+def differs(obj, raw: bytes, base, white: bool = False) -> bool:
     """Is raw another mesh than base (_BASE)? Blender computes every displacement anew from the points after a stroke is
     undone or ended with Escape, so floats off by its rounding (seen: 3.6e-7 on a sphere of radius 1) are the same."""
     now, was = [], []
     if hash_of(raw, now) == base[0]:
         return False
     hash_of(unpack(base[1]), was)
+    now, was = _no_empty(now, was, white), _no_empty(was, now, white)
     odd = lambda a: [k.tobytes() for k in a if len(k) % 4]           # flags: never floats
     if not now or [len(a) for a in now] != [len(a) for a in was] or odd(now) != odd(was):
         return True
@@ -307,7 +328,7 @@ def unrecorded(obj) -> bool:
     sculpt session alone until they are flushed."""
     from . import runtime
     return (visiting(obj) and not runtime.stroke_running() and runtime._flush_dyntopo(obj)
-            and differs(obj, _mesh_bytes(obj), _BASE[runtime.obj_uid(obj)]))
+            and differs(obj, _mesh_bytes(obj), _BASE[runtime.obj_uid(obj)], True))
 
 
 def take_running(obj) -> bool:
