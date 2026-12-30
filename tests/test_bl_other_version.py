@@ -92,19 +92,34 @@ def test_a_change_without_hindsight_is_a_step():
 
 # What the slider may not take for Blender's own (in 4.2 the file is of the same version, elsewhere of another)
 def test_a_change_just_before_a_slider_move_is_recorded():
-    open_file(copied())
-    n, paint = len(steps()), bpy.data.materials["Paint"]
-    paint.diffuse_color = (0.0, 0.9, 0.0, 1.0)      # (no timer between)
-    runtime.goto(bpy.context, 0)
-    tick()
-    assert len(steps()) > n, "the change is lost"
-    seen = set()
-    for q in range(runtime.scrub_info(bpy.context)["len"] + 1):
-        runtime.goto(bpy.context, q)
-        tick()
-        seen.add(shown()[0])
-    assert 0.9 in seen, seen
-    walk()
+    """No timer between, but Blender knows of the change: its main loop updates before a person can reach the slider.
+    A limit: a script that changes something and moves the slider with no update between loses that change."""
+    def bevel():
+        return bpy.data.objects["O"].modifiers.get("Bevel")
+    things = {"colour": (lambda: bpy.data.materials["Paint"].diffuse_color[1], lambda v: setattr(bpy.data.materials["Paint"], "diffuse_color", (0.0, v, 0.0, 1.0))),
+              "place": (lambda: bpy.data.objects["O"].location.z, lambda v: setattr(bpy.data.objects["O"].location, "z", v)),
+              "light": (lambda: bpy.data.lights["Its light"].energy, lambda v: setattr(bpy.data.lights["Its light"], "energy", v)),
+              "modifier": (lambda: bevel() and bevel().width, lambda v: setattr(bevel(), "width", v))}
+    for name, (get, put) in things.items():
+        for middle in (False, True):
+            open_file(copied())
+            end = runtime.scrub_info(bpy.context)["len"]
+            if middle:
+                runtime.goto(bpy.context, 6)
+                tick()
+            held = steps()
+            put(0.875)
+            bpy.context.view_layer.update()
+            runtime.goto(bpy.context, end if middle else 0)
+            tick()
+            assert set(held) < set(steps()), (name, middle, "no step was made, or one was cut")
+            seen = []
+            for q in range(runtime.scrub_info(bpy.context)["len"] + 1):
+                runtime.goto(bpy.context, q)
+                tick()
+                seen.append(get())
+            assert any(v is not None and abs(v - 0.875) < 1e-5 for v in seen), (name, middle, "the change is lost", seen)
+            walk()
 
 
 def made(n=1):
@@ -134,7 +149,9 @@ def test_a_driver_that_writes_makes_no_step_and_stays():
     open_file(copied())
     driven(rough(), "default_value", "0.4")
     driven(bpy.data.lights["Its light"], "energy", "20 + 2")
+    driven(bpy.data.materials["Flat"], "roughness", "0.3")       # (Blender 5 gives this one its nodes)
     walk()
+    assert abs(bpy.data.materials["Flat"].roughness - 0.3) < 1e-5, bpy.data.materials["Flat"].roughness
     assert abs(rough().default_value - 0.4) < 1e-5 and bpy.data.lights["Its light"].energy == 22.0, (rough().default_value, shown())
 
 
@@ -145,6 +162,7 @@ def test_a_driver_whose_source_comes_back_plays_again():
     made()
     driven(rough(), "default_value", "far * 0.125", bpy.data.objects["Sun"])
     driven(bpy.data.lights["Its light"], "energy", "far * 2", bpy.data.objects["Sun"])
+    driven(bpy.data.materials["Flat"], "roughness", "far * 0.1", bpy.data.objects["Sun"])
     there = runtime.scrub_info(bpy.context)["len"]
     bpy.data.objects.remove(bpy.data.objects["Sun"])
     bpy.context.view_layer.update()
@@ -153,6 +171,7 @@ def test_a_driver_whose_source_comes_back_plays_again():
         walk()
         runtime.goto(bpy.context, there)
         tick()
+        assert abs(bpy.data.materials["Flat"].roughness - 0.5) < 1e-5, bpy.data.materials["Flat"].roughness
         assert abs(rough().default_value - 0.625) < 1e-5 and bpy.data.lights["Its light"].energy == 10.0, (rough().default_value, shown())
 
 

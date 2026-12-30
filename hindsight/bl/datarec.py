@@ -1964,7 +1964,7 @@ def let_drivers_run() -> None:
 def _waits(path, a, b) -> bool:
     """Is it no answer of Blender's that b is not a, what we wrote: a driver, a keyed number, a pointer to what isn't back yet?"""
     was = repr(a)
-    return path.endswith("anim") or adapters.ANIMATED in was or "'curve': True" in was or repr(b).count("'ref': None") > was.count("'ref': None")
+    return path.endswith("anim") or adapters.ANIMATED in was or "'curve': True" in was or was.count("'ref': '") > repr(b).count("'ref': '")
 
 
 def write(idb, st: MeshState, data_keys: dict, shape: bool = False) -> None:
