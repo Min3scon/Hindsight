@@ -1083,8 +1083,122 @@ def test_the_slider_leaves_what_the_curve_plays_after_a_change_made_back():
         assert steps() == before, (frame, at, "cut", before - steps(), "made", steps() - before)
 
 
+
+def keyed_thing(kind):
+    """A keyed number of this kind, 0 to 1 over the frames 1 to 20 -> its owner's getter, its path, a tree to make a step in."""
+    m, paint = D.materials.new("Paint"), None
+    m.use_nodes = True
+    C.object.data.materials.append(m)
+    tree = lambda: D.materials["Paint"].node_tree       # noqa: E731
+    own = tree
+    if kind == "world":
+        w = C.scene.world = C.scene.world or D.worlds.new("Sky")
+        w.use_nodes, paint = True, w.name
+        own = tree = lambda: D.worlds[paint].node_tree      # noqa: E731
+    if kind == "group":
+        D.node_groups.new("Group", "ShaderNodeTree")
+        tree().nodes.new("ShaderNodeGroup").node_tree = D.node_groups["Group"]
+        own = lambda: D.node_groups["Group"]        # noqa: E731
+    if kind == "light":
+        C.collection.objects.link(D.objects.new("Lamp", D.lights.new("Lamp", "POINT")))
+        own, path = lambda: D.lights["Lamp"], "energy"
+    elif kind == "object":
+        own, path = lambda: D.objects["Box"], "location"
+    else:
+        node = own().nodes.new("ShaderNodeRGB" if kind == "rgb" else "ShaderNodeValue")
+        node.name = "Keyed"
+        path = 'nodes["Keyed"].outputs[0].default_value'
+    holder, prop = own(), path
+    if path.startswith("nodes"):
+        holder, prop = own().nodes["Keyed"].outputs[0], "default_value"
+    for frame, v in ((1, 0.0), (20, 1.0)):
+        C.scene.frame_set(frame)
+        setattr(holder, prop, v if isinstance(getattr(holder, prop), float) else (v,) * len(getattr(holder, prop)))
+        own().keyframe_insert(path, frame=frame)
+    return own, path, tree
+
+
+def test_every_kind_shows_the_curve_at_every_place_and_frame():
+    """Another object is moved: the jump plays an object that has nothing to do with the keyed number."""
+    for kind in ("value", "rgb", "world", "group", "light", "object"):
+        H.fresh()
+        bpy.ops.mesh.primitive_cube_add()
+        C.object.name = "Box"
+        own, path, tree = keyed_thing(kind)
+        bpy.ops.mesh.primitive_uv_sphere_add(segments=6, ring_count=4)
+        C.object.name = "Other"
+        C.view_layer.objects.active = D.objects["Box"]
+        prefs.FORCE["record_scope"] = "EVERYTHING"
+        C.scene.hindsight.use_global = True
+        datarec.set_file_tracked(True)
+        C.scene.frame_set(1)
+        done("Start")
+        done("Start")
+
+        def right(*where, own=own, path=path, kind=kind):
+            ad = own().animation_data
+            curves = [c for c in _fcurves(ad.action, getattr(ad, "action_slot", None)) if c.data_path == path]
+            assert curves, (kind, where)
+            for c in curves:
+                v = own().path_resolve(path)
+                v = v if isinstance(v, float) else v[c.array_index]
+                assert abs(v - c.evaluate(C.scene.frame_current)) < 1e-4, (kind, where, "shows", v, "curve", c.evaluate(C.scene.frame_current))
+
+        def move(axis):
+            D.objects["Other"].location[axis] += 0.3
+            done("Move")
+
+        C.scene.frame_set(2)
+        done()
+        tree().nodes.new("ShaderNodeMath")
+        done("Node")
+        move(1)
+        move(1)
+        go(-1)
+        done()
+        move(0)
+        made = steps()
+        n = runtime.scrub_info(C)["len"]
+        assert n >= 3, (kind, n)
+        for frame in (2, 16, 7, 12):
+            for at in (*range(n + 1), n, *reversed(range(n + 1)), None):
+                C.scene.frame_set(frame if at != 1 else frame + 1)      # (the slider also right after a frame change)
+                go(at)
+                right(frame, at, "at once")
+                done()
+                right(frame, at, "later")
+                assert steps() == made, (kind, frame, at, "cut", made - steps(), "made", steps() - made)
+
+
+def test_a_number_typed_shows_at_its_place_and_the_curve_at_the_others():
+    """At frame 10 0.7 is typed, not keyed; then other frames and another setting: 0.7 is right at the place it was typed, at no other."""
+    C.scene.frame_set(5)
+    done()
+    D.materials["Paint"].node_tree.nodes.new("ShaderNodeMath")
+    done("Node")
+    C.scene.frame_set(10)
+    done()
+    assert typed(0.7) == 1
+    C.scene.frame_set(4)
+    done()
+    rough()
+    done("Roughness")
+    done()
+    made = steps()
+    for frame in (4, 15, 8):
+        C.scene.frame_set(frame)
+        done()
+        for back in (-1, -2, None, -2, -1, None):       # (typed, before it, the last step)
+            go(back)
+            for _ in range(2):
+                shows(0.7 if back == -1 else curve().evaluate(frame))
+                done()
+            assert steps() == made, (frame, back, "cut", made - steps(), "made", steps() - made)
+
+
 if __name__ == "__main__":
-    for test in (test_the_slider_leaves_what_the_curve_plays_after_a_change_made_back, test_a_drag_and_then_its_key_stay, test_the_curves_number_typed_after_a_slider_move_is_a_step,
+    for test in (test_every_kind_shows_the_curve_at_every_place_and_frame, test_a_number_typed_shows_at_its_place_and_the_curve_at_the_others,
+                 test_the_slider_leaves_what_the_curve_plays_after_a_change_made_back, test_a_drag_and_then_its_key_stay, test_the_curves_number_typed_after_a_slider_move_is_a_step,
                  test_the_number_shown_typed_on_a_hidden_object_makes_no_step, test_a_key_on_the_number_shown_keeps_it,
                  test_the_number_shown_typed_comes_back, test_the_last_number_typed_again_after_a_frame_change_is_a_step,
                  test_what_only_the_curve_plays_is_no_step,

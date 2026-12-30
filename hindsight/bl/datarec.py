@@ -1548,6 +1548,7 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
             if is_scene:
                 _BODY_DIRTY.clear()
             return
+        keyed.mark_curves(uid, st.values, changes, new, h)
         by_adapter: dict = {}
         for (a, path), ch in changes.items():
             by_adapter.setdefault(a, {})[path] = ch
@@ -1956,7 +1957,7 @@ def let_drivers_run() -> None:
                 keyed.settle_curves(*tree)
             except Exception as e:
                 log.error_once(("keyed", str(e)), f"could not put a keyed number back after a jump: {e}", e)
-    for d in (keyed._WHOLE, keyed._TOUCHED):
+    for d in (keyed._WHOLE, keyed._TOUCHED, keyed._WRITTEN):
         d.clear()
     keyed._LEFT.pop(None, None)
 
@@ -2883,7 +2884,7 @@ def forget() -> None:
     _RECENT.clear()
     _LEFT.clear()
     _KEPT.clear()
-    for d in (keyed._NOTED, keyed._WHOLE, keyed._TOUCHED, keyed._LEFT, keyed._END, keyed._OWN, keyed._SEEN, keyed._TYPED):
+    for d in (keyed._NOTED, keyed._WHOLE, keyed._TOUCHED, keyed._LEFT, keyed._END, keyed._OWN, keyed._SEEN, keyed._TYPED, keyed._WHOSE, keyed._WRITTEN):
         d.clear()
     _UNUSED.clear()
     adapters.loose._KEPT.clear()

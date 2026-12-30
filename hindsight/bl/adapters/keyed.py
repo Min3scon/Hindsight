@@ -21,6 +21,8 @@ _OWN: dict = {}         # (the owner's uid, key) -> the record with played numbe
 _END: dict = {}         # node tree -> the last step and the frame, its keyed numbers when the slider left the end, its (datablock, key), the state
 _TYPED: set = set()     # (node tree, node) whose number was the person's when take_curves looked last
 _SEEN: dict = {}        # (the owner's uid, key) of such a tree -> its record take_curves looked at last
+_WHOSE: dict = {}      # (the owner's uid, key) of such a tree -> the nodes whose number is the curve's at this place (None: ask the steps), and since
+_WRITTEN: dict = {}     # of _TOUCHED: did the jump write the tree's record (False: a hidden object's that it did not write)
 _TREES = (MAT_PREFIX, NG_PREFIX, LMAT_PREFIX, WORLD_PREFIX, LWORLD_PREFIX)
 
 
@@ -115,6 +117,47 @@ def own_numbers(uid, vals, changes, new) -> None:
         rec, own = _OWN.get((uid, k), (None, {}))
         if own and rec is a:
             changes[k] = (_with_numbers(a, {n: v for n, v in own.items() if not isinstance(b, dict) or _number(b, n) != v}), b)
+
+
+def _place(h, k):
+    """The nodes whose number is the curve's in the last step up to here that holds this tree, None if none does."""
+    # shortcut: reads the steps one by one, once for each tree (then _WHOSE knows); an index if that is ever slow
+    for i in reversed(range(h.cursor if h else 0)):
+        for r in getattr(h.step(i), "records", ()):
+            if getattr(r, "adapter", None) == k[0] and k[1] in getattr(r, "changes", ()):
+                return set(_marked(r.changes[k[1]][1]))
+    return None
+
+
+def _kept(curve, v, w) -> bool:
+    """Is what the curve plays of a number the same in both?"""
+    if isinstance(curve, list) and isinstance(v, list) and isinstance(w, list):
+        return all(c is None or x == y for c, x, y in zip(curve, v, w))
+    return v == w
+
+
+@guard.guarded("keyed")
+def mark_curves(uid, vals, changes, new, h) -> None:
+    """A step is about to be made: mark on both sides the numbers that are the curve's, or a jump there at another frame shows
+    the one of the frame it was made at. The person's is a number typed, until a curve plays over it."""
+    if any(p.startswith((ACT_PREFIX, NGA_PREFIX, WORLDP_PREFIX)) for _a, p in changes):      # typed, then keyed: from here it is the curve's
+        changes.update({k: (vals[k], b) for k, b in new.items() if k[1].startswith(_TREES) and k not in changes and isinstance(vals.get(k), dict)
+                        and (nt := tree_of(k[1])) is not None and _anim(vals, k, nt) != _anim(new, k, nt)})
+    for k, (a, b) in changes.items():
+        if not k[1].startswith(_TREES):
+            continue
+        nt, rec = tree_of(k[1]), vals.get(k)
+        curves, (place, since) = _curves(nt) if nt is not None else {}, _WHOSE.get((uid, k), (None, set()))
+        if place is None and (place := _place(h, k)) is None:       # (no step holds what was there when recording began)
+            place = {n for n, v in curves.items() if n in since or isinstance(rec, dict) and _kept(v, v, _number(rec, n))}
+        marks = set()
+        if isinstance(b, dict):
+            fresh = not isinstance(rec, dict) or nt is not None and _anim(vals, k, nt) != _anim(new, k, nt)     # (made or keyed now)
+            marks = {n for n, v in curves.items() if (x := _number(b, n)) is not None
+                     and (n in place | since and _kept(v, _number(rec, n), x) or fresh and _kept(v, v, x))}
+        changes[k] = tuple(_with_numbers(r, {n: _number(r, n) for n in m if _number(r, n) is not None}, curve=True)
+                           if m and isinstance(r, dict) and r.get("tree") else r for r, m in ((a, place), (b, marks)))
+        _WHOSE[uid, k] = (marks, set())
 
 
 def _at(r, x):
@@ -214,6 +257,7 @@ def take_curves(idb, uid, vals, new) -> bool:
                 and (_number(b, n) == v or played and _number(b, n) == _number(a, n) and None not in (v if isinstance(v, list) else ()))}
         if nums:
             _take(uid, vals, k, nums)
+            _WHOSE.setdefault((uid, k), (None, set()))[1].update(nums)
             took = True
     return took
 
@@ -222,6 +266,7 @@ def look() -> None:
     """The timer: a new frame is a change for what is noted, also frame 1, 5 and 1 again."""
     _WHOLE.clear()      # (a jump that failed left them; one never runs over a tick)
     _TOUCHED.clear()
+    _WRITTEN.clear()
     if (frame := bpy.context.scene.frame_current_final) != _FRAME[0]:
         _FRAME[0] = frame
         _LEFT.clear()       # (else a number typed at the end is lost: Blender played another one since)
@@ -251,6 +296,11 @@ def touch(idb, uid, st, keys) -> None:
         written = k[1].rpartition(":")[2] in ids or nt is not None and idmap.uid_of(nt.animation_data.action) in ids
         if hidden or written:
             _TOUCHED[uid, k] = st
+            if k[1] in keys.get(k[0], ()):
+                _WRITTEN[uid, k] = True
+                _WHOSE.pop((uid, k), None)
+            elif hidden:
+                _WRITTEN.setdefault((uid, k), False)
             if nt is not None and not written and isinstance(rec := st.values[k], dict):    # (typed while hidden, it is in no step: it stays)
                 st.values[k] = _with_numbers(rec, {n: v for n, v in _live_numbers(nt, _curves(nt)).items() if _number(rec, n) is not None})
             if nt is not None and (end := _LEFT[None]) and _END.get(nt.session_uid, (0,))[0] is not end:
@@ -273,11 +323,17 @@ def settle_curves(uid, vals, k, nt, h) -> None:
     end, kept = _END.get(nt.session_uid, (None, None))[:2]
     if end is None or end != _end(h):
         kept = {}
-    if marked := {n: _filled(curves[n], v) for n, v in _marked(vals[k]).items() if n in curves}:
+    if written := _WRITTEN.get((uid, k)):
+        _WHOSE[uid, k] = (set(_marked(vals[k])), set())
+    place, since = _WHOSE.get((uid, k), (None, set()))
+    theirs = (place or set()) | since if written is not False else set()      # (nothing plays on a hidden object: its number stays)
+    if marked := {n: _filled(curves[n], v) for n in theirs & curves.keys() if (v := _number(vals[k], n)) is not None}:
         vals[k] = _with_numbers(vals[k], marked)        # the curve's: what Blender plays, not our sum
     for n in curves.keys() | kept.keys() if isinstance(vals[k], dict) else ():     # (a node made again: Blender has its curve off)
         want, sock = _number(vals[k], n), nt.nodes[n].outputs[0]
         if want is not None:
+            if n in kept and kept[n] != want and _kept(curves.get(n), curves.get(n), kept[n]):
+                _WHOSE.setdefault((uid, k), (None, set()))[1].add(n)        # (the curve had played over it when the slider left)
             if _socket_value(sock) != (want := kept.get(n, want)):
                 _set_socket(sock, want)
             nums[n] = _socket_value(sock)
