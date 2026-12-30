@@ -2668,8 +2668,10 @@ def step_list(context, around: int = 12) -> list:
             n = len(groups)
 
             def label(k):                            # one position per operation, named after what the person did
-                names = [h.entries[i].meta.get("label", "Step") if (h := _REG.histories.get(hid)) else "Step"
-                         for _seq, hid, i in groups[k]]
+                es = [h.entries[i] for _seq, hid, i in groups[k] if (h := _REG.histories.get(hid))]
+                if (back := next((b for e in es if (b := globaltl.back_number(e)) is not None), None)) is not None:
+                    return _back_name(sum(globaltl._group_key(_REG.histories[g[0][1]].entries[g[0][2]]) <= back for g in groups[:k]))
+                names = [e.meta.get("label", "Step") for e in es] or ["Step"]
                 return next((x for x in names if x != BACK_LABEL), names[0])
         else:
             h = history_of(_ctx_active(context))
@@ -2680,6 +2682,8 @@ def step_list(context, around: int = 12) -> list:
             n = len(entries)
 
             def label(k):
+                if (back := globaltl.back_number(entries[k])) is not None:
+                    return _back_name(globaltl.cursor_at(h, back, k))
                 return entries[k].meta.get("label", "Step")
         lo, hi = max(0, cur - around), min(n, cur + around)
         for i in range(hi, lo, -1):                  # only the rows shown (was: every step's label)
@@ -4000,6 +4004,11 @@ BACK_LABEL = globaltl.BACK_LABEL
 _BACK = [None]          # while after_recovered runs: (the name of the Back steps, place N's number, their OP_GROUP)
 
 
+def _back_name(place: int) -> str:
+    """A Back is named by its place in the list that is shown: a step keeps the number of the list it was made in."""
+    return f"Back to step {place}" if place else "Back to the start"
+
+
 def _back_to(h) -> tuple:
     """The name and the number of the place on screen. A Back is the place it went back to."""
     if use_global(bpy.context):
@@ -4011,7 +4020,7 @@ def _back_to(h) -> tuple:
         e = h.entries[pos - 1] if pos else None
     if e is not None and (back := globaltl.back_number(e)) is not None:
         return e.meta.get("label"), back
-    return f"Back to step {pos}" if pos else "Back to the start", globaltl._group_key(e) if e is not None else globaltl.start_number(h)
+    return _back_name(pos), globaltl._group_key(e) if e is not None else globaltl.start_number(h)
 
 
 def _back_steps(h, stood: int, states: dict, kept: dict, bases: dict, held: dict) -> int:
