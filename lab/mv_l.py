@@ -31,13 +31,17 @@ THINGS = {"colour": (lambda: D.materials["Paint"].diffuse_color[1], lambda v: se
           "modifier": (lambda: D.objects["O"].modifiers["Bevel"].width, lambda v: setattr(D.objects["O"].modifiers["Bevel"], "width", v))}
 def keys(): return {(h.uid, e.seq) for h in runtime.reg().all() for e in h.entries}
 def n(): return runtime.scrub_info(bpy.context)["len"]
-for way in ("script", "update", "push"):
+for way in ("script", "update", "quiet"):
     for name, (get, put) in THINGS.items():
         for where in ("back", "forward"):
             H.fresh(); prefs.FORCE["record_scope"] = "EVERYTHING"
-            bpy.ops.wm.open_mainfile(filepath=blend); bpy.context.scene.hindsight.use_global = True; tick()
+            f = os.path.join(tempfile.mkdtemp(), "scene.blend"); [shutil.copy2(blend + x, f + x) for x in ("", ".hindsight") if os.path.exists(blend + x)]
+            bpy.ops.wm.open_mainfile(filepath=f); bpy.context.scene.hindsight.use_global = True; tick()
             for q in [*range(n(), -1, -1), *range(n() + 1)]: runtime.goto(bpy.context, q); tick()    # (what a version makes is made)
-            if where == "forward": runtime.goto(bpy.context, 6); tick()
+            if way == "quiet":      # hidden: Blender tells nobody of a change in what it doesn't show
+                for x in ("O", "Lamp"): D.objects[x].hide_viewport = True
+                bpy.context.view_layer.update(); datarec.finish_operation("Hide")
+            if where == "forward": runtime.goto(bpy.context, n() - 1 if way == "quiet" else 6); tick()
             held, pushed = keys(), ""
             put(0.875)
             if way != "script": bpy.context.view_layer.update()

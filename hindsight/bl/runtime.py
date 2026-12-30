@@ -3545,6 +3545,7 @@ _TEXT = {"idprops", "sysprops", "data.idprops", "data.sysprops", "custom", "pose
 
 
 _RECORDS = {"settings", "data.values"}      # records of Blender's own settings, by Blender's names for them
+_FIELDS = {"values", "props", "iface"}      # struct_values: every setting of a modifier, material, node, socket: only a version adds or takes one
 _EEVEE = {"BLENDER_EEVEE_NEXT", "BLENDER_EEVEE"}      # one engine: 4.2 to 4.5 call it by the first name, 5.0 by the second
 _NAMED_BY = {"view_layers", "anim", "node_tree"}       # in those: named by the person, or there only when they made one
 
@@ -3554,29 +3555,49 @@ def _fields(was, now) -> dict:
     return {k: was[k] if k in was else v for k, v in now.items()}
 
 
-def turned(was, now, name="", wrote=None, record=False):
+def _inputs(was, now) -> dict:
+    """was, a node, with the inputs that only this version's node has. Not one whose inputs the person makes (a group, a zone)."""
+    had = {r[0]: r for r in was.get("in", ())}
+    if "items" in was or "node_tree" in was.get("props", ()) or not had.keys() < {r[0] for r in now.get("in", ())}:
+        return was
+    return {**was, "in": [had.get(r[0], r) for r in now["in"]]}
+
+
+_OURS = [False]     # the file being opened is as Hindsight saved it, byte for byte, and another Blender version saved it
+
+
+def turned(was, now, name="", other=None, record=False):
     """#901: was, with the paths as Blender writes them when it opens a file from another system: /tmp\\ is /tmp/ on Linux
     and macOS, //a/b is //a\\b on Windows. Only the slashes of a path differ: nobody changed that. Other text did change.
-    Only for a look at an opening or right after our own write: at any other time the person changed the slashes.
-    The same for a setting that Blender got or lost between two versions: at the opening of a file another version saved,
-    and after our own write (wrote), which can't add or take away a setting."""
-    if wrote is None:
-        wrote = tuple(bpy.data.version[:2]) != bpy.app.version[:2]
+    Only for a look at an opening: at any other time the person changed the slashes.
+    The same for a setting that Blender got or lost between two versions, when another version saved the file. When nobody
+    can have changed that file since (_OURS), every difference is Blender's own."""
+    if _OURS[0]:
+        return now
+    if other is None:
+        other = tuple(bpy.data.version[:2]) != bpy.app.version[:2]
     if isinstance(was, dict) and isinstance(now, dict):
         record = (record or name in _RECORDS) and name not in _NAMED_BY - {"view_layers"}
-        if wrote and record and name != "view_layers" and was.keys() != now.keys():
+        if other and (record and name != "view_layers" or name in _FIELDS) and was.keys() != now.keys():
             was = _fields(was, now)
-        if wrote and record and {was.get("engine"), now.get("engine")} == _EEVEE:
+        if other and was.keys() ^ now.keys() == {"sysprops"} and not was.get("sysprops", now.get("sysprops")):
+            was = _fields(was, now)         # (a material or world of Blender 5 has them, empty)
+        if other and name == "*":
+            was = _inputs(was, now)
+        # another modifier or other nodes under the same name: what differs inside is no version's
+        inside = other and all(was.get(k) == now.get(k) for k in ("type", "nodes"))
+        if other and record and {was.get("engine"), now.get("engine")} == _EEVEE:
             was = {**was, "engine": now["engine"]}
-        elif wrote and name == "" and (empty := {k: {} for k in was.keys() ^ now.keys() if k[-1] in _SYSPROPS and not was.get(k, now.get(k))
+        elif other and name == "" and (empty := {k: {} for k in was.keys() ^ now.keys() if k[-1] in _SYSPROPS and not was.get(k, now.get(k))
                                                and (k[0], k[-1].replace("sys", "id")) in now}):
             was = {**{k: v for k, v in was.items() if k not in empty}, **{k: now[k] for k in empty if k in now}}   # (Blender 5 has them)
         if name == "render" and was.get("threads_mode") == now.get("threads_mode") == "AUTO":
             was = {**was, "threads": now["threads"]}      # #971: this computer's cores, counted by Blender: nobody's change
-        new = {k: turned(v, now[k], n, wrote, record) if (n := k[-1] if isinstance(k, tuple) else k) not in _TEXT and k in now else v for k, v in was.items()}
+        new = {k: turned(v, now[k], n, inside, record) if (n := "*" if name in ("node", "view_layers") else k[-1] if isinstance(k, tuple) else k) not in _TEXT and k in now else v for k, v in was.items()}
         return was if new == was else new       # (the same record, not a copy: keyed._OWN knows it by that)
     if type(was) is type(now) and isinstance(was, (list, tuple)) and len(was) == len(now):
-        return type(was)(turned(a, b, name, wrote) for a, b in zip(was, now))
+        other = other and all(a == b for a, b in zip(was, now) if isinstance(a, str))       # (a socket of another name or kind)
+        return type(was)(turned(a, b, name, other) for a, b in zip(was, now))
     if (name in adapters.core.PATHS and isinstance(was, str) and isinstance(now, str) and was.replace("\\", "/") == now.replace("\\", "/")
             and was.startswith("\\\\") == now.startswith("\\\\")):       # (\\ is the network, // the file's own folder)
         return now
@@ -3839,7 +3860,7 @@ def _check_outside(ob, u, rec, left, changed, copy, back, same) -> bool:
                     _wall_note(ob, u, h, OUTSIDE_MESH_TEXT)
                     datarec._state(u).values = now
                 return outside or bool(changes)     # not changed: it stays where it is, and nothing is lost
-        if old and h is not None and h.enabled and h.held() and _values_changed(old, datarec.capture(ob)):
+        if old and h is not None and h.enabled and h.held() and _values_changed(turned(old, now := datarec.capture(ob)), now):
             _wall_note(ob, u, h, OUTSIDE_MESH_TEXT)
             datarec._state(u).values = datarec.capture(ob)
             return True
@@ -3857,7 +3878,7 @@ def check_outside_changes(saved: dict) -> None:
     for u, rec in saved.items():        # R045: each mesh is hashed once, before anything is changed here
         ob = None if u == OVERRIDES_KEY else idmap.find(u) or find_object(u)
         fp = rec.get("mesh") if isinstance(rec, dict) else None
-        if isinstance(fp, str) and _mesh_history(ob, u) is not None:
+        if isinstance(fp, str) and not _OURS[0] and _mesh_history(ob, u) is not None:
             try:
                 changed[u] = mesh_changed(ob, fp)
             except Exception as e:

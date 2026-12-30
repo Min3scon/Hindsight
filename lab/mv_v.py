@@ -7,6 +7,9 @@ if v == "old":
     t = put(open(os.environ["HS_BASE"] + "/hindsight/bl/datarec.py", encoding="utf-8").read(), "now, wrote=True)", "now, other=True)")
 if v == "nowait":
     t = put(t, "    was = repr(a)\n    return path", "    return False\n    return path")
+if v == "noflush":
+    r = W + "/hindsight/bl/runtime.py"; x = open(r, encoding="utf-8").read()
+    open(r, "w", encoding="utf-8").write(put(x, "        datarec.keep_shown()\n        if commit_waiting():", "        datarec.keep_shown()\n        if False:"))
 if v == "ref":
     t = put(t, """repr(b).count("'ref': None") > was.count("'ref': None")""", """_there(was) > _there(repr(b))""")
     t = put(t, "def _waits(", "def _there(s) -> int:\n    return s.count(\"'ref': \") - s.count(\"'ref': None\")\n\n\ndef _waits(")
