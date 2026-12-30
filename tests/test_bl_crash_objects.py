@@ -721,13 +721,14 @@ def test_an_object_whose_adding_was_undone_at_the_save():
 
 def failing(names):
     """A step ahead of the saved ones is written, then fails, on these objects."""
-    real = runtime._write_state
+    real = runtime._write_body
 
-    def write(ob, *a, **k):
-        real(ob, *a, **k)
-        if ob.name in names and runtime.history_of(ob).cursor > 2:
+    def write(mesh, *a, **k):
+        users = real(mesh, *a, **k)
+        if any(o.name in names and runtime.history_of(o).cursor > 2 for o in users):
             raise RuntimeError("planted")
-    return mock.patch.object(runtime, "_write_state", write)
+        return users
+    return mock.patch.object(runtime, "_write_body", write)
 
 
 def test_an_object_that_cannot_be_shown_costs_only_itself():
@@ -886,14 +887,15 @@ def test_what_else_can_fail():
     """#628: the way back too; the steps can't be played in memory either (a wall)."""
     for case in ("way back", "memory"):
         path = crash("kept global")
-        real, tripped = runtime._write_state, []
+        real, tripped = runtime._write_body, []
 
-        def write(ob, *a, **k):
-            if case == "way back" and ob.name == "A" and (tripped or runtime.history_of(ob).cursor > 2):
+        def write(mesh, *a, **k):
+            ob = bpy.data.objects["A"]
+            if case == "way back" and runtime.ensure_state(ob).mesh_id == mesh and (tripped or runtime.history_of(ob).cursor > 2):
                 tripped.append(1)
                 raise RuntimeError("planted")
-            return real(ob, *a, **k)
-        with mock.patch.object(runtime, "_write_state", write), failing("" if case == "way back" else "A"):
+            return real(mesh, *a, **k)
+        with mock.patch.object(runtime, "_write_body", write), failing("" if case == "way back" else "A"):
             opened(path)
         assert bool(tripped) == (case == "way back"), case
         with open(path + ".saved", "rb") as fh:

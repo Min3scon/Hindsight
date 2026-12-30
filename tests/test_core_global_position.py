@@ -209,19 +209,33 @@ def test_collapsed_moves_keep_every_ordering_that_matters():
 
 
 def test_interleaved_strokes_are_one_move_per_history():
+    interleaved("m0", "m1", "m2")
+    # two histories with strokes of one mesh keep the order of their steps; the third is still one move
+    interleaved("m0", "m0", "m2")
+    interleaved(None, None, None)       # nobody can say of which mesh: the order is kept
+
+
+def interleaved(*of):
     reg = Registry()
     hs = [History(f"h{k}", [f"o{k}"]) for k in range(3)]
     seq = 1
     for _ in range(200):
         for h in hs:
-            h.entries.append(Entry(blob=b"x", meta={"seq": seq, "kind": "DELTA", "mode": "SCULPT", "target": h.members[0]}))
+            h.entries.append(Entry(blob=b"x", meta={"seq": seq, "kind": "DELTA", "mode": "SCULPT", "target": h.members[0],
+                                                       "extra": {"of": of[hs.index(h)]}}))
             seq += 1
     for h in hs:
         h.cursor = len(h.entries)
         reg.histories[h.uid] = h
     groups = globaltl.global_groups(reg)
     moves = globaltl.transition(reg, 0, None, groups)
-    assert sorted(moves) == [("h0", 0), ("h1", 0), ("h2", 0)], moves
+    alone = [h.uid for h, m in zip(hs, of) if of.count(m) == 1]
+    if len(alone) == 3:
+        assert sorted(moves) == [("h0", 0), ("h1", 0), ("h2", 0)], moves
+    else:
+        want = [(h.uid, i) for i in reversed(range(200)) for h in reversed(hs) if h.uid not in alone]
+        assert [m for m in moves if m[0] not in alone] == want, moves[:9]
+        assert {u: c for u, c in moves} == {"h0": 0, "h1": 0, "h2": 0}, moves[-9:]
     assert len(transition_strict(reg, 0, None, groups)) == 600
     print("  test_interleaved_strokes_are_one_move_per_history (3 moves instead of 600)")
 

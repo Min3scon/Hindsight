@@ -64,10 +64,10 @@ class Play:
         self.want[info()[0]] = scene()
 
     def on(self, kind, i=0, name="KA"):
-        """The act, and what every act must do: no older step goes or changes, one new place, or two after going back and for a mesh of its own (own list): the first shows what was there."""
+        """The act, and what every act must do: no older step goes or changes, one new place, or two after going back: the first shows what was there."""
         pre, was, (p, n) = scene(), steps(), info()
         self.act(kind, i, name)
-        two = p < n or kind is own_mesh and not C.scene.hindsight.use_global
+        two = p < n
         if info() != (n + 1 + two,) * 2: self.bad.append(f"{kind} {name}: {p} of {n} became {info()}")
         if two: self.want[n + 1] = pre
         if [e for e in was if steps().get(e) != was[e]]: self.bad.append(f"{kind} {name}: an older step went or changed")
@@ -297,7 +297,8 @@ class Kinds(Play):
     def __init__(self, glob, kind):
         self.glob, self.kind = glob, kind
         H.fresh(); C.scene.hindsight.use_global = glob
-        if kind == "multires": M.setup().name = "KA"
+        if kind == "multires":
+            M.setup().name = "KA"; C.scene.hindsight.use_global = glob      # (setup starts a new file: the switch is off again)
         for n in ("KA", "KB", "KC"):
             if n not in bpy.data.objects:
                 bpy.ops.mesh.primitive_uv_sphere_add(segments=8, ring_count=5, location=(3 * ord(n[1]) - 200, 0, 0)); C.object.name = n

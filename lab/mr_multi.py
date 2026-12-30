@@ -55,7 +55,7 @@ def held(o):
     """What the object's own Multires data is now, and what the visit's base says."""
     b = multires._BASE.get(runtime.obj_uid(o))
     m = multires.modifier(o)
-    return "lv %s verts-hash %s now %s base %s" % ((m.levels, m.sculpt_levels, m.render_levels, m.total_levels), dig(np.array([v.co[:] for v in o.data.vertices], np.float32).tobytes()),
+    return "mode " + o.mode + " lv %s verts-hash %s now %s base %s" % ((m.levels, m.sculpt_levels, m.render_levels, m.total_levels), dig(np.array([v.co[:] for v in o.data.vertices], np.float32).tobytes()),
         multires.hash_of(multires._mesh_bytes(o)).hex()[:5], b and b[0].hex()[:5]) if m else "-"
 
 

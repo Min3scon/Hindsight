@@ -216,6 +216,8 @@ def test_real_changes_without_hindsight_are_a_step():
             make()
             tick()
             put(a)
+            if "Cube" in bpy.data.objects:
+                bpy.data.objects["Cube"].update_tag()       # (a property set by a script alone is only seen later, after the slider moved)
             tick()
             bpy.context.scene.frame_end = 77
             tick()
@@ -223,6 +225,7 @@ def test_real_changes_without_hindsight_are_a_step():
                 slider(L.max_seq() - 1)
             was = steps()
             assert get() == a, (a, get())
+            assert any(h.cursor < len(h.entries) for h in runtime.reg().all()) == back, (a, b, back, was)
             reopen(lambda: put(b))
             now = steps()
             backs = {s for s in set(now) - set(was) if s[2].startswith("Back to ")}      # (one back: the change comes after Back to that place)

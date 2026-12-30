@@ -1789,6 +1789,12 @@ def on_load_post(*args) -> None:
             guard.fail("loading", e, "could not read meshes after loading")
         try:
             from . import datarec
+            for h in reg.all():
+                datarec.stamp_old(h, getattr(reg, "saved", None) or {})
+            datarec.stamp_copies(reg.all())
+        except Exception as e:
+            guard.fail("loading", e, "could not find which mesh the recorded steps are of")
+        try:
             datarec.prime()
         except Exception as e:
             guard.fail("loading", e, "could not read recorded data after loading")
