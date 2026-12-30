@@ -3540,20 +3540,39 @@ def _to_the_end(ob, u, h, st, left, back=()) -> bool:
     return True
 
 
+_SYSPROPS = {"sysprops", "data.sysprops"}
 _TEXT = {"idprops", "sysprops", "data.idprops", "data.sysprops", "custom", "pose"}      # where custom properties are kept: text, whatever their name
 
 
-def turned(was, now, name=""):
+_RECORDS = {"settings", "data.values"}      # records of Blender's own settings, by Blender's names for them
+_NAMED_BY = {"view_layers", "anim", "node_tree"}       # in those: named by the person, or there only when they made one
+
+
+def _fields(was, now) -> dict:
+    """was with the settings now has and no other: one that only the other Blender version knows is nobody's change (4.2's file in 5.3)."""
+    return {k: was[k] if k in was else v for k, v in now.items()}
+
+
+def turned(was, now, name="", wrote=None, record=False):
     """#901: was, with the paths as Blender writes them when it opens a file from another system: /tmp\\ is /tmp/ on Linux
     and macOS, //a/b is //a\\b on Windows. Only the slashes of a path differ: nobody changed that. Other text did change.
-    Only for a look at an opening or right after our own write: at any other time the person changed the slashes."""
+    Only for a look at an opening or right after our own write: at any other time the person changed the slashes.
+    The same for a setting that Blender got or lost between two versions: at the opening of a file another version saved,
+    and after our own write (wrote), which can't add or take away a setting."""
+    if wrote is None:
+        wrote = tuple(bpy.data.version[:2]) != bpy.app.version[:2]
     if isinstance(was, dict) and isinstance(now, dict):
+        record = (record or name in _RECORDS) and name not in _NAMED_BY - {"view_layers"}
+        if wrote and record and name != "view_layers" and was.keys() != now.keys():
+            was = _fields(was, now)
+        elif wrote and name == "" and (empty := {k: {} for k in was.keys() ^ now.keys() if k[-1] in _SYSPROPS and not was.get(k, now.get(k))}):
+            was = {**{k: v for k, v in was.items() if k not in empty}, **{k: now[k] for k in empty if k in now}}   # (Blender 5 has them)
         if name == "render" and was.get("threads_mode") == now.get("threads_mode") == "AUTO":
             was = {**was, "threads": now["threads"]}      # #971: this computer's cores, counted by Blender: nobody's change
-        new = {k: turned(v, now[k], n) if (n := k[-1] if isinstance(k, tuple) else k) not in _TEXT and k in now else v for k, v in was.items()}
+        new = {k: turned(v, now[k], n, wrote, record) if (n := k[-1] if isinstance(k, tuple) else k) not in _TEXT and k in now else v for k, v in was.items()}
         return was if new == was else new       # (the same record, not a copy: keyed._OWN knows it by that)
     if type(was) is type(now) and isinstance(was, (list, tuple)) and len(was) == len(now):
-        return type(was)(turned(a, b, name) for a, b in zip(was, now))
+        return type(was)(turned(a, b, name, wrote) for a, b in zip(was, now))
     if (name in adapters.core.PATHS and isinstance(was, str) and isinstance(now, str) and was.replace("\\", "/") == now.replace("\\", "/")
             and was.startswith("\\\\") == now.startswith("\\\\")):       # (\\ is the network, // the file's own folder)
         return now

@@ -21,7 +21,7 @@ TMP = tempfile.mkdtemp(prefix="hindsight_two_lists_")
 
 def open_file(blend, scope="SCULPT"):
     H.fresh()
-    prefs.FORCE["record_scope"] = scope      # with Everything, D46 adds a step on opening
+    prefs.FORCE["record_scope"] = scope
     bpy.ops.wm.open_mainfile(filepath=blend)
     tick()
     bpy.context.scene.hindsight.use_global = True
@@ -41,7 +41,7 @@ def opened(case, scope="SCULPT"):
     lost = [x for x in want["steps"] if x not in steps()]
     assert not lost, (case, lost)
     made = [x for x in steps() if x not in want["steps"]]
-    assert not made or scope == "EVERYTHING", (case, "made by opening", made)      # D46: a 4.2 file in a newer Blender
+    assert not made, (case, "made by opening", made)      # (a 4.2 file in a newer Blender, with more settings, too)
     return os.path.join(dst, "scene.blend"), want
 
 
