@@ -4,6 +4,9 @@ W = os.environ["HS_W"]; a = sys.argv[1:]
 if a[0] == "nocure":
     a.pop(0); f = W + "/hindsight/bl/persistence.py"; t = open(f, encoding="utf-8").read(); assert t.count("datarec.stamp_values(reg.all())") == 1
     open(f, "w", encoding="utf-8").write(t.replace("datarec.stamp_values(reg.all())", "pass"))
+if a[0] == "swap":
+    a.pop(0); f = W + "/hindsight/bl/runtime.py"; t = open(f, encoding="utf-8").read(); x = "for x, b in ((end, multires._BASE[m]), (snap, bases[m])))"; assert t.count(x) == 1
+    open(f, "w", encoding="utf-8").write(t.replace(x, "for x, b in ((snap, bases[m]), (end, multires._BASE[m])))"))
 red = 0
 for f in sorted({f for p in a for f in glob.glob(W + "/tests/test_*" + p + "*.py")}):
     e = dict(os.environ, PYTHONPATH=W + os.pathsep + os.environ["HS_ENG"], BROWSER="true", BLENDER_USER_RESOURCES=tempfile.mkdtemp())
