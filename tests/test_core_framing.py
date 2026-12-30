@@ -14,6 +14,7 @@ from hindsight.core.step import WALL, with_encoding
 from hindsight.core.types import (
     POSITION_KEY, MASK_KEY, EDGE_VERTS_KEY, ChannelDelta, Snapshot, Step, DELTA, TOPO, JOIN, DATA,
 )
+from tests.by_hand import goto
 
 sys.path.insert(0, os.path.dirname(__file__))   # tests/: the reference copies (Blender's --python adds no path)
 from reference import framing as RF  # noqa: E402
@@ -250,7 +251,7 @@ def test_history_extents_covers_every_step():
         for cursor in (n, 0, n // 2, topo, topo + 1):
             hc = copy.deepcopy(h)
             st = copy.deepcopy(end)
-            hc.goto(cursor, {A: st})
+            goto(hc, cursor, {A: st})
             before = fingerprint(hc, st)
             for _ in range(8):
                 basis = F.view_basis(rng.uniform(-3, 3), rng.uniform(-1.2, 1.2))
@@ -362,7 +363,7 @@ def truth_at(h, end_state, positions):
     for p in positions:
         hr = copy.deepcopy(h)
         sr = copy.deepcopy(end_state)
-        hr.goto(p, {A: sr})
+        goto(hr, p, {A: sr})
         out[p] = sr.arrays[POSITION_KEY].copy()
     return out
 
@@ -372,7 +373,7 @@ def make_case(seed, **kw):
     h, start = build_history(seed, **kw)
     hs = copy.deepcopy(h)
     hs.cursor = 0
-    hs.goto(len(hs.entries), {A: start})
+    goto(hs, len(hs.entries), {A: start})
     return h, start
 
 
@@ -541,7 +542,7 @@ def test_history_vertex_reach():
         for cursor in (n, 0, n // 2):
             hc = copy.deepcopy(h)
             st = copy.deepcopy(end)
-            hc.goto(cursor, {A: st})
+            goto(hc, cursor, {A: st})
             before = fingerprint(hc, st)
             got = F.history_vertex_reach(hc, st, A)
             here = truth[cursor].reshape(-1, 3).astype(np.float64)
@@ -562,7 +563,7 @@ def test_a_step_that_cannot_be_read_ends_the_frame():
     bases, tans = [np.eye(3)], [(0.5, 0.5)]
     for kind, cursor in itertools.product(("locked", "damaged"), (0, n)):
         hc, st = copy.deepcopy(h), copy.deepcopy(end)
-        hc.goto(cursor, {A: st})
+        goto(hc, cursor, {A: st})
         short = copy.deepcopy(hc)
         short.entries, short.cursor = (short.entries[:at], 0) if cursor == 0 else (short.entries[at + 1:], n - at - 1)
         e = hc.entries[at]

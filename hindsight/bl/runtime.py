@@ -2787,10 +2787,11 @@ def _append_outside(h, step) -> None:
 
 def _back_from_end(h, uid, st, c: int, snap, values) -> bool:
     """While a changed file opens: st was played from c to h's end; a Back leads from there to c again (snap, values)."""
-    if _BACK[0] is None or c == len(h.entries):
-        return False
+    if _BACK[0] is None or c == len(h.entries) or st.private and st.values.get(MESH) != values.get(MESH):
+        return False        # (st has the shape of one mesh only, so no Back over a change of mesh)
     h.cursor = len(h.entries)
-    return bool(_back_steps(h, c, {uid: st}, {uid: (st, snap, values)}, {uid: multires._BASE.get(uid)}))
+    # held is empty: no step from c on changed a Body of BODIES, and st's own way back is from snap
+    return bool(_back_steps(h, c, {uid: st}, {uid: (st, snap, values)}, {uid: multires._BASE.get(uid)}, {}))
 
 
 def _added_mesh(h, uid, fp, left) -> MeshState | None:
@@ -2819,9 +2820,8 @@ def _back_missing(h, uid, rec, left) -> None:
         if st is not None:
             vals = _saved_or_dropped(rec, uid, left)
             st.values, snap = dict(vals), st.to_snapshot()
-            h.goto(n, {uid: st})
-            if h.cursor == n:
-                _back_from_end(h, uid, st, c, snap, vals)
+            _play_alone(h, uid, st, c, n)
+            _back_from_end(h, uid, st, c, snap, vals)
     except Exception as e:
         log.error_once(("outside_missing", str(e)), f"could not record where a deleted object was: {e}", e)
 
@@ -2861,7 +2861,11 @@ def _plays_alone(h, uid, lo: int, hi: int) -> bool:
 def _play_alone(h, uid, st, a: int, b: int) -> None:
     """Take st, uid's mesh at position a of h, to position b."""
     order = range(a, b) if b > a else range(a - 1, b - 1, -1)
-    if h.cross(order, {uid: st}, None, {}, {}, {h.entries[i].of: st.body for i in order}) < len(order) or not meshio.adds_up(st.counts, st.arrays):
+    es = [e for i in order if (e := h.entries[i]).target == uid]
+    meshes = {u for e in es for u in (e.of, *((e.meta.get("extra") or {}).get("bodies") or ())) if u}
+    if len(meshes) > 1:
+        raise ValueError("steps of more than one mesh")
+    if h.cross(order, {uid: st}, None, {}, {}, dict.fromkeys({*meshes, None}, st.body)) < len(order) or st.private and not meshio.adds_up(st.counts, st.arrays):
         raise ValueError("a recorded mesh doesn't add up")
 
 
