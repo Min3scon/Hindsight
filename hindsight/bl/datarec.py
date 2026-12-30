@@ -1310,7 +1310,11 @@ def _commit(label: str, uids, mesh: bool, settled: bool = False) -> list:
     # exists before an object's own step from the same operation is replayed (and is removed last);
     # then the steps that may be continued: what joins a drag shares their place in Global (#731)
     scenes, late = set(_scene_uids_in(targets)), set()
-    targets.sort(key=lambda u: (u not in scenes, u not in _RECENT, u))
+
+    def stays(u):       # a mesh has one Body: who left a mesh is compared first, before another user of it takes the difference
+        was, idb = getattr(rt._STATES.get(u), "values", {}).get(("rna", "data")), idmap.find(u)
+        return not isinstance(was, str) or idb is None or idmap.find(was) == getattr(idb, "data", None)
+    targets.sort(key=lambda u: (u not in scenes, stays(u), u not in _RECENT, u))
     steps = []
     for u in targets:
         h = rt.reg().history_for(u)
@@ -2455,12 +2459,13 @@ def _on_undo(direction: str):
                 if ob is None:
                     continue
                 me = _written(ob, j["meshes"][m][2:]) if m in j["meshes"] else None
-                if me is not None and me != ob.data:
-                    # D205: the jump wrote a mesh it doesn't use now (#156): that mesh's own shape
-                    from . import meshio
-                    snap = meshio.read_snapshot(me, ob=ob, extras=rt.extras_on(ob))
-                    BODIES[idmap.claim(me)] = Body(snap.counts, snap.arrays)
-                else:
+                # D205: the meshes the jump wrote and it doesn't use now (#156), also one nothing uses: their own shape
+                for of in {me, *(idmap.find(e.of) for e in h.entries[min(cb, ca):max(cb, ca)] if e.target == m and e.of)} - {ob.data}:
+                    if isinstance(of, bpy.types.Mesh) and not of.is_editmode:
+                        from . import meshio
+                        snap = meshio.read_snapshot(of, ob=ob, extras=rt.extras_on(ob))
+                        BODIES[idmap.claim(of)] = Body(snap.counts, snap.arrays)
+                if me is None or me == ob.data:
                     rt.refresh_state_any_mode(ob)
                 ou = _MESH_OWNER.get(me.as_pointer()) if me is not None else None
                 owner = rt.find_object(ou) if ou and ou != m else None
