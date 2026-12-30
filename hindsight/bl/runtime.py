@@ -1198,7 +1198,7 @@ def commit(obj, label: str | None = None, mode: str | None = None, full: bool = 
                 _journal("CURSOR", {"hist": h.uid, "cursor": h.cursor})
                 tag_redraw_all()
                 return None
-        if uid in _WROTE and mode in RECORD_MODES:
+        if uid in _WROTE and mode in RECORD_MODES and _mr_step is None:     # a Multires visit's step holds the person's strokes
             # Blender's undo replayed stroke data recorded before a Hindsight jump: the result is
             # not a real state. Put the mesh back (never record it, never drop later steps).
             _put_back_after_native_undo(obj, st, step)

@@ -299,7 +299,7 @@ def differs(obj, raw: bytes, base) -> bool:
 def visiting(obj) -> bool:
     from . import runtime
     return (obj is not None and obj.type == "MESH" and obj.mode == "SCULPT" and active(obj)
-            and runtime.obj_uid(obj) in _BASE and not runtime.is_paused(runtime.obj_uid(obj)))
+            and runtime.obj_uid(obj) in _BASE and runtime.can_record(obj))    # Record off: its strokes become no step
 
 
 def unrecorded(obj) -> bool:
