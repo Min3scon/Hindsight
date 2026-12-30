@@ -23,6 +23,7 @@ if sys.argv[1] != "in":
     go(py, "make", f)
     for m in mode.split(","):
         if m in ("color", "light", "move", "node"): go(py, "edit", f, m)
+    shutil.copy2(f, os.environ["HS_OUT"] + "/scene.blend")
     if "copy" in mode:
         os.makedirs(d + "/other"); shutil.copy2(f, d + "/other/scene.blend"); f = d + "/other/scene.blend"
     go(sys.executable, "look", f)
