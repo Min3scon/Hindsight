@@ -107,6 +107,14 @@ def test_a_change_just_before_a_slider_move_is_recorded():
     walk()
 
 
+def made(n=1):
+    """What was changed is a step now (it waits till it settles, or till the slider is moved)"""
+    held = len(steps())
+    datarec.finish_operation("Step")
+    tick()
+    assert len(steps()) >= held + n, "no step was made"
+
+
 def driven(idb, path, text, source=None):
     f = idb.driver_add(path)
     if source:
@@ -114,7 +122,8 @@ def driven(idb, path, text, source=None):
         v.name, v.type = "far", "TRANSFORMS"
         v.targets[0].id, v.targets[0].transform_type = source, "LOC_X"
     f.driver.expression = text
-    tick()
+    bpy.context.view_layer.update()
+    made()
 
 
 def rough():
@@ -132,12 +141,14 @@ def test_a_driver_that_writes_makes_no_step_and_stays():
 def test_a_driver_whose_source_comes_back_plays_again():
     open_file(copied())
     bpy.data.objects["Sun"].location.x = 5.0
-    tick()
+    bpy.context.view_layer.update()
+    made()
     driven(rough(), "default_value", "far * 0.125", bpy.data.objects["Sun"])
     driven(bpy.data.lights["Its light"], "energy", "far * 2", bpy.data.objects["Sun"])
     there = runtime.scrub_info(bpy.context)["len"]
     bpy.data.objects.remove(bpy.data.objects["Sun"])
-    tick()
+    bpy.context.view_layer.update()
+    made()
     for _ in range(2):
         walk()
         runtime.goto(bpy.context, there)
