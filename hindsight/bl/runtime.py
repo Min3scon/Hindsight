@@ -1010,35 +1010,20 @@ def edit_steps_on(obj) -> bool:
 
 
 def _shared_owner(obj, uid):
-    """D104: the object whose history records obj's mesh when obj shares it with others (a linked
-    duplicate, Alt+D): the one that already has a history for it. None if obj's mesh is its own, or
-    no other user of it has a history yet."""
+    """D104: whose history takes the steps of the mesh obj shares: None is obj's own, when it has steps or nobody else has a
+    history; else the one with the mesh's last step, else the first by name."""
     me = getattr(obj, "data", None)
     if me is None or me.users < 2 or getattr(obj, "library", None) is not None:
         return None
-    h = _REG.history_for(uid)
-    if h is not None and h.members and h.members[0] != uid:
-        o = find_object(h.members[0])
-        if o is not None and o.data == me:
-            return o, h.members[0]
+    h, mu, found = _REG.history_for(uid), idmap.uid_of(me), []
     if h is not None and any(e.target == uid for e in h.entries):
         return None                       # obj records this mesh itself
-    best = None
-    for o in bpy.data.objects:
-        if o == obj or o.type != "MESH" or o.data != me or o.library is not None:
-            continue
-        ou = obj_uid(o)
-        ho = _REG.history_for(ou) if ou else None
-        if ho is None or not ho.entries or ou in _REG.disabled:
-            continue
-        key = (o.name,)
-        if best is None or key < best[0]:
-            best = (key, o, ou)
-    if best is None:
-        return None
-    first = _REG.history_for(best[2]).members[0]     # best can be a linked duplicate that only joined: its state is empty
-    o = find_object(first)
-    return (o, first) if o is not None and o.data == me else (best[1], best[2])
+    for x in _REG.histories.values():
+        for m in x.members if x.entries else ():
+            o = find_object(m) if m != uid and m not in _REG.disabled else None
+            if o is not None and getattr(o, "data", None) == me and o.library is None:
+                found.append((-_shaped(x).get(mu, -1), m != x.members[0], o.name, o, m))     # one that only joined has no steps
+    return min(found, key=lambda t: t[:3])[3:] if found else None
 
 
 def _leave_shared(obj, uid) -> None:
@@ -1052,7 +1037,7 @@ def _leave_shared(obj, uid) -> None:
     _REG.remove_object(uid)
     _journal("META", {"hist": h.uid, "members": list(h.members), "enabled": h.enabled,
                       "morph_target": h.morph_target})
-    ensure_state(obj, refresh=obj.mode != "EDIT")
+    ensure_state(obj)
 
 
 def commit(obj, label: str | None = None, mode: str | None = None, full: bool = False, _edit: bool = False,
@@ -1971,7 +1956,9 @@ def _put_right(h, at: dict) -> None:
 
 
 def _goto_history(h, pos: int, final: bool, acc: dict | None = None) -> dict:
-    """_jump, put right when it fails."""
+    """_jump, put right when it fails. On its own (no acc) every way in takes along the histories that share a mesh (_kin)."""
+    if acc is None and len(kin := _kin(h, pos)) > 1:
+        return goto_exact(kin, final)
     waits, first = h.waits, h.waits_at()
     if h.branch is None and (first is None or h.stuck is None and max(pos, h.cursor) > first):
         h.waits = False     # who jumps in among the steps that wait has chosen where to go on (#496, #628), not on a branch: unseen (#637)
@@ -1992,20 +1979,20 @@ def _goto_history(h, pos: int, final: bool, acc: dict | None = None) -> dict:
         raise
 
 
-_SHAPED: dict = {}      # history uid -> [its entries read, the seq of the last one, the meshes whose shape they hold]
+_SHAPED: dict = {}      # history uid -> [its entries read, the seq of the last one, {mesh id: its last shape step's seq}]
 
 
-def _shaped(h) -> set:
-    """The meshes h has shape steps of, read once for each step."""
+def _shaped(h) -> dict:
+    """{mesh id: the seq of its last shape step in h}, each step read once."""
     n, es = 0, h.entries
     got = _SHAPED.get(h.uid)
     if got is not None and got[0] <= len(es) and (not got[0] or es[got[0] - 1].seq == got[1]):
         n, _seq, meshes = got
     else:
-        meshes = set()
+        meshes = {}
     if n < len(es):
         for e in es[n:]:
-            meshes |= _shapes_in(e)
+            meshes.update(dict.fromkeys(_shapes_in(e), e.seq))
         _SHAPED[h.uid] = [len(es), es[-1].seq, meshes]
     return meshes
 
@@ -2039,8 +2026,29 @@ def _kin(h, pos: int) -> dict:
 
 def kin_names(h) -> list:
     """The other objects whose history can go along with h's slider."""
-    mine = _shaped(h) if h is not None else set()
+    mine = _shaped(h).keys() if h is not None else set()
     return sorted(_name_of(x) for x in _REG.histories.values() if x is not h and x.members and not mine.isdisjoint(_shaped(x))) if mine else []
+
+
+def goto_exact(at: dict, final: bool, acc: dict | None = None) -> None:
+    """Histories to these cursors ({uid: cursor}), step by step in the order the steps were made; one entry on Blender's undo."""
+    own, was = acc is None, {u: _REG.histories[u].cursor for u in at}
+    acc = {"hists": {}, "vb": {}, "va": {}, "meshes": {}, "wrote": False, "object_mode": True} if own else acc
+
+    def moves(to):
+        return [(_REG.histories[u], c) for u, c in (globaltl.moves_to(_REG, to) if len(to) > 1 else to.items())]
+    settle = datarec.left_behind(moves(at) if final and own else ())
+    try:
+        for x, c in moves(at):
+            _goto_history(x, c, final, acc)
+    except Exception:
+        with contextlib.suppress(Exception):    # one that failed: the others back to it, never two times on one mesh
+            for x, c in moves(was):
+                _goto_history(x, c, final, acc)
+        raise
+    if own:
+        _jump_done(acc, final)
+    settle()
 
 
 def _jump_done(acc: dict, final: bool) -> None:
@@ -2300,13 +2308,8 @@ def goto(context, pos: int, final: bool = True, compared: bool | list = False, f
                 return
         held = _leave_edit_for_push(context, final)
         kin = _kin(h, pos)
-        moves = [(_REG.histories[u], c) for u, c in globaltl.moves_to(_REG, kin)] if len(kin) > 1 else [(h, pos)]
-        several = {"hists": {}, "vb": {}, "va": {}, "meshes": {}, "wrote": False, "object_mode": True} if len(kin) > 1 and not drag else None
-        settle = _left(() if final and not drag and not several else moves, final, compared)      # (a jump on its own: _goto_history reads)
-        for x, c in moves:
-            _goto_history(x, c, final, acc or several)
-        if several:
-            _jump_done(several, final)
+        settle = _left(() if final and not drag else [(_REG.histories[u], c) for u, c in kin.items()], final, compared)      # (a jump on its own: _goto_history reads)
+        goto_exact(kin, final, acc) if drag else _goto_history(h, pos, final)
         if drag:
             datarec.let_drivers_run()
             datarec.resolve_missing_refs()

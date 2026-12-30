@@ -410,30 +410,18 @@ def refresh_mesh_users() -> None:
         _refresh_mesh_users()
 
 
-# uid -> [(history, cursor, steps, newest step number), up to its cursor, also after]: _mesh_steps of a history,
-# kept until it changes (#156: a walk on every refresh was users x steps; a step merged into the newest keeps
-# its number, but only a DATA step into a DATA step)
-_WALKS: dict = {}
-
-
 LEFT = "left"      # #164: extra["mesh"] of a change of mesh whose mesh step is of the mesh it leaves
 READ = "read"      # D230: extra["mesh"] of a change of mesh onto a mesh it records (its state read from it)
 
 
-def _mesh_steps(es, cursor, applied) -> bool:
-    for i in range(cursor - 1, -1, -1):
-        x = es[i].meta
+def _mesh_steps(es) -> bool:
+    for e in reversed(es):
+        x = e.meta
         m = (x.get("extra") or {}).get("mesh")
         if (x.get("kind") != DATA and m != LEFT) or m == "switched":
             return True             # a step that changes the mesh too is of the new mesh
         if m:
-            break                   # D195: not applied, its steps up to the next change of mesh count (D45)
-    for i in range(cursor, len(es) if not applied else 0):
-        x = es[i].meta
-        if (x.get("extra") or {}).get("mesh"):
-            return False
-        if x.get("kind") != DATA:
-            return True
+            break
     return False
 
 
@@ -442,7 +430,7 @@ def _of_another_mesh(h) -> bool:
     D230: not after one that read its state from the mesh it uses (READ): crossing that change of mesh back reads it
     from the mesh before"""
     es = h.entries[:h.cursor]
-    if _mesh_steps(es, len(es), True) or not any(e.meta.get("kind") != DATA for e in es):
+    if _mesh_steps(es) or not any(e.meta.get("kind") != DATA for e in es):
         return False
     return next(m for m in ((e.meta.get("extra") or {}).get("mesh") for e in reversed(es)) if m) != READ
 
@@ -453,7 +441,7 @@ def _left_now(h, st, ob) -> bool:
     from that state, also with none before (runtime.commit_paused)"""
     was = st.values.get(("rna", "data"))
     es = h.entries[:h.cursor]
-    return isinstance(was, str) and idmap.find(was) is not ob.data and (h.future_count() > 0 or _mesh_steps(es, len(es), True))
+    return isinstance(was, str) and idmap.find(was) is not ob.data and (h.future_count() > 0 or _mesh_steps(es))
 
 
 def _switch_of(h, i: int, j: int) -> bool:
@@ -524,38 +512,21 @@ def _refresh_mesh_users(read=None, kept=()) -> None:
     in_use = {u for us in users.values() for _n, u, _o in us}
     rt = _rt()
 
-    def records_mesh(u, applied, ptr):
-        """u's history holds steps of the mesh it uses: up to its cursor (applied), else up to its next change of
-        mesh too (D45). #156: the steps before a change of mesh are of the mesh it used before, and so are all
-        of them while its mesh state is of another mesh (a change of mesh not recorded yet)"""
-        h = rt.reg().history_for(u)
-        if h is None or _MESH_OF.get(u, ptr) != ptr:
-            return False
-        es = h.entries
-        key = (id(h), h.cursor, len(es), es[-1].meta.get("seq") if es else None)
-        w = _WALKS.get(u)
-        if w is None or w[0] != key:
-            w = _WALKS[u] = [key, None, None]
-        i = 1 if applied else 2
-        if w[i] is None:
-            w[i] = _mesh_steps(es, h.cursor, applied)
-        return w[i]
+    act = getattr(bpy.context.view_layer, "objects", None)
+    act = idmap.uid_of(act.active) if act is not None and act.active is not None else None
 
-    def owner(ptr, us, keep):
-        # the object whose history holds this mesh's steps up to its cursor (the owner kept first), then the owner
-        # kept (while it uses the mesh), then (D45) the one whose history holds any, then the first by name. So an
-        # owner that took over at a delete gives the mesh back when Blender's undo of the delete brings the object
-        # that recorded it back (its own steps undone first). Read lazily: each walk is users x steps (#156)
-        us = sorted(us, key=lambda t: (t[1] != keep, t[0]))
-        for _n, u, _o in us:
-            if records_mesh(u, True, ptr):
-                return u
-        if us[0][1] == keep:
-            return keep
-        return next((u for _n, u, _o in us if records_mesh(u, False, ptr)), us[0][1])
+    def owner(us, keep):
+        # the object worked on, when it has a history; else the one whose history holds the mesh's last step, the owner kept, the first by name
+        mu = idmap.uid_of(us[0][2].data)
+
+        def rank(t):
+            h = rt.reg().history_for(t[1])
+            own = h is not None and h.entries and h.members[0] == t[1]      # not one that only joined
+            return not own or t[1] != act, -rt._shaped(h).get(mu, -1) if own else 1, t[1] != keep, t[0]
+        return min(us, key=rank)[1]
     for ptr, us in users.items():
         keep = _MESH_OWNER.get(ptr)
-        uid = us[0][1] if len(us) == 1 else owner(ptr, us, keep)
+        uid = us[0][1] if len(us) == 1 else owner(us, keep)
         ob = next(o for _n, u, o in us if u == uid)
         mine, h = rt._STATES.get(uid), rt.reg().history_for(uid)
         # a state of another mesh waits until Edit Mode is left: the switch (#157) is a step of the operation then
@@ -2764,7 +2735,6 @@ def make_mesh(name: str, mu, snap, rest, me=None):
 
 def forget() -> None:
     _DIRTY.clear()
-    _WALKS.clear()
     _SWITCHES.clear()
     _RECENT.clear()
     _LEFT.clear()

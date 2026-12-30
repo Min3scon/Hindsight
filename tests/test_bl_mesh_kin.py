@@ -86,8 +86,7 @@ def in_turn():
 def test_both_go_to_the_same_time():
     first = in_turn()
     was, b_end = ids(), len(hist("B").entries)
-    assert any("goes along: it uses the same mesh" in t for _k, t in warnings.evaluate(C, bpy.data.objects["E"])) if hasattr(warnings, "evaluate") \
-        else runtime.kin_names(hist("E")) == ["B"]
+    assert "'B' goes along: it uses the same mesh" in [t for _k, t in warnings.everything_notes(C, bpy.data.objects["E"])]
     # place of E -> what b was right before E's next step
     for pos, want in ((first + 1, 0.2), (first, 0.0), (first + 1, 0.2), (first + 2, 0.4), (first, 0.0), (first + 2, 0.4)):
         go("E", pos)
