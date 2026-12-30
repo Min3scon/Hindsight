@@ -662,11 +662,16 @@ def test_an_edit_with_a_change_of_mesh_after_one_onto_a_mesh_nothing_records():
                 assert L.lengths() == lens, (step_before, when, pos, "a step was recorded")
 
 
+def _ids():
+    return {(h.uid, e.seq) for h in runtime.reg().histories.values() for e in h.entries}
+
+
 def test_a_linked_duplicate_keeps_its_edits_of_the_mesh_left():
     """D204 (review of #166): F is a linked duplicate of E's grid. One operation moves vertex 0 and sets E.data =
     B.data (a "left" step of the grid, #164), so F records the grid and moves vertex 5 (a step of F's). E back one
     wrote E's whole state of the grid, which never saw F's move: vertex 5 went back, and the next tick made that a
-    step of F's. The same with the move and the change of mesh as two operations (#156), and after a reload."""
+    step of F's. The same with the move and the change of mesh as two operations (#156), and after a reload.
+    F's move came after E's steps of the one mesh: it goes back and comes with them, and stays F's step."""
     import tempfile
     for one_op in (True, False):
         def setup():
@@ -696,21 +701,23 @@ def test_a_linked_duplicate_keeps_its_edits_of_the_mesh_left():
               setup=setup)
         uid, fu = idmap.uid_of(bpy.data.objects["E"]), idmap.uid_of(bpy.data.objects["F"])
         path = os.path.join(tempfile.mkdtemp(prefix="hs_dupleft_"), "dupleft.blend")
+        was = _ids()
         for when in ("before a reload", "after a reload"):
             if when == "after a reload":
                 bpy.ops.wm.save_as_mainfile(filepath=path)
                 bpy.ops.wm.open_mainfile(filepath=path)
                 prefs.FORCE["record_scope"] = "EVERYTHING"
                 datarec.refresh_mesh_users()
-            h, n = runtime.reg().history_for(uid), len(runtime.reg().history_for(fu).entries)
+            h, f = runtime.reg().history_for(uid), runtime.reg().history_for(fu)
             for pos, x0 in ((0, -1.0), (len(h.entries), -0.75)):
                 runtime._goto_history(h, pos, True)
                 L.tick_like("tick")
                 v = bpy.data.objects["F"].data.vertices
                 where = f"one_op {one_op}, E at {pos} {when}"
                 assert abs(v[0].co.x - x0) < 1e-6, (where, v[0].co.x)
-                assert abs(v[5].co.z - 1.0) < 1e-6, (where, "F's move of vertex 5 was undone", v[5].co.z)
-                assert len(runtime.reg().history_for(fu).entries) == n, (where, "a step of F's was recorded")
+                assert abs(v[5].co.z - (pos != 0)) < 1e-6, (where, "F's move of vertex 5", v[5].co.z)
+                assert (f.cursor == len(f.entries)) == (pos != 0), (where, "F's cursor", f.cursor)
+                assert _ids() == was, (where, "a step was made or cut")
 
 
 def _with_f():
@@ -775,7 +782,7 @@ def test_a_linked_duplicate_keeps_its_edits_across_a_switch():
     """D233 (D204's limit): F is a linked duplicate of E's grid. E moves vertex 0, then sets E.data = a copy of A's
     cube (#157's switch with it, D231), moves vertex 0 of the copy, and F moves vertex 5 of the grid. E back to the
     start crossed the switch, and E used a mesh of its own, so D204 merged nothing: E's whole state was written onto
-    F's grid, vertex 5 went back and F's next tick made that a step of F's."""
+    F's grid, vertex 5 went back and F's next tick made that a step of F's. Now F's step goes and comes with E's."""
     def own_copy():
         bpy.data.objects["E"].data = bpy.data.objects["A"].data.copy()
         bpy.data.objects["E"].data.name = "Copy"
@@ -785,21 +792,22 @@ def test_a_linked_duplicate_keeps_its_edits_across_a_switch():
            T.Op("move vertex 0 of the copy", _move("E", 0, "x", 0.5), ["E"]),
            T.Op("move vertex 5 of F's mesh", _move("F", 5, "z", 1.0), ["F"])], setup=_with_f)
     uid, fu = idmap.uid_of(bpy.data.objects["E"]), idmap.uid_of(bpy.data.objects["F"])
-    h, n = runtime.reg().history_for(uid), len(runtime.reg().history_for(fu).entries)
+    h, f, was = runtime.reg().history_for(uid), runtime.reg().history_for(fu), _ids()
     for pos, x0, copy_x0 in ((0, -1.0, None), (len(h.entries), -0.75, 0.5), (0, -1.0, None)):
         runtime._goto_history(h, pos, True)
         L.tick_like("tick")
         v = bpy.data.objects["F"].data.vertices
         assert abs(v[0].co.x - x0) < 1e-6, (pos, v[0].co.x)
-        assert abs(v[5].co.z - 1.0) < 1e-6, (pos, "F's move of vertex 5 was undone", v[5].co.z)
-        assert len(runtime.reg().history_for(fu).entries) == n, (pos, "a step of F's was recorded")
+        assert abs(v[5].co.z - (pos != 0)) < 1e-6, (pos, "F's move of vertex 5", v[5].co.z)
+        assert (f.cursor == len(f.entries)) == (pos != 0), (pos, "F's cursor", f.cursor)
+        assert _ids() == was, (pos, "a step was made or cut")
         if copy_x0 is not None:
             assert abs(bpy.data.objects["E"].data.vertices[0].co.x - copy_x0) < 1e-6, pos
 
 
 def test_blenders_undo_of_that_jump():
     """D204: as above (one operation), with Blender's real undo of E's jump back one, then its redo: F's move of
-    vertex 5 stays and nothing is recorded (before, the redo put the jump's wipe back). D205: the cursor follows
+    vertex 5 comes back, goes again with the redo, and nothing is recorded. D205: the cursor follows
     both, with and without F (it stayed: the jump noted the fingerprint of the grid it wrote under E, and after the
     undo E uses B's mesh). D206: Ctrl+Z of E's step after that, see test_blenders_undo_of_that_step."""
     from tests import t1_real_undo as RU
@@ -824,15 +832,15 @@ def test_blenders_undo_of_that_jump():
             if with_f:
                 u.op("move vertex 5 of F's mesh", move5)
             runtime._goto_history(runtime.reg().history_for(idmap.uid_of(bpy.data.objects["E"])), 0, True)
-            n0 = RU.lengths()
+            was = _ids()
             for direction in ("undo", "redo", "undo"):
                 label, problems = u.move(direction)
                 L.tick_like("tick")
                 assert not problems, (with_f, direction, label, problems)
-                assert RU.lengths() == n0, (with_f, direction, "a step was recorded")
+                assert _ids() == was, (with_f, direction, "a step was made or cut")
                 if with_f:
                     v = bpy.data.objects["F"].data.vertices
-                    assert abs(v[5].co.z - 1.0) < 1e-6, (direction, "F's move of vertex 5 was undone", v[5].co.z)
+                    assert abs(v[5].co.z - (direction == "undo")) < 1e-6, (direction, "F's move of vertex 5", v[5].co.z)
         finally:
             u.close()
 

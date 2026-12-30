@@ -36,6 +36,15 @@ def put(name, z):
     return datarec.finish_operation("Move Vertex")
 
 
+def alone(name, z):
+    """put while only this one of E and B is recorded: the step goes into its own list."""
+    for n in "EB":
+        datarec.set_tracked(bpy.data.objects[n], n == name)
+    put(name, z)
+    for n in "EB":
+        datarec.set_tracked(bpy.data.objects[n], True)
+
+
 def hist(name):
     return runtime.history_of(bpy.data.objects[name])
 
@@ -122,7 +131,7 @@ def walk(names="EB"):
             go(n, p)
             assert hist(n).cursor == p, (n, p, hist(n).cursor)
             right((n, p), was)
-        assert shapes() == end, (n, "not all came back", end, shapes())
+        assert {u: s for u, s in shapes().items() if u in end} == end, (n, "not all came back", end, shapes())     # (a mesh nobody used isn't in an opened file)
 
 
 def change(name, me):
@@ -133,15 +142,17 @@ def change(name, me):
 
 
 def in_turn():
-    """E takes b; E, B, E, B stroke it: each stroke is one step. Gives a list with a stroke of it, and its place before the first."""
+    """E takes b; E, B, E, B stroke it: each stroke is one step, in the list of its object. Gives a list with a stroke of it, and its place before the first."""
     SHAPE.clear()
     FIRST.clear()
     start(E="e", B="b")
     FIRST.update(shapes())
     act(change, "E", "b")
     for i, n in enumerate("EBEB"):
-        assert act(put, n, (i + 1) / 10) == 1, (i, n)
+        assert act(alone, n, (i + 1) / 10) == 1, (i, n)
     b = idmap.uid_of(bpy.data.meshes["b"])
+    lists = {n: sum(b in of(e) for e in hist(n).entries) for n in "EB"}
+    assert min(lists.values()) >= 2, ("not two lists", lists)
     return min((e.seq, n, i) for n in "EB" for i, e in enumerate(hist(n).entries) if b in of(e))[1:]
 
 
@@ -216,12 +227,18 @@ def test_saved_in_the_middle_and_opened():
 def test_blenders_undo_of_such_a_jump():
     n, first = in_turn()
     was = ids()
-    bpy.ops.ed.undo_push(message="before")
-    go(n, first)
-    for back in ("undo", "redo"):
-        getattr(bpy.ops.ed, back)()
-        tick()
-        right(back, was)
+    push = datarec.push_undo
+    datarec.push_undo, datarec.PUSH_IN_BACKGROUND[0] = lambda message="": bool(bpy.ops.ed.undo_push(message=message)), True
+    try:
+        bpy.ops.ed.undo_push(message="before")
+        go(n, first)
+        for back, want in (("undo", 0.4), ("redo", 0.0), ("undo", 0.4)):
+            getattr(bpy.ops.ed, back)()
+            tick()
+            right(back, was)
+            assert z("b") == want, (back, z("b"))
+    finally:
+        datarec.push_undo, datarec.PUSH_IN_BACKGROUND[0] = push, False
 
 
 if __name__ == "__main__":
