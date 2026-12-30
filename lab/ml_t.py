@@ -2,8 +2,8 @@
 import glob, os, subprocess, sys, tempfile
 W = os.environ["HS_W"]; a = sys.argv[1:]
 if a[0] == "nocure":
-    a.pop(0); f = W + "/hindsight/bl/persistence.py"; t = open(f, encoding="utf-8").read(); assert t.count("datarec.stamp_values(reg.all())") == 1
-    open(f, "w", encoding="utf-8").write(t.replace("datarec.stamp_values(reg.all())", "pass"))
+    a.pop(0); f = W + "/hindsight/bl/persistence.py"; t = open(f, encoding="utf-8").read(); assert t.count('_J["ours"] and tuple(') == 1
+    open(f, "w", encoding="utf-8").write(t.replace('_J["ours"] and tuple(', "False and tuple("))
 if a[0] == "swap":
     a.pop(0); f = W + "/hindsight/bl/runtime.py"; t = open(f, encoding="utf-8").read(); x = "for x, b in ((end, multires._BASE[m]), (snap, bases[m])))"; assert t.count(x) == 1
     open(f, "w", encoding="utf-8").write(t.replace(x, "for x, b in ((snap, bases[m]), (end, multires._BASE[m])))"))
