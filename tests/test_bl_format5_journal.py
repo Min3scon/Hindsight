@@ -17,7 +17,7 @@ import bpy
 import hindsight
 import tests.harness as H
 from hindsight.bl import persistence, prefs, runtime
-from hindsight.core import globaltl, persist
+from hindsight.core import persist
 from hindsight.core.journal import Journal
 from hindsight.core.types import SETTINGS
 
@@ -29,8 +29,6 @@ def _strokes(seeds):
     ob = bpy.data.objects["J"]
     H.enter(ob, "SCULPT")
     for s in seeds:
-        if (h := runtime.history_of(ob)) is not None and h.future_count():
-            SHAPES.append(H.snapshot(ob))       # "Back to step N", before the stroke (Choice 19)
         H.fake_stroke(ob, s, n=40)
         assert H.commit(ob) is not None
         SHAPES.append(H.snapshot(ob))
@@ -221,14 +219,11 @@ def _first_in_save_post(fn, path):
 def test_save_from_another_handler_during_a_save_cuts_no_step():
     """#127 review 2: another add-on's save_post handler, run before Hindsight's, saves a copy while Blender's copy
     of the step parts is the only one: the session cuts no step, and both files hold every step: the four strokes
-    somebody made, the one the journal brought back included (#496), and "Back to step 2" before the last, each with its shape."""
+    somebody made, the one the journal brought back included (#496), each with its own shape."""
     path, _after = _saved_a("nested")
     _open(path)                          # the saved steps are read out of their step part
     _strokes([50])                       # at the saved step: it goes after the replayed one
-    h = runtime.history_of(bpy.data.objects["J"])
-    ids = [e.seq for e in h.entries]
-    assert len(ids) == len(SHAPES) == 5, f"{ids} before saving"
-    assert globaltl.cursor_at(h, globaltl.back_number(h.entries[3]), 3) == 2, f"{ids}: not Back to step 2"
+    assert _count() == len(SHAPES) == 4, f"{_count()} steps before saving"
     copy = os.path.join(TMP, "nested_copy.blend")
 
     ran = []
@@ -239,10 +234,10 @@ def test_save_from_another_handler_during_a_save_cuts_no_step():
             bpy.ops.wm.save_as_mainfile(filepath=copy, copy=True)
     _first_in_save_post(nested, path)
     assert ran and os.path.isfile(copy), "the nested save didn't run"
-    assert [e.seq for e in runtime.history_of(bpy.data.objects["J"]).entries] == ids, f"{_count()} steps in the session"
+    assert _count() == 4, f"{_count()} steps in the session"
     for p in (copy, path):
         _open(p)
-        assert [e.seq for e in runtime.history_of(bpy.data.objects["J"]).entries] == ids, f"{_count()} steps in {os.path.basename(p)}"
+        assert _count() == 4, f"{_count()} steps in {os.path.basename(p)}"
         ob = bpy.data.objects["J"]
         H.enter(ob, "SCULPT")
         for i, shape in enumerate(SHAPES, 1):

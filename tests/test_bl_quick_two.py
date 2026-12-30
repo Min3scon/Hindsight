@@ -852,7 +852,7 @@ def test_an_error_with_a_mesh_change():
 
 def test_an_error_with_a_new_scene_or_another_mesh():
     """A scene is made, or B gets another mesh, and recording it fails: tried again, its making is a step, and the
-    change of its mesh is one, with the state of the new mesh. The other object's change is recorded at once."""
+    switch of its mesh is one. The other object's change is recorded at once."""
     for kind in ("scene", "mesh"):
         ob, one = two_objects()
         ob.data.vertices[0].co.x += 1        # a step of the mesh B leaves
@@ -881,11 +881,9 @@ def test_an_error_with_a_new_scene_or_another_mesh():
         if kind == "scene":
             assert got == ["made"], got
         else:
-            assert got == ["read"], got
+            assert "switched" in got, got
             runtime._goto_history(hist(ob), first[0], True)
             assert ob.data == was and len(was.vertices) != 3, ob.data
-            runtime._goto_history(hist(ob), len(hist(ob).entries), True)
-            assert ob.data.name.startswith("Other") and len(ob.data.vertices) == 3, ob.data
 
 
 def test_an_error_that_never_ends():

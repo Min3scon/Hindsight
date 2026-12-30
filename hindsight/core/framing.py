@@ -13,7 +13,7 @@ import math
 
 import numpy as np
 
-from .history import MeshState, crossed
+from .history import MeshState
 from .types import DELTA, JOIN, TOPO, POSITION_KEY
 
 # ------------------------------------------------------------------ light rig tuning
@@ -493,12 +493,12 @@ def extents_radii(points, radii, basis, tan_x, tan_y, chunk: int = 65536):
 
 
 # ------------------------------------------------------------------ the history
-def history_vertex_reach(h, state, target_uid: str, kin=((), ())):
+def history_vertex_reach(h, state, target_uid: str):
     """(n,) float32: for each vertex of the mesh at the cursor (`state`), the farthest it is from
     its place there at any position of History `h`, or None when that can't be told (no state, or a
     reachable step changes the number of vertices, so they don't correspond any more). One walk
     over the history like `history_extents_multi`, on private copies; a direction stops where
-    that one stops. kin: the other lists that go along (history.crossed), going back and going forward."""
+    that one stops."""
     try:
         pos0 = state.light.get(POSITION_KEY) if state is not None else None
         n = len(h.entries)
@@ -510,14 +510,17 @@ def history_vertex_reach(h, state, target_uid: str, kin=((), ())):
     except Exception:
         return None
     out = np.zeros(nv, np.float32)
-    for forward, order, others in ((False, range(cur - 1, -1, -1), kin[0]), (True, range(cur, n), kin[1])):
+    for forward, order in ((False, range(cur - 1, -1, -1)), (True, range(cur, n))):
         ms = MeshState(dict(state.counts), {POSITION_KEY: np.array(ref, dtype=np.float32, copy=True).reshape(-1)})
-        for x, i in crossed(h, order, target_uid, state, others):
+        for i in order:
             try:
-                if x.entries[i].kind == JOIN:
+                e = h.entries[i]
+                if e.kind == JOIN:
                     break
+                if e.target != target_uid:
+                    continue
                 changed = []
-                step = x.step(i)
+                step = h.step(i)
                 if step is None or not _cross(ms, step, forward, changed):
                     break
                 arr = ms.arrays[POSITION_KEY].reshape(-1, 3)
@@ -534,7 +537,7 @@ def history_vertex_reach(h, state, target_uid: str, kin=((), ())):
     return out
 
 
-def history_extents_multi(h, state, target_uid: str, bases, tans, batch: int = 65536, kin=((), ())):
+def history_extents_multi(h, state, target_uid: str, bases, tans, batch: int = 65536):
     """Extents (as `extents` gives them) of the mesh of `target_uid` over every position of History
     `h` other than the cursor's, for k bases at once ((k,3,3) bases, k (tan_x, tan_y) pairs): (k, 6),
     or None when it has none.
@@ -558,14 +561,17 @@ def history_extents_multi(h, state, target_uid: str, bases, tans, batch: int = 6
         return None
     measure = _engine().extents_into
     b, t, out = _views(bases, tans)
-    for forward, order, others in ((False, range(cur - 1, -1, -1), kin[0]), (True, range(cur, n), kin[1])):
+    for forward, order in ((False, range(cur - 1, -1, -1)), (True, range(cur, n))):
         ms = MeshState(dict(state.counts), {POSITION_KEY: np.array(pos0, dtype=np.float32, copy=True).reshape(-1)})
-        for x, i in crossed(h, order, target_uid, state, others):
+        for i in order:
             try:
-                if x.entries[i].kind == JOIN:
+                e = h.entries[i]
+                if e.kind == JOIN:
                     break
+                if e.target != target_uid:
+                    continue
                 changed = []
-                step = x.step(i)
+                step = h.step(i)
                 if step is None or not _cross(ms, step, forward, changed):
                     break
                 arr = ms.arrays[POSITION_KEY]

@@ -16,7 +16,6 @@ from hindsight.core.history import History, MeshState
 from hindsight.core.persist import registry_from_bytes, registry_to_bytes
 from hindsight.core.registry import Registry
 from hindsight.core.types import CORNER_EDGE_KEY, CORNER_VERT_KEY, DATA, DELTA, EDGE_VERTS_KEY, FACE_OFFSETS_KEY, POSITION_KEY, TOPO, DataChange, Entry, Snapshot, Step
-from tests.by_hand import goto
 
 RNG = np.random.default_rng(11)
 
@@ -138,7 +137,7 @@ def test_goto_is_exact_with_shared_arrays_and_nothing_is_written_into_them():
               for sn in (e.step.before, e.step.after) for a in sn.arrays.values()]
     ss, sn_ = state_of(end), state_of(end)
     for pos in [0, n, 3, 1, n - 1, 0, 5, n, 2, 4, 0, n]:
-        cs, cn = goto(hs, pos, {"o": ss}), goto(hn, pos, {"o": sn_})
+        cs, cn = hs.goto(pos, {"o": ss}), hn.goto(pos, {"o": sn_})
         assert cs == cn, (pos, cs, cn)
         assert key(ss) == key(sn_), pos
     after = [(id(a), a.tobytes()) for e in hs.entries if e.step.kind == TOPO
@@ -159,19 +158,19 @@ def test_caps_truncate_save_and_reload():
     h2 = reg2.histories["o"]
     a, b = state_of(end), state_of(end)
     for pos in [0, n, 2, n - 2, 1, n]:
-        goto(h, pos, {"o": a})
-        goto(h2, pos, {"o": b})
+        h.goto(pos, {"o": a})
+        h2.goto(pos, {"o": b})
         assert key(a) == key(b), pos
     # drop the oldest steps: the next step still holds its `before` (it is its own reference)
     keep = {k: v.copy() for k, v in h.entries[1].step.before.arrays.items()} if h.entries[1].step.kind == TOPO else None
-    goto(h, n, {"o": a})
+    h.goto(n, {"o": a})
     h.drop_oldest(1)
     if keep is not None:
         for k, v in h.entries[0].step.before.arrays.items():
             assert np.array_equal(v, keep[k]), k
     # a new step comes after the last one, never in place of the later ones
     n = len(h.entries)
-    goto(h, n, {"o": a})
+    h.goto(n, {"o": a})
     nxt = edit(a.arrays)
     h.push(topo(99, {k: v.copy() for k, v in a.arrays.items()}, nxt))
     assert len(h.entries) == n + 1 and h.cursor == n + 1
