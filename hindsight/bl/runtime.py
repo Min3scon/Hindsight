@@ -3545,6 +3545,7 @@ _TEXT = {"idprops", "sysprops", "data.idprops", "data.sysprops", "custom", "pose
 
 
 _RECORDS = {"settings", "data.values"}      # records of Blender's own settings, by Blender's names for them
+_EEVEE = {"BLENDER_EEVEE_NEXT", "BLENDER_EEVEE"}      # one engine: 4.2 to 4.5 call it by the first name, 5.0 by the second
 _NAMED_BY = {"view_layers", "anim", "node_tree"}       # in those: named by the person, or there only when they made one
 
 
@@ -3565,7 +3566,10 @@ def turned(was, now, name="", wrote=None, record=False):
         record = (record or name in _RECORDS) and name not in _NAMED_BY - {"view_layers"}
         if wrote and record and name != "view_layers" and was.keys() != now.keys():
             was = _fields(was, now)
-        elif wrote and name == "" and (empty := {k: {} for k in was.keys() ^ now.keys() if k[-1] in _SYSPROPS and not was.get(k, now.get(k))}):
+        if wrote and record and {was.get("engine"), now.get("engine")} == _EEVEE:
+            was = {**was, "engine": now["engine"]}
+        elif wrote and name == "" and (empty := {k: {} for k in was.keys() ^ now.keys() if k[-1] in _SYSPROPS and not was.get(k, now.get(k))
+                                               and (k[0], k[-1].replace("sys", "id")) in now}):
             was = {**{k: v for k, v in was.items() if k not in empty}, **{k: now[k] for k in empty if k in now}}   # (Blender 5 has them)
         if name == "render" and was.get("threads_mode") == now.get("threads_mode") == "AUTO":
             was = {**was, "threads": now["threads"]}      # #971: this computer's cores, counted by Blender: nobody's change
