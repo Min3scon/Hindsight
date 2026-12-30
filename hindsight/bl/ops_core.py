@@ -7,12 +7,13 @@ from . import runtime
 from .ctx import active_object as _ctx_active
 
 
-def _fallback(op, context, native, edge_text):
+def _fallback(op, context, delta, native, edge_text):
     """At either end of the history. Blender's own undo/redo runs only when it is safe: when the
     object has no history, or Hindsight hasn't written its mesh since it entered this mode."""
     obj = _ctx_active(context)
     info = runtime.scrub_info(context)
-    if op.native_fallback and (info is None or not info.get("len") or obj is None or not runtime.wrote(obj)):
+    if op.native_fallback and (info is None or not info.get("len") or obj is None or not runtime.wrote(obj)
+                               or runtime.undo_is_blenders(obj, delta)):
         try:
             return native()
         except RuntimeError:
@@ -38,7 +39,7 @@ class HINDSIGHT_OT_step_back(bpy.types.Operator):
     def execute(self, context):
         if _step(self, context, -1):
             return {'FINISHED'}
-        return _fallback(self, context, bpy.ops.ed.undo, "Start of the history")
+        return _fallback(self, context, -1, bpy.ops.ed.undo, "Start of the history")
 
 
 class HINDSIGHT_OT_step_forward(bpy.types.Operator):
@@ -53,7 +54,7 @@ class HINDSIGHT_OT_step_forward(bpy.types.Operator):
     def execute(self, context):
         if _step(self, context, +1):
             return {'FINISHED'}
-        return _fallback(self, context, bpy.ops.ed.redo, "End of the history")
+        return _fallback(self, context, +1, bpy.ops.ed.redo, "End of the history")
 
 
 class HINDSIGHT_OT_goto(bpy.types.Operator):

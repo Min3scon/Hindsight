@@ -271,6 +271,55 @@ def hash_of(raw: bytes) -> bytes:
     return snapdigest.Digest((h.digest(), d[1]))
 
 
+_STROKES: dict = {}       # uid -> [strokes on the mesh in no step, strokes Blender's undo took back]; there at all: touched since _BASE
+_LAST_OP = [0]            # the stroke operator counted last: one ended with Escape is not listed
+
+
+def touched(uid, stroked: bool) -> None:
+    """#1144: the running visit's mesh was updated; stroked: a stroke operator ran."""
+    from . import runtime
+    n = _STROKES.setdefault(uid, [0, 0])
+    ops = bpy.context.window_manager.operators
+    if stroked and len(ops) and ops[-1].bl_idname in runtime._STROKE_OPS and ops[-1].as_pointer() != _LAST_OP[0]:
+        _LAST_OP[0] = ops[-1].as_pointer()
+        n[:] = n[0] + 1, 0
+        _PENDING.pop(uid, None)            # the baseline from before the stroke stays
+
+
+def undone(uid, back: bool) -> bool:
+    """Blender's undo (or redo) ran: did it stay among the running visit's own strokes?"""
+    n = _STROKES.get(uid)
+    if n is None or not n[0 if back else 1]:
+        return False
+    n[:] = (n[0] - 1, n[1] + 1) if back else (n[0] + 1, n[1] - 1)
+    return True
+
+
+def running(obj):
+    """The uid of the active object if a Multires visit to Sculpt Mode runs there and was touched, else None."""
+    from . import runtime
+    if obj is None or obj.type != "MESH" or obj.mode != "SCULPT" or not active(obj):
+        return None
+    if not runtime.stroke_running():
+        runtime._commit_dirty(0.0)         # a stroke the timer hasn't seen yet
+    uid = runtime.obj_uid(obj)
+    return uid if uid in _STROKES and uid in _BASE and not runtime.is_paused(uid) else None
+
+
+def take_running(obj) -> bool:
+    """Before a jump: what the running visit changed is its step. False: it could not be one, so no jump."""
+    from . import runtime
+    uid = running(obj)
+    if uid is None:
+        return True
+    base, n, native = _BASE[uid], _STROKES[uid], uid in runtime._NATIVE_PENDING
+    if end_visit(obj) is None and _BASE.get(uid) is not base and not native:
+        _BASE[uid], _STROKES[uid] = base, n
+        return False
+    _STROKES.pop(uid, None)
+    return True
+
+
 def begin_visit(obj) -> None:
     """Sculpt Mode starts on a Multires object: remember the mesh as it is."""
     from . import runtime
@@ -279,6 +328,7 @@ def begin_visit(obj) -> None:
         return                         # compared with the mesh as it was when the recording was paused
     raw = _mesh_bytes(obj)
     _BASE[uid] = (hash_of(raw), pack(raw))
+    _STROKES.pop(uid, None)
     m = modifier(obj)
     _LEVEL[uid] = (m.levels, m.sculpt_levels, m.render_levels)
     _PENDING[uid] = __import__("time").time()
@@ -296,6 +346,7 @@ def hold(obj) -> None:
 
 def rebase(uid, arr, raw=None) -> None:
     _PLAIN.discard(uid)
+    _STROKES.pop(uid, None)
     _BASE[uid] = (hash_of(unpack(arr) if raw is None else raw), arr)
 
 
