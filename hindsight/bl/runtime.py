@@ -2486,6 +2486,8 @@ def _switch_to(context, ob, mode: str) -> None:
                 ob.select_set(True)
             if mode in ("SCULPT", "VERTEX_PAINT", "WEIGHT_PAINT", "TEXTURE_PAINT", "EDIT") and ob.mode != mode:
                 bpy.ops.object.mode_set(mode=mode)
+                if ob.mode == "SCULPT" and multires.active(ob):
+                    multires.begin_visit(ob)       # #1143: _enter never sees this one, and leaving compares with the visit's start
         except Exception as e:
             log.error_once(("preserve", str(e)), f"Follow object and mode could not switch objects: {e}", e)
     _TRACK.update(name=ob.name, uid=obj_uid(ob), mode=ob.mode)
