@@ -88,6 +88,8 @@ def move_in(name, mode):
     open_file(blend)
     assert H.saved_steps(runtime.reg()) == with_default(want, v1, what), f"{what}: opened"
     assert not runtime.load_notes and runtime.missing_message[0] is None, (what, runtime.load_notes)
+    bare = [(h.uid, e.seq, e.kind) for h in runtime.reg().histories.values() for e in h.entries if e.kind != "DATA" and not e.of]
+    assert not bare, f"{what}: opened, these shape steps name no mesh: {bare[:8]}"
     text = bpy.data.texts[persistence.TEXT_NAME]
     assert not persistence._holds_history(text), f"{what}: Blender still holds its copy of the history"
     assert mode == "folder" or text[persistence.DATA_PROP] == persist.STUB, what

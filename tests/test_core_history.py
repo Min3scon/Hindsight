@@ -12,6 +12,7 @@ from hindsight.core.types import (
     bits_dtype, key_dtype, key_width, split_key,
 )
 from hindsight.core.history import MeshState, History, _known
+from tests.by_hand import goto
 
 COL_KEY = "Col|CORNER|BYTE_COLOR"
 UID = "objA"
@@ -183,7 +184,7 @@ def test_random_goto_exact():
         clamped = max(0, min(pos, N_STEPS))
         if min(before, clamped) <= TOPO_AT < max(before, clamped):
             crossed_topo[clamped < before] += 1
-        changed = h.goto(pos, states)
+        changed = goto(h, pos, states)
         assert h.cursor == clamped
         assert_state(states[UID], gt[clamped], f"it={it} {before}->{clamped}")
         exp = expected_changed(steps, before, clamped)
@@ -194,9 +195,9 @@ def test_random_goto_exact():
     assert crossed_topo[0] > 5 and crossed_topo[1] > 5, crossed_topo
     # the TOPO step's snapshots must not have been mutated by later deltas
     tstep = steps[TOPO_AT]
-    h.goto(TOPO_AT + 1, states)
+    goto(h, TOPO_AT + 1, states)
     assert_state(states[UID], (tstep.after.counts, tstep.after.arrays), "topo after intact")
-    h.goto(TOPO_AT, states)
+    goto(h, TOPO_AT, states)
     assert_state(states[UID], (tstep.before.counts, tstep.before.arrays), "topo before intact")
     print(f"  500 gotos in {dt:.2f}s")
 
@@ -206,9 +207,9 @@ def test_full_jumps():
     states = {UID: st}
     for _ in range(3):
         t0 = time.perf_counter()
-        h.goto(0, states)
+        goto(h, 0, states)
         assert_state(st if states[UID] is st else states[UID], gt[0], "to 0")
-        h.goto(N_STEPS, states)
+        goto(h, N_STEPS, states)
         assert_state(states[UID], gt[N_STEPS], "to end")
         assert time.perf_counter() - t0 < 5.0
 
@@ -216,16 +217,16 @@ def test_full_jumps():
 def test_topo_vertex_count():
     h, st, gt, steps = build(seed=5)
     states = {UID: st}
-    h.goto(TOPO_AT + 1, states)
+    goto(h, TOPO_AT + 1, states)
     assert states[UID].counts["POINT"] == 4000
     assert len(states[UID].arrays[POSITION_KEY]) == 4000 * 3
-    ch = h.goto(TOPO_AT, states)
+    ch = goto(h, TOPO_AT, states)
     assert "__TOPO__" in ch[UID]
     assert states[UID].counts["POINT"] == 5000
     assert len(states[UID].arrays[POSITION_KEY]) == 5000 * 3
     # the mask existed before the TOPO step but not after -> crossing forward flags it removed
     assert MASK_KEY in states[UID].arrays
-    h.goto(TOPO_AT + 1, states)
+    goto(h, TOPO_AT + 1, states)
     assert MASK_KEY in states[UID].removed and MASK_KEY not in states[UID].arrays
     assert EDGE_VERTS_KEY in states[UID].arrays
     assert_state(states[UID], (steps[TOPO_AT].after.counts, steps[TOPO_AT].after.arrays))
@@ -235,25 +236,25 @@ def test_removed_tracking():
     h, st, gt, steps = build(seed=11)
     states = {UID: st}
     c = MASK_CREATE[0]
-    h.goto(c + 1, states)
+    goto(h, c + 1, states)
     assert MASK_KEY in st.arrays and MASK_KEY not in st.removed
-    ch = h.goto(c, states)
+    ch = goto(h, c, states)
     assert MASK_KEY in ch[UID]
     assert MASK_KEY not in st.arrays and MASK_KEY in st.removed
     assert_state(st, gt[c])
-    h.goto(c + 1, states)
+    goto(h, c + 1, states)
     assert MASK_KEY in st.arrays and MASK_KEY not in st.removed
     assert_state(st, gt[c + 1])
     # deletion step crossed forward -> removed; backward -> recreated exactly
     dpos = MASK_DELETE[0]
-    h.goto(dpos + 1, states)
+    goto(h, dpos + 1, states)
     assert MASK_KEY not in st.arrays and MASK_KEY in st.removed
-    h.goto(dpos, states)
+    goto(h, dpos, states)
     assert MASK_KEY not in st.removed
     assert_state(st, gt[dpos])
     # jump over creation AND deletion: ends without mask
-    h.goto(0, states)
-    h.goto(dpos + 5, states)
+    goto(h, 0, states)
+    goto(h, dpos + 5, states)
     assert MASK_KEY not in st.arrays and MASK_KEY in st.removed
     assert_state(st, gt[dpos + 5])
     # direct apply_delta on a missing key creates zeros of the right size
@@ -276,7 +277,7 @@ def test_removed_tracking():
 def test_branching():
     h, st, gt, steps = build(seed=13)
     states = {UID: st}
-    h.goto(100, states)
+    goto(h, 100, states)
     h.morph_target = 250
     rng = np.random.default_rng(9)
     old = st.arrays[POSITION_KEY]
@@ -300,11 +301,11 @@ def test_branching():
     assert [e.seq for e in dropped] == list(range(100, N_STEPS))
     assert len(h) == 101 and h.cursor == 101 and h.future_count() == 0
     assert h.morph_target is None
-    h.goto(0, states)
+    goto(h, 0, states)
     assert_state(st, gt[0])
-    h.goto(101, states)
+    goto(h, 101, states)
     assert_state(st, gt_branch)
-    h.goto(37, states)
+    goto(h, 37, states)
     assert_state(st, gt[37])
     dropped = h.entries[37:]
     del h.entries[37:]
@@ -314,25 +315,25 @@ def test_branching():
 def test_drop_oldest_delete_past():
     h, st, gt, steps = build(seed=17)
     states = {UID: st}
-    h.goto(200, states)
+    goto(h, 200, states)
     h.morph_target = 210
     assert h.drop_oldest(30) == 30
     assert h.cursor == 170 and len(h) == N_STEPS - 30 and h.morph_target == 180
     rng = np.random.default_rng(4)
     for _ in range(60):
         p = int(rng.integers(0, len(h) + 1))
-        h.goto(p, states)
+        goto(h, p, states)
         assert_state(st, gt[p + 30], f"after drop p={p}")
-    h.goto(170, states)
+    goto(h, 170, states)
     removed = h.delete_past()
     assert removed == 170 and h.cursor == 0 and len(h) == N_STEPS - 200
     assert h.morph_target == 10
     for _ in range(60):
         p = int(rng.integers(0, len(h) + 1))
-        h.goto(p, states)
+        goto(h, p, states)
         assert_state(st, gt[p + 200], f"after delete_past p={p}")
-    h.goto(0, states)
-    h.goto(-5, states)
+    goto(h, 0, states)
+    goto(h, -5, states)
     assert h.cursor == 0
     assert_state(st, gt[200])
     # morph target dropped
@@ -348,14 +349,14 @@ def test_drop_oldest_delete_past():
 def test_reset_and_morph_target():
     h, st, gt, steps = build(seed=19)
     states = {UID: st}
-    h.goto(len(h), states)
+    goto(h, len(h), states)
     h.morph_target = 50
     old = st.arrays[FACE_SET_KEY]
     new = old.copy(); new[:5] += 1
     d = make_delta(FACE_SET_KEY, old, new)
     h.push(Step(seq=999, label="x", mode="SCULPT", target=UID, deltas=[d]))
     assert h.morph_target == 50
-    h.goto(10, states)
+    goto(h, 10, states)
     n = len(h)
     try:
         h.push(Step(seq=1001, label="y", mode="SCULPT", target=UID, deltas=[]))
@@ -365,7 +366,7 @@ def test_reset_and_morph_target():
     assert (len(h), h.cursor, h.morph_target) == (n, 10, 50)     # nothing went, so the place is still there
     h.reset()
     assert len(h) == 0 and h.cursor == 0 and h.morph_target is None and h.future_count() == 0
-    assert h.goto(5, states) == {} and h.cursor == 0
+    assert goto(h, 5, states) == {} and h.cursor == 0
     assert h.uid == UID and h.members == [UID] and h.enabled is True
     h2 = History("H", members=["a", "b"])
     assert h2.members == ["a", "b"]
@@ -409,17 +410,17 @@ def test_targets_skipped_and_interleaved():
               for u in ("A", "B")}
     for _ in range(80):
         p = int(rng.integers(0, len(h) + 1))
-        ch = h.goto(p, states)
+        ch = goto(h, p, states)
         assert set(ch) <= {"A", "B"}
         for u in ("A", "B"):
             assert_state(states[u], gt[u][p], f"{u} p={p}")
     # only A present: B steps are skipped, cursor still moves
-    h.goto(len(h), states)
+    goto(h, len(h), states)
     only_a = {"A": states["A"]}
     b_before = {k: v.copy() for k, v in states["B"].arrays.items()}
     for _ in range(40):
         p = int(rng.integers(0, len(h) + 1))
-        ch = h.goto(p, only_a)
+        ch = goto(h, p, only_a)
         assert h.cursor == p and set(ch) <= {"A"}
         assert_state(only_a["A"], gt["A"][p], f"onlyA p={p}")
     for k, v in b_before.items():
@@ -429,8 +430,8 @@ def test_targets_skipped_and_interleaved():
     h3.entries.append(_Boom(blob=b"garbage", meta={"seq": 0, "label": "x", "mode": "SCULPT",
                                                   "target": "GONE", "time": 0.0,
                                                   "kind": DELTA, "extra": {}}))
-    assert h3.goto(1, {"A": states["A"]}) == {} and h3.cursor == 1
-    assert h3.goto(0, {}) == {} and h3.cursor == 0
+    assert goto(h3, 1, {"A": states["A"]}) == {} and h3.cursor == 1
+    assert goto(h3, 0, {}) == {} and h3.cursor == 0
 
 
 def test_join_hook():
@@ -445,10 +446,10 @@ def test_join_hook():
     h.push(step)
     st = MeshState(dict(c2), {k: v.copy() for k, v in a2.items()})
     # without hook: treated as TOPO
-    ch = h.goto(0, {"T": st})
+    ch = goto(h, 0, {"T": st})
     assert ch == {"T": {"__TOPO__"}} and st.counts == c1
     assert_state(st, (c1, a1))
-    ch = h.goto(1, {"T": st})
+    ch = goto(h, 1, {"T": st})
     assert ch == {"T": {"__TOPO__"}}
     assert_state(st, (c2, a2))
     calls = []
@@ -458,10 +459,10 @@ def test_join_hook():
         states["T"].set_snapshot(s.after if forward else s.before)
         return {"M": {"__TOPO__"}}
 
-    ch = h.goto(0, {"T": st}, join_hook=hook)
+    ch = goto(h, 0, {"T": st}, join_hook=hook)
     assert calls == [(0, False)] and ch == {"T": {"__TOPO__"}, "M": {"__TOPO__"}}
     assert_state(st, (c1, a1))
-    h.goto(1, {"T": st}, join_hook=hook)
+    goto(h, 1, {"T": st}, join_hook=hook)
     assert calls[-1] == (0, True)
     assert_state(st, (c2, a2))
 
@@ -509,7 +510,7 @@ def test_member_brought_back_mid_jump():
             for e in h.entries:
                 e.pack("zlib")
         states = {"A": MeshState(dict(ca), {k: v.copy() for k, v in aa.items()})}
-        h.goto(0, states, join_hook=hook)
+        goto(h, 0, states, join_hook=hook)
         assert "B" in states
         assert_state(states["B"], (cb, b_states[0]))
 

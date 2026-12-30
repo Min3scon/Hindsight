@@ -13,11 +13,11 @@ def run(f):
 
     def g():
         count[0] += 1
+        print("LOOK == ", f.__name__, flush=True)
         try:
             f()
             print("RESULT green", f.__name__, flush=True)
-            if "wall_that_keeps" in f.__name__:
-                dump()
+            brief("END " + f.__name__)
         except BaseException as e:
             count[1] += 1
             tb = traceback.extract_tb(e.__traceback__)
@@ -48,8 +48,73 @@ def dump():
         print("LOOK   rows", [tuple(r[:2]) for r in runtime.step_list(__import__("bpy").context, 99)], flush=True)
     except BaseException as x:
         print("LOOK failed", repr(x)[:200], flush=True)
+import bpy
+
+
+def brief(when):
+    try:
+        out = []
+        for h in runtime.reg().all():
+            o = idmap.find(h.members[0]) if h.members else None
+            out.append("%s at %s: %s" % (getattr(o, "name", None), h.cursor, " ".join(
+                str(e.seq) + ("" if globaltl.back_number(e) is None else "=back to place %s" % globaltl.cursor_at(h, globaltl.back_number(e), i)) for i, e in enumerate(h.entries))))
+        print("LOOK", when, "|", " | ".join(out), flush=True)
+    except BaseException as x:
+        print("LOOK failed", repr(x)[:200], flush=True)
+
+
 MUT = os.environ.get("MR_MUT", "")
-if MUT:         # a fault put back into the product: cut = the later steps go (before Choice 19); lose = Back is made, and one later step is lost: n + 1 steps
+
+
+def shorten():
+    for h in runtime.reg().all():
+        if MUT == "opencut" and h.future_count():
+            del h.entries[h.cursor:]
+        if MUT == "openlose" and len(h.entries) > 3:
+            del h.entries[-2]
+            h.cursor = min(h.cursor, len(h.entries))
+
+
+@bpy.app.handlers.persistent
+def before(*_a):
+    brief("before opening")
+
+
+@bpy.app.handlers.persistent
+def behind(*_a):
+    shorten()
+    brief("after opening ")
+
+
+def hook(f):
+    def g(*a, **k):
+        r = f(*a, **k)
+        for hs, fn in ((bpy.app.handlers.load_pre, before), (bpy.app.handlers.load_post, behind)):
+            if fn in hs:
+                hs.remove(fn)
+            hs.insert(0, fn) if fn is before else hs.append(fn)
+        return r
+    return g
+
+
+H.fresh = hook(H.fresh)
+if MUT in ("cut", "lose"):
+    from hindsight.bl import datarec
+    dcommit0 = datarec.commit
+
+    def dcommit(*a, **k):
+        ns = {h.uid: len(h.entries) for h in runtime.reg().all()}
+        if MUT == "cut":
+            for h in runtime.reg().all():
+                del h.entries[h.cursor:]
+        r = dcommit0(*a, **k)
+        for h in runtime.reg().all():
+            if MUT == "lose" and len(h.entries) == ns.get(h.uid, 0) + 2:
+                del h.entries[-3]
+                h.cursor = min(h.cursor, len(h.entries))
+        return r
+    datarec.commit = dcommit
+if MUT in ("cut", "lose"):         # a fault put back into the product: cut = the later steps go (before Choice 19); lose = Back is made, and one later step is lost: n + 1 steps
     commit0 = runtime.commit
 
     def commit(ob, *a, **k):

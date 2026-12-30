@@ -10,6 +10,7 @@ from unittest import mock
 import bpy
 import tests.harness as H
 from hindsight.bl import persistence, runtime
+from hindsight.core import globaltl
 from tests import test_bl_first_crash as F
 from tests import test_bl_recovery as R
 from tests.test_bl_crash_branch import NAMES, Window
@@ -141,19 +142,20 @@ def test_sessions_that_crashed_were_left_or_saved_in_every_order():
 
 def test_each_object_stands_where_it_stood_at_the_crash():
     """Also when Blender ends again before that is shown. A step discarded or saved ahead stays ahead on the slider (#671,
-    #680), one the slider was moved onto is shown, and what a script made and didn't save stays ahead."""
+    #680), one the slider was moved onto is shown, and what a script made and didn't save stays ahead.
+    -6: step 6 is a "Back to step N". Every place shows what was on screen there."""
     wrong = []
     for case, (everyone, order, works, want) in enumerate((
-            (False, "LC", "B/A", {"A": ([1, 2, 3, 6], 4), "B": ([4, 5], 1)}),            # #671
-            (False, "LC", "B/+A", {"A": ([1, 2, 3, 6], 4), "B": ([4, 5], 2)}),
-            (False, "LCS", "B/A/", {"A": ([1, 2, 3, 6], 4), "B": ([4, 5], 1)}),
-            (False, "CC", "B/A", {"A": ([1, 2, 3, 6], 4), "B": ([4, 5], 2)}),
+            (False, "LC", "B/A", {"A": ([1, 2, 3, -6, 7], 5), "B": ([4, 5], 1)}),        # #671
+            (False, "LC", "B/+A", {"A": ([1, 2, 3, -6, 7], 5), "B": ([4, 5], 2)}),
+            (False, "LCS", "B/A/", {"A": ([1, 2, 3, -6, 7], 5), "B": ([4, 5], 1)}),
+            (False, "CC", "B/A", {"A": ([1, 2, 3, -6, 7], 5), "B": ([4, 5], 2)}),
             (False, "C", "BB-", {"A": ([1, 2, 3], 3), "B": ([4, 5, 6], 2)}),             # between two steps nobody saved
             # global: A's stroke after going back takes B to its end, by a step that leads back to what was on screen
-            (True, "VC", "A/A", {"A": ([1, 2, 3, 6, 7], 5), "B": ([4, 5], 2)}),          # #680
-            (True, "LCS", "B/A/", {"A": ([1, 2, 3, 7], 4), "B": ([4, 5, 6], 3)}),
+            (True, "VC", "A/A", {"A": ([1, 2, 3, -6, 7, -9, 10], 7), "B": ([4, -5, -8], 3)}),    # #680
+            (True, "LCS", "B/A/", {"A": ([1, 2, 3, -7, 8], 5), "B": ([4, 5, -6], 3)}),
             # a script ended since the crash: as saved, everything after it waits ahead
-            (True, "CS", "A/B", {"A": ([1, 2, 3, 6, 7], 3), "B": ([4, 5, 8], 1)}))):
+            (True, "CS", "A/B", {"A": ([1, 2, 3, -6, 7, -8], 3), "B": ([4, -5, -9, 10], 1)}))):
         path, known = first(f"left_place{case}")
         runtime._scene_props(bpy.context).use_global = everyone
         bpy.ops.wm.save_mainfile()
@@ -179,12 +181,19 @@ def test_each_object_stands_where_it_stood_at_the_crash():
                     end(path, "C")
                 show()
                 hs = {n: runtime.history_of(bpy.data.objects[n]) for n in NAMES}
-                got = {n: ([e.seq for e in h.entries], h.cursor) for n, h in hs.items()}
+                got = {n: ([e.seq if globaltl.back_number(e) is None else -e.seq for e in h.entries], h.cursor) for n, h in hs.items()}
                 if got != want:
                     wrong.append(f"global {everyone} {order} {works} again {again}: {got}, not {want}")
                     continue
                 for n, h in hs.items():
-                    H.assert_same(H.snapshot(bpy.data.objects[n]), known.get(h.entries[h.cursor - 1].seq, known[0][n]) if h.cursor else known[0][n], f"{order} {n}")
+                    shapes = [known[0][n]]      # of each place
+                    for i, e in enumerate(h.entries):
+                        back = globaltl.back_number(e)
+                        shapes.append(known[e.seq] if back is None else shapes[globaltl.cursor_at(h, back, i)])
+                    stood = h.cursor
+                    for i in (stood, *range(len(h.entries), -1, -1), stood) if again else (stood,):       # moved: written anew, so last
+                        runtime._goto_history(h, i, True)
+                        H.assert_same(H.snapshot(bpy.data.objects[n]), shapes[i], f"{order} {n} at place {i}")
                 end(path, "C")
         finally:
             persistence.bpy = bpy

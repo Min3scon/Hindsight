@@ -67,7 +67,8 @@ def _target_positions(h, st, uid):
         if any(e.kind == JOIN or (e.kind == TOPO and e.target == uid) for e in h.entries[lo:hi]):
             return None
         return hit[2]
-    target = M.target_positions(h, st, uid)
+    kin = [(runtime.reg().histories[u], c) for u, c in runtime._kin(h, mt).items() if u != h.uid]
+    target = M.target_positions(h, st, uid, kin) if kin else M.target_positions(h, st, uid)
     _TARGETS.pop(uid, None)
     if target is not None:
         target = np.ascontiguousarray(target, dtype=np.float32)

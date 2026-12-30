@@ -251,13 +251,15 @@ class Entry:
     doesn't read every packed step again. One tuple, replaced whole: the packer thread swaps it while
     the main thread may be saving, and a reader always gets bytes and the checksum of those bytes.
     """
-    __slots__ = ("meta", "step", "sound", "_bc", "_nbytes", "__weakref__")
+    __slots__ = ("meta", "step", "sound", "stamp", "copy", "_bc", "_nbytes", "__weakref__")
 
     def __init__(self, step: Optional[Step] = None, blob: Optional[bytes] = None,
                  meta: Optional[dict] = None, crc: Optional[int] = None):
         self.step = step
         if step is not None:
             step.freeze()
+        self.stamp = None       # of, worked out at load for an older file's step (datarec.stamp_old); never saved
+        self.copy = False       # an older file's second row of one stroke (datarec.stamp_copies): moves nothing; never saved
         self.sound = None       # do its whole meshes add up? None: not looked at yet
         if blob is None:
             self._bc = _NO_BLOB
@@ -292,6 +294,11 @@ class Entry:
     @property
     def kind(self) -> str:
         return self.meta.get("kind", DELTA)
+
+    @property
+    def of(self) -> Optional[str]:
+        """The id of the mesh the shape in this step is of; None: it holds none, or nobody can say."""
+        return (self.meta.get("extra") or {}).get("of") or self.stamp
 
     def is_packed(self) -> bool:
         return self.step is None
