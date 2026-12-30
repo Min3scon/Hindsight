@@ -297,7 +297,8 @@ class Kinds(Play):
     def __init__(self, glob, kind):
         self.glob, self.kind = glob, kind
         H.fresh(); C.scene.hindsight.use_global = glob
-        if kind == "multires": M.setup().name = "KA"
+        if kind == "multires":
+            M.setup().name = "KA"; C.scene.hindsight.use_global = glob      # (setup starts a new file: the switch is off again)
         for n in ("KA", "KB", "KC"):
             if n not in bpy.data.objects:
                 bpy.ops.mesh.primitive_uv_sphere_add(segments=8, ring_count=5, location=(3 * ord(n[1]) - 200, 0, 0)); C.object.name = n
