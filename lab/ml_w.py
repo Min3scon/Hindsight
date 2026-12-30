@@ -4,7 +4,7 @@ if sys.argv[1] != "in":
     W, B = os.environ["HS_W"], os.environ["HS_BASE"]
     t, eng = (W, os.environ["HS_ENG"]) if sys.argv[1] == "ours" else (B, os.environ["HS_BASE_ENG"])
     if t == B:
-        for f in ("test_bl_back_place.py", "t1_gate_lib.py"): shutil.copy(W + "/tests/" + f, B + "/tests/" + f)
+        for f in ("test_bl_back_place.py",): shutil.copy(W + "/tests/" + f, B + "/tests/" + f)
     e = dict(os.environ, PYTHONPATH=t + os.pathsep + eng, BROWSER="true", BLENDER_USER_RESOURCES=tempfile.mkdtemp())
     r = subprocess.run([sys.executable, os.path.abspath(__file__), "in"], env=e, cwd=t, capture_output=True, text=True, errors="replace", timeout=900)
     L = [l for l in r.stdout.splitlines() if l.startswith("ML")]
