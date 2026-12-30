@@ -177,6 +177,14 @@ def undo_is_blenders(obj, delta: int = -1) -> bool:
     far. Not once Hindsight wrote the mesh, nor over a stroke recorded with Dyntopo on: Blender's undo gives its points
     back in another order, so it isn't recognised and would become a step."""
     uid = obj_uid(obj) if obj is not None else None
+    if multires.visiting(obj):               # #1144: a visit's strokes are in no step, also after a jump
+        if delta > 0:
+            return uid in multires._TAKEN and bpy.ops.ed.redo.poll()
+        edit = bpy.context.preferences.edit
+        if not (edit.use_global_undo and edit.undo_steps and multires.unrecorded(obj)):
+            return False
+        multires._TAKEN.add(uid)
+        return True
     if uid is None or uid in _WROTE or not bpy.context.preferences.edit.use_global_undo:
         return False
     if bpy.ops.ed.redo.poll():
@@ -212,6 +220,7 @@ def set_registry(r: Registry) -> None:
     _GEN[0] += 1
     _STATES.clear()
     multires._BASE.clear()
+    multires._TAKEN.clear()
     datarec._SHOWN.clear()
     multires._PLAIN.clear()
     from . import morph, movie, paths
@@ -1159,7 +1168,7 @@ def commit(obj, label: str | None = None, mode: str | None = None, full: bool = 
     if visit and step.kind == DELTA and all(d.key == MASK_KEY and not d.idx.size for d in step.deltas):
         _apply_to_state(st, step)            # Dyntopo only switched on and off adds an empty mask layer: no step
         return None
-    if (visit or native) and step.kind == TOPO and meshio.same_but_order(step.before, step.after, native or back_in):
+    if (visit or native) and _mr_step is None and step.kind == TOPO and meshio.same_but_order(step.before, step.after, native or back_in):
         # 4.2: Blender's undo back into a finished visit has its points in another order. The history's order is kept
         _put_back_after_native_undo(obj, st, step, "") if _undo else _revert(obj, st, step)
         return None
@@ -2186,6 +2195,10 @@ def _untold() -> dict:
     return {i.session_uid: idmap.uid_of(i) for n in names for i in getattr(bpy.data, n, ())}
 
 
+VISIT_NO_STEP_TEXT = ("Your strokes in Sculpt Mode could not be made a step (not enough memory), so the slider "
+                      "did not move. Nothing is lost: save the file or leave Sculpt Mode first")
+
+
 def goto(context, pos: int, final: bool = True, compared: bool | list = False, failed: set | None = None) -> None:
     """compared: a later frame of a drag, whose first frame compared the paused objects (bridge_paused); see _left.
     failed: see global_goto."""
@@ -2196,6 +2209,9 @@ def goto(context, pos: int, final: bool = True, compared: bool | list = False, f
         return
     if _PAUSED:
         end_paused(now=True)                 # D153: a paused Dyntopo visit is a step before any jump
+    if not (compared is True or isinstance(compared, list) and any(compared[:1])) and not multires.take_running(_ctx_active(context)):
+        tell(VISIT_NO_STEP_TEXT)             # #1144: so is a Multires visit; the jump would write over its strokes
+        return
     h = history_of(_ctx_active(context))
     if h is not None and not compared and not use_global(context):
         bridge_paused([h])                   # so is what was changed while paused: the jump writes over it
@@ -2595,6 +2611,9 @@ def step(context, delta: int) -> bool:
     if not stroke_running() and not _movie_locked(context):    # goto makes these steps first: one back counts from them
         end_paused(now=True)
         _commit_dirty(0.0)
+        if not multires.take_running(_ctx_active(context)):
+            tell(VISIT_NO_STEP_TEXT)
+            return False
     info = scrub_info(context)
     if info is None or info["locked"]:
         return False

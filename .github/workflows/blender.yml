@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include: [{"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 0, "args": "win ours x:mru_probe:undo,x:mru_probe:jump,x:mru_probe:big"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 0, "args": "win ours x:mru_probe:undo,x:mru_probe:jump,x:mru_probe:big"}]
+        include: [{"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 0, "args": "win ours mr:iv+i+ii+iii+three+esc+esc2+menu+row+iv_redo+ii_redo+three_redo,mr:iv+i+ii+iii+three+menu:1"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 1, "args": "win ours x:multires,x:dyntopo,x:far_undo,x:regress_native_undo,x:sculpt_after_back"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 2, "args": "t multires dyntopo undo no_silent_loss steps_stay recovery crash_attacks"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 0, "args": "win ours mr:iv+i+ii+iii+three+esc+esc2+menu+row+iv_redo+ii_redo+three_redo,mr:iv+i+ii+iii+three+menu:1"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 1, "args": "win ours x:multires,x:dyntopo,x:far_undo,x:regress_native_undo,x:sculpt_after_back"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 2, "args": "t multires dyntopo undo no_silent_loss steps_stay recovery crash_attacks"}]
     env:
       PIP_DISABLE_PIP_VERSION_CHECK: "1"
       PYTHONHASHSEED: "${{ github.run_number }}${{ strategy.job-index }}"  # another order in every job (0 hid the rig fault from 84 repeats, 27 Dec)
@@ -26,7 +26,7 @@ jobs:
       - uses: actions/checkout@v4
         with: {sparse-checkout: lab, persist-credentials: false}
       - uses: actions/checkout@v4
-        with: {ref: "a71be8faa706f9ca36331f3fddd18d8ee07726e0", path: product, persist-credentials: false}
+        with: {ref: "e880418b487de1ca0ff21ede09fea455f2359ad1", path: product, persist-credentials: false}
       - uses: actions/checkout@v4
         with: {ref: "8daa675deab66b8b4172c109f92a909accf8ddb2", path: base, persist-credentials: false}
       - uses: actions/setup-python@v5
