@@ -651,8 +651,13 @@ def test_a_step_that_is_damaged_still_gets_the_wall_that_keeps_it():
     seqs, two = [e.seq for e in h.entries], H.snapshot(ob)
     ob.data.vertices[0].co.z += 5
     ob.data.update()
-    now = H.snapshot(ob)
-    with mock.patch.object(Entry, "load", side_effect=ValueError("planted")):
+    now, waited, real = H.snapshot(ob), h.entries[2:], Entry.load
+
+    def load(e):        # only those that wait: the person's own new step can be read
+        if any(e is w for w in waited):
+            raise ValueError("planted")
+        return real(e)
+    with mock.patch.object(Entry, "load", load):
         runtime.commit(ob)
     assert runtime.is_wall(h.entries[5]._bc[0]) and len(h.entries) == h.cursor == 8, (h, h.reach())
     kept_and_back(h, seqs + [h.entries[5].seq])
