@@ -346,16 +346,18 @@ def test_an_object_takes_over_a_shared_mesh_after_linking_its_data():
     assert datarec.mesh_owner_name(bpy.data.objects["E"]) == "E"
     L.check_object_histories(r, full=True)
     L.check_global(r, full=True)
-    # E's history back to before the switch of its mesh state (on the cylinder, its state the grid's), then a new
-    # edit: the switch is made again, so going back past the edit puts the cylinder back (it was the grid's 81
-    # vertices written onto the cylinder: E's state was taken as the cylinder's)
+    # E's history back to right behind the change of mesh, then a new edit: going back past the edit puts the cylinder
+    # back (it was the grid's 81 vertices written onto the cylinder: E's state was taken as the cylinder's)
     e = bpy.data.objects["E"]
     h = runtime.reg().history_for(idmap.uid_of(e))
-    s = next(i for i, x in enumerate(h.entries) if (x.meta.get("extra") or {}).get("mesh") == "switched")
-    sw = h.entries[s].load()            # D197: a DATA step with no records, so older builds cross it as nothing
-    assert sw.kind == "DATA" and not sw.records and set(sw.extra["_snapshots"]) == {"before", "after"}, sw.kind
-    n0, latest = len(h.entries), L._own(O.object_state(e, derived=False))
+    acts = [bool((x.meta.get("extra") or {}).get("mesh")) for x in h.entries]
+    assert acts == [False, True, False], acts       # the grab, the change of mesh, the vertex: one step for each act
+    s, n0, latest = 2, len(h.entries), L._own(O.object_state(e, derived=False))
+    runtime._goto_history(h, s - 1, True)
+    left = L._own(O.object_state(e, derived=False))
+    assert len(e.data.vertices) == 81, "the grid"
     runtime._goto_history(h, s, True)
+    assert len(e.data.vertices) == 32, "the cylinder"
     datarec.refresh_mesh_users()
     bpy.data.objects["A"].location.x += 1.0     # D196: an operation on another object leaves E's future as it was
     L.tick_like("move A")
@@ -369,7 +371,7 @@ def test_an_object_takes_over_a_shared_mesh_after_linking_its_data():
     moved = L._own(O.object_state(e, derived=False))
     extra = [x.meta.get("extra") or {} for x in h.entries[n0:]]
     assert len(extra) == 2 and "back" in extra[0] and "back" not in extra[1], extra     # no step is replaced: Back, the edit
-    for pos, shows in ((n0 + 1, then), (s, then), (n0, latest), (n0 + 2, moved)):
+    for pos, shows in ((n0 + 1, then), (s, then), (s - 1, left), (n0, latest), (n0 + 2, moved)):
         runtime._goto_history(h, pos, True)
         assert L._own(O.object_state(e, derived=False)) == shows, pos
     runtime._goto_history(h, 0, True)
@@ -390,7 +392,7 @@ def test_an_object_takes_over_a_shared_mesh_after_linking_its_data():
     prefs.FORCE["record_scope"] = "EVERYTHING"
     e = bpy.data.objects["E"]
     h = runtime.reg().history_for(idmap.uid_of(e))
-    for pos, want in ((s + 1, then), (s, then), (n + 1, last)):
+    for pos, want in ((s, then), (s - 1, left), (s, then), (n + 1, last)):
         runtime._goto_history(h, pos, True)
         assert L._own(O.object_state(bpy.data.objects["E"], derived=False)) == want, f"after a reload, at {pos}"
     # #160: and back past the change of mesh to its start (the grid had no users, so Blender didn't save it)

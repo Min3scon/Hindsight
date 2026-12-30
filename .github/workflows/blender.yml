@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include: [{"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 0, "args": "mesh28 0/6"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 1, "args": "mesh28 1/6"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 2, "args": "mesh28 2/6"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 3, "args": "mesh28 3/6"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 4, "args": "mesh28 4/6"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 5, "args": "mesh28 5/6"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 0, "args": "mesh28 0/6"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 1, "args": "mesh28 1/6"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 2, "args": "mesh28 2/6"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 3, "args": "mesh28 3/6"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 4, "args": "mesh28 4/6"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 5, "args": "mesh28 5/6"}]
+        include: [{"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 0, "args": "none outside_change_limits test_a_switch_of_mesh_that_cannot_be_read_is_never_crossed 1-2"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 1, "args": "none quick_two test_an_error_with_a_new_scene_or_another_mesh 1-2"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 2, "args": "none core_framing_engine test_history_walk_as_before 1-2"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 3, "args": "c_end t1_outside test_global_what_a_step_on_a_shared_mesh_leaves_out 1-2"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 4, "args": "c_first t1_outside test_global_what_a_step_on_a_shared_mesh_leaves_out 1-2"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 5, "args": "c_gone t1_outside test_global_what_a_step_on_a_shared_mesh_leaves_out 1-2"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 6, "args": "time never_drop test_10001_steps_after_a_kill 2"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 0, "args": "none outside_change_limits test_a_switch_of_mesh_that_cannot_be_read_is_never_crossed 1-2"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 1, "args": "none quick_two test_an_error_with_a_new_scene_or_another_mesh 1-2"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 2, "args": "none core_framing_engine test_history_walk_as_before 1-2"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 3, "args": "c_end t1_outside test_global_what_a_step_on_a_shared_mesh_leaves_out 1-2"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 4, "args": "c_first t1_outside test_global_what_a_step_on_a_shared_mesh_leaves_out 1-2"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 5, "args": "c_gone t1_outside test_global_what_a_step_on_a_shared_mesh_leaves_out 1-2"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 6, "args": "time never_drop test_10001_steps_after_a_kill 2"}]
     env:
       PIP_DISABLE_PIP_VERSION_CHECK: "1"
       PYTHONHASHSEED: "${{ github.run_number }}${{ strategy.job-index }}"  # another order in every job (0 hid the rig fault from 84 repeats, 27 Dec)
@@ -26,7 +26,7 @@ jobs:
       - uses: actions/checkout@v4
         with: {sparse-checkout: lab, persist-credentials: false}
       - uses: actions/checkout@v4
-        with: {ref: "35b28ec1f110d98d5596f8bb72d75266a7f217f6", path: product, persist-credentials: false}
+        with: {ref: "49edfa0339b62f212d86db4ea7da90fa6c2f0bd1", path: product, persist-credentials: false}
       - uses: actions/checkout@v4
         with: {ref: "acc7d7cc36e7cf4537e39a17654466e1e431c5d2", path: base, persist-credentials: false}
       - uses: actions/setup-python@v5
@@ -43,7 +43,7 @@ jobs:
           unzip -q base/hindsight/wheels/*manylinux*x86_64.whl -d base-eng
       - name: The part
         env:
-          SCRIPT: "go.py"
+          SCRIPT: "ms6_twelve.py"
           ARGS: ${{ matrix.args }}
           PYTHONPATH: ${{ github.workspace }}/product:${{ github.workspace }}/eng
         run: |
