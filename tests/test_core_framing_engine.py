@@ -9,6 +9,7 @@ import numpy as np
 sys.path.insert(0, os.path.dirname(__file__))
 from hindsight.core import framing as F  # noqa: E402
 from hindsight.core.native import ENGINE  # noqa: E402
+from tests.by_hand import goto  # noqa: E402
 from reference import framing as R  # noqa: E402
 
 
@@ -108,7 +109,8 @@ def test_history_walk_as_before():
         for c in sorted({0, n // 3, n // 2, (2 * n) // 3, n}):
             hc, sc = copy.deepcopy(h), copy.deepcopy(st0)
             hc.cursor = 0
-            hc.goto(c, {T.A: sc})
+            goto(hc, c, {T.A: sc, T.B: T.MeshState({'POINT': 30}, {T.POSITION_KEY: np.zeros(90, np.float32)})})     # B isn't measured
+            assert hc.cursor == c, (seed, hc.cursor, c)
             got = F.history_extents_multi(hc, sc, T.A, bases, tans)
             want = R.old_history_extents_multi(hc, sc, T.A, bases, tans)
             assert got is not None and close(got, want), (seed, c, got, want)

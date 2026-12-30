@@ -556,6 +556,9 @@ def test_blenders_undo_and_redo_of_global_jumps_over_a_making_and_a_deletion():
         for hid, c in at.items():
             reg.histories[hid].cursor = c
         L._restore_states(saved)
+        mark = datarec.jump_mark() + (-1 if direction == "undo" else 1)
+        for sc in bpy.data.scenes:
+            sc.hindsight.jump_mark = mark                       # and the mark it carries
         runtime.UNDO_DIRECTION[0] = direction
         datarec.on_undo(direction)
         assert cursors() == want[s] and read() == states[s], (direction, s, cursors(), want[s], read())

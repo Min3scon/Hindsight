@@ -435,7 +435,9 @@ def test_a_damaged_length_of_any_record_costs_nothing():
         bpy.context.view_layer.objects.active = other
         runtime.reset_history(bpy.context, other)
         persistence.current_journal().flush()
-        return F.count(ob), F.count(other)
+        ids = R.seqs(ob)
+        assert len(ids) == 5 and globaltl.back_number(runtime.history_of(ob).entries[3]) is not None, ids  # 3, Back to step 2, a stroke
+        return ids, F.count(other)
 
     n, tried = 0, set()
     while True:
@@ -453,12 +455,13 @@ def test_a_damaged_length_of_any_record_costs_nothing():
         change(path, how)
         if not how.hit:
             break
-        said = opened(path, shapes, {R.NAME: want[0]}, R.crash)
-        assert (F.count(bpy.data.objects[OTHER]), said) == (want[1], []), (n, want, said)
+        said = opened(path, shapes, {R.NAME: 5}, R.crash)
+        assert (R.seqs(bpy.data.objects[R.NAME]), F.count(bpy.data.objects[OTHER]), said) == (*want, []), (n, want, said)
         path, shapes = two_objects(f"length{n}closed")
         want = work()
         change(path, how)
-        assert not (said := opened(path, shapes, {R.NAME: want[0], OTHER: 1})), (n, "closed", said)
+        assert not (said := opened(path, shapes, {R.NAME: 5, OTHER: 1})), (n, "closed", said)
+        assert R.seqs(bpy.data.objects[R.NAME]) == want[0], (n, "closed", want)
         n += 1
     assert tried == {"CURSOR", "TRUNC", "RESET"}, tried
 

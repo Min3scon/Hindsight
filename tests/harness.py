@@ -196,7 +196,7 @@ def check_of() -> None:
             if o is None or e is None or runtime.is_paused(u):
                 continue
             x, st, ptr = e.meta.get("extra") or {}, runtime._STATES.get(u), o.data.as_pointer()
-            of, on = x.get("of"), o.data.get(runtime.idmap.UID_PROP)
+            of, on = e.of, o.data.get(runtime.idmap.UID_PROP)
             waits = u in datarec._DIRTY or u in datarec._MESH_DIRTY or u in datarec._SWITCHES
             found = [("no stamp", not of),
                      ("1 _MESH_OWNER", of != on and datarec._MESH_OWNER.get(ptr) == u and not waits),

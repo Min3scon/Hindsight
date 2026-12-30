@@ -14,7 +14,7 @@ import tests.harness as H
 from hindsight.bl import meshio, runtime
 from hindsight.bl import prefs
 from hindsight.core import topopack
-from hindsight.core.history import MeshState
+from hindsight.core.history import Body
 
 C = bpy.context
 
@@ -29,20 +29,20 @@ def _topo(ob):
 
 
 class _Unpacks:
-    """Counts MeshState topology unpacks."""
+    """Counts Body topology unpacks."""
 
     def __enter__(self):
         self.n = 0
-        self._real = MeshState._unpack_topo
+        self._real = Body._unpack_topo
 
         def spy(st):
             self.n += 1
             return self._real(st)
-        MeshState._unpack_topo = spy
+        Body._unpack_topo = spy
         return self
 
     def __exit__(self, *_a):
-        MeshState._unpack_topo = self._real
+        Body._unpack_topo = self._real
         return False
 
 

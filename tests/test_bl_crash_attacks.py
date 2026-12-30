@@ -14,10 +14,12 @@ from unittest import mock
 import bpy
 import tests.harness as H
 from hindsight.bl import adapters, datarec, guard, idmap, joinsep, persistence, prefs, runtime
+from hindsight.core import globaltl
 from hindsight.core.history import Entry, History
 from hindsight.core.types import SETTINGS
 from tests import test_bl_crash_objects as T
 from tests import test_bl_crash_waits as W
+from tests.test_bl_no_silent_loss import kept_and_back
 
 MOVED = """import sys, bpy
 bpy.ops.wm.open_mainfile(filepath=sys.argv[-1])
@@ -453,19 +455,20 @@ def test_after_a_jump_that_could_not_put_a_value_back_recording_goes_on():
             runtime.goto(bpy.context, n)
             with mock.patch.object(type(adapters.ADAPTERS[aid]), "write", side_effect=ValueError("planted")):
                 runtime.goto(bpy.context, n - 1)
-            was = tuple(ob.location)
+            was, seqs = tuple(ob.location), [e.seq for e in h.entries]
             if aid == "rna":
                 ob.location.y = 3
             else:
                 ob.constraints.new("LIMIT_SCALE")
             bpy.context.view_layer.update()
-            assert len(datarec.commit("The person")) == 1, (change.__name__, "not recorded")
-            assert (len(h.entries), h.cursor) == (n + 1, n + 1), (change.__name__, "not after the last step")
-            runtime.goto(bpy.context, n)
-            assert (tuple(ob.location), len(ob.constraints)) == (was, there), (change.__name__, "undo goes further")
+            assert datarec.commit("The person"), (change.__name__, "not recorded")
+            kept_and_back(h, seqs)
+            assert h.cursor == n + 2, (change.__name__, "not after the last step")
+            runtime.goto(bpy.context, n + 1)        # what was on screen before the person's change
+            assert (tuple(ob.location), len(ob.constraints)) == (was, there), (change.__name__, "undo goes further", tuple(ob.location), len(ob.constraints), was, there)
             runtime.goto(bpy.context, n - 1)
             assert (ob.location.x, len(ob.constraints)) == (0, int(change is removed)), (change.__name__, "the step before")
-            runtime.goto(bpy.context, n + 1)
+            runtime.goto(bpy.context, n + 2)
             assert ob.location.y == 3 if aid == "rna" else ob.constraints[-1].type == "LIMIT_SCALE", change.__name__
         finally:
             guard.reset()
@@ -566,6 +569,18 @@ def test_a_playback_that_never_began_leaves_the_steps_waiting_after_a_crash():
 
 
 # ------------------------------------------------------------------ memory runs short for a moment
+def back_after(h, seqs, at, shapes, after=1):
+    """After one change behind steps that waited: these are all there, then "Back to step N" (N: place `at`), then `after` new steps; the
+    slider reaches every place, at its end, and shapes = {place: mesh}: what was on screen there."""
+    kept_and_back(h, seqs, after)
+    n, ob = len(h.entries), runtime.find_object(h.members[0])
+    assert globaltl.cursor_at(h, globaltl.back_number(h.entries[len(seqs)]), len(seqs)) == at, (h, globaltl.back_number(h.entries[len(seqs)]))
+    assert (h.cursor, h.reach()) == (n, (0, n)), (h, h.reach())
+    for place in (*shapes, n):
+        runtime._goto_history(h, place, True)
+        H.assert_same(H.snapshot(ob), shapes.get(place, shapes[max(shapes)]), f"{ob.name} at place {place}")
+
+
 def short_once(place, everywhere):
     """Memory runs short during one look at a changed object whose steps wait; the next look, or the next change, has enough."""
     for more in (False, True):
@@ -578,6 +593,9 @@ def short_once(place, everywhere):
         end = H.snapshot(ob)
         runtime._goto_history(h, 2, True)
         h.waits = h.entries[2]
+        two = H.snapshot(ob)
+        old = {x.uid: [e.seq for e in x.entries] for x in filter(None, (h, other))}
+        there = H.snapshot(bpy.data.objects["B"]) if everywhere else None
         ob.data.vertices[0].co.z += 5
         ob.data.update()
         cross = History._cross
@@ -606,12 +624,10 @@ def short_once(place, everywhere):
             ob.data.update()
         now = H.snapshot(ob)
         assert runtime.commit(ob) is not None, (where, "not recorded")
-        assert (len(h.entries), h.cursor, h.reach()) == (6, 6, (0, 6)), (where, h, h.reach())
-        assert other is None or other.reach() == (0, len(other.entries)), (where, other, other.reach())
-        runtime._goto_history(h, 5, True)
-        H.assert_same(H.snapshot(ob), end)
-        runtime._goto_history(h, 6, True)
-        H.assert_same(H.snapshot(ob), now)
+        print("SAY", where, flush=True)
+        back_after(h, old[h.uid], 2, {2: two, 5: end, 6: two, 7: now})
+        if everywhere:
+            back_after(other, old[other.uid], 2, {2: there, 6: there}, after=0)
         assert said == runtime.NO_MEMORY_TEXT.format(n=2), (where, said)
 
 
@@ -632,11 +648,24 @@ def test_a_step_that_is_damaged_still_gets_the_wall_that_keeps_it():
     H.fresh()
     h = waiting("A", 2)
     ob = bpy.data.objects["A"]
+    seqs, two = [e.seq for e in h.entries], H.snapshot(ob)
     ob.data.vertices[0].co.z += 5
     ob.data.update()
-    with mock.patch.object(Entry, "load", side_effect=ValueError("planted")):
+    now, waited, real = H.snapshot(ob), h.entries[2:], Entry.load
+
+    def load(e):        # only those that wait: the person's own new step can be read
+        if any(e is w for w in waited):
+            raise ValueError("planted")
+        return real(e)
+    with mock.patch.object(Entry, "load", load):
         runtime.commit(ob)
-    assert runtime.is_wall(h.entries[5]._bc[0]) and len(h.entries) == h.cursor == 7, (h, h.reach())
+    assert runtime.is_wall(h.entries[5]._bc[0]) and len(h.entries) == h.cursor == 8, (h, h.reach())
+    kept_and_back(h, seqs + [h.entries[5].seq])
+    H.assert_same(H.snapshot(ob), now)
+    assert h.reach() == (6, 8), ("the change can't be undone", h, h.reach(), [e.sound for e in h.entries])
+    for place, shape in (7, two), (8, now):
+        runtime._goto_history(h, place, True)
+        H.assert_same(H.snapshot(ob), shape, f"place {place}")
 
 
 def test_short_of_memory_on_the_way_back_puts_no_wall_after_a_crash():
@@ -645,13 +674,15 @@ def test_short_of_memory_on_the_way_back_puts_no_wall_after_a_crash():
         H.fresh()
         h = waiting("A", 4)
         ob = bpy.data.objects["A"]
+        seqs, four = [e.seq for e in h.entries], H.snapshot(ob)
         with mock.patch.object(owner, name, side_effect=MemoryError) as planted:
             runtime._leave_as_saved(h, 2)
         assert planted.called and (len(h.entries), h.cursor) == (5, 4) and h.stuck is h.waits is h.entries[4], (name, h, h.waits)
         ob.data.vertices[0].co.z += 5
         ob.data.update()
+        now = H.snapshot(ob)
         assert runtime.commit(ob) is not None, (name, "not recorded")
-        assert (len(h.entries), h.reach()) == (6, (0, 6)), (name, h, h.reach())
+        back_after(h, seqs, 4, {4: four, 6: four, 7: now})
 
 
 if __name__ == "__main__":

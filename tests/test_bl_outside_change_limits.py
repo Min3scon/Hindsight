@@ -10,6 +10,7 @@ import numpy as np
 import tests.harness as H
 from hindsight.bl import meshio, runtime
 from hindsight.core import codec, persist, step
+from tests.test_bl_one_door import older_switch
 from tests.test_bl_no_silent_loss_outside import reopen, saved, walls
 from tests.test_bl_outside_backup import NAME, setup
 from tests.test_bl_outside_change_cases import stroke, without_hindsight
@@ -169,7 +170,7 @@ def test_a_jump_that_fails_leaves_position_and_mesh_together():
 
 
 def test_a_switch_of_mesh_that_cannot_be_read_is_never_crossed():
-    """The step that can't be read is itself the one that switches the mesh the steps are of (#157)."""
+    """The step that can't be read is itself the change of mesh, or the switch an older build made behind it (#157)."""
     from tests import t1_gate_lib as L, t1_ops as T
 
     def link_data():
@@ -181,30 +182,35 @@ def test_a_switch_of_mesh_that_cannot_be_read_is_never_crossed():
         me.vertices[0].co.x += 0.25
         me.update()
         return {"FINISHED"}
-    L.Run([T.edit("E", "grab", lambda: bpy.ops.transform.translate(value=(0, 0, 0.5))), T.leave_edit("E"),
-           T.duplicate("B", linked=True), T.Op("E.data = B.data", link_data, ["E"]), T.delete(["B", "B.001"]),
-           T.Op("a script moves a vertex of E's mesh", move_a_vertex, ["E"])])
-    ob = bpy.data.objects["E"]
-    h = runtime.history_of(ob)
-    i, last = next(i for i, e in enumerate(h.entries) if runtime.datarec.is_switch(e.meta)), len(h.entries)
-    whole, got = h.entries[i].to_bytes(), []
-    for near, far, stop in ((last, 0, i + 1), (0, last, i)):
-        e = h.entries[i]
-        e.step, e.blob, e.sound, h.unknown, h._span = None, whole, None, 0, None
-        runtime._goto_history(h, near, True)
-        assert h.cursor == near, (h.cursor, near)
-        e.blob, e.sound = whole[:len(whole) // 2], None        # not looked at since
-        for pos, want in ((far, stop), (far, stop), (near, near), (far, stop)):
-            runtime._TOLD[:] = "", 0.0, False
-            raised = ""
-            try:
-                runtime._goto_history(h, pos, True)
-            except Exception as x:
-                raised = type(x).__name__
-            said = "damaged" in runtime._TOLD[0]
-            if (h.cursor, raised, said) != (want, "", pos == far):
-                got.append(f"{near}: to {pos}, at {h.cursor} (not {want}), said {said} {raised}")
-    assert not got, "; ".join(got)
+    for older in (False, True):
+        L.Run([T.edit("E", "grab", lambda: bpy.ops.transform.translate(value=(0, 0, 0.5))), T.leave_edit("E"),
+               T.duplicate("B", linked=True), T.Op("E.data = B.data", link_data, ["E"]), T.delete(["B", "B.001"]),
+               T.Op("a script moves a vertex of E's mesh", move_a_vertex, ["E"])])
+        ob = bpy.data.objects["E"]
+        h = runtime.history_of(ob)
+        i = next(i for i in range(len(h.entries)) if any(r.adapter == "rna" and "data" in r.changes for r in h.step(i).records))
+        if older:
+            older_switch(h, i)
+            i += 1
+        last = len(h.entries)
+        whole, got = h.entries[i].to_bytes(), []
+        for near, far, stop in ((last, 0, i + 1), (0, last, i)):
+            e = h.entries[i]
+            e.step, e.blob, e.sound, h.unknown, h._span = None, whole, None, 0, None
+            runtime._goto_history(h, near, True)
+            assert h.cursor == near, (h.cursor, near)
+            e.blob, e.sound = whole[:len(whole) // 2], None        # not looked at since
+            for pos, want in ((far, stop), (far, stop), (near, near), (far, stop)):
+                runtime._TOLD[:] = "", 0.0, False
+                raised = ""
+                try:
+                    runtime._goto_history(h, pos, True)
+                except Exception as x:
+                    raised = type(x).__name__
+                said = "damaged" in runtime._TOLD[0]
+                if (h.cursor, raised, said) != (want, "", pos == far):
+                    got.append(f"{near}: to {pos}, at {h.cursor} (not {want}), said {said} {raised}")
+        assert not got, (older, "; ".join(got))
 
 
 def test_no_step_after_the_cursor_is_taken_unseen_when_opening():

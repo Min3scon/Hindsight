@@ -121,12 +121,12 @@ class SceneAdapter(Adapter):
             if at is None or own is None or ob.type == "MESH" and body["data"] in linked or len(own.members) > 1 or at and all(e.seq != at for e in own.entries):
                 continue
             if snap is not None and ob.type == "MESH":
-                rt._STATES[uid] = datarec.MeshState((s := snap.copy()).counts, s.arrays, getattr(rt._STATES.get(uid), "values", None))
+                rt._STATES[uid] = datarec.MeshState((s := snap.copy()).counts, s.arrays, getattr(rt._STATES.get(uid), "values", None), rt.mesh_of(uid))
                 me, now, kept = ob.data, meshio.read_snapshot(ob.data), body.get("mesh")
                 rest = datarec._mesh_rest(me, now, lambda _me: ob)
                 if now.counts != snap.counts or not all(
                         array_equal(now.arrays.get(k), snap.arrays.get(k)) for k in {*now.arrays, *snap.arrays}):
-                    rt._write_state(ob, rt._STATES[uid], {"__TOPO__"})      # which loses drivers and active layers:
+                    rt._write_body(rt.mesh_of(uid), {"__TOPO__"})      # which loses drivers and active layers:
                     datarec.make_mesh("", body.get("data"), snap, kept or rest, me)
             to, own.cursor = own.cursor, sum(e.seq <= at for e in own.entries)
             rt._goto_history(own, to, True, {"hists": {}, "vb": {}, "va": {}, "meshes": {}, "wrote": False, "object_mode": True})
