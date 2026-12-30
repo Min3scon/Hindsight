@@ -27,7 +27,7 @@ def uses():
 
 
 def every():
-    return {(h.uid, e.seq): (e.label, e.target) for h in runtime.reg().histories.values() for e in h.entries}
+    return {(h.uid, e.seq): (e.meta.get("label"), e.target) for h in runtime.reg().histories.values() for e in h.entries}
 
 
 def note(old, before, used):
