@@ -576,6 +576,67 @@ def test_frames_do_not_leave_what_the_undo_showed():
         datarec.push_undo, datarec.PUSH_IN_BACKGROUND[0] = was
 
 
+def undone_after(mode):
+    """#1136: X looks the same at both ends of a jump: Ctrl+Z of a stroke on another object after it isn't taken for the
+    undo of the jump, the jump's own is."""
+    was = datarec.push_undo, datarec.PUSH_IN_BACKGROUND[0]
+    try:
+        held_scene(lambda: O.mesh.primitive_grid_add(x_subdivisions=4, y_subdivisions=4))
+        runtime.set_global(C, False)
+        C.view_layer.objects.active = obj("X")
+        assert did(to, 0.5) and did(to, 0.0)
+        uid, push = runtime.history_of(obj("X")).uid, datarec.push_undo
+        place = lambda: runtime.reg().histories[uid].cursor
+        far, steps = place(), ids().keys()
+        # a text says which side of the jump Blender stands on
+        datarec.push_undo = lambda message="": (bpy.data.texts.new("jump"), push(message))[1]
+        runtime.goto(C, far - 2)
+        near = place()
+        assert near == far - 2 and look_x()[0] == 0.0, (near, far, look_x())
+        C.view_layer.objects.active = obj("Grid")
+        if mode != "OBJECT":
+            O.object.mode_set(mode=mode)
+            O.ed.undo_push(message="mode")
+        if mode == "SCULPT":
+            assert O.sculpt.mesh_filter(type="RANDOM", strength=1.0) == {"FINISHED"}
+        elif mode == "EDIT":
+            O.mesh.select_all(action="SELECT")
+            O.transform.translate(value=(0, 0, 1))
+            O.ed.undo_push(message="stroke")
+        else:
+            obj("Grid").location.z = 1.0
+            O.ed.undo_push(message="stroke")
+        L.tick_like("stroke")
+        assert place() == near and steps <= ids().keys(), ("stroke", place(), near)
+
+        def step(back):
+            getattr(O.ed, back)()
+            L.tick_like(back)
+            want = near if "jump" in bpy.data.texts else far
+            assert (place(), look_x()[0], steps <= ids().keys()) == (want, 0.0, True), (mode, back, place(), want, look_x())
+        n = 0
+        while "jump" in bpy.data.texts:
+            step("undo")
+            n += 1
+        assert n > 1, "the first Ctrl+Z takes the stroke alone"
+        for back in ["redo"] * n + ["undo"] * n:
+            step(back)
+    finally:
+        datarec.push_undo, datarec.PUSH_IN_BACKGROUND[0] = was
+
+
+def test_a_stroke_undone_after_a_jump_nobody_can_see():
+    undone_after("OBJECT")
+
+
+def test_the_same_in_edit_mode():
+    undone_after("EDIT")
+
+
+def test_the_same_in_sculpt_mode():
+    undone_after("SCULPT")
+
+
 
 try:
     for name, fn in list(globals().items()):
