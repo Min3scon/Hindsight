@@ -283,9 +283,10 @@ def differs(obj, raw: bytes, base) -> bool:
     if hash_of(raw, now) == base[0]:
         return False
     hash_of(unpack(base[1]), was)
-    if not now or [len(a) for a in now] != [len(a) for a in was]:
+    odd = lambda a: [k.tobytes() for k in a if len(k) % 4]           # flags: never floats
+    if not now or [len(a) for a in now] != [len(a) for a in was] or odd(now) != odd(was):
         return True
-    x, y = (np.concatenate(a).view(np.float32) for a in (now, was))
+    x, y = (np.concatenate([k for k in a if not len(k) % 4]).view(np.float32) for a in (now, was))
     off = x.view(np.uint32) != y.view(np.uint32)
     x, y = x[off], y[off]
     co = np.empty(len(obj.data.vertices) * 3, np.float32)
