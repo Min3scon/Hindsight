@@ -5,7 +5,7 @@ of two objects. Run once for each case, with the older build's own code, in Blen
 
 CASE: strokes, deleted (TREE at bd63d2a9), guessed (TREE at the tag v1.0.0-beta.2; it writes a history folder too).
 expect.json: the steps by id, and each object's points at each place as they were on screen when the step was made; a
-place is named by the newest step under it. The file is saved in the current folder's name space only: no path that matters.
+place is named by the newest step under it.
 """
 import base64
 import json
