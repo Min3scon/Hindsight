@@ -180,6 +180,7 @@ TXT_EV_COMEBACK = ("A deleted {kind} comes back while its data is in the file: a
                    "Data can take that away (meshes, empties, lights, cameras, curves, text, lattices, metaballs and volumes always come back)")
 TXT_EV_NEW_COLLECTIONS = ("Collections you make or delete are undone only when the scene is recorded "
                           "(Record > Objects added and deleted)")
+TXT_KIN = "{names} {go} along: {use} the same mesh"
 TXT_EV_SHARED_MESH = ("Shares its mesh with {owner} (a linked duplicate): changes to the mesh are recorded "
                       "in {owner}'s history")
 TXT_EV_WEIGHTS = ("Some vertex weights outside 0 to 1 (Blender's bevel and inset can leave tiny negative "
@@ -245,6 +246,9 @@ def everything_notes(context, obj) -> list:
     se = context.scene.sequence_editor
     if se is not None and len(se.strips if hasattr(se, "strips") else se.sequences):      # (4.2: sequences)
         out.append((INFO, TXT_EV_STRIPS))
+    if not runtime.use_global(context) and (kin := runtime.kin_names(runtime.history_of(obj))):
+        out.append((INFO, TXT_KIN.format(names=", ".join(kin[:3]) + (" ..." if len(kin) > 3 else ""), go="goes" if len(kin) == 1 else "go",
+                                         use="it uses" if len(kin) == 1 else "they use")))
     if datarec.mesh_owned_elsewhere(obj):
         out.append((INFO, TXT_EV_SHARED_MESH.format(owner=datarec.mesh_owner_name(obj) or "another object")))
     if runtime.obj_uid(obj) in runtime.WEIGHTS_CLAMPED:

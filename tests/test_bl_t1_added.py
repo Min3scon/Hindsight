@@ -732,10 +732,8 @@ def test_a_topology_change_of_the_mesh_left_and_a_linked_duplicates_edits():
     (one operation, a "left" step, or two, #156), so F records the grid. D204 merges only what E's steps change, which
     it can't across a topology change, so E back one wrote E's whole state onto F's grid: F's move of vertex 5 since
     was lost and F's next tick made that a step of F's (without F's move, the tick still recorded the face coming
-    back as F's). Now E's steps aren't written onto F's grid while F has edits of its own there (a warning says so);
-    without them they are, and F's state takes them."""
+    back as F's). Now the grid is at every place of E as it was then, and F's history goes along."""
     import bmesh
-    from hindsight.bl import log
 
     def delete_a_face():
         me = bpy.data.objects["E"].data
@@ -761,20 +759,16 @@ def test_a_topology_change_of_the_mesh_left_and_a_linked_duplicates_edits():
             L.Run(ops, setup=_with_f)
             uid = idmap.uid_of(bpy.data.objects["E"])
             h, n = runtime.reg().history_for(uid), L.lengths()
-            log._LINES.clear()
+            bpy.context.view_layer.objects.active = bpy.data.objects["E"]
             for pos in (0, len(h.entries), 0):
-                runtime._goto_history(h, pos, True)
+                runtime.goto(bpy.context, pos)
                 L.tick_like("tick")
                 me, where = bpy.data.objects["F"].data, (one_op, f_edits, pos)
                 assert L.lengths() == n, (where, "a step was recorded")
                 assert bpy.data.objects["E"].data == (me if pos == 0 else bpy.data.objects["B"].data), where
-                if f_edits:
-                    assert abs(me.vertices[5].co.z - 1.0) < 1e-6, (where, "F's move of vertex 5 was undone")
-                    assert len(me.polygons) == 63, (where, "E's steps were written onto F's grid", len(me.polygons))
-                else:
-                    assert len(me.polygons) == (64 if pos == 0 else 63), (where, len(me.polygons))
-            warned = any(runtime.OWNER_EDITED_TEXT.format(obj="E", owner="F") in x for x in log._LINES)
-            assert warned == f_edits, (one_op, f_edits, "the warning", list(log._LINES)[-3:])
+                assert len(me.polygons) == (64 if pos == 0 else 63), (where, len(me.polygons))
+                if f_edits:         # F's move came after E's steps: it goes and comes with them
+                    assert abs(me.vertices[5].co.z - (pos != 0)) < 1e-6, (where, me.vertices[5].co.z)
 
 
 def test_a_linked_duplicate_keeps_its_edits_across_a_switch():

@@ -1289,9 +1289,9 @@ def test_a_shared_mesh_two_recorded_keeps_its_places():
             else:
                 for n in how:
                     datarec.set_tracked(bpy.data.objects[n], True)
-            for n in (a, b):
+            for n, want in ((a, [0.0, 0.3, 0.77]), (b, [0.1, 0.3, 0.77])):      # the mesh as it was right before the next step
                 now = _shown(bpy.data.objects[n], get)
-                assert now == was[n] + [0.77], (a, b, how, n, was[n], now)
+                assert now == want, (a, b, how, n, want, now)
 
 
 def test_next_change_of_a_shared_action_is_one_step():

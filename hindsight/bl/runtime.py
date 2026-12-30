@@ -1280,7 +1280,8 @@ _GOING = [False]        # after_recovered is taking them along: a step it makes 
 def _along(h) -> list:
     """The histories that a change to h goes to the end with: all with global history, else h and the scenes, which say
     which objects there are (#532: an object that Ctrl+Z brought back, then worked on, was gone at the end)."""
-    return [x for x in _REG.all() if x is h or x.members and (use_global(bpy.context) or datarec.is_scene_state(x.members[0]))]
+    kin = _kin(h, len(h.entries)) if h is not None else ()
+    return [x for x in _REG.all() if x is h or x.uid in kin or x.members and (use_global(bpy.context) or datarec.is_scene_state(x.members[0]))]
 
 
 def others_behind() -> bool:
@@ -1991,6 +1992,66 @@ def _goto_history(h, pos: int, final: bool, acc: dict | None = None) -> dict:
         raise
 
 
+_SHAPED: dict = {}      # history uid -> [its entries read, the seq of the last one, the meshes whose shape they hold]
+
+
+def _shaped(h) -> set:
+    """The meshes h has shape steps of, read once for each step."""
+    n, es = 0, h.entries
+    got = _SHAPED.get(h.uid)
+    if got is not None and got[0] <= len(es) and (not got[0] or es[got[0] - 1].seq == got[1]):
+        n, _seq, meshes = got
+    else:
+        meshes = set()
+    if n < len(es):
+        for e in es[n:]:
+            meshes |= _shapes_in(e)
+        _SHAPED[h.uid] = [len(es), es[-1].seq, meshes]
+    return meshes
+
+
+def _shapes_in(e) -> set:
+    return {u for u in (e.of if e.kind != DATA else None, *((e.meta.get("extra") or {}).get("bodies") or ())) if u}
+
+
+def _kin(h, pos: int) -> dict:
+    """{history uid: cursor} of a jump of h alone: h, and each history with shape steps of a mesh this crosses, at the same time,
+    closed over the meshes those cross. Forward also what an earlier step of h took back with it."""
+    pos = max(0, min(int(pos), len(h.entries)))
+    at, forward = {h.uid: pos}, pos > h.cursor
+    t = h.entries[pos].seq if pos < len(h.entries) else float("inf")
+    meshes = {u for e in h.entries[0 if forward else pos:pos if forward else h.cursor] for u in _shapes_in(e)}
+    grown = bool(meshes)
+    while grown:
+        grown = False
+        for x in _REG.histories.values():
+            if x.uid in at or meshes.isdisjoint(_shaped(x)):
+                continue
+            c = x.cursor
+            while (c < len(x.entries) and x.entries[c].seq < t) if forward else (c and x.entries[c - 1].seq >= t):
+                c += 1 if forward else -1
+            over = {u for e in x.entries[min(c, x.cursor):max(c, x.cursor)] for u in _shapes_in(e)}
+            if not meshes.isdisjoint(over):
+                at[x.uid], grown = c, True
+                meshes |= over
+    return at
+
+
+def kin_names(h) -> list:
+    """The other objects whose history can go along with h's slider."""
+    mine = _shaped(h) if h is not None else set()
+    return sorted(_name_of(x) for x in _REG.histories.values() if x is not h and x.members and not mine.isdisjoint(_shaped(x))) if mine else []
+
+
+def _jump_done(acc: dict, final: bool) -> None:
+    """The end of a jump in several moves: one entry on Blender's undo."""
+    datarec.jump_written()
+    datarec.let_drivers_run()
+    if acc["wrote"] and final and not IN_HANDLER[0] and acc["object_mode"] and datarec.push_undo():
+        datarec.note_jump(acc["hists"], acc["vb"], acc["va"], acc["meshes"])
+    datarec.resolve_missing_refs()
+
+
 def _leave_edit(ob):
     """What has ob's mesh in Edit Mode, taken out of it: ob itself or (D51) a linked duplicate. None: nobody."""
     editor = ob if ob.mode == "EDIT" else _mesh_editor(ob)
@@ -2016,11 +2077,7 @@ def _jump(h, pos: int, final: bool, acc: dict | None, at: dict) -> dict:
             _goto_history(h, p, final, acc)
         changes = _goto_history(h, pos, final, acc)
         if own:
-            datarec.jump_written()
-            datarec.let_drivers_run()
-            if acc["wrote"] and final and not IN_HANDLER[0] and acc["object_mode"] and datarec.push_undo():
-                datarec.note_jump(acc["hists"], acc["vb"], acc["va"], acc["meshes"])
-            datarec.resolve_missing_refs()
+            _jump_done(acc, final)
         return changes
     states, away = {}, set()
     for m in list(h.members):
@@ -2057,7 +2114,6 @@ def _jump(h, pos: int, final: bool, acc: dict | None, at: dict) -> dict:
     meshes = acc["meshes"] if acc is not None else {}
     shapes: dict = {}
     at.update(cursor=h.cursor, states=states)
-    # stage 2: the other histories with steps of these meshes go along to the same time; now only the Body moves for them
     changes = h.goto(pos, states, join_hook=_join_hook, shapes=shapes)
     # out of Edit Mode before the lists: leaving it makes a shape key again that the list took away (#987)
     objs = {m: ob for m in states if (ob := find_object(m)) is not None}
@@ -2211,7 +2267,7 @@ def goto(context, pos: int, final: bool = True, compared: bool | list = False, f
         end_paused(now=True)                 # D153: a paused Dyntopo visit is a step before any jump
     h = history_of(_ctx_active(context))
     if h is not None and not compared and not use_global(context):
-        bridge_paused([h])                   # so is what was changed while paused: the jump writes over it
+        bridge_paused([_REG.histories[u] for u in _kin(h, pos)])     # so is what was changed while paused: the jump writes over it
     drag = isinstance(compared, list)        # the bar's drag: what its own jumps did is told at their end, so what is told here
     if drag:                                 # is somebody else's (an add-on's timer): recorded as ever, then read anew (#793)
         context.view_layer.update()
@@ -2243,8 +2299,14 @@ def goto(context, pos: int, final: bool = True, compared: bool | list = False, f
             if commit_waiting():
                 return
         held = _leave_edit_for_push(context, final)
-        settle = _left(() if final and not drag else [(h, pos)], final, compared)      # (a jump on its own: _goto_history reads)
-        _goto_history(h, pos, final, acc)
+        kin = _kin(h, pos)
+        moves = [(_REG.histories[u], c) for u, c in globaltl.moves_to(_REG, kin)] if len(kin) > 1 else [(h, pos)]
+        several = {"hists": {}, "vb": {}, "va": {}, "meshes": {}, "wrote": False, "object_mode": True} if len(kin) > 1 and not drag else None
+        settle = _left(() if final and not drag and not several else moves, final, compared)      # (a jump on its own: _goto_history reads)
+        for x, c in moves:
+            _goto_history(x, c, final, acc or several)
+        if several:
+            _jump_done(several, final)
         if drag:
             datarec.let_drivers_run()
             datarec.resolve_missing_refs()
@@ -3979,6 +4041,37 @@ def _back_steps(h, stood: int, states: dict, kept: dict, bases: dict, held: dict
     return max(1, len(steps))
 
 
+_ENDS: dict = {}        # while histories go to their ends together: mesh id -> (its shape there, the history with its last step, the one worked on)
+
+
+def _shared_ends(hists, h) -> dict:
+    """_ENDS for the meshes that two of these have steps of ahead: their steps played together in the order they were made."""
+    ahead: dict = {}
+    for x in hists:
+        for e in x.entries[x.cursor:]:
+            for u in _shapes_in(e):
+                ahead.setdefault(u, {})[x.uid] = e.seq
+    shared = {u: max(by, key=by.get) for u, by in ahead.items() if len(by) > 1}
+    if not shared:
+        return {}
+    kin = {x.uid: x.reach()[1] for x in hists if any(x.uid in ahead[u] for u in shared)}
+    was, bodies = {u: _REG.histories[u].cursor for u in kin}, {}
+    for u in ahead:
+        if u in BODIES:
+            bodies[u] = Body({}, {})
+            bodies[u].set_snapshot(BODIES[u].to_snapshot())
+    try:
+        for uid, c in globaltl.moves_to(_REG, kin):
+            x = _REG.histories[uid]
+            x.goto(c, {m: MeshState({}, {}) for m in x.members}, bodies=bodies)
+            if x.cursor != c:
+                raise MemoryError(NO_MEMORY_TEXT.format(n=x.cursor))
+    finally:
+        for uid, c in was.items():
+            _REG.histories[uid].cursor = c
+    return {u: (bodies[u].to_snapshot(), _REG.histories[last], h) for u, last in shared.items()}
+
+
 def after_recovered(h, label: str | None = None, force: bool = False) -> int:
     """#496: a script in the background changed h's objects while the steps that came back after a crash are ahead: the
     change goes after them. With global history all of them go to their end, like a change made without Hindsight."""
@@ -3994,6 +4087,7 @@ def after_recovered(h, label: str | None = None, force: bool = False) -> int:
     _GOING[0] = True
     OP_GROUP[0] = was or [None]     # one global position: the change, and the others as they were on screen with it
     try:
+        _ENDS.update(_shared_ends(hists, h))
         for x in hists:
             name = (label or "Change") if x is h or changed(x) else BACK_LABEL      # before the branch: it moves what changed() compares with
             if x.branch is not None:
@@ -4001,6 +4095,7 @@ def after_recovered(h, label: str | None = None, force: bool = False) -> int:
             n += commit_paused(x, name, True)
     finally:
         OP_GROUP[0], _GOING[0], _BACK[0] = was, going, was_back
+        _ENDS.clear()
     return n
 
 
@@ -4101,6 +4196,9 @@ def _commit_paused(h, label, always, waits) -> int:
                 return 0
             keep_ahead(h)               # one on the way there turned out to be damaged (#643)
         _journal("CURSOR", {"hist": h.uid, "cursor": h.cursor})
+        for u, (snap, last, _work) in _ENDS.items():        # played alone it is wrong: whole in the Back of its last step's history, in no other
+            if u in held:
+                BODIES[u].set_snapshot(snap if last is h else held[u])
         for m, st in states.items():
             if multires.MR_KEY in st.light:
                 multires.rebase(m, st.light[multires.MR_KEY])
@@ -4112,6 +4210,8 @@ def _commit_paused(h, label, always, waits) -> int:
         n += joinsep.record_members(h, found, states, label)
     for m, o in found.items():
         s = None
+        if o.type == "MESH" and (end := _ENDS.get(idmap.uid_of(o.data))) and end[2] not in (None, h):
+            continue                   # the change to the mesh is a step of the object worked on, whose history comes last
         _NATIVE_PENDING.discard(m)     # a Ctrl+Z made while paused is part of what changed, never a move in the history
         if o.type == "MESH" and (multires.active(o) or multires.changed(o)):   # changed: applied while paused
             n += multires.end_visit(o, label) is not None
