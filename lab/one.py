@@ -16,7 +16,7 @@ if os.environ.get("ONE_IN") != "1":
         assert s.count(PUT[x][0]) == 1, (x, s.count(PUT[x][0])); s = s.replace(*PUT[x])
     open(rt, "w", encoding="utf-8", newline="\n").write(s)
     print("DIFF", p, subprocess.run(["git", "-C", t, "diff", "--stat"], capture_output=True, text=True).stdout.strip()[-60:])
-    for seed in ("1", "8"):
+    for seed in os.environ.get("ONE_SEEDS", "1 8 3 4 5 6 7 2 9 10 11 12").split():
         e = dict(os.environ, ONE_IN="1", PYTHONPATH=t + os.pathsep + eng, BROWSER="true", PYTHONHASHSEED=seed)
         r = subprocess.run([sys.executable, os.path.abspath(__file__), t, tests, f], env=e, cwd=t, capture_output=True, text=True, errors="replace", timeout=700)
         for l in (r.stdout + "\n" + r.stderr).splitlines():
@@ -54,12 +54,26 @@ wrap(RT, "_write_body", lambda mesh, keys, *a: f"#{sid(mesh)} me {getattr(idmap.
 wrap(DR, "remake_mesh", lambda h, mu, back: f"#{sid(mu)} back {back}")
 wrap(DR, "make_mesh", lambda name, mu, snap, *a, **k: f"{name} #{sid(mu)} {snap.counts}")
 wrap(RT, "read_mesh_snapshot", lambda o, *a, **k: f"{o.name}>{o.data.name}#{sid(o.data.get(idmap.UID_PROP))} v{len(o.data.vertices)}")
+import traceback
+def stack(): return " < ".join(f"{z.name}:{z.lineno}" for z in reversed(traceback.extract_stack()[:-2]) if "hindsight" in z.filename)[:420]
+try:
+    from hindsight.core.history import Body, BODIES
+    ss = Body.set_snapshot
+    def set_snapshot(self, snap):
+        k = next((u for u, b in BODIES.items() if b is self), None)
+        if k is not None and self.counts and dict(self.counts) != dict(snap.counts): last.append(f"TR OTHERSIZE #{sid(k)} {self.counts} -> {snap.counts} | {stack()}"); bad.append(last[-1])
+        return ss(self, snap)
+    Body.set_snapshot = set_snapshot
+except ImportError: pass
+bad = []
 run = runner.run
 def only(fn):
     if fn.__name__ not in tests: return
-    last.clear(); n = len(runner.failures); run(fn)
+    last.clear(); bad.clear(); n = len(runner.failures); run(fn)
     if len(runner.failures) > n:
-        for l in last: print(l)
+        for l in bad: print(l)
+        if not bad:
+            for l in last: print(l)
         print("TR NOW", objs())
 runner.run = only
 import runpy
