@@ -79,5 +79,5 @@ C.scene.hindsight.use_global = False; n = runtime.scrub_info(C)["len"]; timed("o
 bpy.ops.wm.open_mainfile(filepath=stem + "_share.blend"); C.scene.hindsight.use_global = False; tick()
 for k in K:
     active(D.objects[f"S{k}"]); tick(); n = runtime.scrub_info(C)["len"]
-    timed(f"share{k}_last_step", [G(n - 1), G(n)]); timed(f"share{k}_all_steps", [G(0), G(n)], 3)
+    timed(f"share{k}_last_step", [G(n - 1), G(n)]); timed(f"share{k}_all_steps", [G(0), G(n)], 3); G(0)(); print("FILE", k, "histories back:", sum(h.cursor < len(h.entries) for h in runtime.reg().all()), f"own steps {n}"); G(n)()
 sys.stdout.flush(); os._exit(0)

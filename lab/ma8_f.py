@@ -6,14 +6,15 @@ PLAYS = {"all": "s:E s:B t:B:E s:E s:B d:C s:C j:B s:C x:E s:B s:C", "back": "s:
 if len(sys.argv) < 4:
     V = importlib.metadata.version("bpy")[:3]; X = "4.2" if V == "5.3" else "5.3"; W, T, OUT = os.environ["HS_W"], tempfile.mkdtemp(), os.environ["HS_OUT"]
     beta = "e6a8248079c736a24017e444e4302c1b051ae57d"; tb = os.path.join(os.path.dirname(W), "t_beta2")
-    for a in (("fetch", "-q", "--depth", "1", "origin", beta), ("worktree", "add", "-q", "--detach", tb, beta)): subprocess.run(["git", "-C", W, *a], check=True)
-    trees = {"ours": (W, os.environ["HS_ENG"]), "main": (os.environ["HS_BASE"], os.environ["HS_BASE_ENG"]), "beta2": (tb, "")}
+    s1 = "790981f782032637f3778b679ef9eca016e9745c"; t1 = os.path.join(os.path.dirname(W), "t_s1")
+    for a in [x for c, t in ((beta, tb), (s1, t1)) for x in (("fetch", "-q", "--depth", "1", "origin", c), ("worktree", "add", "-q", "--detach", t, c))]: subprocess.run(["git", "-C", W, *a], check=True)
+    trees = {"ours": (W, os.environ["HS_ENG"]), "main": (os.environ["HS_BASE"], os.environ["HS_BASE_ENG"]), "beta2": (tb, ""), "s1": (t1, os.environ["HS_ENG"])}
     d = os.path.join(T, "v" + X); py = {V: sys.executable, X: d + "/bin/python"}
     for a in (["pip", "install", "-q", "uv"], ["uv", "venv", "-q", "--seed", "-p", "3.13" if X == "5.3" else "3.11", d], ["uv", "pip", "install", "-q", "-p", py[X], f"bpy=={X}.*"]):
         subprocess.run([sys.executable, "-m", *a], check=True)
     subprocess.run([py[X], W + "/tools/ci/install_deps.py", "--python", py[X]], check=True)
     def go(mode, tree, v, play, file):
-        t, eng = trees[tree]; e = dict(os.environ, PYTHONPATH=t + os.pathsep + eng, BROWSER="true", PYTHONHASHSEED="7", BLENDER_USER_RESOURCES=tempfile.mkdtemp())
+        t, eng = trees[tree]; e = dict(os.environ, PYTHONPATH=t + os.pathsep + eng, BROWSER="true", PYTHONHASHSEED="7", SAVER=tree, BLENDER_USER_RESOURCES=tempfile.mkdtemp())
         try: r = subprocess.run([py[v], ME, mode, t, play, file], env=e, capture_output=True, text=True, errors="replace", timeout=400); s = r.stdout + r.stderr
         except subprocess.TimeoutExpired: s = "ERR timeout"
         open(f"{OUT}/{mode}_{tree}_{v}_{play}_{os.path.basename(file)}.txt", "w").write(s)
@@ -27,24 +28,27 @@ if len(sys.argv) < 4:
             if "err" in a: print("F SAVE", s, sv, play, a["err"], flush=True); continue
             print("F SAVED", s, sv, play, "steps", len(a["rows"]), "at", a["at"], a["tree"][-24:], "cut or made by the moves before the save:", a["moved"], flush=True)
             R = {}
-            for r, rv in ([(s, sv)] if sv != V else []) + [("ours", V), ("main", V)] + ([("beta2", V)] if old else []):
+            for r, rv in ([(s, sv)] if sv != V else []) + [("ours", V), ("s1", V), ("main", V)] + ([("beta2", V)] if old else []):
                 R[r, rv] = b = go("read", r, rv, play, f)
                 if "err" in b: print("F", s, sv, play, ">", r, rv, "ERROR", b["err"].replace("\n", " / "), flush=True); continue
                 was, now = {tuple(x) for x in a["rows"]}, {tuple(x) for x in b["rows"]}; end = {tuple(x) for x in b["rows1"]}
                 bad = [(q, o) for q, p in a["pics"].items() for o in sorted(set(p) | set(b["glob"].get(q, {}))) if p.get(o) != b["glob"].get(q, {}).get(o)] if b["n"] == a["at"][1] else ["n", b["n"], "not", a["at"][1]]
                 had = {}
                 for p in a["pics"].values():
-                    for o, h in p.items(): had.setdefault(o, set()).add(h)
-                never = [k for k, h in b["own"].items() if h and h not in had.get(k.split("|")[0], ())]
+                    for o, h in p.items(): had.setdefault('any', set()).add(h)
+                never = [k for k, h in b["own"].items() if h and h not in had["any"]]
                 ref = R.get((s, sv), {}); differ = [(k, h, ref["own"].get(k)) for k, h in b["own"].items() if ref["own"].get(k) != h] if "own" in ref else "no ref"
                 print("F", s, sv, play, ">", r, rv, "lost", sorted(was - now)[:3], "made", sorted(now - was)[:3], "by the walk", sorted(now ^ end)[:3], "at", b["at"], "| GLOB wrong", len(bad), bad[:6],
-                      "| OWN never had", never[:6], "| OWN not as the saver's tree", len(differ), differ[:4], "| dirty", b["dirty"], "| err", b["bad"][:2], flush=True)
+                      "| OWN never had", never[:6], "| OWN not as the saver's tree", len(differ), differ[:4], "| along", b["along"], "| dirty", b["dirty"], "| err", b["bad"][:2], flush=True)
     sys.exit(0)
 mode, tree, play, file = sys.argv[1:5]; sys.path.insert(0, tree)
 import bpy, hindsight, tests.harness as H
 from hindsight.bl import datarec, runtime, prefs
 assert os.path.realpath(hindsight.__file__).startswith(os.path.realpath(tree)), hindsight.__file__
 C, D = bpy.context, bpy.data
+if hasattr(datarec, 'FORCE_SCOPE'): datarec.FORCE_SCOPE[0] = 'EVERYTHING'
+if not hasattr(prefs, 'FORCE'): prefs.FORCE = {}
+ALONG = {}
 def timer(): C.view_layer.update(); runtime._tick_once(); datarec.tick(); C.view_layer.update()
 def pos(): i = runtime.scrub_info(C); return (i["pos"], i["len"]) if i else (0, 0)
 def rows(): return sorted((h.uid, e.seq, str(e.target), str(e.kind), str(e.meta.get("label"))) for h in runtime.reg().all() for e in h.entries)
@@ -72,7 +76,8 @@ if mode == "save":
         elif k == "x": D.objects.remove(o); note("Delete", D.objects["B"])
         elif k == "j": active(o); D.objects["J"].select_set(True); bpy.ops.object.join(); note("Join", D.objects[a])
     r = rows(); n = pos()[1]
-    if play == "all": to(n - 4); to(n)
+    if "ours" != os.environ["SAVER"]: pass
+    elif play == "all": to(n - 4); to(n)
     else: to(n - 1); to(n - 3); to(n - 2)
     m = rows(); bpy.ops.wm.save_as_mainfile(filepath=file)
     print("GOT " + json.dumps({"rows": m, "moved": [x for x in r if x not in m][:3] + [x for x in m if x not in r][:3] + bad[:2], "pics": pics, "at": pos(), "tree": hindsight.__file__}), flush=True); os._exit(0)
@@ -92,6 +97,6 @@ for name in sorted(o.name for o in C.scene.objects if o.type == "MESH"):
     if name not in D.objects: bad.append(f"{name} gone"); continue
     active(D.objects[name]); timer(); k = pos()[1]
     for q in [*range(k, -1, -1), *range(k + 1)]:
-        to(q); s = look().get(name)
+        to(q); s = look().get(name); ALONG[f"{name}|{q}"] = sum(h.cursor < len(h.entries) for h in runtime.reg().all())
         if own.setdefault(f"{name}|{q}", s) != s: bad.append(f"own {name} at {q}: there and back differ")
-print("GOT " + json.dumps({"rows": r, "rows1": rows(), "at": at, "n": n, "glob": glob, "own": own, "dirty": dirty, "bad": bad}), flush=True); os._exit(0)
+print("GOT " + json.dumps({"rows": r, "rows1": rows(), "at": at, "n": n, "glob": glob, "own": own, "along": max(ALONG.values(), default=0), "dirty": [int(x) if isinstance(x, bool) else x for x in dirty], "bad": bad}), flush=True); os._exit(0)

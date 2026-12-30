@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include: [{"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 0, "args": "ma8_p prof"}]
+        include: [{"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 0, "args": "ma8_f"}, {"version": "4.5", "bpy": "4.5.*", "py": "3.11", "n": 0, "args": "ma8_f"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 0, "args": "ma8_f"}]
     env:
       PIP_DISABLE_PIP_VERSION_CHECK: "1"
       PYTHONHASHSEED: "${{ github.run_number }}${{ strategy.job-index }}"  # another order in every job (0 hid the rig fault from 84 repeats, 27 Dec)
