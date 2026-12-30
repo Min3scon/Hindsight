@@ -1278,20 +1278,23 @@ def test_a_shared_change_two_recorded_is_taken_in_once():
 
 def test_a_shared_mesh_two_recorded_keeps_its_places():
     """Two objects share a mesh, and both have a history. After the mesh changed while both were off, each place of
-    both histories shows what it showed, and the last one the change; the file on at once, or one by one."""
+    both lists shows the mesh as it was then, and the change is one step in one list; the file on at once, or one by one."""
+    def steps():
+        return {(h.uid, e.seq) for h in runtime.reg().histories.values() for e in h.entries}
     for a, b in (("A", "B"), ("B", "A"), ("cube", "Sphere"), ("Sphere", "cube")):
         for how in ("file", (a, b), (b, a)):
             put, get, was = _two_recorded_one_after_the_other(a, b, "mesh")
             assert was == {a: [0.0, 0.1], b: [0.1, 0.3]}, was
+            old = steps()
             put(0.77)
             if how == "file":
                 datarec.set_file_tracked(True)
             else:
                 for n in how:
                     datarec.set_tracked(bpy.data.objects[n], True)
-            for n in (a, b):
-                now = _shown(bpy.data.objects[n], get)
-                assert now == was[n] + [0.77], (a, b, how, n, was[n], now)
+            assert old < steps() and len(steps()) == len(old) + 1, (a, b, how, len(old), len(steps()))
+            now = [_shown(bpy.data.objects[n], get) for n in (a, b)]
+            assert now in ([[0.0, 0.3, 0.77], [0.1, 0.77]], [[0.0, 0.77], [0.1, 0.3, 0.77]]), (a, b, how, now)
 
 
 def test_next_change_of_a_shared_action_is_one_step():

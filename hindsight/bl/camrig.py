@@ -1097,9 +1097,9 @@ def _at_every_step(measure) -> bool:
                 if (sc.frame_current, sc.frame_subframe) != frame_was:
                     sc.frame_set(frame_was[0], subframe=frame_was[1])
                 runtime.global_goto(ctx, here, False)
-                for h in runtime.reg().histories.values():     # a cursor the timeline can't name: as it was
-                    if h.cursor != was.get(h.uid, h.cursor):
-                        runtime._goto_history(h, was[h.uid], False)
+                # cursors the timeline can't name: as they were, all at once
+                if off := {h.uid: was[h.uid] for h in runtime.reg().histories.values() if h.cursor != was.get(h.uid, h.cursor)}:
+                    runtime.goto_exact(off, False)
             finally:
                 bpy.app.handlers.frame_change_post.remove(seen)
                 runtime.goto._movie = movie
