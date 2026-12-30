@@ -471,7 +471,7 @@ def test_a_change_before_a_back_that_names_a_mesh_no_other_step_ahead_does():
     a, b, c = (H.make_mesh(n, name=x) for n, x in ((300, "A"), (400, "B"), (500, "C")))
     C.view_layer.objects.active = b
     L.track_all(); tick()
-    meshes = {x: o.data for x, o in (("A", a), ("B", b), ("C", c))}
+    meshes = {x: o.data for x, o in (("A", a), ("C", c))}      # B's own has no user on the way
 
     def now():
         return bpy.data.objects["B"].data.name, *(round(me.vertices[0].co.x, 3) for me in meshes.values())
