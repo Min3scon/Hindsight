@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include: [{"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 0, "args": "mt6_see ours test_a_change_in_object_mode_right_after_going_back_over_a_change_of_mesh test_bl_back_place"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 1, "args": "mt6_see base test_a_change_in_object_mode_right_after_going_back_over_a_change_of_mesh test_bl_back_place"}]
+        include: [{"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 0, "args": "mt6_see ours test_a_topology_change_of_the_mesh_left_and_a_linked_duplicates_edits"}]
     env:
       PIP_DISABLE_PIP_VERSION_CHECK: "1"
       PYTHONHASHSEED: "${{ github.run_number }}${{ strategy.job-index }}"  # another order in every job (0 hid the rig fault from 84 repeats, 27 Dec)
