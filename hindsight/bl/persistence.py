@@ -125,7 +125,7 @@ _ROOT_PACKAGE = (__package__ or "hindsight").rsplit(".bl", 1)[0]
 # ids but the newest (_tell_ids)
 _J = {"journal": None, "path": None, "sid": uuid.uuid4().hex[:12], "unsaved": False, "beside": None,
       "hold": None, "sure": False, "bare": None, "named": None, "told": False,
-      "lost": {}, "left": False, "no": 0, "from": None}
+      "lost": {}, "left": False, "no": 0, "from": None, "ours": False}
 MAX_OPEN = 256        # records of one file, one for each Blender that has it open
 # the history couldn't be stored in the .blend, which keeps the last save's: on_save_post keeps the journal
 _FALLBACK = {"kept": False}
@@ -478,6 +478,13 @@ def _file_of(at) -> list:
     return at["file"]
 
 
+def _as_saved(recs) -> bool:
+    """Is the file being opened the one Hindsight wrote, byte for byte? Then nobody changed anything without it. Its last
+    SAVE says so, never the .blend; an opening passes it on only when it was so then (_mark_saved)."""
+    was = next((r[1].get("ours") for r in reversed(recs) if r[0] == "SAVE"), None)
+    return bool(was and was[-1] and _J["named"] and _file_of(_J["named"]) == was)
+
+
 def _sample(path: str) -> str:
     """64 pieces of the file, spread over it: another save of the same size and time is told apart, without reading a
     big file whole."""
@@ -748,6 +755,8 @@ def _mark_saved(j: Journal, blend_path: str, save_id=None) -> None:
     header = {"blend": os.path.abspath(blend_path) if blend_path else "", "save_id": save_id or None, "s": _J["sid"], "ties": 1}
     if _J["bare"]:
         header["file"], _J["told"] = [*_J["bare"]["file"], _sample(blend_path)], False
+    elif _J["ours"] and _J["named"]:
+        header["ours"] = _file_of(_J["named"])      # nobody has changed the file while it is this one
     j.append("SAVE", header)
     j.flush(fsync=True)
     j.room_for_last()
@@ -1178,6 +1187,7 @@ def on_save_post(*args) -> None:
         j = _open_journal(path)
         drain_journal_writer()
         j.truncate(0)            # everything before this point is in the saved file
+        _J["ours"] = True
         _mark_saved(j, path, getattr(runtime.reg(), "save_id", None))
     except Exception as e:
         guard.fail("saving", e, "journal error on save")
@@ -1623,6 +1633,7 @@ def _offer_idle_work() -> None:
 @guard.guarded("loading")
 def on_load_post(*args) -> None:
     _new_session()
+    _J["ours"] = False
     _J["unsaved"], _J["beside"], _J["bare"], _J["named"], _J["told"] = False, None, None, None, False
     runtime.set_registry(Registry())
     runtime.missing_message[0] = None
@@ -1699,6 +1710,7 @@ def on_load_post(*args) -> None:
             try:
                 drain_journal_writer()
                 recs = j.read()
+                _J["ours"] = _as_saved(recs)
                 if j.cut:
                     _note("WARNING", CUT_TEXT.format("at least one unsaved step is" if j.cut == "STEP" else "unsaved steps may be"))
                     j.cut = ""
@@ -1806,9 +1818,12 @@ def on_load_post(*args) -> None:
         seen = len(runtime.load_notes)
         steps = {h.uid: len(h.entries) for h in reg.all()}
         try:
+            runtime._OURS[0] = _J["ours"] and tuple(bpy.data.version[:2]) != bpy.app.version[:2]
             runtime.check_outside_changes(getattr(reg, "saved", None))       # D46
         except Exception as e:
             guard.fail("loading", e, "could not compare the file with its history")
+        finally:
+            runtime._OURS[0] = False
         back -= _take_branches(reg, steps)
         if back and bpy.app.background:
             runtime.keep_recovered(back)

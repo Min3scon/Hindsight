@@ -2005,13 +2005,13 @@ def write(idb, st: MeshState, data_keys: dict, shape: bool = False) -> None:
     sync_missing_refs(idb, st, data_keys)
     if failed or any(type(st.values.get((aid, p))) is dict for aid, ps in data_keys.items() for p in ps):
         now = capture(idb)
-        st.values = rt.turned(st.values, now, wrote=True)       # (#901: only what changes was written: a path beside it stays as it is)
         differs = _diff(st.values, now)     # (it also takes in what an older version's record doesn't hold)
-    if failed:
-        # what it really has is its baseline now: the next look at it doesn't record the difference as a step
-        wrote = {(aid, p) for aid in failed for q in data_keys[aid] for p in (q, *adapters.DEPENDENTS.get(q, ()))}
+        # What Blender has after our own write is its answer (refused, corrected, a setting this version doesn't have, a path
+        # with its own slashes: #901) and the baseline now: the next look doesn't record the difference as a step.
+        # Only what was written: what differs beside it is somebody's change
+        wrote = {(aid, p) for aid, ps in data_keys.items() for q in ps for p in (q, *adapters.DEPENDENTS.get(q, ()))}
         left = {k: b for k, (_a, b) in differs.items() if k in wrote}
-        bad = [k for k in left if failed[k[0]] & {None, k[1]}]
+        bad = [k for k in left if failed.get(k[0], set()) & {None, k[1]}]
         if bad or whole:
             part = shape or any(isinstance(st.values.get(k), dict) for k in bad) or 0 < len(bad) < sum(map(len, data_keys.values()))
             rt.tell((NOT_ALL_SHOWN_TEXT if part else NOT_SHOWN_TEXT).format(idb.name))
