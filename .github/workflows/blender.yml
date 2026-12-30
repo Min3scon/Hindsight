@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include: [{"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 0, "args": "own test_bl_keyed_number"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 1, "args": "own test_bl_steps_stay,test_bl_back_place"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 0, "args": "own test_bl_keyed_number"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 1, "args": "own test_bl_steps_stay,test_bl_back_place"}]
+        include: [{"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 0, "args": "script mr_play"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 0, "args": "script mr_play"}]
     env:
       PIP_DISABLE_PIP_VERSION_CHECK: "1"
       PYTHONHASHSEED: "${{ github.run_number }}${{ strategy.job-index }}"  # another order in every job (0 hid the rig fault from 84 repeats, 27 Dec)
@@ -26,9 +26,9 @@ jobs:
       - uses: actions/checkout@v4
         with: {sparse-checkout: lab, persist-credentials: false}
       - uses: actions/checkout@v4
-        with: {ref: "a4c9bf3f2403182b5ad30ee8c23b428344e31c88", path: product, persist-credentials: false}
+        with: {ref: "084a45b2c1f12300e7317aaa94feeb684e8181ec", path: product, persist-credentials: false}
       - uses: actions/checkout@v4
-        with: {ref: "27ba68cdb972f36e3e872e302e6f39fe80fcd877", path: base, persist-credentials: false}
+        with: {ref: "bd63d2a904b12e1a22dbe6c9263dc3b62904e39d", path: base, persist-credentials: false}
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.py }}

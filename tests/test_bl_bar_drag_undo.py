@@ -115,9 +115,7 @@ def landed(acts, want):
         move()
         now = ids()
         assert all(now[u][:len(v)] == v for u, v in kept.items()), "the move after it cut a step"
-        assert sum(map(len, now.values())) == sum(map(len, kept.values())) + 1 + (want != "end"), "one step, the last, behind its Back"
-        if want != "end":
-            H.went_back(at["len"], want)
+        assert sum(map(len, now.values())) == sum(map(len, kept.values())) + 1, "one step, the last"
     finally:
         u.close()
 

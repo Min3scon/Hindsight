@@ -5,7 +5,6 @@ import bpy
 import numpy as np
 import tests.harness as H
 from hindsight.bl import datarec, runtime
-from hindsight.core import globaltl
 from hindsight.bl.adapters import keyed
 from tests import test_bl_keyed_number as K
 
@@ -106,12 +105,6 @@ def test_no_act_changes_a_recorded_step(count=150):
                     first = {e.seq for _, e in entries if e.meta.get("label") == "Undo in Blender"}
                     undone = {(u, e.seq) for u, e in entries if e.seq in first
                               or e.meta.get("label") == runtime.BACK_LABEL and (e.meta.get("extra") or {}).get("op") in first}
-                    # (undone with later steps ahead: they stay, and one place "Back to step N" stands right before the undo's own step)
-                    backs = [(u, e) for u, e in entries if (u, e.seq) not in before and globaltl.back_number(e) is not None]
-                    made = [s for s in first if s not in {k[1] for k in before}]
-                    if made and backs:
-                        assert len({globaltl._group_key(e) for _, e in backs}) == 1 and max(e.seq for _, e in backs) + 1 == min(made), (own, i, made, [e.seq for _, e in backs])
-                        undone |= {(u, e.seq) for u, e in backs}
                     assert before.keys() <= now.keys() and now.keys() - before.keys() <= undone, (
                         own, i, "lost", before.keys() - now.keys(), "made", [(h.uid[:4], h.cursor, len(h.entries), e.seq, e.meta.get("label"), (e.meta.get("extra") or {}).get("op"))
                         for h in runtime.reg().histories.values() for e in h.entries if (h.uid, e.seq) not in before])

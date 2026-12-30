@@ -7,19 +7,18 @@ from __future__ import annotations
 
 import numpy as np
 
-from .history import MeshState, crossed
-from .types import DELTA, POSITION_KEY
+from .history import MeshState
+from .types import JOIN, TOPO, POSITION_KEY
 
 
-def target_positions(h, state: MeshState, target_uid: str, kin=()):
+def target_positions(h, state: MeshState, target_uid: str):
     """Flat float32 positions of `target_uid` at ``h.morph_target``.
 
     Works on a private copy of the position array of `state` (the mesh at
     ``h.cursor``): walks the entries between the cursor and the morph target
     and applies only their position deltas. The history and `state` are not
     modified. Returns None when there is no target, when the walk crosses a
-    topology change (TOPO for this mesh, or any JOIN), or on bad data.
-    kin: (History, cursor) of the other lists that go along with the slider.
+    topology change (TOPO for this object, or any JOIN), or on bad data.
     """
     mt = getattr(h, "morph_target", None)
     if mt is None or state is None:
@@ -39,10 +38,16 @@ def target_positions(h, state: MeshState, target_uid: str, kin=()):
         order, forward = range(cur, mt), True
     nverts = ms.arrays[POSITION_KEY].size // 3
     try:
-        for x, i in crossed(h, order, target_uid, state, kin):
-            if x.entries[i].kind != DELTA:
+        for i in order:
+            e = h.entries[i]
+            kind = e.kind
+            if kind == JOIN:
                 return None
-            step = x.step(i)
+            if e.target != target_uid:
+                continue
+            if kind == TOPO:
+                return None
+            step = h.step(i)
             if step is None or step.kind != "DELTA":
                 return None
             for d in step.deltas:

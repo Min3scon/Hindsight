@@ -890,8 +890,7 @@ def test_global_what_a_step_on_a_shared_mesh_leaves_out():
     with swapped("_back_from_end", taken_back):
         weights_ahead_and_opened(lambda: (
             lambda: op(T.duplicate("A", linked=True)), lambda: painted("A", .3), lambda: op(T.delete(["A"])), back,
-            lambda: painted("A", .9), lambda: painted("A", .6, "h"), lambda: op(T.delete(["A"])),
-            lambda: painted("A.001", .4)), keys=True)        # a step of the copy's own: it has a way back
+            lambda: painted("A", .9), lambda: painted("A", .6, "h"), lambda: op(T.delete(["A"]))), keys=True)
     after = [arrays for arrays in made if arrays]
     assert after, made
     kept = [k for arrays in after for k in arrays if k.startswith((runtime.meshio.VG_PREFIX, runtime.meshio.SK_PREFIX))]

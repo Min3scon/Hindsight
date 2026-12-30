@@ -68,14 +68,7 @@ G = lambda n: ("slider", n)
 P, U = ("push",), ("undo",)
 datarec.push_undo = lambda message="": bool(bpy.ops.ed.undo_push(message=message))
 L = (F(2), N, P, F(6), M, P, F(2), M, P, U, G(0), G(-1), F(16), G(-1), F(8), G(None), G(1), G(None))
-play("F an undo that brings another frame", P, *L)
-play("G no undo, but Blender's steps", P, F(2), N, P, F(6), M, P, G(0), G(-1), F(16), G(-1), F(8), G(None), G(1), G(None))
-from tests import test_bl_steps_stay as S
-start0 = K.start
-K.start = lambda own: (setattr(K, "start", start0), S.scene_of(own), setattr(K, "start", start1))
-start1 = K.start
-play("H as F, with a camera whose place has a driver", P, *L)
-play("I as H, without the undo", P, F(2), N, P, F(6), M, P, G(0), G(-1), F(16), G(-1), F(8), G(None), G(1), G(None))
+play("J a change made back, another frame, the slider", F(2), N, M, M, G(-1), M, F(16), G(None), F(8), G(None), G(-1), G(None))
 print("RESULT end", flush=True)
 sys.stdout.flush()
 os._exit(0)

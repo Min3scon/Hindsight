@@ -72,12 +72,11 @@ gone = lambda: D.objects.remove(D.objects["A"])
 
 def test_linked_duplicate_original_deleted_earlier():
     """Before the UV map was added, the original is deleted: one step, not a second one for the duplicate's list."""
-    place = twins(); n = runtime.scrub_info(bpy.context)["len"]; runtime.goto(bpy.context, place); look()
+    runtime.goto(bpy.context, twins()); look()
     was = steps()
     act(gone)
-    made = [s for s in steps() if s not in was and s[2] != f"Back to step {place}"]
+    made = [s for s in steps() if s not in was]
     assert len(made) == 1, made
-    H.went_back(n, place)
 
 
 def test_linked_duplicate_slider_over_the_deletion():

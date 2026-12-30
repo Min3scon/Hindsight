@@ -201,26 +201,18 @@ def transition(reg, g: int, visible=None, groups=None, index=None) -> list:
     step is never applied before an earlier step of another history (an object brought back by the
     scene history exists before its own steps are replayed). Consecutive moves of one history are
     merged. Works from any starting point, also after histories were moved one by one."""
-    return moves_to(reg, plan_global_goto(reg, g, visible, groups, index))
-
-
-def moves_to(reg, target: dict) -> list:
-    """transition's moves for these histories: {history uid: cursor}."""
+    target = plan_global_goto(reg, g, visible, groups, index)
     undo, redo = [], []
-    free, of = {}, {}
-    hists = [h for uid in target if (h := reg.histories.get(uid)) is not None]
-    for h in hists:
-        for e in h.entries[min(target[h.uid], h.cursor):max(target[h.uid], h.cursor)]:
-            of.setdefault(e.of, set()).add(h.uid)
-    for h in hists:
-        t = target[h.uid]
+    free = {}
+    for h in _visible_histories(reg, visible):
+        t = target.get(h.uid, h.cursor)
         one = len(h.members) == 1
         for i in range(t, h.cursor):
             undo.append((h.entries[i].seq, h.uid, i))
-            free[(h.uid, i)] = one and _stroke(h.entries[i]) and len(of[h.entries[i].of]) == 1     # two histories' strokes on one mesh don't commute
+            free[(h.uid, i)] = one and _stroke(h.entries[i])
         for i in range(h.cursor, t):
             redo.append((h.entries[i].seq, h.uid, i))
-            free[(h.uid, i)] = one and _stroke(h.entries[i]) and len(of[h.entries[i].of]) == 1
+            free[(h.uid, i)] = one and _stroke(h.entries[i])
     moves = []
     for items, d in ((sorted(undo, reverse=True), "u"), (sorted(redo), "r")):
         run = {}            # R056: history uid -> its move in the current run of stroke steps

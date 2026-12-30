@@ -289,7 +289,7 @@ def flush() -> None:
 def end_visit(obj, label: str = "Multires Sculpt"):
     """The visit ends (Sculpt Mode left, or the level changed): one step if the mesh differs from the
     start of the visit. Returns the Step or None."""
-    from . import idmap, runtime
+    from . import runtime
     uid = runtime.obj_uid(obj)
     base = _BASE.get(uid)
     st = runtime._STATES.get(uid)
@@ -305,7 +305,7 @@ def end_visit(obj, label: str = "Multires Sculpt"):
     if not added and not active(obj) and st is not None and st.counts:      # applied while paused: the mesh had other counts
         before = Snapshot(dict(st.counts), before.arrays)
     step = Step(seq=0, label=label, mode="SCULPT", target=uid, time=__import__("time").time(), kind=TOPO,
-                before=before, after=_snap(obj, after), extra={"multires": 1, "of": idmap.claim(obj.data)})
+                before=before, after=_snap(obj, after), extra={"multires": 1})
     if st is None or not st.counts:
         runtime.ensure_state(obj, refresh=True)
     r = runtime.commit(obj, label=label, mode="SCULPT", _mr_step=step)
