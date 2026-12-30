@@ -2308,6 +2308,22 @@ def push_undo(message: str = "Hindsight jump") -> bool:
         return False
 
 
+def jump_mark() -> int:
+    """Rises with every jump on Blender's undo stack, and Blender's undo and redo carry it along: it says which side of a
+    jump the file is on, also when the jump changed nothing that can be seen."""
+    return max((s.hindsight.jump_mark for s in bpy.data.scenes), default=0)
+
+
+def push_jump() -> bool:
+    """push_undo after a jump, with a new mark. Every scene has it: a jump can take a scene away."""
+    if can_push():
+        mark = jump_mark() + 1
+        for s in bpy.data.scenes:
+            if s.library is None:
+                s.hindsight.jump_mark = mark
+    return push_undo()
+
+
 def mark_changed() -> None:
     """Blender takes the file as changed and asks before it closes. A jump in Object Mode does that with its entry on
     Blender's undo, one in another mode has none. With no undo steps allowed a push marks the file and adds nothing."""
@@ -2336,7 +2352,7 @@ def note_jump(hists: dict, values_before: dict, values_after: dict, meshes: dict
     of = rt.reg().histories
     meshes = {u: [m[0], rt.mesh_fingerprint(ob, me=_written(ob, m[2:])) if (ob := rt.find_object(u)) else None, *m[2:]] for u, m in (meshes or {}).items()}
     _JUMPS.append({"hists": {k: [*v[:2], _steps(of.get(k))] for k, v in hists.items()}, "vb": values_before,
-                   "va": values_after, "meshes": meshes, "undone": False, "movie": movie})
+                   "va": values_after, "meshes": meshes, "undone": False, "movie": movie, "mark": jump_mark()})
     del _JUMPS[:-_jumps_max()]
 
 
@@ -2390,6 +2406,8 @@ def _jump_matches(j, seen: dict) -> bool:
         from . import movie
         if movie.lapse_mark(bpy.context.scene) != j["movie"][0 if back else 1]:
             return False            # the undo of a frame, or of a change after it (strokes change no recorded value)
+    elif (jump_mark() < j["mark"]) != back:
+        return False                # the undo of something after the jump, or the redo of something before it
     want = j["vb"] if back else j["va"]
     if not want and not j["meshes"]:
         return False

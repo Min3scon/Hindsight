@@ -54,6 +54,7 @@ class HINDSIGHT_PG_scene(bpy.types.PropertyGroup):
         name="Movie Mode", default=False, update=_upd_movie_rig,
         description="Switch off to stop playing the time lapse on the timeline, which also removes its camera "
                     "and lighting")
+    jump_mark: bpy.props.IntProperty(options={'HIDDEN'})      # see datarec.jump_mark
     movie_step: bpy.props.IntProperty(
         name="Step", default=0, min=0, update=_upd_movie_step, options={'ANIMATABLE'},
         description="The global history step Movie Mode shows, keyed by Create time lapse")

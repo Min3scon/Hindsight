@@ -1,6 +1,8 @@
 """Histories with steps of one mesh go to the same time together, Global history off (acts 20 and 21)."""
 import os, sys; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+import contextlib
 import tempfile
+import bmesh
 import bpy
 import tests.harness as H
 from hindsight.bl import datarec, idmap, prefs, runtime, warnings
@@ -224,50 +226,158 @@ def test_saved_in_the_middle_and_opened():
     walk()
 
 
+@contextlib.contextmanager
+def real_undo():
+    """Every jump goes onto Blender's own undo stack, as in a window."""
+    push = datarec.push_undo
+    datarec.push_undo, datarec.PUSH_IN_BACKGROUND[0] = lambda message="": bool(bpy.ops.ed.undo_push(message=message)), True
+    try:
+        bpy.ops.ed.undo_push(message="before")
+        yield
+    finally:
+        datarec.push_undo, datarec.PUSH_IN_BACKGROUND[0] = push, False
+
+
+def blenders(back):
+    getattr(bpy.ops.ed, back)()
+    tick()
+
+
 def test_blenders_undo_of_such_a_jump():
     n, first = in_turn()
     was = ids()
-    push = datarec.push_undo
-    datarec.push_undo, datarec.PUSH_IN_BACKGROUND[0] = lambda message="": bool(bpy.ops.ed.undo_push(message=message)), True
-    try:
-        bpy.ops.ed.undo_push(message="before")
+    with real_undo():
         go(n, first)
         for back, want in (("undo", 0.4), ("redo", 0.0), ("undo", 0.4)):
-            getattr(bpy.ops.ed, back)()
-            tick()
+            blenders(back)
             right(back, was)
             assert z("b") == want, (back, z("b"))
-    finally:
-        datarec.push_undo, datarec.PUSH_IN_BACKGROUND[0] = push, False
+
+
+def nothing_seen(names):
+    """b goes to 0.5 and back to 0.0, by one history or by two; the place of the one to jump to, before both."""
+    start(**dict.fromkeys(names, "b"), C="c")
+    one = put if names == "E" else alone
+    one("E", 0.5)
+    one(names[-1], 0.0)
+    return len(hist("E").entries) - (2 if names == "E" else 1)
+
+
+def cursors(names):
+    return [hist(n).cursor for n in names]
+
+
+def undone_after(names, mode):
+    """The shape is the same at both ends of the jump: Ctrl+Z of C's stroke after it isn't taken for the jump's, the jump's own is."""
+    first = nothing_seen(names)
+    far, was = cursors(names), ids()
+    with real_undo():
+        go("E", first)
+        near = cursors(names)
+        assert all(n < f for n, f in zip(near, far)) and z("b") == 0.0, (near, far, z("b"))
+        c = C.view_layer.objects.active = bpy.data.objects["C"]
+        if mode == "OBJECT":
+            put("C", 0.3)
+        else:
+            bpy.ops.object.mode_set(mode=mode)
+            bpy.ops.ed.undo_push(message="mode")
+        if mode == "EDIT":
+            bm = bmesh.from_edit_mesh(c.data)
+            bm.verts.ensure_lookup_table()
+            bm.verts[0].co.z = 0.3
+            bmesh.update_edit_mesh(c.data)
+        if mode == "SCULPT":
+            assert bpy.ops.sculpt.mesh_filter(type="RANDOM", strength=1.0) == {"FINISHED"}
+        else:
+            bpy.ops.ed.undo_push(message="stroke")
+        tick()
+        assert cursors(names) == near, ("stroke", cursors(names), near)
+        steps = ids()
+        assert was <= steps, "a step was cut"
+        way = [("undo", near)] * (1 if mode == "OBJECT" else 2) + [("undo", far)]
+        way += [("redo", near)] * len(way)
+        for i, (back, want) in enumerate(way + way):
+            blenders(back)
+            got = cursors(names)
+            assert (got, z("b"), was <= ids()) == (want, 0.0, True), (names, mode, i, back, "stand at", got, "not", want, z("b"))
+        bpy.ops.object.mode_set(mode="OBJECT")
+    tick()
+    put("E", 0.7)                       # and they go on working there
+    assert z("b") == 0.7 and hist("E").cursor == len(hist("E").entries), (z("b"), cursors(names))
 
 
 def test_a_stroke_undone_after_a_jump_that_changed_nothing():
-    """The shape is the same at both ends of the jump: Ctrl+Z of C's stroke after it isn't taken for the jump's."""
+    undone_after("EB", "OBJECT")
+
+
+def test_the_same_with_one_history():
+    undone_after("E", "OBJECT")
+
+
+def test_the_same_in_edit_mode():
+    for names in ("E", "EB"):
+        undone_after(names, "EDIT")
+
+
+def test_the_same_in_sculpt_mode():
+    for names in ("E", "EB"):
+        undone_after(names, "SCULPT")
+
+
+def test_blenders_undo_of_a_deleted_objects_step():
+    """Global on: the jump moves only the step of an object that is gone, on a mesh still in use."""
     start(E="b", B="b", C="c")
     alone("E", 0.5)
-    alone("B", 0.0)
-    push = datarec.push_undo
-    datarec.push_undo, datarec.PUSH_IN_BACKGROUND[0] = lambda message="": bool(bpy.ops.ed.undo_push(message=message)), True
-    try:
-        bpy.ops.ed.undo_push(message="before")
-        go("E", len(hist("E").entries) - 1)
-        back = {n: hist(n).cursor for n in "EB"}
-        assert all(back[n] == len(hist(n).entries) - 1 for n in "EB") and z("b") == 0.0, (back, z("b"))
-        put("C", 0.3)
-        bpy.ops.ed.undo_push(message="stroke")
-        was, top = ids(), hist("C").cursor
-        bpy.ops.ed.undo()
+    alone("B", 0.9)
+    gone = hist("B")
+    bpy.data.objects.remove(bpy.data.objects["B"])
+    datarec.finish_operation("Delete")
+    tick()
+    runtime.set_global(C, True)
+    was = ids()
+    vis = runtime._visible_uids()
+    top = runtime._gpos(vis, runtime._groups(vis))
+    with real_undo():
+        places = {}
+        for g in range(top, -1, -1):
+            runtime.global_goto(C, g)
+            tick()
+            places[g] = z("b"), gone.cursor, hist("E").cursor if "E" in bpy.data.objects and hist("E") else None
+            if places[g][0] == 0.5:
+                break
+        assert g < top and places[g][1] < places[top][1], places
+        for back, at in (("undo", g + 1), ("redo", g), ("undo", g + 1)):
+            blenders(back)
+            now = z("b"), gone.cursor, hist("E").cursor
+            assert now == places[at] and ids() == was, (back, at, now, places)
+    runtime.set_global(C, False)
+
+
+def test_blenders_undo_of_a_drag():
+    """The bar's drag over both, there and on, is one entry of Blender's undo."""
+    n, first = in_turn()
+    was, far = ids(), cursors("EB")
+    with real_undo():
+        C.view_layer.objects.active = bpy.data.objects[n]
+        drag = []
+        for p in range(hist(n).cursor - 1, first - 1, -1):
+            runtime.goto(C, p, False, drag)
+        runtime.push_drag(C)
         tick()
-        assert ids() == was and z("c") == 0.0 and z("b") == 0.0, (z("c"), z("b"))
-        assert ({n: hist(n).cursor for n in "EB"}, hist("C").cursor) == (back, top - 1), (back, top, [hist(n).cursor for n in "EBC"])
-    finally:
-        datarec.push_undo, datarec.PUSH_IN_BACKGROUND[0] = push, False
+        near = cursors("EB")
+        assert near != far and z("b") == 0.0, (near, far, z("b"))
+        for back, want, at in (("undo", 0.4, far), ("redo", 0.0, near), ("undo", 0.4, far)):
+            blenders(back)
+            right(back, was)
+            assert (z("b"), cursors("EB")) == (want, at), (back, z("b"), cursors("EB"), want, at)
 
 
 if __name__ == "__main__":
     for t in (test_every_place_of_both, test_both_go_to_the_same_time, test_a_stroke_on_the_other_one_while_both_are_back,
               test_a_chain_and_a_history_without_steps_of_the_mesh, test_movie_mode_takes_both,
               test_saved_in_the_middle_and_opened, test_blenders_undo_of_such_a_jump,
-              test_a_stroke_undone_after_a_jump_that_changed_nothing):
+              test_a_stroke_undone_after_a_jump_that_changed_nothing, test_the_same_with_one_history,
+              test_the_same_in_edit_mode, test_the_same_in_sculpt_mode,
+              test_blenders_undo_of_a_deleted_objects_step, test_blenders_undo_of_a_drag):
         H.run(t)
     H.finish()
