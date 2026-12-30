@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include: [{"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 0, "args": "test_bl_world_back.py 3"}, {"version": "5.2", "bpy": "5.2.*", "py": "3.13", "n": 0, "args": "test_bl_world_back.py 3"}, {"version": "5.1.2", "bpy": "5.1.2", "py": "3.13", "n": 0, "args": "test_bl_world_back.py 3"}, {"version": "5.0.1", "bpy": "5.0.1", "py": "3.11", "n": 0, "args": "test_bl_world_back.py 3"}, {"version": "4.5", "bpy": "4.5.*", "py": "3.11", "n": 0, "args": "test_bl_world_back.py 3"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 0, "args": "test_bl_world_back.py 3"}]
+        include: [{"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 0, "args": "acts"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 1, "args": "price 50 0"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 2, "args": "price 50 50"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 3, "args": "price 500 0"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 4, "args": "price 500 50"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 5, "args": "price 500 500"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 0, "args": "acts"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 1, "args": "price 50 0"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 2, "args": "price 50 50"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 3, "args": "price 500 0"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 4, "args": "price 500 50"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 5, "args": "price 500 500"}]
     env:
       PIP_DISABLE_PIP_VERSION_CHECK: "1"
       PYTHONHASHSEED: "${{ github.run_number }}${{ strategy.job-index }}"  # another order in every job (0 hid the rig fault from 84 repeats, 27 Dec)
@@ -43,7 +43,7 @@ jobs:
           unzip -q base/hindsight/wheels/*manylinux*x86_64.whl -d base-eng
       - name: The part
         env:
-          SCRIPT: "mr1_t.py"
+          SCRIPT: "mr1_p.py"
           ARGS: ${{ matrix.args }}
           PYTHONPATH: ${{ github.workspace }}/product:${{ github.workspace }}/eng
         run: |
