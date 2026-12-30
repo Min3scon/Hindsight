@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include: [{"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 0, "args": "own test_bl_recovery,test_bl_crash_twice,test_bl_damaged_record,test_bl_first_crash"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 1, "args": "own test_bl_crash_objects,test_bl_crash_attacks,test_bl_crash_damaged,test_bl_crash_left"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 2, "args": "own test_bl_crash_branch,test_bl_format5_journal,test_bl_recovery_faults,test_bl_no_silent_loss"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 3, "args": "own test_bl_audit,test_bl_camrig,test_bl_camrig_deform,test_bl_camrig_handover,test_bl_camrig_lights,test_bl_camrig_lock,test_bl_camrig_matrix"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 4, "args": "own test_bl_camrig_modifiers,test_bl_camrig_pixels,test_bl_camrig_render,test_bl_camrig_render_proof,test_bl_camrig_steps,test_bl_camrig_types,test_bl_create_time_lapse"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 5, "args": "own test_bl_metadata,test_bl_movie,test_bl_rig_ignored,test_bl_two_lists,test_core_framing,test_core_framing_crc,test_core_framing_engine"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 0, "args": "own test_bl_recovery,test_bl_crash_twice,test_bl_damaged_record,test_bl_first_crash"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 1, "args": "own test_bl_crash_objects,test_bl_crash_attacks,test_bl_crash_damaged,test_bl_crash_left"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 2, "args": "own test_bl_crash_branch,test_bl_format5_journal,test_bl_recovery_faults,test_bl_no_silent_loss"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 3, "args": "own test_bl_audit,test_bl_camrig,test_bl_camrig_deform,test_bl_camrig_handover,test_bl_camrig_lights,test_bl_camrig_lock,test_bl_camrig_matrix"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 4, "args": "own test_bl_camrig_modifiers,test_bl_camrig_pixels,test_bl_camrig_render,test_bl_camrig_render_proof,test_bl_camrig_steps,test_bl_camrig_types,test_bl_create_time_lapse"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 5, "args": "own test_bl_metadata,test_bl_movie,test_bl_rig_ignored,test_bl_two_lists,test_core_framing,test_core_framing_crc,test_core_framing_engine"}]
+        include: [{"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 0, "args": "script mr_multi"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 1, "args": "script mr_dmg"}]
     env:
       PIP_DISABLE_PIP_VERSION_CHECK: "1"
       PYTHONHASHSEED: "${{ github.run_number }}${{ strategy.job-index }}"  # another order in every job (0 hid the rig fault from 84 repeats, 27 Dec)
@@ -28,7 +28,7 @@ jobs:
       - uses: actions/checkout@v4
         with: {ref: "e76db90722f39f1cb28cc455d0d53f4b6bc2cc0f", path: product, persist-credentials: false}
       - uses: actions/checkout@v4
-        with: {ref: "ee918d69116491d196d5bdd8aac4bfb62ba37561", path: base, persist-credentials: false}
+        with: {ref: "084a45b2c1f12300e7317aaa94feeb684e8181ec", path: base, persist-credentials: false}
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.py }}
