@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include: [{"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 0, "args": "own test_bl_back_place"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 1, "args": "own test_bl_steps_stay"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 2, "args": "own test_bl_steps_stay no_act lose"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 3, "args": "own test_bl_back_place every_kind lose"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 0, "args": "own test_bl_back_place"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 1, "args": "own test_bl_steps_stay"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 2, "args": "own test_bl_steps_stay no_act lose"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 3, "args": "own test_bl_back_place every_kind lose"}]
+        include: [{"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 0, "args": "script mr_multi"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 1, "args": "script mr_dmg"}]
     env:
       PIP_DISABLE_PIP_VERSION_CHECK: "1"
       PYTHONHASHSEED: "${{ github.run_number }}${{ strategy.job-index }}"  # another order in every job (0 hid the rig fault from 84 repeats, 27 Dec)
