@@ -1058,8 +1058,33 @@ def test_an_undo_no_step_shows_holds_the_number_of_the_step_before():
     there_and_back()
 
 
+@both
+def test_the_slider_leaves_what_the_curve_plays_after_a_change_made_back():
+    """A change made while the slider was back; then another frame: the slider put the number of the old frame on, and made a step of it."""
+    C.scene.frame_set(2)
+    done()
+    D.materials["Paint"].node_tree.nodes.new("ShaderNodeMath")
+    done("Node")
+    for _ in range(2):
+        D.objects["Box"].location.y += 0.3
+        done("Move")
+    go(-1)
+    done()
+    D.objects["Box"].location.x += 0.3
+    done("Move")
+    for frame, at in ((16, None), (8, None), (8, -1), (12, 1), (12, None)):
+        C.scene.frame_set(frame)
+        done()
+        before = steps()
+        go(at)
+        if at is None:
+            shows(curve().evaluate(frame))
+        done()
+        assert steps() == before, (frame, at, "cut", before - steps(), "made", steps() - before)
+
+
 if __name__ == "__main__":
-    for test in (test_a_drag_and_then_its_key_stay, test_the_curves_number_typed_after_a_slider_move_is_a_step,
+    for test in (test_the_slider_leaves_what_the_curve_plays_after_a_change_made_back, test_a_drag_and_then_its_key_stay, test_the_curves_number_typed_after_a_slider_move_is_a_step,
                  test_the_number_shown_typed_on_a_hidden_object_makes_no_step, test_a_key_on_the_number_shown_keeps_it,
                  test_the_number_shown_typed_comes_back, test_the_last_number_typed_again_after_a_frame_change_is_a_step,
                  test_what_only_the_curve_plays_is_no_step,

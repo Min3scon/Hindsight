@@ -53,7 +53,6 @@ def acts(rng):
 
     def prop():
         box["mine"] = {"a": [1, rng.randrange(99)], "b": n}
-        box.update_tag()        # (a property set by a script alone is only seen later: its step would come when the slider moves)
 
     def node():
         extra = [x for x in red.nodes if x.bl_idname == "ShaderNodeMath"]

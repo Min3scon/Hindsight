@@ -247,6 +247,14 @@ def test_a_back_is_the_same_after_a_reopen():
 
 def shapes(glob, name="KA"):
     """What is on screen: every object with its place and its shape as it is drawn (Multires too), the scenes. Own history: name's."""
+    was, sculpted = C.view_layer.objects.active, [o for o in bpy.data.objects if o.mode == "SCULPT"]
+    if sculpted:        # (in Sculpt Mode Blender gives the mesh without its Multires levels: read with the mode left, as M.visit does)
+        with runtime.suspended():
+            for o in sculpted: C.view_layer.objects.active = o; bpy.ops.object.mode_set(mode="OBJECT")
+            seen = shapes(glob, name)
+            for o in sculpted: C.view_layer.objects.active = o; bpy.ops.object.mode_set(mode="SCULPT")
+            C.view_layer.objects.active = was
+        return seen
     C.view_layer.update(); dg, out = C.evaluated_depsgraph_get(), []
     for o in sorted(bpy.data.objects, key=lambda o: o.name):
         if o.type != "MESH" or not glob and o.name != name or not o.users_scene: continue
