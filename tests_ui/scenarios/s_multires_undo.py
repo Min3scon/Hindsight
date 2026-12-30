@@ -72,6 +72,10 @@ def run(d):
     def fresh():
         """A new sphere with three visits of one stroke each. Returns the shapes S0..S3."""
         d.dyn = False
+        if glob and C.info(d):               # the scene's list goes on over the cases: from its end, where the last sphere is
+            with d.override():
+                bpy.ops.hindsight.goto(position=C.info(d)["len"])
+            yield 0.8
         ob = C.fresh_sphere(d, segments=32, rings=16)
         C.frame_view(d)
         with d.override():
