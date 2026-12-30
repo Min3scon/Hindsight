@@ -319,8 +319,59 @@ def test_a_file_version_d6a9357e_really_made():
         assert (steps(), shown()) == (got, n), (how, "after the slider", steps(), shown())
 
 
+def test_made_without_hindsight_with_keyframes():
+    """a node group, two materials and a World (Fake User, keyed) and a text, made without Hindsight in a file it knows: the slider brings them back with their keyframes"""
+    def made():
+        g = D.node_groups.new("Lo", "GeometryNodeTree")
+        ms, w = [D.materials.new(n) for n in ("Node", "Colour")], D.worlds.new("Sky")
+        ms[0].use_nodes = w.use_nodes = True
+        for x in (g, *ms, w):
+            x.use_fake_user = True
+        for nt in (g, ms[0].node_tree, w.node_tree):
+            keys(nt.nodes.new("ShaderNodeValue").outputs[0], "default_value")
+        keys(ms[1], "diffuse_color")
+        D.texts.new("Notes").write("hello")
+
+    def there():
+        xs = [D.node_groups.get("Lo"), D.materials.get("Node"), D.materials.get("Colour"), D.worlds.get("Sky")]
+        ads = [ad for x in xs if x for y in (x, getattr(x, "node_tree", None)) if y and (ad := y.animation_data) and ad.action]
+        return [bool(x) for x in xs], sum(len(f.keyframe_points) for ad in ads for f in adapters._fcurves(ad.action, getattr(ad, "action_slot", None))), "Notes" in D.texts
+
+    H.fresh()
+    prefs.FORCE["record_scope"] = "EVERYTHING"
+    C.scene.collection.objects.link(D.objects.new("O", D.meshes.new("M")))
+    L.track_all()
+    datarec.finish_operation("start")
+    act(move)
+    path = os.path.join(tempfile.mkdtemp(), "p.blend")
+    bpy.ops.wm.save_as_mainfile(filepath=path)
+    H.fresh(register=False)
+    bpy.ops.wm.open_mainfile(filepath=path)
+    made()
+    bpy.ops.wm.save_mainfile()
+    want = there()
+    assert want == ([True] * 4, 14, True), want        # (a colour is four curves)
+    H.fresh()
+    steps = lambda: sorted((e.seq, e.meta["label"]) for h in runtime.reg().histories.values() for e in h.entries)
+    first = None
+    for time in ("opened", "opened again"):
+        prefs.FORCE["record_scope"] = "EVERYTHING"
+        bpy.ops.wm.open_mainfile(filepath=path)
+        look()
+        look()
+        C.scene.hindsight.use_global = True
+        end, was = len(runtime._groups(runtime._visible_uids())), steps()
+        first = first or was
+        assert was == first and there() == want, (time, was, first, there())
+        for n in (0, end, 0, end):
+            goto("global", n)
+            assert steps() == was and (there() == want if n else not there()[1]), (time, n, there(), steps())
+        bpy.ops.wm.save_mainfile()
+
+
 if __name__ == "__main__":
     H.run(test_the_world_is_there_at_every_place)
     H.run(test_a_file_an_older_version_made)
     H.run(test_a_file_version_d6a9357e_really_made)
+    H.run(test_made_without_hindsight_with_keyframes)
     H.finish()

@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import contextlib
 import marshal
+import re
 import time
 import weakref
 
@@ -2261,6 +2262,9 @@ def _make_waited_groups() -> None:
                 adapters.write_anim_of(g, a)
 
 
+_IDS = re.compile(r"\b[0-9a-f]{16}\b").findall        # the ids in a text (registry.new_uid)
+
+
 def resolve_missing_refs() -> None:
     """D37: an object a restore couldn't refer to is back (the global history brought it back): put
     the recorded references in now, so Blender matches the history again. D55: then collections
@@ -2289,7 +2293,7 @@ def resolve_missing_refs() -> None:
     for u, st in list(_rt()._STATES.items()) if made else ():       # #1132: a node or an input written before its material was made again is empty
         keys = {}
         for (aid, p), v in (st.values or {}).items() if st is not None else ():
-            if aid != "scene" and isinstance(v, (dict, list, tuple)) and any(m in str(v) for m in made):
+            if aid != "scene" and isinstance(v, (dict, list, tuple)) and not made.isdisjoint(_IDS(str(v))):
                 keys.setdefault(aid, set()).add(p)
         if keys and (idb := idmap.find(u)) is not None:
             write(idb, st, keys)

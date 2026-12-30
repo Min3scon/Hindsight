@@ -3197,7 +3197,7 @@ def _settle_unused(saved) -> None:
         was, there = ({i for k in invs for i in v.get(k) or ()} for v in (old, now))
         moved = (was - there) & free | {i for i in there if (d := idmap.find(i)) and (not d.users or i not in was and isinstance(d, bpy.types.Material) and not adapters._unused(d))}     # (#1132: an older version didn't record one a node uses)
         new = {k: v for vals, own in ((old, False), (now, True)) for k, v in vals.items()
-               if (k[1].partition(":")[2] in moved) == own or own and k[1].startswith((K.DNA_PREFIX, K.NGA_PREFIX)) and k not in old}
+               if (k[1].partition(":")[2] in moved) == own or own and k not in old and (k[1].startswith(K.DNA_PREFIX) or k[1].startswith(K.NGA_PREFIX) and k[1].partition(":")[2] in was)}      # (only the keys of data the note knows: made since, they are part of the step)
         new.update({k: sorted(set(old[k]) - moved | moved.intersection(now.get(k) or ())) for k in invs if k in old})
         dna = {K.DNA_PREFIX + v[1] for (_a, p), v in new.items() if p.startswith(K.SNAP_PREFIX)}
         saved[u]["values"] = [[a, p, v] for (a, p), v in new.items() if p in dna or not p.startswith(K.DNA_PREFIX)]
