@@ -1961,12 +1961,6 @@ def let_drivers_run() -> None:
     keyed._LEFT.pop(None, None)
 
 
-def _waits(path, a, b) -> bool:
-    """Is it no answer of Blender's that b is not a, what we wrote: a driver, a keyed number, a pointer to what isn't back yet?"""
-    was = repr(a)
-    return path.endswith("anim") or adapters.ANIMATED in was or "'curve': True" in was or repr(b).count("'ref': None") > was.count("'ref': None")
-
-
 def write(idb, st: MeshState, data_keys: dict, shape: bool = False) -> None:
     """Write the recorded values of the given paths back to the datablock."""
     rt = _rt()
@@ -2011,15 +2005,13 @@ def write(idb, st: MeshState, data_keys: dict, shape: bool = False) -> None:
     sync_missing_refs(idb, st, data_keys)
     if failed or any(type(st.values.get((aid, p))) is dict for aid, ps in data_keys.items() for p in ps):
         now = capture(idb)
-        was, st.values = st.values, rt.turned(st.values, now, other=True)   # (#901: only what changes was written: a path beside it stays as it is)
+        st.values = rt.turned(st.values, now, wrote=True)       # (#901: only what changes was written: a path beside it stays as it is)
         differs = _diff(st.values, now)     # (it also takes in what an older version's record doesn't hold)
-        # What Blender refused is its baseline now: the next look at it doesn't record the difference as a step. The same for
-        # what it made of a record with settings that only one version has: another Blender version recorded that one (#1139).
-        # Also a part that is still there or not there: a material of Blender 5 always has its nodes
-        other = {k for k, v in st.values.items() if type(v) is dict and k in was and (v is not was[k] or type(now.get(k)) is dict and v.keys() != now[k].keys())}
-        wrote = {(aid, p) for aid, ps in data_keys.items() for q in ps for p in (q, *adapters.DEPENDENTS.get(q, ()))}
-        left = {k: b for k, (a, b) in differs.items() if k in wrote and (k[0] in failed or k in other and not _waits(k[1], a, b))}
-        bad = [k for k in left if failed.get(k[0], set()) & {None, k[1]}]
+    if failed:
+        # what it really has is its baseline now: the next look at it doesn't record the difference as a step
+        wrote = {(aid, p) for aid in failed for q in data_keys[aid] for p in (q, *adapters.DEPENDENTS.get(q, ()))}
+        left = {k: b for k, (_a, b) in differs.items() if k in wrote}
+        bad = [k for k in left if failed[k[0]] & {None, k[1]}]
         if bad or whole:
             part = shape or any(isinstance(st.values.get(k), dict) for k in bad) or 0 < len(bad) < sum(map(len, data_keys.values()))
             rt.tell((NOT_ALL_SHOWN_TEXT if part else NOT_SHOWN_TEXT).format(idb.name))
