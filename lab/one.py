@@ -64,6 +64,27 @@ try:
         if k is not None and self.counts and dict(self.counts) != dict(snap.counts): last.append(f"TR OTHERSIZE #{sid(k)} {self.counts} -> {snap.counts} | {stack()}"); bad.append(last[-1])
         return ss(self, snap)
     Body.set_snapshot = set_snapshot
+    # any function of the product after which a mesh's Body has another number of points than its datablock (Object Mode): who did it
+    from hindsight.core import history as HI
+    seen = set()
+    def wrong():
+        for u, b in list(BODIES.items()):
+            me = idmap.find(u)
+            if b.counts and me is not None and hasattr(me, "vertices") and b.counts.get("POINT") != len(me.vertices): yield u, b, me
+    def guard(m, n):
+        real = getattr(m, n)
+        def w(*a, **k):
+            r = real(*a, **k)
+            for u, b, me in wrong():
+                bad.append(f"TR WRONGBODY after {n}: #{sid(u)} {me.name} v{len(me.vertices)} body {b.counts.get('POINT')} | {stack()}")
+            return r
+        setattr(m, n, w)
+    init = HI.MeshState.__init__
+    def ms(self, counts, arrays, values=None, mesh=None):
+        init(self, counts, arrays, values, mesh)
+        if mesh is not None and any(True for _ in wrong()): bad.append(f"TR WRONGBODY MeshState(mesh=#{sid(mesh)}) {counts} | {stack()}")
+    HI.MeshState.__init__ = ms
+    for m, n in ((RT, "ensure_state"), (RT, "_play_alone"), (RT, "_back_from_end"), (RT, "_back_steps"), (HI.History, "goto"), (DR, "_refresh_mesh_users"), (DR, "stamp_old")): guard(m, n)
 except ImportError: pass
 bad = []
 run = runner.run
@@ -71,7 +92,7 @@ def only(fn):
     if fn.__name__ not in tests: return
     last.clear(); bad.clear(); n = len(runner.failures); run(fn)
     if len(runner.failures) > n:
-        for l in bad: print(l)
+        for l in bad[:3]: print(l)
         if not bad:
             for l in last: print(l)
         print("TR NOW", objs())
