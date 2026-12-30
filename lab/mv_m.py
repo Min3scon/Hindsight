@@ -54,11 +54,18 @@ def deep(a, b, at=""):
     if isinstance(a, (list, tuple)) and isinstance(b, (list, tuple)) and len(a) == len(b): return [x for i, (p, q) in enumerate(zip(a, b)) for x in deep(p, q, at + "[%d]" % i)]
     return [] if repr(a) == repr(b) else ["%s %s>%s" % (at, repr(a)[:30], repr(b)[:30])]
 MADE = []
+import builtins
+REST = {}
+def TR(what, name, d, *more):
+    for k, v in d.items():
+        for x in deep(*v): REST.setdefault(what, {}).setdefault(str(k[1]).split(":")[0] + x[:110], 0)
+builtins.TR = TR
 def push(self, *a, _f=History.push, **k): r = _f(self, *a, **k); MADE.append((self, self.entries[-1])); return r
 History.push = push
 def say(tag):
     kinds, who = {}, []
     for h, e in MADE:
+        if str(e.meta.get("label")).startswith("Back to"): continue
         i = h.entries.index(e) if e in h.entries else None
         s = h.step(i) if i is not None else None
         who.append(str(e.meta.get("label"))[:26])
@@ -66,6 +73,8 @@ def say(tag):
             for k, c in (getattr(r, "changes", None) or {}).items():
                 for x in deep(*c) if all(type(z) is dict for z in c) else ["%s>%s" % tuple(repr(z)[:25] for z in c)]: kinds.setdefault(str(k)[:40], {}).setdefault(x, 0)
     print("ML", tag, bpy.app.version_string[:5], "file", ".".join(map(str, bpy.data.version[:2])), "made", len(MADE), who[:4], " ; ".join("%s: %s" % (k, ", ".join(list(v)[:14])) for k, v in kinds.items())); MADE.clear()
+    for q, v in REST.items(): print("ML REST", tag[:6], q, len(v), " | ".join(list(v)[:26]))
+    REST.clear()
 j = persistence.journal_path(blend)
 print("ML record there", os.path.exists(j), "product", runtime.__file__.split("/")[-4])
 bpy.ops.wm.open_mainfile(filepath=blend); bpy.context.scene.hindsight.use_global = True; tick()
