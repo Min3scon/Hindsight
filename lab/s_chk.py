@@ -32,6 +32,7 @@ def run(d):
     ob = lambda: bpy.data.objects["Blob"]
 
     def blocks(size):
+        size = size * (289 if case == "b" else 25) // 25
         raw = M._mesh_bytes(ob())
         hs, so = sd._heads(raw)
         own, out = False, []
@@ -45,8 +46,8 @@ def run(d):
     def state(what, short=False):
         me, g = ob().data, blocks(100)
         v = blocks(300)
-        P(what, ob().mode, "mask blocks %d: %s of %d points above 0" % (len(g) // 25, int((g > 1e-6).sum()), len(g)),
-          "disp sum %.5f" % np.abs(v.astype(float)).sum(), "layers", [a.name for a in me.attributes if a.name.startswith(".sculpt")],
+        P(what, ob().mode, "mask blocks %d: %s of %d points above 0" % (len(g), int((g > 1e-6).sum()), len(g)),
+          "disp sum %.5f max %.4f" % (np.abs(v.astype(float)).sum(), np.abs(v).max(initial=0)), "layers", [a.name for a in me.attributes if a.name.startswith(".sculpt")],
           "mark", D.jump_mark() if case == "c" else "")
         return v, g
 
@@ -127,7 +128,7 @@ def run(d):
             P("b back:", native("redo"), ob().mode)
             yield 1.0
             v1, _g = state("b after undo and redo across")
-            P("b off by", float(np.abs(v0 - v1).max()) if len(v0) == len(v1) else "another size")
+            P("b off by", float(np.abs(v0 - v1).max(initial=0)) if len(v0) == len(v1) else "another size")
             steps("b")
             P("b", native("redo"))                           # the stroke again
             yield 1.0

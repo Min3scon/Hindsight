@@ -37,7 +37,7 @@ TAG = lambda c: re.sub("[^a-z0-9]", "", c)
 for case in CASES:
     sh("xvfb-run", "-a", "-s", "-screen 0 1600x900x24 +extension GLX", sys.executable, "tests_ui/hs_ui.py", "run", case.split(":")[1] if case.startswith("x:") else "multires_undo"      # "x:NAME[:case]"
        , "--blender", V,
-       "--fresh", "--geometry", "0,0,1600,900", "--timeout", "900", "--out-tag", V + "_" + TAG(case), "--arg", "kind=" + case.split(":")[0], "--arg", "case=" + case.split(":")[2 if case.startswith("x:") and case.count(":") > 1 else 1], "--arg", "glob=" + (case.split(":") + ["0"])[2], must=False)
+       "--fresh", "--geometry", "0,0,1600,900", "--timeout", "900", "--out-tag", V + "_" + TAG(case), "--arg", "kind=" + case.split(":")[0], "--arg", "case=" + case.split(":")[2 if case.startswith("x:") and case.count(":") > 1 else 1], "--arg", "glob=" + (case.split(":") + ["0", "0"])[3 if case.startswith("x:") else 2], must=False)
     for f in glob.glob(W + "/.tmp/ui/**/console.log", recursive=True):
         if TAG(case) not in re.split("[_/]", f.replace("\\", "/")): continue
         t = open(f, encoding="utf-8", errors="replace").read()
