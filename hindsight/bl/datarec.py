@@ -2456,10 +2456,10 @@ def _on_undo(direction: str):
                     continue
                 me = _written(ob, j["meshes"][m][2:]) if m in j["meshes"] else None
                 if me is not None and me != ob.data:
-                    # D205: the jump wrote a mesh it doesn't use now (#156): that mesh's own shape
+                    # D205: its state is of the mesh the jump wrote, which it doesn't use now (#156)
                     from . import meshio
                     snap = meshio.read_snapshot(me, ob=ob, extras=rt.extras_on(ob))
-                    BODIES[idmap.claim(me)] = Body(snap.counts, snap.arrays)
+                    rt._STATES[m] = MeshState(snap.counts, snap.arrays, v := _state(m).values, rt.mesh_of(m, v))
                 else:
                     rt.refresh_state_any_mode(ob)
                 ou = _MESH_OWNER.get(me.as_pointer()) if me is not None else None
@@ -2492,18 +2492,15 @@ def _on_undo(direction: str):
         h = rt.reg().history_for(uid)
         idb = idmap.find(uid)
         mesh_step = None
-        shape = st
-        if (me := left.get(uid)) is not None:      # the mesh a change of mesh left: compared with its own Body
-            shape = MeshState({}, {})
-            shape.mesh = idmap.claim(me)
+        me = left.get(uid)
         # Edit Mode's undo of a frame brings the scene from before the last edit: its mesh says whether that edit is there
         edit = framed and me is None and getattr(idb, "mode", "") == "EDIT" and rt.edit_steps_on(idb) and idb.update_from_editmode()
         if edit:
             me = idb.data.copy()
-        if isinstance(idb, bpy.types.Object) and idb.type == "MESH" and (edit or idb.mode == "OBJECT") and shape.counts \
+        if isinstance(idb, bpy.types.Object) and idb.type == "MESH" and (edit or idb.mode == "OBJECT") and st.counts \
                 and (me is not None or not mesh_owned_elsewhere(idb)):
             # deep: an undone Edit Mode step can change the edges alone (Sort Mesh Elements)
-            mesh_step = rt._observe(idb, shape, True, "Undo", "OBJECT", me=me, deep=True)
+            mesh_step = rt._observe(idb, st, True, "Undo", "OBJECT", me=me, deep=True)
             rt._NATIVE_PENDING.discard(uid)
         if edit:
             bpy.data.meshes.remove(me)
@@ -2518,7 +2515,7 @@ def _on_undo(direction: str):
                 if _switch_of(h, idx, idx + d):
                     idx += d            # D231: the switch its operation recorded with it is crossed with it
                 near = h.step(idx)
-                if near is not None and _step_matches(near, uid, diff, mesh_step, shape, inverse):
+                if near is not None and _step_matches(near, uid, diff, mesh_step, st, inverse):
                     stood, h.cursor = h.cursor, idx if inverse else idx + 1
                     globaltl.take_along(rt.reg(), h, stood)
                     if _switch_of(h, h.cursor - inverse, idx):
