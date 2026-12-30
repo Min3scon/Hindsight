@@ -34,12 +34,11 @@ def setup():
 def stroke(ob, seed, after):
     """One recorded stroke; after[step number] is the mesh right after it."""
     h = runtime.history_of(ob)
-    had, at, was = (seqs(ob), h.cursor, H.snapshot(ob)) if h is not None else ([], 0, None)
+    had, was = (seqs(ob), H.snapshot(ob)) if h is not None else ([], None)
     H.fake_stroke(ob, seed, n=80)
     assert H.commit(ob) is not None, f"no step for seed {seed}"
-    if at < len(had) and len(seqs(ob)) > len(had) + 1:      # with a join on the way there is no Back (the tests here say how many steps)
-        went_after(ob, had, at, was, after)
     h = runtime.history_of(ob)
+    after.update({e.seq: was for e in h.entries[len(had):] if globaltl.back_number(e) is not None})     # "Back to step N": what was on screen
     after[h.entries[h.cursor - 1].seq] = H.snapshot(ob)
 
 
