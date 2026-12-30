@@ -41,7 +41,7 @@ def child(how, case, seed, f):
          "prop scene": [prop(lambda: C.scene), X.T], "prop world": [prop(lambda: C.scene.world), X.T], "prop camera": [prop(lambda: D.cameras["Cam"]), X.T]}
     acts = [X.move, *A[case.split(" @")[0]], X.move]; end = len(acts)
     if how == "open":
-        was, ids = json.load(open(f + ".json")); X.bpy.ops.wm.open_mainfile(filepath=f); X.look(); X.look()
+        was, ids = json.load(open(f + ".json")); X.H.fresh(); X.prefs.FORCE["record_scope"] = "EVERYTHING"; X.bpy.ops.wm.open_mainfile(filepath=f); X.look(); X.look()
         C.scene.hindsight.use_global = True; X.look()
         if case.startswith("old node"): was = None
         if steps() != ids: bad.append(["opened", "STEPS", str([s for s in steps() if s not in ids])[:160], "gone", str([s for s in ids if s not in steps()])[:160]]); ids = steps()
