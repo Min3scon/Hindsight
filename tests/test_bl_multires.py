@@ -550,6 +550,158 @@ def test_digest_ignores_where_a_material_was_in_memory():
     assert put(old, bytes(8)) != multires.hash_of(raw), "a slot emptied isn't seen"
 
 
+def tick_all():
+    from hindsight.bl import datarec
+    runtime._tick_once()
+    C.view_layer.update()
+    datarec.tick()
+    runtime._tick_once()
+    datarec.tick()
+
+
+def shape(ob):
+    """mesh_hash, Sculpt Mode left for it behind the recorder's back."""
+    if ob.mode != "SCULPT":
+        return mesh_hash(ob)
+    with runtime.suspended():
+        bpy.ops.object.mode_set(mode="OBJECT")
+        got = mesh_hash(ob)
+        bpy.ops.object.mode_set(mode="SCULPT")
+    return got
+
+
+def info():
+    i = runtime.scrub_info(C)
+    return i["pos"], i["len"]
+
+
+def leave_by_hand(ob):
+    H.enter(ob, "SCULPT")
+    tick_all()
+    H.enter(ob, "OBJECT")
+    tick_all()
+    tick_all()
+
+
+def four_settings():
+    return [(g, e) for g in (True, False) for e in (True, False)]
+
+
+def begin(glob, everything):
+    from tests import t1_gate_lib as L
+    ob = setup()
+    C.scene.hindsight.use_global = glob
+    if everything:
+        L.track_all()
+    tick_all()
+    return ob, (runtime.scrub_info(C) or {"pos": 0})["pos"]
+
+
+def test_sculpt_mode_the_slider_entered_is_left():
+    """#1143: the slider enters Sculpt Mode by itself with the global list. Leaving it with nothing changed made a step
+    and cut the later ones: it was compared with the last visit, made at another place."""
+    from hindsight.bl import datarec
+    push, datarec.push_undo = datarec.push_undo, lambda message="": bool(bpy.ops.ed.undo_push(message=message))
+    try:
+        for glob, everything in four_settings():
+            ob, base = begin(glob, everything)
+            want = [shape(ob)]
+            for seed in (1, 2, 3):
+                visit(ob, seed)
+                tick_all()
+                want.append(shape(ob))
+            n = info()[1]
+            assert len(set(want)) == 4 and n == base + 3, (want, n)
+
+            def there(p, what):
+                got = info(), shape(bpy.data.objects[NAME])
+                assert got == ((base + p, n), want[p]), (glob, everything, what, p, got, want)
+
+            def go(p):
+                runtime.goto(C, base + p, final=True)
+                tick_all()
+                assert not glob or bpy.data.objects[NAME].mode == "SCULPT", "the slider didn't enter Sculpt Mode"
+
+            for p in (2, 1, 0, 1, 3, 0, 2):
+                go(p)
+                there(p, "moved")
+                leave_by_hand(ob)
+                there(p, "left")
+                leave_by_hand(ob)
+                there(p, "entered and left again")
+            for p in (3, 1, 2, 0, 1):                 # moved on without leaving
+                go(p)
+            leave_by_hand(ob)
+            there(1, "moved on, then left")
+            go(2)
+            bpy.ops.ed.undo_push(message="moved")
+            leave_by_hand(ob)
+            bpy.ops.ed.undo_push(message="left")
+            bpy.ops.ed.undo()
+            tick_all()
+            ob = bpy.data.objects[NAME]
+            there(info()[0] - base, "Ctrl+Z")
+            leave_by_hand(ob)
+            there(info()[0] - base, "left after Ctrl+Z")
+            go(1)
+            path = os.path.join(TMP, f"back{glob}{everything}.blend")
+            bpy.ops.wm.save_as_mainfile(filepath=path)
+            bpy.ops.wm.open_mainfile(filepath=path)
+            tick_all()
+            ob = bpy.data.objects[NAME]
+            there(1, "opened")
+            leave_by_hand(ob)
+            there(1, "opened and left")
+            go(3)
+            go(1)
+            visit(ob, 7)                              # a person's change: from here on the later steps go
+            tick_all()
+            want, n = want[:2] + [shape(ob)], base + 2
+            assert want[2] not in want[:2]
+            for p in (2, 1, 0, 1, 2):
+                go(p)
+                there(p, "after a change")
+                leave_by_hand(ob)
+                there(p, "after a change, left")
+    finally:
+        datarec.push_undo = push
+    print("PASS test_sculpt_mode_the_slider_entered_is_left")
+
+
+def test_the_slider_changes_between_two_multires_objects():
+    """#1143 with two: the slider leaves Sculpt Mode of one and enters it on the other."""
+    for everything in (True, False):
+        a, base = begin(True, False)
+        bpy.ops.mesh.primitive_cube_add(location=(4, 0, 0))
+        b = C.active_object
+        b.name = "Other"
+        b.modifiers.new("Multires", "MULTIRES")
+        for _ in range(3):
+            bpy.ops.object.multires_subdivide(modifier="Multires", mode="CATMULL_CLARK")
+        leave_by_hand(b)
+        if everything:
+            from tests import t1_gate_lib as L
+            L.track_all()
+        tick_all()
+        base = (runtime.scrub_info(C) or {"pos": 0})["pos"]
+        want = [(shape(a), shape(b))]
+        for seed, ob in enumerate((a, b, a, b), 1):
+            visit(ob, seed)
+            tick_all()
+            want.append((shape(a), shape(b)))
+        n = info()[1]
+        assert n == base + 4 and len(set(want)) == 5, (n, base, want)
+        for by_hand in (True, False):
+            for p in (3, 2, 1, 0, 1, 2, 4, 1, 3):
+                runtime.goto(C, base + p, final=True)
+                tick_all()
+                if by_hand:
+                    leave_by_hand(C.view_layer.objects.active)
+                got = info(), (shape(a), shape(b))
+                assert got == ((base + p, n), want[p]), (everything, by_hand, p, got, want)
+    print("PASS test_the_slider_changes_between_two_multires_objects")
+
+
 def test_digest_tells_two_materials_apart():
     """Two slots exchanged are a change; either material written under another address is none."""
     H.fresh()
@@ -590,7 +742,8 @@ if __name__ == "__main__":
               test_stroke_before_the_baseline_settles_stays_in_the_step, test_a_jump_keeps_the_meshs_id,
               test_record_everything_takes_no_mesh_step_after_a_visit, test_record_everything_keeps_an_object_mode_change,
               test_a_jump_ends_before_a_damaged_multires_step,
-              test_a_long_jump_restores_one_snapshot, test_jumps_in_sculpt_mode_over_an_object_mode_change):
+              test_a_long_jump_restores_one_snapshot, test_jumps_in_sculpt_mode_over_an_object_mode_change,
+              test_sculpt_mode_the_slider_entered_is_left, test_the_slider_changes_between_two_multires_objects):
         H.run(t)
     prefs.FORCE["record_multires"] = None
     H.finish()
