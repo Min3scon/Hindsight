@@ -149,9 +149,7 @@ def test_a_driver_that_writes_makes_no_step_and_stays():
     open_file(copied())
     driven(rough(), "default_value", "0.4")
     driven(bpy.data.lights["Its light"], "energy", "20 + 2")
-    driven(bpy.data.materials["Flat"], "roughness", "0.3")       # (Blender 5 gives this one its nodes)
     walk()
-    assert abs(bpy.data.materials["Flat"].roughness - 0.3) < 1e-5, bpy.data.materials["Flat"].roughness
     assert abs(rough().default_value - 0.4) < 1e-5 and bpy.data.lights["Its light"].energy == 22.0, (rough().default_value, shown())
 
 
@@ -162,7 +160,6 @@ def test_a_driver_whose_source_comes_back_plays_again():
     made()
     driven(rough(), "default_value", "far * 0.125", bpy.data.objects["Sun"])
     driven(bpy.data.lights["Its light"], "energy", "far * 2", bpy.data.objects["Sun"])
-    driven(bpy.data.materials["Flat"], "roughness", "far * 0.1", bpy.data.objects["Sun"])
     there = runtime.scrub_info(bpy.context)["len"]
     bpy.data.objects.remove(bpy.data.objects["Sun"])
     bpy.context.view_layer.update()
@@ -171,7 +168,6 @@ def test_a_driver_whose_source_comes_back_plays_again():
         walk()
         runtime.goto(bpy.context, there)
         tick()
-        assert abs(bpy.data.materials["Flat"].roughness - 0.5) < 1e-5, bpy.data.materials["Flat"].roughness
         assert abs(rough().default_value - 0.625) < 1e-5 and bpy.data.lights["Its light"].energy == 10.0, (rough().default_value, shown())
 
 

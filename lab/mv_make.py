@@ -55,4 +55,14 @@ def make(blend, tick):
     step(lambda: setattr(o.data, "remesh_voxel_size", 0.05))
     step(lambda: o.modifiers.new("Solidify", "SOLIDIFY"))
     step(lambda: setattr(C.scene.render, "resolution_x", 640))
+    if __import__("os").environ.get("DRV"):      # a source, two drivers on it, the source goes
+        def drive(idb, path, text):
+            f = idb.driver_add(path); v = f.driver.variables.new()
+            v.name, v.type = "far", "TRANSFORMS"
+            v.targets[0].id, v.targets[0].transform_type = sun, "LOC_X"
+            f.driver.expression = text
+        step(lambda: setattr(sun.location, "x", 5.0))
+        step(lambda: drive(p.inputs["Roughness"], "default_value", "far * 0.125"))
+        step(lambda: drive(lamp.data, "energy", "far * 2"))
+        step(lambda: D.objects.remove(sun))
     bpy.ops.wm.save_as_mainfile(filepath=blend, compress=True)

@@ -85,5 +85,14 @@ for w in (1, 2):
     held = state(); info = runtime.scrub_info(bpy.context); n = info["len"] if info else 0
     for q in [*range(n, -1, -1), *range(n + 1)]: runtime.goto(bpy.context, q); tick()
     say("WALK %d of %d places, lost %d" % (w, n, len([x for x in held if x not in state()])))
+if os.environ.get("DRV"):
+    vals = []
+    for w in (1, 2):
+        for q in [*range(n, -1, -1), *range(n + 1)]:
+            runtime.goto(bpy.context, q); tick()
+            if bpy.data.objects.get("Sun") and round(bpy.data.objects["Sun"].location.x) == 5:
+                r = next(x for x in bpy.data.materials["Paint"].node_tree.nodes if x.type == "BSDF_PRINCIPLED").inputs["Roughness"].default_value
+                vals.append((q, round(r, 3), round(bpy.data.lights["Its light"].energy, 1)))
+    print("ML DRV of", n, sorted(set(vals)))
 for x in getattr(runtime, "load_notes", [])[:3]: print("ML NOTE", str(x)[:200])
 os._exit(0)
