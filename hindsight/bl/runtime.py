@@ -3580,6 +3580,8 @@ def turned(was, now, name="", other=None, record=False):
         record = (record or name in _RECORDS) and name not in _NAMED_BY - {"view_layers"}
         if other and (record and name != "view_layers" or name in _FIELDS) and was.keys() != now.keys():
             was = _fields(was, now)
+        if other and was.keys() ^ now.keys() == {"sysprops"} and not was.get("sysprops", now.get("sysprops")):
+            was = _fields(was, now)         # (a material or world of Blender 5 has them, empty)
         if other and name == "*":
             was = _inputs(was, now)
         # another modifier or other nodes under the same name: what differs inside is no version's

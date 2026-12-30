@@ -2014,8 +2014,9 @@ def write(idb, st: MeshState, data_keys: dict, shape: bool = False) -> None:
         was, st.values = st.values, rt.turned(st.values, now, other=True)   # (#901: only what changes was written: a path beside it stays as it is)
         differs = _diff(st.values, now)     # (it also takes in what an older version's record doesn't hold)
         # What Blender refused is its baseline now: the next look at it doesn't record the difference as a step. The same for
-        # what it made of a record with settings that only one version has: another Blender version recorded that one (#1139)
-        other = {k for k, v in st.values.items() if type(v) is dict and k in was and v is not was[k]}
+        # what it made of a record with settings that only one version has: another Blender version recorded that one (#1139).
+        # Also a part that is still there or not there: a material of Blender 5 always has its nodes
+        other = {k for k, v in st.values.items() if type(v) is dict and k in was and (v is not was[k] or type(now.get(k)) is dict and v.keys() != now[k].keys())}
         wrote = {(aid, p) for aid, ps in data_keys.items() for q in ps for p in (q, *adapters.DEPENDENTS.get(q, ()))}
         left = {k: b for k, (a, b) in differs.items() if k in wrote and (k[0] in failed or k in other and not _waits(k[1], a, b))}
         bad = [k for k in left if failed.get(k[0], set()) & {None, k[1]}]
