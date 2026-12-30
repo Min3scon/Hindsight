@@ -1,0 +1,68 @@
+"""Loaded before a test file: one RESULT line per test, and for a red one where and what."""
+import os, traceback
+import hindsight
+import tests.harness as H
+only = [x for x in os.environ.get("MR_ONLY", "").split(",") if x]
+run0, fin0, count = H.run, H.finish, [0, 0]
+print("RESULT product", hindsight.__file__, flush=True)
+
+
+def run(f):
+    if only and not any(o in f.__name__ for o in only):
+        return
+
+    def g():
+        count[0] += 1
+        try:
+            f()
+            print("RESULT green", f.__name__, flush=True)
+            if "wall_that_keeps" in f.__name__:
+                dump()
+        except BaseException as e:
+            count[1] += 1
+            tb = traceback.extract_tb(e.__traceback__)
+            print("RESULT RED", f.__name__, type(e).__name__, str(e).replace("\n", " || ")[:2600], [(os.path.basename(x.filename), x.lineno) for x in tb[-4:]], flush=True)
+            dump()
+            raise
+    g.__name__ = f.__name__
+    return run0(g)
+
+
+def finish(*a):
+    print("RESULT end tests", count[0], "red", count[1], flush=True)
+    return fin0(*a)
+
+
+H.run, H.finish = run, finish
+from hindsight.bl import runtime, idmap
+from hindsight.core import globaltl
+
+
+def dump():
+    try:
+        for h in runtime.reg().all():
+            o = idmap.find(h.members[0]) if h.members else None
+            print("LOOK  ", o and o.name, "at", h.cursor, "of", len(h.entries), "reach", h.reach(), "waits", h.waits_at(), " ".join(
+                "%s:%s%s%s" % (e.seq, str(e.meta.get("label")).replace(" ", "_"), "" if getattr(globaltl, "back_number", lambda e: None)(e) is None else "[back %s]" % getattr(globaltl, "back_number", lambda e: None)(e),
+                               "WALL" if e._bc and runtime.is_wall(e._bc[0]) else "") for e in h.entries), flush=True)
+        print("LOOK   rows", [tuple(r[:2]) for r in runtime.step_list(__import__("bpy").context, 99)], flush=True)
+    except BaseException as x:
+        print("LOOK failed", repr(x)[:200], flush=True)
+MUT = os.environ.get("MR_MUT", "")
+if MUT:         # a fault put back into the product: cut = the later steps go (before Choice 19); lose = Back is made, and one later step is lost: n + 1 steps
+    commit0 = runtime.commit
+
+    def commit(ob, *a, **k):
+        try:
+            h = runtime.history_of(ob)
+        except Exception:
+            h = None
+        n = len(h.entries) if h is not None else 0
+        if MUT == "cut" and h is not None and h.future_count():
+            del h.entries[h.cursor:]
+        r = commit0(ob, *a, **k)
+        if MUT == "lose" and h is not None and len(h.entries) == n + 2:
+            del h.entries[n - 1]
+            h.cursor = min(h.cursor, len(h.entries))
+        return r
+    runtime.commit = commit
