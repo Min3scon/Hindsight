@@ -65,11 +65,17 @@ def play(name, *acts):
 
 F, N, M = (lambda n: ("frame", n)), ("node",), ("move",)
 G = lambda n: ("slider", n)
-play("A the slider to where it is, after another frame", F(2), N, M, F(6), G(0), G(None), F(16), G(None), F(8), G(None), G(1), G(None))
-play("B the same without the move to where it is", F(2), N, M, F(6), G(0), G(None), F(16), F(8), G(1), G(None))
-play("C no step on the material", F(2), M, M, F(6), G(0), G(None), F(16), G(None), G(1), G(None))
-play("D never moved before", F(2), N, M, F(16), G(None), G(1), G(None))
-play("E a slider move that leaves the material alone", F(2), N, M, M, F(6), G(0), G(None), F(16), G(-1), G(-2), G(None))
+P, U = ("push",), ("undo",)
+datarec.push_undo = lambda message="": bool(bpy.ops.ed.undo_push(message=message))
+L = (F(2), N, P, F(6), M, P, F(2), M, P, U, G(0), G(-1), F(16), G(-1), F(8), G(None), G(1), G(None))
+play("F an undo that brings another frame", P, *L)
+play("G no undo, but Blender's steps", P, F(2), N, P, F(6), M, P, G(0), G(-1), F(16), G(-1), F(8), G(None), G(1), G(None))
+from tests import test_bl_steps_stay as S
+start0 = K.start
+K.start = lambda own: (setattr(K, "start", start0), S.scene_of(own), setattr(K, "start", start1))
+start1 = K.start
+play("H as F, with a camera whose place has a driver", P, *L)
+play("I as H, without the undo", P, F(2), N, P, F(6), M, P, G(0), G(-1), F(16), G(-1), F(8), G(None), G(1), G(None))
 print("RESULT end", flush=True)
 sys.stdout.flush()
 os._exit(0)

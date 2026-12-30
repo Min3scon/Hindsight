@@ -139,6 +139,17 @@ if ap0:
     datarec.MeshState.apply_record = ap
 
 
+from hindsight.bl.adapters import materials
+import traceback as TB
+for mod in (materials, keyed):
+    def wrapw(f=mod._set_socket):
+        def g(sock, v, *a, **k):
+            r = f(sock, v, *a, **k)
+            if sock.node.name == "Value" and n[0] > 100:
+                print("SAY  . written", str(v)[:7], "|", " < ".join("%s:%s" % (x.name, x.lineno) for x in reversed(TB.extract_stack()[:-1]) if "hindsight" in x.filename)[:500], flush=True)
+            return r
+        return g
+    mod._set_socket = wrapw()
 done0, go0, frame0 = S.K.done, S.K.go, None
 
 
