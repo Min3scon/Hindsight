@@ -1,7 +1,7 @@
 """#1131: a scene's World is never lost on the way over the slider: every place shows the World the scene had there, by name
 and by content, from every way there; also when the same jump crosses the making of a text or a picture.
 #1132: nor is a material that only a node or a modifier's input uses."""
-import contextlib, os, sys, tempfile; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+import contextlib, os, shutil, sys, tempfile, uuid; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from unittest import mock
 
 import bpy
@@ -10,6 +10,7 @@ from tests import t1_gate_lib as L
 from tests.test_bl_evening_rest import act, goto, look, move, seeded
 from hindsight.bl import adapters, datarec, prefs, runtime
 from hindsight.bl.adapters import loose, scene
+from hindsight.core import registry
 
 C, D = bpy.context, bpy.data
 
@@ -294,7 +295,29 @@ def test_a_file_an_older_version_made():
     assert bad.keys() == OLD_LOST, "\n".join(f"{n}: {b}" for n, b in bad.items())
 
 
+def test_a_file_version_d6a9357e_really_made():
+    """a material with Fake User, and one only a node uses, its colour keyed: every step is there, none is made"""
+    registry.uuid = uuid        # ids made at opening are new ones: a test's repeated ones can be the file's own, and hide its steps
+    for how in ("kept", "node"):
+        H.fresh()
+        prefs.FORCE["record_scope"] = "EVERYTHING"
+        path = shutil.copy(os.path.join(os.path.dirname(__file__), "fixtures", "older_material", how + ".blend"), tempfile.mkdtemp())
+        bpy.ops.wm.open_mainfile(filepath=path)
+        look()
+        look()
+        steps = lambda: sorted((e.seq, e.meta["label"]) for h in runtime.reg().histories.values() for e in h.entries)
+        shown = lambda: len(runtime._groups(runtime._visible_uids()))
+        made = [(1, "move"), (2, how), (3, "move"), (4, "text"), (5, "move")]
+        assert (steps(), shown()) == (made, 5), (how, steps(), shown())
+        assert len(played()) == 4, (how, played())
+        plays()
+        for p in (0, 5, 2, 5):
+            goto("global", p)
+        assert (steps(), shown()) == (made, 5), (how, "after the slider", steps(), shown())
+
+
 if __name__ == "__main__":
     H.run(test_the_world_is_there_at_every_place)
     H.run(test_a_file_an_older_version_made)
+    H.run(test_a_file_version_d6a9357e_really_made)
     H.finish()
