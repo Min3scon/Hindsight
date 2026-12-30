@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include: [{"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 0, "args": "drop 10001 3"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 1, "args": "plain test_core_framing 3,8"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 2, "args": "act"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 3, "args": "play 1 40 0"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 4, "args": "play 1 40 1"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 0, "args": "drop 10001 3"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 1, "args": "plain test_core_framing 3,8"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 2, "args": "act"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 3, "args": "play 1 40 0"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 4, "args": "play 1 40 1"}]
+        include: [{"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 0, "args": "plain test_bl_quick_two 3,8"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 1, "args": "plain test_bl_outside_change_limits 3,8"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 2, "args": "plain test_bl_t1_outside 3"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 3, "args": "plain test_bl_t1_outside 8"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 4, "args": "plain test_core_framing_engine 3,8"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 5, "args": "plain test_bl_never_drop 3"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 6, "args": "plain test_bl_never_drop 8"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 7, "args": "plain test_bl_back_place 3,8"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 8, "args": "plain test_bl_recovery 3,8"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 0, "args": "plain test_bl_quick_two 3,8"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 1, "args": "plain test_bl_outside_change_limits 3,8"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 2, "args": "plain test_bl_t1_outside 3"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 3, "args": "plain test_bl_t1_outside 8"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 4, "args": "plain test_core_framing_engine 3,8"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 5, "args": "plain test_bl_never_drop 3"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 6, "args": "plain test_bl_never_drop 8"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 7, "args": "plain test_bl_back_place 3,8"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 8, "args": "plain test_bl_recovery 3,8"}]
     env:
       PIP_DISABLE_PIP_VERSION_CHECK: "1"
       PYTHONHASHSEED: "${{ github.run_number }}${{ strategy.job-index }}"  # another order in every job (0 hid the rig fault from 84 repeats, 27 Dec)
@@ -28,7 +28,7 @@ jobs:
       - uses: actions/checkout@v4
         with: {ref: "790981f782032637f3778b679ef9eca016e9745c", path: product, persist-credentials: false}
       - uses: actions/checkout@v4
-        with: {ref: "acc7d7cc36e7cf4537e39a17654466e1e431c5d2", path: base, persist-credentials: false}
+        with: {ref: "8fccb06e786260bccf5f81b1f55b9ec4c97992fd", path: base, persist-credentials: false}
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.py }}
