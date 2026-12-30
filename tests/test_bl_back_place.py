@@ -411,6 +411,57 @@ def test_every_kind_of_change_while_back():
     assert not bad, bad
 
 
+def base_visit(ob, seed):
+    """M.visit with a stroke on the base mesh: every level goes along."""
+    H.enter(ob, "SCULPT"); tick()
+    with runtime.suspended():
+        bpy.ops.object.mode_set(mode="OBJECT")
+        for v in ob.data.vertices[seed * 20:seed * 20 + 30]: v.co *= 1.1
+        ob.data.update(); bpy.ops.object.mode_set(mode="SCULPT")
+    H.enter(ob, "OBJECT"); tick()
+
+
+def lift(ob, seed):
+    """The base mesh changed in Object Mode, by a script."""
+    ob.data.vertices[seed].co.z += 0.5; ob.data.update()
+
+
+def test_a_multires_sculpt_while_back_over_others():
+    """The Back holds two whole meshes with all their levels: every level is compared, at every place, both ways."""
+    bad = []
+    for glob, track in ((False, True), (True, True), (False, False), (True, False)):
+        for last in (base_visit, M.visit) + (lift,) * track:
+            ob = M.setup(); C.scene.hindsight.use_global = glob
+            shown, tag = [M.mesh_hash(ob)], (last.__name__, "Global" if glob else "own", "Everything" if track else "sculpts")
+            if track: L.track_all()
+            tick(); bpy.ops.ed.undo_push(message="start"); base = info()[0]
+
+            def act(do, seed):
+                do(ob, seed); C.view_layer.update(); L.tick_like(do.__name__); tick(); bpy.ops.ed.undo_push(message=do.__name__)
+                shown.append(M.mesh_hash(ob))
+
+            def look(p, why):
+                if info()[0] - base != p or M.mesh_hash(ob) != shown[p]:
+                    bad.append((*tag, why, p, info(), [q for q, x in enumerate(shown) if x == M.mesh_hash(ob)]))
+            act(base_visit, 1); act(M.visit, 2); act(last, 3)
+            for back, more in ((1, (base_visit, M.visit)), (2, (M.visit, last))):
+                runtime.goto(C, base + back, final=True); tick(); look(back, "back")
+                shown.append(shown[back])
+                for do in more: act(do, len(shown)); look(len(shown) - 1, "changed there")
+            n, was = len(shown) - 1, steps()
+            if len({*shown}) != n - 1 or info()[1] - base != n: bad.append((*tag, "places", n, info(), len({*shown})))
+            for p in (*range(n, -1, -1), *range(n + 1), 4, 3, 4, 0, 4, n, 4):
+                runtime.goto(C, base + p, final=True); tick(); look(p, "walk")
+            for p in (*range(n, -1, -1), *range(n + 1)):
+                H.enter(ob, "SCULPT"); tick()
+                runtime.goto(C, base + p, final=True); tick()
+                mode = ob.mode
+                H.enter(ob, "OBJECT"); tick(); tick(); look(p, f"{mode} left by hand")
+            if steps() != was: bad.append((*tag, "the slider made or changed a step", [x for k, x in steps().items() if was.get(k) != x][:3]))
+    print("BAD", len(bad), *bad[:12], sep="\n  ")
+    assert not bad, bad[:4]
+
+
 def _before_another_mesh(mesh, later=False):
     """Three changes of B's mesh, B gets another mesh (later: and a change of that), the slider back to place `to`, a change: the Back shows B's own mesh as at that place, every other place what it showed, and
     the slider makes no step."""
@@ -530,4 +581,5 @@ H.run(test_a_change_while_back_gets_a_back_place_before_it)
 H.run(test_step_back_a_change_at_a_back_and_an_empty_back)
 H.run(test_a_back_is_the_same_after_a_reopen)
 H.run(test_every_kind_of_change_while_back)
+H.run(test_a_multires_sculpt_while_back_over_others)
 H.finish()
