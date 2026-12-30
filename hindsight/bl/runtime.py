@@ -2001,7 +2001,7 @@ def _jump(h, pos: int, final: bool, acc: dict | None, at: dict) -> dict:
         if own:
             datarec.jump_written()
             datarec.let_drivers_run()
-            if acc["wrote"] and final and not IN_HANDLER[0] and acc["object_mode"] and datarec.push_undo():
+            if acc["wrote"] and final and not IN_HANDLER[0] and acc["object_mode"] and datarec.push_jump():
                 datarec.note_jump(acc["hists"], acc["vb"], acc["va"], acc["meshes"])
             datarec.resolve_missing_refs()
         return changes
@@ -2126,7 +2126,7 @@ def _jump(h, pos: int, final: bool, acc: dict | None, at: dict) -> dict:
         acc["wrote"] = acc["wrote"] or wrote_data or bool(meshes)
         acc["object_mode"] = acc["object_mode"] and object_mode
     elif (wrote_data or meshes) and final and not IN_HANDLER[0] and object_mode:
-        if datarec.push_undo():
+        if datarec.push_jump():
             datarec.note_jump({h.uid: [before, h.cursor, len(h.entries)]}, vb, va, meshes)
     if acc is None:
         datarec.resolve_missing_refs()
@@ -2174,7 +2174,7 @@ def push_drag(context) -> None:
     if not d or not d["wrote"] or IN_HANDLER[0] or all(a == b for a, b, _n in d["hists"].values()) and _all_ids() == d["ids"]:
         return
     held = _leave_edit_for_push(context, True)
-    if context.mode == "OBJECT" and datarec.push_undo():
+    if context.mode == "OBJECT" and datarec.push_jump():
         obs = {u: find_object(u) for u in d["meshes"]}
         datarec.note_jump(d["hists"], d["pre"], _recorded_values(), {
             u: [m[0], mesh_fingerprint(obs[u], me=datarec._written(obs[u], m[2:])), *m[2:]] for u, m in d["meshes"].items() if obs[u]})
@@ -2465,7 +2465,7 @@ def global_goto(context, g: int, final: bool = True, compared: bool = False, fai
     preserve = bool(p.preserve_modes) if p is not None else _REG.preserve_modes
     new_g = _gpos(vis, groups) if preserve and final else old
     if acc["wrote"] and final and not IN_HANDLER[0] and acc["object_mode"] and pre is not None:
-        if datarec.push_undo():
+        if datarec.push_jump():
             datarec.note_jump(acc["hists"], pre, _recorded_values(), acc["meshes"])
     _reenter_edit(context, held)
     if preserve and final and new_g != old:
