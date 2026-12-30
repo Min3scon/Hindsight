@@ -43,7 +43,7 @@ ROUNDS = {
     "D": [("round_d", {}, ""), ("fail_inject", {}, "")],
     "E": [("round_e", {"manifest": str(hs_ui.TMP / "own" / "manifest.json")}, "")],
     # V2: what Record everything, the paint modes, Multires, Dyntopo and Movie Mode do in a real window
-    "H": [(s, {}, "fresh") for s in ("paint_modes", "image_paint", "multires", "dyntopo", "movie_mode", "movie_panel",
+    "H": [(s, {}, "fresh") for s in ("paint_modes", "image_paint", "multires", "multires_undo", "dyntopo", "movie_mode", "movie_panel",
                                      "slider_layout", "addon", "grease_pencil", "pose_keys", "modifier_keys",
                                      "settings_keys", "select_ops", "global_two", "dyntopo_paused")],
 }
