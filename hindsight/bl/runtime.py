@@ -1947,6 +1947,7 @@ def _played_multires(h, obj, st, on: bool) -> None:
     multires.rebase(uid, multires.pack(raw), raw)
 
 
+GUESSED_TEXT = "You can't go {way} past step {n}: this file doesn't say which mesh the step there belongs to"
 DAMAGED_TEXT = "You can't go {way} past step {n}: the mesh saved in the step there is damaged"
 
 
@@ -2037,6 +2038,22 @@ def _kin(h, pos: int) -> dict:
                 at[x.uid], grown = c, True
                 meshes |= over
     return at
+
+
+def kin_lists(h, pos: int) -> list:
+    """[(History, cursor)] of the other lists that go along when h's slider goes to pos."""
+    return [(_REG.histories[u], c) for u, c in _kin(h, pos).items() if u != h.uid]
+
+
+def framed_lists(h, st) -> tuple:
+    """(what tells that the shapes changed, the other lists with steps of the mesh `st` shows, going back and going
+    forward): what the slider in use takes along from here to its first and its last place."""
+    glob, others = use_global(bpy.context), [x for x in _REG.histories.values() if x is not h and st.mesh_id in _shaped(x)]
+    if glob and others:
+        moved = {id(x) for x in globaltl._visible_histories(_REG, _visible_uids())}
+        others = [x for x in others if id(x) in moved]
+    kin = ([(x, 0) for x in others], [(x, len(x.entries)) for x in others]) if glob else (kin_lists(h, 0), kin_lists(h, len(h.entries)))
+    return (glob, st.mesh_id, *((x.uid, len(x.entries), x.entries[-1].seq) for x in others)), kin
 
 
 def kin_names(h) -> list:
@@ -2836,7 +2853,7 @@ def _refused(h, pos: int) -> str:
         return ""
     back = pos < lo
     e = h.entries[lo - 1 if back else hi]
-    text = DAMAGED_TEXT if e.sound is False else WALL_TEXT if is_wall(e._bc[0]) else STOPPED_TEXT
+    text = DAMAGED_TEXT if e.sound is False else WALL_TEXT if is_wall(e._bc[0]) else GUESSED_TEXT if e is h.stuck and e.stamp else STOPPED_TEXT
     return text.format(way="back" if back else "forward", n=lo if back else hi)
 
 

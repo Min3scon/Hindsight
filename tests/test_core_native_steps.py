@@ -15,6 +15,7 @@ damaged blobs. apply_steps itself is also fed hostile input directly (any thread
 import os, sys; sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import tests.runner as R
 import json
+import re
 import struct
 import subprocess
 
@@ -237,7 +238,7 @@ def run_twins(entries, start, cursor, plan, label):
                 assert r[3] == ref[3], (label, step_no, pos, name, "state differs")
                 e = h.entries[r[2] if pos > r[2] else r[2] - 1]
                 # by_hand guesses the mesh of each step: one that moves a point the mesh doesn't have is a wall there (_ready)
-                too_big = h.stuck is e and ref[1][1] == "IndexError" and h.reach()[1] == r[2] < pos
+                too_big = h.stuck is e and e.stamp and ref[1][1] == "ValueError" and re.search(r"index \d+ out of range", ref[1][2]) and h.reach()[1] == r[2] < pos
                 assert e.sound is False or too_big, (label, step_no, pos, name, r[2], ref[1])
                 goto(h, cursor, states)
                 assert state_key(states) == state_key(twin(entries, start, cursor, cls)[1]), (label, name, "way back")

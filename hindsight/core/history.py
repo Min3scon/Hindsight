@@ -193,6 +193,24 @@ def _passes(name: str) -> property:
     return property(lambda st: getattr(st.body, name), lambda st, v: setattr(st.body, name, v))
 
 
+def crossed(h, order: range, uid: str, state, kin=()) -> list:
+    """[(History, place)] of the steps at these places of h that can change the shape `state` shows on object uid, in the
+    order the slider crosses them. As goto does, a step counts by its mesh, whoever made the stroke; by its object only
+    where it or the state names no mesh. kin: (History, cursor) of the other lists that go along."""
+    mesh = getattr(state, "mesh_id", None)
+    rows = [(h, i) for i in order] + [(x, i) for x, to in kin for i in range(min(x.cursor, to), max(x.cursor, to))]
+    if kin:
+        rows.sort(key=lambda r: r[0].entries[r[1]].seq, reverse=order.step < 0)
+
+    def counts(e):
+        if e.copy or e.kind == JOIN:
+            return not e.copy
+        if e.kind == DATA:
+            return e.target == uid or bool(mesh) and mesh in ((e.meta.get("extra") or {}).get("bodies") or ())
+        return e.of == mesh if e.of and mesh else e.target == uid
+    return [(x, i) for x, i in rows if counts(x.entries[i])]
+
+
 def kept_bodies(extra, of) -> dict:
     """{mesh id: (before, after)}: the whole Bodies a "Back to step N" holds. An older one held those of one mesh."""
     extra = extra or {}

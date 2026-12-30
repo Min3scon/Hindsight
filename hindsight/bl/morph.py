@@ -10,6 +10,7 @@ from . import reg
 import numpy as np
 
 from ..core import morph as M
+from ..core.history import crossed
 from ..core.types import JOIN, TOPO, POSITION_KEY, MASK_KEY, HIDE_VERT_KEY
 from . import guard, log, meshio, runtime
 
@@ -57,17 +58,19 @@ def _target_positions(h, st, uid):
         if mt < 0 or mt > n:
             return None
         key = (mt, h.entries[mt - 1].seq if mt else None, h.entries[0].seq if n else None,
-               int(st.counts.get("POINT", -1)) if st is not None else None)
+               int(st.counts.get("POINT", -1)) if st is not None else None, getattr(st, "mesh_id", None),
+               # the last place is open: a stroke of another object on the shared mesh still changes its shape
+               h.entries[mt].seq if mt < n else runtime.reg().next_seq)
     except (TypeError, ValueError, AttributeError):
         return M.target_positions(h, st, uid)
+    kin = runtime.kin_lists(h, mt)
     hit = _TARGETS.get(uid)
     if hit is not None and hit[0]() is h and hit[1] == key:
         cur = int(h.cursor)
-        lo, hi = (mt, cur) if mt < cur else (cur, mt)
-        if any(e.kind == JOIN or (e.kind == TOPO and e.target == uid) for e in h.entries[lo:hi]):
+        over = crossed(h, range(cur - 1, mt - 1, -1) if mt < cur else range(cur, mt), uid, st, kin)
+        if any(x.entries[i].kind in (JOIN, TOPO) for x, i in over):
             return None
         return hit[2]
-    kin = [(runtime.reg().histories[u], c) for u, c in runtime._kin(h, mt).items() if u != h.uid]
     target = M.target_positions(h, st, uid, kin) if kin else M.target_positions(h, st, uid)
     _TARGETS.pop(uid, None)
     if target is not None:

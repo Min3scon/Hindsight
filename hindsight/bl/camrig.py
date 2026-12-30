@@ -414,14 +414,15 @@ def _history_extents(ob, uid, bases, tans):
     h = runtime.history_of(ob) if uid is not None else None
     if h is None or not h.entries:
         return None
-    sig = (len(h.entries), h.entries[0].seq, h.entries[-1].seq,
+    st = runtime._STATES.get(uid) or runtime.ensure_state(ob)
+    others, kin = runtime.framed_lists(h, st)
+    sig = (len(h.entries), h.entries[0].seq, h.entries[-1].seq, others,
            np.asarray(bases, np.float64).tobytes(), np.asarray(tans, np.float64).tobytes())
     hit = _PAST.get((h.uid, uid))
     if hit is None or hit[0] != sig:
-        st = runtime._STATES.get(uid) or runtime.ensure_state(ob)
         ext = None
         if st is not None and st.counts:
-            ext = framing.history_extents_multi(h, st, uid, bases, tans)
+            ext = framing.history_extents_multi(h, st, uid, bases, tans, kin=kin)
             pos = st.light.get(POSITION_KEY)
             here = framing.extents_multi(pos, bases, tans) if pos is not None else None
             if ext is None or here is None:
@@ -707,10 +708,11 @@ def _measure_deformed(ob, ev, bs, local_basis, tx, ty):
     st = runtime._STATES.get(uid) or runtime.ensure_state(ob)
     if st is None or not st.counts:
         return None
-    sig = (len(h.entries), h.entries[0].seq, h.entries[-1].seq, h.cursor)
+    others, kin = runtime.framed_lists(h, st)
+    sig = (len(h.entries), h.entries[0].seq, h.entries[-1].seq, h.cursor, others)
     hit = _REACH.get((h.uid, uid))
     if hit is None or hit[0] != sig:
-        hit = _REACH[(h.uid, uid)] = (sig, framing.history_vertex_reach(h, st, uid))
+        hit = _REACH[(h.uid, uid)] = (sig, framing.history_vertex_reach(h, st, uid, kin))
     rho = hit[1]
     pos0 = st.light.get(POSITION_KEY)
     if rho is None or pos0 is None or len(rho) != len(bs) or pos0.size != bs.size:
