@@ -4053,7 +4053,7 @@ def _commit_paused(h, label, always, waits) -> int:
         bases = {m: multires._BASE.get(m) for m in kept}
         # every Body the steps ahead touch, as it is here
         held = {u: BODIES[u].to_snapshot() for u in dict.fromkeys(
-            [*(e.of for e in h.entries[was:]), *(st.mesh_id for st in states.values() if not st.private)]) if u and u in BODIES}
+            [*(u for e in h.entries[was:] for u in (e.of, *((e.meta.get("extra") or {}).get("bodies") or ()))), *(st.mesh_id for st in states.values() if not st.private)]) if u and u in BODIES}
 
         def back():
             h.cursor = was

@@ -109,7 +109,8 @@ def test_history_walk_as_before():
         for c in sorted({0, n // 3, n // 2, (2 * n) // 3, n}):
             hc, sc = copy.deepcopy(h), copy.deepcopy(st0)
             hc.cursor = 0
-            goto(hc, c, {T.A: sc})
+            goto(hc, c, {T.A: sc, T.B: T.MeshState({'POINT': 30}, {T.POSITION_KEY: np.zeros(90, np.float32)})})     # B isn't measured
+            assert hc.cursor == c, (seed, hc.cursor, c)
             got = F.history_extents_multi(hc, sc, T.A, bases, tans)
             want = R.old_history_extents_multi(hc, sc, T.A, bases, tans)
             assert got is not None and close(got, want), (seed, c, got, want)
