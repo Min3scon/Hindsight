@@ -13,6 +13,7 @@ if plant == "time":
 base = plant == "base"
 W = os.environ["HS_W"] + "/hindsight/"
 P = {
+  'held_of': ("bl/runtime.py", '            [*(u for e in h.entries[was:] for u in (e.of, *((e.meta.get("extra") or {}).get("bodies") or ()))), *(st.mesh_id', '            [*(e.of for e in h.entries[was:]), *(st.mesh_id'),
   'c_end': ("../tests/test_bl_t1_outside.py", 'lambda: painted("A", .9), lambda: painted("A", .6, "h"), lambda: op(T.delete(["A"]))), keys=True)', 'lambda: painted("A", .9), lambda: painted("A", .6, "h"), lambda: op(T.delete(["A"])), lambda: painted("A.001", .4)), keys=True)'),
   'c_first': ("../tests/test_bl_t1_outside.py", 'lambda: op(T.duplicate("A", linked=True)), lambda: painted("A", .3), lambda: op(T.delete(["A"])), back,', 'lambda: op(T.duplicate("A", linked=True)), lambda: painted("A.001", .3), lambda: op(T.delete(["A"])), back,'),
   'c_gone': ("../tests/test_bl_t1_outside.py", 'lambda: op(T.duplicate("A", linked=True)), lambda: painted("A", .3), lambda: op(T.delete(["A"])), back,', 'lambda: op(T.duplicate("A", linked=True)), lambda: painted("A", .3), lambda: op(T.delete(["A"])), lambda: painted("A.001", .5), back,'),

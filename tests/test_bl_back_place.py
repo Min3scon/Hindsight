@@ -464,6 +464,42 @@ def test_a_change_while_back_before_another_mesh():
     _before_another_mesh(lambda a: a.data)
 
 
+def test_a_change_before_a_back_that_names_a_mesh_no_other_step_ahead_does():
+    """B takes A's mesh, changes it and takes C's. Back to the start and a change: that Back holds A's mesh, too. Back to
+    before it and a change: every mesh is what it was at that place, then and whenever the slider comes there again."""
+    H.fresh(); C.scene.hindsight.use_global = False
+    a, b, c = (H.make_mesh(n, name=x) for n, x in ((300, "A"), (400, "B"), (500, "C")))
+    C.view_layer.objects.active = b
+    L.track_all(); tick()
+    meshes = {x: o.data for x, o in (("A", a), ("B", b), ("C", c))}
+
+    def now():
+        return bpy.data.objects["B"].data.name, *(round(me.vertices[0].co.x, 3) for me in meshes.values())
+
+    def moved(y):
+        b.location.y = y; C.view_layer.update(); tick()
+    b.data = a.data; C.view_layer.update(); tick()
+    h = runtime.history_of(b)
+    b.data.vertices[0].co.x += 2; b.data.update()
+    assert runtime.commit(b, full=True) is not None
+    b.data = c.data; C.view_layer.update(); tick()
+    place, want = len(h.entries), now()
+    runtime._goto_history(h, 0, True); tick()
+    start = now()
+    assert start[1] != want[1], (start, want)
+    moved(1)
+    named = [(e.meta.get("extra") or {}).get("bodies") for e in h.entries[place:]]
+    assert any(named), ("no Back holds meshes", named)
+    runtime._goto_history(h, place, True); tick()
+    assert now() == want, (now(), want)
+    moved(2)
+    end, got = len(h.entries), [now()]
+    for at in (place, end, 0, end, place):
+        runtime._goto_history(h, at, True); tick()
+        got.append(now())
+    assert got == [want, want, want, start, want, want], (got, want, start)
+
+
 def test_a_change_while_back_before_a_mesh_of_its_own():
     """nobody else records it (a copy, Remesh, a modifier applied to a shared mesh)"""
     _before_another_mesh(lambda a: a.data.copy())
