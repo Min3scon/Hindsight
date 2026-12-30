@@ -74,6 +74,7 @@ for glob in (True, False):
                     H.enter(ob, "OBJECT"); tick(); tick()
                     if (info(), state(ob)) != ((p, n), want[p]): bad.append((what, k, p, n, info(), "shape right" if state(ob) == want[p] else "SHAPE WRONG"))
         first = (ps, n, len(set(want.values())))
+        if len(ps) < 3: print('ML', K, 'Global' if glob else 'own', 'Everything' if everything else 'sculpts', 'NOT RECORDED: places', *first, flush=True); continue
         walk("walk", [ps[i] for i in (-2, 1, 0, 1, -1, 0, 1)])
         if not bad:
             visit(ob, 5); want = {**{p: want[p] for p in ps[:2]}, info()[0]: state(ob)}; n = info()[1]; ps = sorted(want)

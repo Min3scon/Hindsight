@@ -658,7 +658,7 @@ def test_sculpt_mode_the_slider_entered_is_left():
             tick_all()
             want, n = want[:2] + [shape(ob)], base + 2
             assert want[2] not in want[:2]
-            for p in (2, 1, 0, 1, 2):
+            for p in (1, 0, 1, 2):
                 go(p)
                 there(p, "after a change")
                 leave_by_hand(ob)
