@@ -14,6 +14,7 @@ from hindsight.bl import datarec, idmap, runtime
 from hindsight.bl import prefs
 from hindsight.bl import warnings as W
 from hindsight.core import globaltl
+from hindsight.core.history import BODIES, Body
 
 C = bpy.context
 
@@ -315,6 +316,7 @@ def _emulate_blender_undo(group, direction):
     on_undo must then move every one of those cursors. Returns [(history, cursor wanted)]."""
     steps = [(seq, runtime.reg().histories[hid], i) for seq, hid, i in group]
     saved, at = {}, {}
+    held = {u: b.to_snapshot() for u, b in BODIES.items()}     # a shape is its mesh's, whichever object names it
     for _seq, h, _i in steps:
         saved.update(_saved_states(h))
         at[h.uid] = h.cursor
@@ -323,6 +325,7 @@ def _emulate_blender_undo(group, direction):
     for _seq, h, _i in steps:
         h.cursor = at[h.uid]
     _restore_states(saved)
+    BODIES.update({u: Body(s.counts, s.arrays) for u, s in held.items()})
     datarec.on_undo(direction)
     want = {}       # D231: an operation can record two steps in one history (a change of mesh and #157's switch)
     for _seq, h, i in steps:
