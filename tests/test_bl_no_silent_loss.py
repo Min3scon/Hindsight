@@ -9,9 +9,16 @@ from unittest import mock
 import bpy
 import tests.harness as H
 from hindsight.bl import datarec, guard, joinsep, morph, persistence, prefs, runtime, ui_menu
-from hindsight.core import persist
+from hindsight.core import globaltl, persist
 
 C = bpy.context
+
+
+def kept_and_back(h, seqs, after=1):
+    """The history holds the steps it had, by id and in order, then one "Back to step N", then `after` new steps."""
+    got = [(e.seq, globaltl.back_number(e) is not None) for e in h.entries]
+    assert [q for q, _ in got[:len(seqs)]] == list(seqs), ("an older step is gone", seqs, got)
+    assert [b for _, b in got[len(seqs):]] == [True] + [False] * after, ("not one Back and then the new ones", len(seqs), got)
 
 
 def paused_in_the_middle(steps, at, work=True):
@@ -161,6 +168,7 @@ def far_and_short(how, use_global, way, after=3):
         runtime.goto(C, 1)
         H.fake_stroke(a, 900, n=40)
     h, n = runtime.history_of(a), len(runtime.history_of(a).entries)
+    seqs = [e.seq for e in h.entries]
     runtime._DIRTY[runtime.obj_uid(a)] = 0.0
     told, tell = [], runtime.tell
     runtime.tell = lambda why, *x, **k: told.append(why)
@@ -173,7 +181,7 @@ def far_and_short(how, use_global, way, after=3):
     what = f"{how}, global {use_global}"
     assert not guard.failed(), (what, "the recorder is off", guard.failed())
     assert told.count(runtime.PUT_BACK_TEXT) == 1, (what, told)
-    assert len(h.entries) == n and not h.waits, (what, len(h.entries), n, h.waits)
+    assert [e.seq for e in h.entries] == seqs and not h.waits, (what, len(h.entries), n, h.waits)
     a = bpy.data.objects["A"]
     shapes = [H.snapshot(a)]
     h.enabled = True                    # turn_off is one of the ways
@@ -183,26 +191,19 @@ def far_and_short(how, use_global, way, after=3):
         shapes.append(H.snapshot(a))
         runtime._DIRTY[runtime.obj_uid(a)] = 0.0
         timer(2)
-        assert len(runtime.history_of(a).entries) == n + i + 1, (what, "stroke", i)
+        kept_and_back(runtime.history_of(a), seqs, i + 1)
     path = os.path.join(tempfile.mkdtemp(prefix="hs_far_"), "after.blend")
     bpy.ops.wm.save_as_mainfile(filepath=path)
     bpy.ops.wm.open_mainfile(filepath=path)
     timer(2)
     a = bpy.data.objects["A"]
-    assert len(runtime.history_of(a).entries) == n + after, (what, "after opening", len(runtime.history_of(a).entries))
+    kept_and_back(runtime.history_of(a), seqs, after)
     places = []
     for i in range(runtime.scrub_info(C)["len"] + 1):
         runtime.goto(C, i)
         places.append(H.snapshot(a))
-
-    def same(x, y):
-        try:
-            H.assert_same(x, y, "")
-            return True
-        except AssertionError:
-            return False
-    for i, x in enumerate(shapes):
-        assert any(same(x, y) for y in places), (what, "shape", i, "is at no place")
+    for i, x in enumerate(shapes):      # the Back place shows A as it was put back, then each stroke has its place
+        H.assert_same(places[i - len(shapes)], x, f"{what}, shape {i}")
 
 
 def test_far_stroke_is_put_back_by_the_timer():
@@ -275,12 +276,14 @@ def test_only_the_far_stroke_is_put_back():
         H.assert_same(H.snapshot(a), was, what)
         assert [e.seq for e in ha.entries][:len(na)] == na, what      # B's change went to the end, A as on screen with it
         new = [e.seq for e in hb.entries if e.seq not in nb]
-        assert len(new) == 1, (what, len(new))
+        assert len(new) == 2, (what, len(new))
+        kept_and_back(hb, nb)
         H.assert_same(H.snapshot(b), made[0], what)
         assert b.location.x == made[1], what
-        i = [e.seq for e in hb.entries].index(new[0])
-        for at, (shape, x) in ((i, first), (i + 1, made)):
-            runtime.goto(C, runtime.scrub_info(C)["len"] if at > i else 1)
+        end = runtime.scrub_info(C)["len"]
+        for at, (shape, x) in ((1, first), (end - 1, first), (end, made)):
+            runtime.goto(C, at)
+            H.assert_same(H.snapshot(a), was, (what, at, "A"))
             H.assert_same(H.snapshot(b), shape, (what, at))
             assert b.location.x == x, (what, at, b.location.x)
 
@@ -290,26 +293,29 @@ def test_sculpt_after_going_back_when_memory_is_short():
     H.fresh()
     ob = H.make_mesh(1500, name="Cube")
     H.enter(ob, "SCULPT")
+    states = [H.snapshot(ob)]
     for s in range(12):
         H.fake_stroke(ob, s, n=60)
         assert runtime.commit(ob) is not None
-    last = H.snapshot(ob)
+        states.append(H.snapshot(ob))
     runtime.goto(C, 1)
     h, was = runtime.history_of(ob), H.snapshot(ob)
+    seqs = [e.seq for e in h.entries]
     H.fake_stroke(ob, 700, n=60)
     again = short_of_memory(h)
     assert runtime.commit(ob) is None
     again()
     H.assert_same(H.snapshot(ob), was, "the stroke is put back")
-    assert (h.cursor, len(h.entries), h.waits) == (1, 12, False), (h.cursor, len(h.entries), h.waits)
+    assert (h.cursor, [e.seq for e in h.entries], h.waits) == (1, seqs, False), (h.cursor, len(h.entries), h.waits)
     H.fake_stroke(ob, 700, n=60)
     done = H.snapshot(ob)
     assert runtime.commit(ob) is not None
-    assert (h.cursor, len(h.entries), h.waits) == (13, 13, False), (h.cursor, len(h.entries), h.waits)
-    runtime.goto(C, 12)
-    H.assert_same(H.snapshot(ob), last, "the last of the later steps")
-    runtime.goto(C, 13)
-    H.assert_same(H.snapshot(ob), done, "the stroke")
+    assert (h.cursor, h.waits) == (14, False), (h.cursor, h.waits)
+    kept_and_back(h, seqs)
+    H.went_back(12, 1)
+    for i, want in enumerate([*states, states[1], done]):
+        runtime.goto(C, i)
+        H.assert_same(H.snapshot(ob), want, f"place {i}")
 
 
 def many_then_back(name="Cube"):
@@ -688,7 +694,10 @@ def test_every_kind_of_history_goes_back_with_a_far_stroke():
     runtime.goto(C, 2)
     stroke(900)
     datarec.commit()
-    assert runtime.scrub_info(C)["len"] == end + 1, (runtime.scrub_info(C), end)
+    H.went_back(end, 2)
+    H.went_back(end, 2, look=shot)
+    shown.insert(end + 1, shown[2])
+    end += 1
     for i in [*range(end + 1, -1, -1), *range(end + 2)]:
         runtime.goto(C, i)
         now = shot()
@@ -787,7 +796,7 @@ def test_steps_that_waited_before_a_put_back_still_wait():
     H.fake_stroke(b, 902, n=40)
     runtime._DIRTY[runtime.obj_uid(b)] = 0.0
     timer(2)
-    assert [e.seq for e in hb.entries][:2] == seqs and len(hb.entries) == 3, ("B's steps", len(hb.entries))
+    kept_and_back(hb, seqs)
 
 
 def test_a_stroke_after_an_applied_modifier_is_one_step():
@@ -807,13 +816,15 @@ def test_a_stroke_after_an_applied_modifier_is_one_step():
             bpy.ops.object.modifier_apply(modifier="R")
             assert datarec.commit("Apply"), "nothing recorded: proves nothing"
     h = runtime.history_of(ob)
-    n, last = len(h.entries), H.snapshot(ob)
+    n, last, seqs = len(h.entries), H.snapshot(ob), [e.seq for e in h.entries]
     runtime.goto(bpy.context, 1)
+    first = H.snapshot(ob)
     H.fake_stroke(ob, 90, n=40)
     now = H.snapshot(ob)
     runtime.commit(ob, label="Stroke")
-    assert (len(h.entries), h.cursor) == (n + 1, n + 1), (n, h)
-    for pos, want in ((n, last), (n + 1, now)):
+    kept_and_back(h, seqs)
+    H.went_back(n, 1)
+    for pos, want in ((1, first), (n, last), (n + 1, first), (n + 2, now)):
         runtime.goto(bpy.context, pos)
         H.assert_same(H.snapshot(ob), want, pos)
 
@@ -821,9 +832,10 @@ def test_a_stroke_after_an_applied_modifier_is_one_step():
 def test_a_history_without_members_does_not_stop_a_far_stroke():
     a, b, _ = far_back_with_b(lambda b, k: H.fake_stroke(b, 60 + k, n=40))
     runtime.history_of(b).members[:] = []
-    n = len(runtime.history_of(a).entries)
+    seqs = [e.seq for e in runtime.history_of(a).entries]
     assert runtime.commit(a, label="Sculpt") is not None
-    assert len(runtime.history_of(a).entries) == n + 1
+    kept_and_back(runtime.history_of(a), seqs)
+    H.went_back(len(seqs), 1)
 
 
 def after_a_crash(names, act, closed=False):
@@ -872,8 +884,8 @@ def test_a_crash_after_back_stayed_with_its_stroke():
                 H.enter(ob, "SCULPT")
                 H.fake_stroke(ob, 910 + at, n=40)
                 assert runtime.commit(ob, label="Sculpt") is not None
-            assert runtime.history_of(b).entries[-1].meta["label"] == runtime.BACK_LABEL, "no Back: proves nothing"
-            while runtime.history_of(b).entries[-1].meta["label"] == runtime.BACK_LABEL and runtime.history_of(b).future_count() == 0:
+            assert runtime.history_of(b).entries[-1].meta["label"] == "Back to step 16", "no Back: proves nothing"
+            while runtime.history_of(b).future_count() == 0:
                 runtime.step(C, -1)
             had = [e.seq for e in runtime.history_of(b).entries]
             H.enter(a, "SCULPT")
@@ -899,19 +911,20 @@ def test_a_crash_after_a_stroke_behind_an_applied_modifier():
             m.mode, m.octree_depth = "SMOOTH", 4
             bpy.ops.object.modifier_apply(modifier="R")
             assert datarec.commit("Apply"), "nothing recorded: proves nothing"
-    n = len(runtime.history_of(ob).entries)
+    seqs = [e.seq for e in runtime.history_of(ob).entries]
     runtime.goto(C, 1)
-    now = []
+    now, first = [], H.snapshot(ob)
 
     def act():
         H.fake_stroke(ob, 90, n=40)
         now.append(H.snapshot(ob))
         runtime.commit(ob, label="Stroke")
-        assert len(runtime.history_of(ob).entries) == n + 1
+        kept_and_back(runtime.history_of(ob), seqs)
     ob, = after_a_crash("A", act)
     H.enter(ob, "SCULPT")
-    runtime.goto(C, n + 1)
-    H.assert_same(H.snapshot(ob), now[0], "the stroke, after the crash")
+    for i, want in ((1, first), (len(seqs) + 1, first), (len(seqs) + 2, now[0])):
+        runtime.goto(C, i)
+        H.assert_same(H.snapshot(ob), want, f"place {i} after the crash")
 
 
 def test_another_object_that_was_played_already_is_as_on_screen():
