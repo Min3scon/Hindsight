@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include: [{"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 0, "args": "test_bl_metadata test_a_save_during_a_mode_visit_misses_nothing,test_a_save_during_an_edit_mode_visit_changes_no_step"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 1, "args": "test_bl_first_crash test_a_save_without_steps_starts_the_record_again"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 2, "args": "test_bl_keep_picture test_join_6,test_join_13,test_the_slider_over_a_join_makes_no_step"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 3, "args": "test_bl_multires test_record_everything_keeps_an_object_mode_change,test_jumps_in_sculpt_mode_over_an_object_mode_change"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 0, "args": "test_bl_metadata test_a_save_during_a_mode_visit_misses_nothing,test_a_save_during_an_edit_mode_visit_changes_no_step"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 1, "args": "test_bl_first_crash test_a_save_without_steps_starts_the_record_again"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 2, "args": "test_bl_keep_picture test_join_6,test_join_13,test_the_slider_over_a_join_makes_no_step"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 3, "args": "test_bl_multires test_record_everything_keeps_an_object_mode_change,test_jumps_in_sculpt_mode_over_an_object_mode_change"}]
+        include: [{"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 0, "args": "test_bl_metadata test_bl_first_crash"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 1, "args": "test_bl_multires"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 2, "args": "test_bl_recovery"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 0, "args": "test_bl_metadata test_bl_first_crash"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 1, "args": "test_bl_multires"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 2, "args": "test_bl_recovery"}]
     env:
       PIP_DISABLE_PIP_VERSION_CHECK: "1"
       PYTHONHASHSEED: "${{ github.run_number }}${{ strategy.job-index }}"  # another order in every job (0 hid the rig fault from 84 repeats, 27 Dec)
@@ -43,7 +43,7 @@ jobs:
           unzip -q base/hindsight/wheels/*manylinux*x86_64.whl -d base-eng
       - name: The part
         env:
-          SCRIPT: "ms3_see.py"
+          SCRIPT: "ms2_files.py"
           ARGS: ${{ matrix.args }}
           PYTHONPATH: ${{ github.workspace }}/product:${{ github.workspace }}/eng
         run: |
