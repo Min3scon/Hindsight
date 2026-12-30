@@ -3,7 +3,7 @@
 import hashlib, importlib.metadata, json, os, subprocess, sys, tempfile, traceback
 from concurrent.futures import ThreadPoolExecutor
 ME = os.path.abspath(__file__)
-PLAYS = {"all": "s:E s:B t:B:E s:E s:B d:C s:C j:B s:C x:E s:B s:C", "back": "s:E t:B:E s:B s:E d:C s:C s:E s:B", "dup": "d:C s:C s:E t:B:E s:B s:C s:E", "del": "s:B s:E t:B:E s:B x:E s:B", "join": "s:E d:C j:B s:C s:E s:C", "link": "s:B t:B:E s:E s:B s:E"}
+PLAYS = {"p1": "s:E d:C", "p2": "s:E d:C s:C", "p3": "s:E t:B:E d:C", "p4": "s:E t:B:E d:C s:C", "p5": "s:E d:C s:E", "p6": "s:E t:B:E s:B d:C s:C", "all": "s:E s:B t:B:E s:E s:B d:C s:C j:B s:C x:E s:B s:C", "back": "s:E t:B:E s:B s:E d:C s:C s:E s:B", "dup": "d:C s:C s:E t:B:E s:B s:C s:E", "del": "s:B s:E t:B:E s:B x:E s:B", "join": "s:E d:C j:B s:C s:E s:C", "link": "s:B t:B:E s:E s:B s:E"}
 if sys.argv[1] not in ("save", "ids", "read"):
     V = importlib.metadata.version("bpy")[:3]; W, T, OUT = os.environ["HS_W"], tempfile.mkdtemp(), os.environ["HS_OUT"]
     trees = {"ours": (W, os.environ["HS_ENG"]), "main": (os.environ["HS_BASE"], os.environ["HS_BASE_ENG"])}
@@ -76,10 +76,19 @@ def new(tag):
             except Exception as x: out.append(repr(x)[:200])
             who = [o.name for o in D.objects if runtime.obj_uid(o) in h.members]
             print("SAY NEW", tag, "list of", who, h.uid[:6], "seq", e.seq, e.kind, repr(e.meta.get("label")), "place", i, "of", len(h.entries), "extra", {k: str(v)[:80] for k, v in e.meta.items() if k != "label"}, "|", " ; ".join(out)[:3500].replace("\n", " "), flush=True)
+def brief(e, st):
+    out = []
+    for r in getattr(st, "records", None) or []:
+        for k, c in (getattr(r, "changes", None) or {}).items(): out += ["%s%s %s>%s" % (str(k[1])[:14], a[-12:], x[-14:], y[-14:]) for a, x, y in deep(c[0], c[1])[:3]]
+    return "%s %s %s %s %s" % (e.seq, str(e.target)[:4], e.kind, e.meta.get("label"), out[:5])
+def told():
+    for h in runtime.reg().all(): print("SAY LIST", h.uid[:4], "members", [m[:4] for m in h.members], h.cursor, "|", " | ".join(brief(e, h.step(i)) for i, e in enumerate(h.entries)), flush=True)
+def objs(): return " ".join("%s=%s,%s,%s" % (runtime.obj_uid(o)[:4], o.name, round(o.location.x, 1), o.data.name) for o in C.scene.objects)
 def to(q, tag=""):
     was = {(r[0], r[1]) for r in rows()}
     try: runtime.goto(C, q); timer()
     except Exception as e: bad.append(f"{tag} at {q} {e!r:.100} {[z.name for z in traceback.extract_tb(e.__traceback__)][-3:]}")
+    if tag == "global 1": print("SAY AT", q, objs(), flush=True)
     new(f"{tag} at {q}"); now = {(r[0], r[1]) for r in rows()}
     if was - now: bad.append(f"{tag} at {q} lost {sorted(was - now)[:3]}")
     if pos()[0] != q: bad.append(f"{tag} stops {pos()} not {q}")
@@ -110,7 +119,11 @@ if mode == "save":
 H.fresh(); prefs.FORCE["record_scope"] = sys.argv[6]
 if hasattr(datarec, "FORCE_SCOPE") and sys.argv[6] != "EVERYTHING": datarec.FORCE_SCOPE[0] = None
 bpy.ops.wm.open_mainfile(filepath=file); timer(); C.scene.hindsight.use_global = True; at = pos(); n = at[1]; r = rows()
-SEEN |= {(x[0], x[1]) for x in r}; glob = {}
+SEEN |= {(x[0], x[1]) for x in r}; glob = {}; told(); print("SAY AT opening", objs(), flush=True)
+from hindsight.core.history import History
+def push(self, *a, _f=History.push, **k):
+    print("SAY PUSH", self.uid[:4], " < ".join("%s:%s" % (x.name, x.lineno) for x in reversed(traceback.extract_stack()[:-1]) if "hindsight" in x.filename)[:420], flush=True); return _f(self, *a, **k)
+History.push = push
 for turn in (1, 2):
     for q in [*range(n, -1, -1), *range(n + 1)]:
         to(q, f"global {turn}"); s = look()

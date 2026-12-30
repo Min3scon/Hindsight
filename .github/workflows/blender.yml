@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include: [{"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 0, "args": "ml_f main back,all EVERYTHING,SCULPT"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 1, "args": "ml_f beta2 back,all EVERYTHING,SCULPT"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 2, "args": "ml_f main dup,del,join,link EVERYTHING"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 3, "args": "ml_f beta2 dup,del,join,link EVERYTHING"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 4, "args": "ml_f ours back,all EVERYTHING"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 0, "args": "ml_f main back,all EVERYTHING,SCULPT"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 1, "args": "ml_f beta2 back,all EVERYTHING,SCULPT"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 2, "args": "ml_f main dup,del,join,link EVERYTHING"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 3, "args": "ml_f beta2 dup,del,join,link EVERYTHING"}, {"version": "4.2", "bpy": "4.2.*", "py": "3.11", "n": 4, "args": "ml_f ours back,all EVERYTHING"}]
+        include: [{"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 0, "args": "ml_f main p1,p2,p3 EVERYTHING"}, {"version": "5.3", "bpy": "5.3.*", "py": "3.13", "n": 1, "args": "ml_f main p4,p5,p6 EVERYTHING"}]
     env:
       PIP_DISABLE_PIP_VERSION_CHECK: "1"
       PYTHONHASHSEED: "${{ github.run_number }}${{ strategy.job-index }}"  # another order in every job (0 hid the rig fault from 84 repeats, 27 Dec)
