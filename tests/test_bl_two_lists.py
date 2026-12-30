@@ -12,16 +12,16 @@ import bpy
 import numpy as np
 
 import tests.harness as H
-from hindsight.bl import camrig, morph, prefs, runtime
+from hindsight.bl import camrig, datarec, morph, prefs, runtime
 from hindsight.core import framing
 
 FIX = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures", "two_lists")
 TMP = tempfile.mkdtemp(prefix="hindsight_two_lists_")
 
 
-def open_file(blend):
+def open_file(blend, scope="SCULPT"):
     H.fresh()
-    prefs.FORCE["record_scope"] = "SCULPT"      # with Everything, D46 adds a step on opening
+    prefs.FORCE["record_scope"] = scope      # with Everything, D46 adds a step on opening
     bpy.ops.wm.open_mainfile(filepath=blend)
     tick()
     bpy.context.scene.hindsight.use_global = True
@@ -32,12 +32,12 @@ def tick():
     runtime._tick_once()
 
 
-def opened(case):
+def opened(case, scope="SCULPT"):
     dst = os.path.join(TMP, f"{case}_{len(os.listdir(TMP))}")
     shutil.copytree(os.path.join(FIX, case), dst)
     with open(os.path.join(dst, "expect.json"), encoding="utf-8") as fh:
         want = json.load(fh)
-    open_file(os.path.join(dst, "scene.blend"))
+    open_file(os.path.join(dst, "scene.blend"), scope)
     lost = [x for x in want["steps"] if x not in steps()]
     assert not lost, (case, lost)
     made = [x for x in steps() if x not in want["steps"]]
@@ -112,6 +112,43 @@ def test_saved_again_the_copies_are_found_again():
     open_file(blend)
     assert steps() == want["steps"] and copies() == marked and marked, (copies(), marked)
     assert walk(want) == first
+
+
+def walk_duplicate(want, moved):
+    """Recording Everything, twice there and back: each object keeps its own name, place and shape, no step comes or goes"""
+    n, held, seen = runtime.scrub_info(bpy.context)["len"], steps(), {}
+    names, checked = {runtime.obj_uid(o): o.name for o in bpy.context.scene.objects}, set()
+    assert sorted(names.values()) == ["B", "C", "E"], names
+    for q in [*range(n, -1, -1), *range(n + 1)] * 2:
+        runtime.goto(bpy.context, q)
+        tick()
+        datarec.tick()
+        tick()
+        assert steps() == held, f"at {q}: the slider made or cut a step"
+        now = {runtime.obj_uid(o): (o.name, round(o.location.x, 3), points(o)) for o in bpy.context.scene.objects}
+        assert seen.setdefault(q, now) == now, f"at {q}: not as on the way there"
+        right = {"B": 3.0, "E": 0.0, "C": moved if q == n else 0.0}
+        for uid, (name, x, _p) in now.items():
+            assert (name, x) == (names[uid], right[names[uid]]), f"at {q}: {names[uid]} is {name} at {x}"
+        rows = [(e.seq, i < h.cursor) for h in runtime.reg().all() for i, e in enumerate(h.entries)]
+        back = min((s for s, done in rows if not done), default=float("inf"))
+        newest = str(max((s for s, _done in rows if s < back), default=0))
+        for name, b64 in want["places"].get(newest, {}).items():
+            assert look().get(name) == base64.b64decode(b64), f"{name} at {q}, after step {newest}"
+            checked.add(newest)
+    assert len(checked) >= 3 and len(seen[0]) == 2 and len(seen[n - 1]) == 3, (checked, n)
+
+
+def test_a_duplicate_keeps_its_own_name_and_place():
+    """The older build gave a linked duplicate the original's name and place as its old ones (and the other way round)"""
+    for case, moved in (("duplicated", 0.0), ("dup_moved", 0.5)):
+        blend, want = opened(case, "EVERYTHING")
+        walk_duplicate(want, moved)
+        assert len(want["steps"]) == len(steps())
+        bpy.ops.wm.save_mainfile(filepath=blend)
+        open_file(blend, "EVERYTHING")
+        assert steps() == want["steps"], case
+        walk_duplicate(want, moved)
 
 
 def recorded_now():
@@ -230,6 +267,7 @@ def test_a_stroke_of_the_other_object_renews_the_target():
 if __name__ == "__main__":
     try:
         for t in (test_a_stroke_in_two_lists_moves_the_mesh_once, test_the_list_of_a_deleted_object_stops_nothing,
+                  test_a_duplicate_keeps_its_own_name_and_place,
                   test_a_step_too_big_for_its_guessed_mesh_is_not_played, test_saved_again_the_copies_are_found_again,
                   test_morph_finds_the_shapes_the_slider_shows, test_morph_on_a_shared_mesh_recorded_now,
                   test_framing_finds_the_shapes_the_slider_shows, test_framing_on_a_shared_mesh_recorded_now,
