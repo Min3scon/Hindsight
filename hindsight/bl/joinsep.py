@@ -89,7 +89,7 @@ def _question(context) -> tuple:
 def _info(o, uid) -> dict:
     return {"uid": uid, "name": o.name, "matrix": _matrix_list(o),
             "collections": [c.name for c in o.users_collection],
-            "materials": _mat_names(o.data), "mesh_name": o.data.name}
+            "materials": _mat_names(o.data), "mesh_name": o.data.name, "mesh": idmap.claim(o.data)}
 
 
 # ----------------------------------------------------------------------------- join
@@ -317,6 +317,13 @@ def _recreate(info, snap, target):
     ob[runtime.UID_PROP] = uid
     from . import idmap
     idmap.note(ob, uid)
+    mu = info.get("mesh")       # its own id again: the steps before the join name that mesh
+    if mu is None and (h := runtime.reg().history_for(target)) is not None:     # a join from before the id was kept
+        of = {e.of for e in h.entries if e.target == uid and e.of}
+        mu = of.pop() if len(of) == 1 else None
+    if mu and idmap.find(mu) is None:
+        me[idmap.UID_PROP] = mu
+        idmap.note(me, mu)
     runtime._UID_CACHE[uid] = ob.name
     return ob
 
