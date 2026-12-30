@@ -340,8 +340,7 @@ def ids_in_use() -> set:
         used.update(idmap._owner)
     if _TRACK["mode"] in TRACK_MODES:
         used.add(_TRACK["uid"])
-    # and the mesh each of them uses: its Body is kept under that id (without it the next stroke has nothing to be compared with)
-    return used | {m for u in used & _STATES.keys() for m in (_STATES[u].mesh, _STATES[u].mesh_id) if m}
+    return used
 
 
 def drop_unused_uids() -> int:
@@ -919,12 +918,8 @@ def _write_mesh(obj, mesh, st: Body, keys, final: bool) -> None:
             is_active = bpy.context.view_layer.objects.active == obj
             if mode != "OBJECT" and is_active and IN_HANDLER[0]:
                 # Mode switches inside a frame/depsgraph handler crash Blender: defer to a timer.
-                removed = set(st.removed)
-
-                def _later():       # as its Body is then; a whole write would take a Multires object's sculpted levels away
-                    if (body := BODIES.get(mesh)) is not None:
-                        body.removed.update(removed - body.arrays.keys())
-                    _write_body(mesh, keys, final)
+                def _later():
+                    _write_body(mesh, {*keys, "__TOPO__"}, final)       # as its Body is then
                     return None
                 bpy.app.timers.register(_later, first_interval=0.0)
                 st.removed.clear()
@@ -1938,9 +1933,8 @@ def _played_multires(h, obj, st, on: bool) -> None:
         multires.restore(copy, last_step.after.arrays[multires.MR_KEY] if last is not None else multires._BASE[uid][1])
         if on:
             _read_back(copy, st)
-        elif step := _observe(copy, st, True, "", "OBJECT", of=st.mesh_id):
-            # the copy's mesh has an id of its own, and no Body: obj's goes on it, and never on obj's own mesh
-            _write_mesh(copy, step.extra["of"], st.body, {d.key for d in step.deltas} | set(st.removed) if step.kind == DELTA else {"__TOPO__"}, True)
+        elif step := _observe(copy, st, True, "", "OBJECT"):
+            _revert(copy, st, step)
         raw = multires._mesh_bytes(copy)
     obj_uid(obj)        # the id is its own again, not the copy's
     multires.rebase(uid, multires.pack(raw), raw)
@@ -2793,11 +2787,10 @@ def _append_outside(h, step) -> None:
 
 def _back_from_end(h, uid, st, c: int, snap, values) -> bool:
     """While a changed file opens: st was played from c to h's end; a Back leads from there to c again (snap, values)."""
-    if _BACK[0] is None or c == len(h.entries) or st.private and st.values.get(MESH) != values.get(MESH):
-        return False        # (st has the shape of one mesh only, so no Back over a change of mesh)
+    if _BACK[0] is None or c == len(h.entries):
+        return False
     h.cursor = len(h.entries)
-    # held is empty: no step from c on changed a Body of BODIES, and st's own way back is from snap
-    return bool(_back_steps(h, c, {uid: st}, {uid: (st, snap, values)}, {uid: multires._BASE.get(uid)}, {}))
+    return bool(_back_steps(h, c, {uid: st}, {uid: (st, snap, values)}, {uid: multires._BASE.get(uid)}))
 
 
 def _added_mesh(h, uid, fp, left) -> MeshState | None:
@@ -2826,8 +2819,9 @@ def _back_missing(h, uid, rec, left) -> None:
         if st is not None:
             vals = _saved_or_dropped(rec, uid, left)
             st.values, snap = dict(vals), st.to_snapshot()
-            _play_alone(h, uid, st, c, n)
-            _back_from_end(h, uid, st, c, snap, vals)
+            h.goto(n, {uid: st})
+            if h.cursor == n:
+                _back_from_end(h, uid, st, c, snap, vals)
     except Exception as e:
         log.error_once(("outside_missing", str(e)), f"could not record where a deleted object was: {e}", e)
 
@@ -2867,11 +2861,7 @@ def _plays_alone(h, uid, lo: int, hi: int) -> bool:
 def _play_alone(h, uid, st, a: int, b: int) -> None:
     """Take st, uid's mesh at position a of h, to position b."""
     order = range(a, b) if b > a else range(a - 1, b - 1, -1)
-    es = [e for i in order if (e := h.entries[i]).target == uid]
-    meshes = {u for e in es for u in (e.of, *((e.meta.get("extra") or {}).get("bodies") or ())) if u}
-    if len(meshes) > 1:
-        raise ValueError("steps of more than one mesh")
-    if h.cross(order, {uid: st}, None, {}, {}, dict.fromkeys({*meshes, None}, st.body)) < len(order) or st.private and not meshio.adds_up(st.counts, st.arrays):
+    if h.cross(order, {uid: st}, None, {}, {}, {h.entries[i].of: st.body for i in order}) < len(order) or not meshio.adds_up(st.counts, st.arrays):
         raise ValueError("a recorded mesh doesn't add up")
 
 
@@ -3940,8 +3930,7 @@ def _back_steps(h, stood: int, states: dict, kept: dict, bases: dict, held: dict
                 made.deltas = [d for k, a, b in differ if (d := D.diff(k, np.zeros_like(b) if a is None else a, np.zeros_like(a) if b is None else b,
                                                                       (a is not None, b is not None))) is not None]
         if made.kind != DATA or SNAPSHOTS_KEY in made.extra:       # kept is of the mesh used at place stood
-            made.extra["of"] = values.get(("rna", "data")) or ((o := find_object(m)) and idmap.claim(o.data)) or next(
-                (e.of for e in h.entries[stood:] if e.target == m and e.of), None)      # not in the file: the mesh its own steps are of
+            made.extra["of"] = values.get(("rna", "data")) or ((o := find_object(m)) and idmap.claim(o.data))
         by: dict = {}
         for (a, path), ch in changes.items():
             by.setdefault(a, {})[path] = ch

@@ -18,7 +18,6 @@ from hindsight.core import codec, delta, persist, step as stepmod
 from hindsight.core.history import History, MeshState
 from hindsight.core.registry import Registry
 from hindsight.core.types import DATA, DELTA, MISSING, POSITION_KEY, DataChange, Step
-from tests.by_hand import goto
 
 stepmod.VERIFY = True
 WEIRD = [0.0, -0.0, math.inf, -math.inf, 5e-324, -5e-324, 1.1754943508222875e-38, 3.4028234663852886e+38,
@@ -145,7 +144,7 @@ def test_playback_every_position():
             order = list(range(len(h.entries) + 1))
             rnd.shuffle(order)
             for p in order:
-                changed = goto(h, p, {obj: st})
+                changed = h.goto(p, {obj: st})
                 if obj == "obj":
                     want_pos, want_vals = exp[p]
                     assert st.arrays[POSITION_KEY].tobytes() == want_pos.tobytes(), (packed, p)
@@ -166,9 +165,9 @@ def test_reverse_order_within_a_step():
     h.push(Step(1, "s", "OBJECT", "o", 0.0, DATA, records=recs))
     st = MeshState({}, {}, {("a", "x"): 1.0})
     h.cursor = 0
-    goto(h, 1, {"o": st})
+    h.goto(1, {"o": st})
     assert st.values[("a", "x")] == 3.0
-    goto(h, 0, {"o": st})
+    h.goto(0, {"o": st})
     assert st.values[("a", "x")] == 1.0
 
 

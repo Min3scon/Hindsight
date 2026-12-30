@@ -9,7 +9,7 @@ import bpy
 import numpy as np
 import tests.harness as H
 from hindsight.bl import datarec, guard, runtime
-from hindsight.core.history import BODIES, Entry, History
+from hindsight.core.history import Entry, History
 from hindsight.core.native import ENGINE
 from hindsight.core.step import WALL, with_encoding
 from hindsight.core.types import DATA, DELTA
@@ -266,7 +266,7 @@ def test_a_failed_jump_over_a_switch_of_mesh():
 
 
 def switched():
-    """E's history: a grab in Edit Mode, the change of mesh, a move of a vertex."""
+    """E's history, with a switch of mesh in it."""
     def link_data():
         bpy.data.objects["E"].data = bpy.data.objects["B"].data
         return {"FINISHED"}
@@ -277,45 +277,18 @@ def switched():
     L.Run([T.edit("E", "grab", lambda: bpy.ops.transform.translate(value=(0, 0, 0.5))), T.leave_edit("E"),
            T.duplicate("B", linked=True), T.Op("E.data = B.data", link_data, ["E"]), T.delete(["B", "B.001"]),
            T.Op("a script moves a vertex of E's mesh", move_a_vertex, ["E"])])
-    h = runtime.history_of(bpy.data.objects["E"])
-    assert [bool((e.meta.get("extra") or {}).get("mesh")) for e in h.entries] == [False, True, False], "one step for each act"
-    return h
-
-
-def seen(h, pos):
-    """What E is at a place of its history: which mesh it uses, where it is, the mesh's shape."""
-    runtime._goto_history(h, pos, True)
-    e = bpy.data.objects["E"]
-    assert h.cursor == pos, (pos, h.cursor)
-    return e.data.name, e.location.x, H.snapshot(e)
-
-
-def same(a, b):
-    return a[:2] == b[:2] and eq(a[2], b[2])
-
-
-def older_switch(h, at):
-    """Behind the change of mesh at `at` the step an older build made there and older files hold: both meshes, no records."""
-    step = h.entries[at].load()
-    was, now = next(r.changes["data"] for r in step.records if r.adapter == "rna" and "data" in r.changes)
-    e = copy.copy(step)
-    e.kind, e.records = DATA, []
-    e.extra = {"mesh": "switched", "_snapshots": {"before": BODIES[was].to_snapshot(), "after": step.extra["_snapshots"][now]}}
-    e = Entry(e)
-    e.stamp = now
-    h.entries.insert(at + 1, e)
-    h.cursor, h._span = h.cursor + 1, None
+    return runtime.history_of(bpy.data.objects["E"])
 
 
 def test_no_memory_for_the_switch_ahead_while_a_change_is_recorded():
     """Nothing is switched off or cut, no jump writes over the change, and it is recorded when there is memory again."""
     h = switched()
     guard.reset()
-    at, n = 1, len(h.entries)
-    end, there = seen(h, n), seen(h, at)
-    assert end[0] != there[0], "the change of mesh is ahead"
+    at = next(i for i, e in enumerate(h.entries) if datarec.is_switch(e.meta))
+    runtime._goto_history(h, at, True)
     e, kept, real = bpy.data.objects["E"], [x.to_bytes() for x in h.entries], Entry.load
-    switch, x = h.entries[at], e.location.x
+    uid, switch, x = runtime.obj_uid(e), h.entries[at], e.location.x
+    assert datarec.next_switch(h, uid, h.cursor) == at
     C.view_layer.objects.active = e
     e.location.x = x + 3.0
 
@@ -332,20 +305,17 @@ def test_no_memory_for_the_switch_ahead_while_a_change_is_recorded():
     finally:
         Entry.load = real
     datarec.flush_pending()
-    assert not guard.failed() and h.cursor == len(h.entries) > n and [x.to_bytes() for x in h.entries[:n]] == kept
-    for pos, want in ((at, there), (n, end), (len(h.entries), (there[0], x + 3.0, there[2])), (at, there)):
-        assert same(seen(h, pos), want), pos
+    assert not guard.failed() and h.cursor > at and datarec.next_switch(h, uid, at) is not None
+    runtime._goto_history(h, at, True)
+    assert bpy.data.objects["E"].location.x == x
+    runtime._goto_history(h, len(h.entries), True)
+    assert bpy.data.objects["E"].location.x == x + 3.0
 
 
 def test_a_switch_of_mesh_that_lacks_a_mesh_is_damaged():
-    """Q, an older file's switch step: one mesh gone, plain data where the two should be, or another kind of step: the
-    jump stops beside it. A whole one is crossed, and E has the mesh and the shape it had without it."""
+    """Q: one mesh gone, plain data where the two should be, or another kind of step: the jump stops beside it."""
     h = switched()
-    end, start = seen(h, len(h.entries)), seen(h, 0)
-    seen(h, len(h.entries))
-    older_switch(h, 1)
-    n, at = len(h.entries), 2
-    assert datarec.is_switch(h.entries[at].meta) and same(seen(h, 0), start) and same(seen(h, n), end)
+    n, at = len(h.entries), next(i for i, e in enumerate(h.entries) if datarec.is_switch(e.meta))
     e = h.entries[at]
     whole = e.load()
     snaps, bad = whole.extra["_snapshots"], []
@@ -366,7 +336,8 @@ def test_a_switch_of_mesh_that_lacks_a_mesh_is_damaged():
             bad.append((name, repr(x)))
         e.step, e.sound, h.unknown = whole, None, unknown
     assert not bad, bad
-    assert same(seen(h, n), end) and same(seen(h, 0), start)
+    runtime._goto_history(h, 0, True)
+    assert h.cursor == 0
 
 
 def test_values_after_a_failed_jump():

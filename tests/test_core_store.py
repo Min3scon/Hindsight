@@ -11,7 +11,6 @@ from hindsight.core.types import (ADD, XOR, CHANNEL_TYPES, DELTA, TOPO, JOIN, Ch
                                   Snapshot, Step, POSITION_KEY, EDGE_VERTS_KEY, CORNER_VERT_KEY,
                                   CORNER_EDGE_KEY, FACE_OFFSETS_KEY, MASK_KEY, HIDE_VERT_KEY,
                                   bits_dtype, make_key)
-from tests.by_hand import goto
 
 sys.path.insert(0, os.path.dirname(__file__))         # tests/: the reference copies (Blender's --python adds no path)
 from reference import delta as rdelta                 # noqa: E402
@@ -432,10 +431,10 @@ def test_scrubbed_back_history_keeps_every_step_over_the_limit():
         h.push(Step(i + 1, "s", "SCULPT", "B", deltas=[delta.diff(key, arr, new)]))
         arr = new
     st = {"B": MeshState({"POINT": n}, {key: arr.copy()})}
-    goto(h, 3, st)
+    h.goto(3, st)
     store.enforce([h], Settings(memory_limit_mb=1), None, {})
     assert len(h.entries) == 6 and h.cursor == 3
-    goto(h, 6, st)
+    h.goto(6, st)
     assert np.array_equal(st["B"].arrays[key], arr)
 
 
