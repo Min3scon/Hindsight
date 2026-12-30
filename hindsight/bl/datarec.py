@@ -543,6 +543,48 @@ def stamp_copies(histories) -> None:
                             x.stamp = of
 
 
+def stamp_values(histories) -> None:
+    """Older builds let two objects on one mesh share one set of values, so a row could hold the other object's name and
+    place as the old value. What the object really had is what its row before left, or what it was born with: going back
+    plays that (Entry.olds). Where nobody can tell, the row plays as it is. In memory only."""
+    histories = list(histories)
+    mates = {u: set(h.members) - {u} for h in histories if len(h.members) > 1 and any(
+        e.kind == DELTA and not (e.meta.get("extra") or {}).get("of") for e in h.entries) for u in h.members}
+    if not mates:
+        return
+    rows, names, had = [], {}, {u: {} for u in mates}
+    for e, h, i in sorted(((e, h, i) for h in histories for i, e in enumerate(h.entries)), key=lambda t: t[0].seq):
+        step = h.step(i)
+        for r in (step.records or ()) if step is not None else ():
+            rows.append((e, r))
+            for path, (old, new) in r.changes.items():
+                if path.startswith("body:") and old is MISSING and isinstance(new, dict):
+                    names.setdefault(path[5:], new.get("name"))
+                elif (r.adapter, path) == ("rna", "name"):
+                    names.setdefault(r.target, new)
+    for u in mates:
+        names.setdefault(u, getattr(idmap.find(u), "name", None))
+    for e, r in rows:
+        for path, (old, new) in r.changes.items():
+            if path.startswith("body:") and path[5:] in had and old is MISSING and isinstance(new, dict):
+                had[path[5:]] = {**(new.get("props") or {}), "name": new.get("name")}
+        if r.target not in mates or r.adapter != "rna":
+            continue
+        mine, name = had[r.target], r.changes.get("name", (None, None))
+        # two objects never have one name: an old name that is another's tells whose values the old ones are
+        other = next((u for u in mates[r.target] if had[u].get("name", names[u]) == name[0]), None) \
+            if name[0] is not None and mine.get("name") != name[0] else None
+        for path, (old, new) in r.changes.items():
+            if path == "data":          # which mesh it uses is not among the shared values' mistakes (stamp_old reads it)
+                continue
+            if other is not None:
+                had[other].setdefault(path, old)
+            was = mine.get(path, new if path == "name" and other is not None else old)
+            if type(was) is type(old) and was != old:
+                e.olds = {**(e.olds or {}), (r.target, r.adapter, path): was}
+            mine[path] = new
+
+
 def next_switch(h, uid: str, i: int):
     """#157: the place at or after i of the step that switches uid's mesh state, when uid's next mesh step is one (so
     its mesh steps before i are of the mesh it used before a change of mesh), else None. One that can't be read counts"""

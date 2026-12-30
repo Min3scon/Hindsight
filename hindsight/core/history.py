@@ -257,12 +257,12 @@ class MeshState:
         return getattr(self.body, name)
 
     # ------------------------------------------------------------------ data records
-    def apply_record(self, rec: DataChange, forward: bool) -> set:
+    def apply_record(self, rec: DataChange, forward: bool, olds: dict | None = None) -> set:
         """Set the recorded values to the side of the change we move to. Returns the changed keys."""
         out = set()
         a = rec.adapter
         for path, (old, new) in rec.changes.items():
-            v = new if forward else old
+            v = new if forward else olds.get((rec.target, a, path), old) if olds else old
             k = (a, path)
             if v is MISSING:
                 self.values.pop(k, None)
@@ -529,22 +529,22 @@ class History:
             # data records: applied before the mesh part going forward, after it going back, so a
             # step is undone in the reverse order of how it was done
             if forward:
-                History._records(step, True, states, changed)
+                History._records(entry, step, True, states, changed)
             else:
                 History._mesh(entry, step, False, states, join_hook, changed, shapes, bodies)
-                History._records(step, False, states, changed)
+                History._records(entry, step, False, states, changed)
                 return
         History._mesh(entry, step, forward, states, join_hook, changed, shapes, bodies)
 
     @staticmethod
-    def _records(step: Step, forward: bool, states: dict, changed: dict) -> None:
+    def _records(entry: Entry, step: Step, forward: bool, states: dict, changed: dict) -> None:
         snaps = (step.extra or {}).get(SNAPSHOTS_KEY) if step.kind == DATA else None
         for rec in (step.records if forward else reversed(step.records)):
             rs = states.get(rec.target)
             if rs is not None:
                 if snaps:
                     rs.snaps.update(snaps)
-                changed.setdefault(rec.target, set()).update(rs.apply_record(rec, forward))
+                changed.setdefault(rec.target, set()).update(rs.apply_record(rec, forward, entry.olds))
 
     @staticmethod
     def _mesh(entry: Entry, step: Step, forward: bool, states: dict, join_hook, changed: dict, shapes: dict, bodies: dict) -> None:
