@@ -369,9 +369,48 @@ def test_made_without_hindsight_with_keyframes():
         bpy.ops.wm.save_mainfile()
 
 
+def test_a_property_of_the_scene_that_points_at_a_material():
+    """#1132: a custom property of the scene (also one in a group of them) or of its World, and the view layer's own material, point at the
+    material they had in every place: the material goes on the way back and comes again after the properties were written"""
+    def pointing():
+        C.scene["m"] = D.materials.new("InScene")
+
+    def nested():
+        C.scene["n"] = {"a": D.materials.new("Nested"), "b": 1}
+
+    def in_world():
+        C.scene.world["m"] = D.materials.new("InWorld")
+
+    def layer():
+        C.view_layer.material_override = D.materials.new("Layer")
+
+    def there():
+        name = lambda x: x and x.name
+        n = C.scene.get("n")
+        return [name(C.scene.get("m")), name(n and n.get("a")), name(C.scene.world.get("m")), name(C.view_layer.material_override)]
+
+    H.fresh()
+    prefs.FORCE["record_scope"] = "EVERYTHING"
+    C.scene.collection.objects.link(D.objects.new("O", D.meshes.new("M")))
+    S()
+    L.track_all()
+    datarec.finish_operation("start")
+    C.scene.hindsight.use_global = True
+    ends = lambda: len(runtime._groups(runtime._visible_uids()))
+    places = {ends(): there()}
+    for f in (pointing, T, nested, in_world, layer, move):
+        act(f)
+        places[ends()] = there()
+    assert places[max(places)] == ["InScene", "Nested", "InWorld", "Layer"] and len(places) == 7, places
+    for n in (min(places), max(places), *reversed(places), *places, min(places), max(places)):
+        goto("global", n)
+        assert there() == places[n] and ends() == max(places), (n, there(), places[n], ends())
+
+
 if __name__ == "__main__":
     H.run(test_the_world_is_there_at_every_place)
     H.run(test_a_file_an_older_version_made)
     H.run(test_a_file_version_d6a9357e_really_made)
     H.run(test_made_without_hindsight_with_keyframes)
+    H.run(test_a_property_of_the_scene_that_points_at_a_material)
     H.finish()

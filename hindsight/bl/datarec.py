@@ -2290,10 +2290,11 @@ def resolve_missing_refs() -> None:
     if _USED or adapters.MISSING_REFS:
         _make_waited_groups()
     made, adapters.loose._MADE_MATS = adapters.loose._MADE_MATS, set()
+    props = adapters.IDPROPS_KEY, adapters.SYSPROPS_KEY, adapters.WORLDP_PREFIX      # a scene's and its World's: written before what is made again
     for u, st in list(_rt()._STATES.items()) if made else ():       # #1132: a node or an input written before its material was made again is empty
         keys = {}
         for (aid, p), v in (st.values or {}).items() if st is not None else ():
-            if aid != "scene" and isinstance(v, (dict, list, tuple)) and not made.isdisjoint(_IDS(str(v))):
+            if (aid != "scene" or p.startswith(props)) and isinstance(v, (dict, list, tuple)) and not made.isdisjoint(_IDS(str(v))):
                 keys.setdefault(aid, set()).add(p)
         if keys and (idb := idmap.find(u)) is not None:
             write(idb, st, keys)
