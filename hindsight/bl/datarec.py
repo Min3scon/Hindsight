@@ -1899,6 +1899,8 @@ def let_drivers_run() -> None:
             aids = {"rna", "object", *(k[0] for k in left)}
             new = capture(idb, aids)
             left.update((k, new.get(k) if adapters.ANIMATED in repr(st.values.get(k)) else adapters.ANIMATED) for k in left)
+            # (a keyed number the curve played since is no driver's; a tree this jump wrote is settled below)
+            keyed.take_curves(idb, uid, st.values, {k: v for k, v in new.items() if (uid, k) not in keyed._TOUCHED})
             for (aid, p), (a, b) in _diff(st.values, new).items():
                 if aid in aids and MISSING not in (a, b):
                     back.setdefault(aid, {})[p] = a
