@@ -11,7 +11,7 @@ from .history import MeshState
 from .types import JOIN, TOPO, POSITION_KEY
 
 
-def target_positions(h, state: MeshState, target_uid: str):
+def target_positions(h, state: MeshState, target_uid: str, kin=()):
     """Flat float32 positions of `target_uid` at ``h.morph_target``.
 
     Works on a private copy of the position array of `state` (the mesh at
@@ -37,17 +37,22 @@ def target_positions(h, state: MeshState, target_uid: str):
     else:
         order, forward = range(cur, mt), True
     nverts = ms.arrays[POSITION_KEY].size // 3
+    # kin: (History, place) of the other lists with steps of the same mesh, that go along with the slider
+    rows = [(h, i) for i in order] + [(x, i) for x, to in kin for i in range(min(x.cursor, to), max(x.cursor, to))]
+    if kin:
+        rows.sort(key=lambda r: r[0].entries[r[1]].seq, reverse=not forward)
+    mesh = {h.entries[i].of for i in order if h.entries[i].target == target_uid} - {None}
     try:
-        for i in order:
-            e = h.entries[i]
+        for x, i in rows:
+            e = x.entries[i]
             kind = e.kind
             if kind == JOIN:
                 return None
-            if e.target != target_uid or e.copy:
+            if e.copy or (e.target != target_uid if x is h else e.of not in mesh):
                 continue
             if kind == TOPO:
                 return None
-            step = h.step(i)
+            step = x.step(i)
             if step is None or step.kind != "DELTA":
                 return None
             for d in step.deltas:

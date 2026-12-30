@@ -12,8 +12,8 @@ import bpy
 import numpy as np
 
 import tests.harness as H
-from hindsight.bl import prefs, runtime
-from hindsight.core import framing, morph
+from hindsight.bl import morph, prefs, runtime
+from hindsight.core import framing
 
 FIX = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures", "two_lists")
 TMP = tempfile.mkdtemp(prefix="hindsight_two_lists_")
@@ -129,7 +129,8 @@ def test_framing_and_morph_find_the_shapes_the_slider_shows():
             st = runtime.ensure_state(ob)
             for t in shown:
                 h.morph_target = t
-                got = morph.target_positions(h, st, uid)        # None: it refuses to cross a data step
+                morph._TARGETS.clear()
+                got = morph._target_positions(h, st, uid)       # what the brush paints; None: it refuses to cross a data step
                 assert got is None or np.array_equal(got, shown[t]), f"{name}: Morph from {q} to {t}"
                 compared += got is not None and t != q
             h.morph_target = None
