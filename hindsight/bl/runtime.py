@@ -3940,7 +3940,8 @@ def _back_steps(h, stood: int, states: dict, kept: dict, bases: dict, held: dict
                 made.deltas = [d for k, a, b in differ if (d := D.diff(k, np.zeros_like(b) if a is None else a, np.zeros_like(a) if b is None else b,
                                                                       (a is not None, b is not None))) is not None]
         if made.kind != DATA or SNAPSHOTS_KEY in made.extra:       # kept is of the mesh used at place stood
-            made.extra["of"] = values.get(("rna", "data")) or ((o := find_object(m)) and idmap.claim(o.data))
+            made.extra["of"] = values.get(("rna", "data")) or ((o := find_object(m)) and idmap.claim(o.data)) or next(
+                (e.of for e in h.entries[stood:] if e.target == m and e.of), None)      # not in the file: the mesh its own steps are of
         by: dict = {}
         for (a, path), ch in changes.items():
             by.setdefault(a, {})[path] = ch

@@ -10,7 +10,7 @@ g = {"__name__": "test_bl_t1_outside", "__file__": p}
 exec(compile(src[:src.index("\nfor fn in (test_record_everything_switched_off_and_on")], p, "exec"), g)
 import hindsight
 from hindsight.bl import runtime as rt, idmap
-from hindsight import log
+log = rt.log
 from hindsight.core.history import History
 print("LOADED", hindsight.__file__, flush=True)
 def wrap(owner, n, show):
