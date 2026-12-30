@@ -1961,6 +1961,12 @@ def let_drivers_run() -> None:
     keyed._LEFT.pop(None, None)
 
 
+def _waits(path, a, b) -> bool:
+    """Is it no answer of Blender's that b is not a, what we wrote: a driver, a keyed number, a pointer to what isn't back yet?"""
+    was = repr(a)
+    return path.endswith("anim") or adapters.ANIMATED in was or "'curve': True" in was or repr(b).count("'ref': None") > was.count("'ref': None")
+
+
 def write(idb, st: MeshState, data_keys: dict, shape: bool = False) -> None:
     """Write the recorded values of the given paths back to the datablock."""
     rt = _rt()
@@ -2005,13 +2011,13 @@ def write(idb, st: MeshState, data_keys: dict, shape: bool = False) -> None:
     sync_missing_refs(idb, st, data_keys)
     if failed or any(type(st.values.get((aid, p))) is dict for aid, ps in data_keys.items() for p in ps):
         now = capture(idb)
+        was, st.values = st.values, rt.turned(st.values, now, other=True)   # (#901: only what changes was written: a path beside it stays as it is)
         differs = _diff(st.values, now)     # (it also takes in what an older version's record doesn't hold)
-        # What Blender has after our own write is its answer (refused, corrected, a setting this version doesn't have, a path
-        # with its own slashes: #901) and the baseline now: the next look doesn't record the difference as a step.
-        # Only what was written: what differs beside it is somebody's change. And never a driver or keyframe, or its number:
-        # one whose source is gone plays again when that is back
+        # What Blender refused is its baseline now: the next look at it doesn't record the difference as a step. The same for
+        # what it made of a record with settings that only one version has: another Blender version recorded that one (#1139)
+        other = {k for k, v in st.values.items() if type(v) is dict and k in was and v is not was[k]}
         wrote = {(aid, p) for aid, ps in data_keys.items() for q in ps for p in (q, *adapters.DEPENDENTS.get(q, ()))}
-        left = {k: b for k, (a, b) in differs.items() if k in wrote and (k[0] in failed or k[1].rpartition(":")[2] != "anim" and adapters.ANIMATED not in repr(a))}
+        left = {k: b for k, (a, b) in differs.items() if k in wrote and (k[0] in failed or k in other and not _waits(k[1], a, b))}
         bad = [k for k in left if failed.get(k[0], set()) & {None, k[1]}]
         if bad or whole:
             part = shape or any(isinstance(st.values.get(k), dict) for k in bad) or 0 < len(bad) < sum(map(len, data_keys.values()))
