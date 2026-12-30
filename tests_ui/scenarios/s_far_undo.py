@@ -76,6 +76,9 @@ def run(d):
 
     C.set_mode(d, "SCULPT")
     yield 0.6
+    d.log("before the first stroke", C.info(d), C.steps_detail(d, other))
+    if C.info(d):               # what came with switching the recording of Other on is a place too
+        note()
     yield from strokes(13)
     C.set_mode(d, "OBJECT")
     yield 0.4
