@@ -221,7 +221,7 @@ def blend_blocks(raw: bytes) -> list:
         return []
 
 
-def hash_of(raw: bytes) -> bytes:
+def hash_of(raw: bytes, into: list | None = None) -> bytes:
     """Digest of the mesh as written: its own blocks only (the mesh and its shape keys, each with the
     DATA blocks that follow it). D150: Blender 5.0 to 5.2 write a material slightly differently each
     time (one byte of its data), so a digest of the whole file made a visit that changed nothing a step
@@ -229,7 +229,7 @@ def hash_of(raw: bytes) -> bytes:
     and the ID's depsgraph tags, which change while the mesh doesn't (leaving Sculpt Mode after a jump
     allocates a layer again): the structs are read as snapdigest reads them, the raw data without its
     address (snapdigest's per-block pass over every block is ten times slower: a block per face corner).
-    Bytes that aren't read as blocks: a digest of every byte."""
+    Bytes that aren't read as blocks: a digest of every byte. into: takes the raw data as it is hashed."""
     import hashlib
     from .adapters import snapdigest
     h = hashlib.blake2b(digest_size=16)
@@ -261,6 +261,8 @@ def hash_of(raw: bytes) -> bytes:
         for k, a in enumerate(ids, 1):
             words(keep[i])[words(keep[i]) == np.frombuffer(a, np.uint64)] = k
     structs = [keep[i] for i in np.flatnonzero(struct)]
+    if into is not None:
+        into += [out[keep[i][0] + hs:keep[i][0] + keep[i][2]] for i in np.flatnonzero(~struct)]
     for p, _c, n in structs:
         out[p + hs:p + n] = 0                                           # read below, pointers by block number
     cut = np.flatnonzero(pos[1:] != end[:-1]) + 1                       # the own blocks' runs in the file
@@ -271,6 +273,55 @@ def hash_of(raw: bytes) -> bytes:
     return snapdigest.Digest((h.digest(), d[1]))
 
 
+_TAKEN: set = set()       # uids with a stroke of the running visit that Ctrl+Z took back: redo is Blender's
+
+
+def differs(obj, raw: bytes, base) -> bool:
+    """Is raw another mesh than base (_BASE)? Blender computes every displacement anew from the points after a stroke is
+    undone or ended with Escape, so floats off by its rounding (seen: 3.6e-7 on a sphere of radius 1) are the same."""
+    now, was = [], []
+    if hash_of(raw, now) == base[0]:
+        return False
+    hash_of(unpack(base[1]), was)
+    if not now or [len(a) for a in now] != [len(a) for a in was]:
+        return True
+    x, y = (np.concatenate(a).view(np.float32) for a in (now, was))
+    off = x.view(np.uint32) != y.view(np.uint32)
+    x, y = x[off], y[off]
+    co = np.empty(len(obj.data.vertices) * 3, np.float32)
+    obj.data.vertices.foreach_get("co", co)
+    with np.errstate(all="ignore"):          # whole numbers and flags (face sets, hidden) read as floats are below 1e-37
+        return not (all(((v == 0) | (np.abs(v) > 1e-37)).all() for v in (x, y))
+                    and (np.abs(x - y) <= 1e-6 * np.abs(co).max(initial=0)).all())
+
+
+def visiting(obj) -> bool:
+    from . import runtime
+    return (obj is not None and obj.type == "MESH" and obj.mode == "SCULPT" and active(obj)
+            and runtime.obj_uid(obj) in _BASE and not runtime.is_paused(runtime.obj_uid(obj)))
+
+
+def unrecorded(obj) -> bool:
+    """#1144: a visit to Sculpt Mode runs and the mesh isn't the one it started with. The strokes are in Blender's
+    sculpt session alone until they are flushed."""
+    from . import runtime
+    return (visiting(obj) and not runtime.stroke_running() and runtime._flush_dyntopo(obj)
+            and differs(obj, _mesh_bytes(obj), _BASE[runtime.obj_uid(obj)]))
+
+
+def take_running(obj) -> bool:
+    """Before a jump: what the running visit changed is its step. False: it could not be one, so no jump."""
+    from . import runtime
+    if not unrecorded(obj):
+        return True
+    uid = runtime.obj_uid(obj)
+    base, native = _BASE[uid], uid in runtime._NATIVE_PENDING
+    if end_visit(obj) is None and not native:
+        _BASE[uid] = base
+        return False
+    return True
+
+
 def begin_visit(obj) -> None:
     """Sculpt Mode starts on a Multires object: remember the mesh as it is."""
     from . import runtime
@@ -279,6 +330,7 @@ def begin_visit(obj) -> None:
         return                         # compared with the mesh as it was when the recording was paused
     raw = _mesh_bytes(obj)
     _BASE[uid] = (hash_of(raw), pack(raw))
+    _TAKEN.discard(uid)
     m = modifier(obj)
     _LEVEL[uid] = (m.levels, m.sculpt_levels, m.render_levels)
     _PENDING[uid] = __import__("time").time()
@@ -296,6 +348,7 @@ def hold(obj) -> None:
 
 def rebase(uid, arr, raw=None) -> None:
     _PLAIN.discard(uid)
+    _TAKEN.discard(uid)
     _BASE[uid] = (hash_of(unpack(arr) if raw is None else raw), arr)
 
 
@@ -342,8 +395,7 @@ def end_visit(obj, label: str = "Multires Sculpt"):
     if uid is None or (base is None and not added) or runtime.is_paused(uid):
         return None
     raw = _mesh_bytes(obj)
-    digest = hash_of(raw)
-    if not added and digest == base[0]:
+    if not added and not differs(obj, raw, base):
         return None
     after = pack(raw)
     before = st.to_snapshot() if added else _snap(obj, base[1])
