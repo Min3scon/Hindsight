@@ -14,7 +14,7 @@ while a[0].startswith(("swap", "trace", "only=")):
     if w == "swap":         # the whole-mesh branch: before and after change places
         edit("runtime.py", "for x, b in ((end, multires._BASE[m]), (snap, bases[m])))", "for x, b in ((snap, bases[m]), (end, multires._BASE[m])))")
     if w == "swapd":        # the deltas' branch, for a Multires mesh only
-        edit("runtime.py", "            if end.counts != snap.counts or any(k in meshio.TOPO_KEYS", "            if bases[m]: differ = [(k, b, a) for k, a, b in differ]; end, snap = snap, end\n            if end.counts != snap.counts or any(k in meshio.TOPO_KEYS")
+        edit("runtime.py", "            if end.counts != snap.counts or any(k in meshio.TOPO_KEYS", "            if (_o := find_object(m)) is not None and multires.active(_o): differ = [(k, b, a) for k, a, b in differ]; end, snap = snap, end\n            if end.counts != snap.counts or any(k in meshio.TOPO_KEYS")
     if w == "swapl": edit("../core/globaltl.py", "return lo if lo < hi else None", "return lo")     # a number though no place shows the same
     if w == "trace":
         SHOW = 1
