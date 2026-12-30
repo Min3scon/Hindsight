@@ -1926,17 +1926,39 @@ def _multires_stops(h, pos: int) -> list:
     return [stop] if stop is not None and delta else []
 
 
+def _next_multires(h, uid):
+    """The first Multires step of uid from the cursor on. None: there is none."""
+    return next((i for i in range(h.cursor, len(h.entries)) if (h.entries[i].meta.get("extra") or {}).get("multires") and h.entries[i].target == uid), None)
+
+
+def _multires_here(h, obj, st):
+    """multires._BASE for obj at h's cursor, from the record: the variable is of the last visit, and that can be at another place.
+    None: no levels of it are known here."""
+    uid = obj_uid(obj)
+    if not any((e.meta.get("extra") or {}).get("multires") and e.target == uid for e in h.entries[:h.cursor]):
+        at = _next_multires(h, uid)
+        if at is None and uid not in multires._BASE:
+            return None
+        if at is not None and (step := h.step(at)) is not None and multires.MR_KEY not in step.before.arrays:
+            return None         # Multires was added in it
+    _played_multires(h, obj, st, False)
+    return multires._BASE.get(uid)
+
+
 def _played_multires(h, obj, st, on: bool) -> None:
     """h was played in memory: obj's last snapshot goes on a copy of it, for the deltas after it (on: the state becomes that mesh),
-    or with them written on it, as what the change after them is compared with (_multires_stops does it for a jump)."""
+    or with them written on it, as what the change after them is compared with (_multires_stops does it for a jump).
+    Before the first snapshot: the one it was made from has the levels there."""
     uid = obj_uid(obj)
     last = next((i for i in range(h.cursor - 1, -1, -1) if (h.entries[i].meta.get("extra") or {}).get("multires") and h.entries[i].target == uid), None)
-    if last is not None and (last_step := h.step(last)) is None:
-        raise MemoryError(NO_MEMORY_TEXT.format(n=last))
+    at = last if last is not None else _next_multires(h, uid)
+    if at is not None and (step := h.step(at)) is None:
+        raise MemoryError(NO_MEMORY_TEXT.format(n=at))
+    levels = multires._BASE[uid][1] if at is None else (step.before if last is None else step.after).arrays[multires.MR_KEY]
     with multires.guests():
         copy = obj.copy()
         copy.data = obj.data.copy()
-        multires.restore(copy, last_step.after.arrays[multires.MR_KEY] if last is not None else multires._BASE[uid][1])
+        multires.restore(copy, levels)
         if on:
             _read_back(copy, st)
         elif step := _observe(copy, st, True, "", "OBJECT", of=st.mesh_id):
@@ -2588,6 +2610,8 @@ def _switch_to(context, ob, mode: str) -> None:
                 ob.select_set(True)
             if mode in ("SCULPT", "VERTEX_PAINT", "WEIGHT_PAINT", "TEXTURE_PAINT", "EDIT") and ob.mode != mode:
                 bpy.ops.object.mode_set(mode=mode)
+                if ob.mode == "SCULPT" and multires.active(ob):
+                    multires.begin_visit(ob)        # _enter isn't called for it: what is sculpted here is compared with this place
         except Exception as e:
             log.error_once(("preserve", str(e)), f"Follow object and mode could not switch objects: {e}", e)
     _TRACK.update(name=ob.name, uid=obj_uid(ob), mode=ob.mode)
@@ -4230,7 +4254,7 @@ def _commit_paused(h, label, always, waits) -> int:
         from . import joinsep
         states = {**{m: ensure_state(o) for m, o in found.items()}, **{m: _STATES[m] for m in others}}
         was, kept = h.cursor, {m: (st, st.to_snapshot(), dict(st.values)) for m, st in states.items()}
-        bases = {m: multires._BASE.get(m) for m in kept}
+        bases = {m: _multires_here(h, found[m], st) if m in found and _BACK[0] is not None else multires._BASE.get(m) for m, st in states.items()}
         # every Body the steps ahead touch, as it is here
         held = {u: BODIES[u].to_snapshot() for u in dict.fromkeys(
             [*(e.of for e in h.entries[was:]), *(st.mesh_id for st in states.values() if not st.private)]) if u and u in BODIES}
