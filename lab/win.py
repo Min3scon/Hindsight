@@ -35,13 +35,13 @@ sh(sys.executable, "tests_ui/hs_ui.py", "build")
 import glob, re
 TAG = lambda c: re.sub("[^a-z0-9]", "", c)
 for case in CASES:
-    sh("xvfb-run", "-a", "-s", "-screen 0 1600x900x24 +extension GLX", sys.executable, "tests_ui/hs_ui.py", "run", "mread", "--blender", V,
-       "--fresh", "--geometry", "0,0,1600,900", "--timeout", "800", "--out-tag", V + "_" + TAG(case), "--arg", "case=" + case.split(":")[0],
-       "--arg", "glob=" + case.split(":")[1], must=False)
+    sh("xvfb-run", "-a", "-s", "-screen 0 1600x900x24 +extension GLX", sys.executable, "tests_ui/hs_ui.py", "run", case.split(":")[1] if case.startswith("x:") else "multires_undo"      # "x:NAME[:case]"
+       , "--blender", V,
+       "--fresh", "--geometry", "0,0,1600,900", "--timeout", "900", "--out-tag", V + "_" + TAG(case), "--arg", "kind=" + case.split(":")[0], "--arg", "case=" + case.split(":")[2 if case.startswith("x:") and case.count(":") > 1 else 1], "--arg", "glob=" + (case.split(":") + ["0"])[2], must=False)
     for f in glob.glob(W + "/.tmp/ui/**/console.log", recursive=True):
         if TAG(case) not in re.split("[_/]", f.replace("\\", "/")): continue
         t = open(f, encoding="utf-8", errors="replace").read()
         print("WIN", WHO, case, "broadcast", len(re.findall("operands could not", t)), "off", len(re.findall("switched off for this", t)), "tracebacks", t.count("Traceback"))
-        print("\n".join("WIN " + WHO + " " + x for x in t.splitlines() if x.startswith(("MR ", "MR-T")) or "type=" in x and "name=" in x or "PASS" in x or "FAIL" in x))
+        print("\n".join("WIN " + WHO + " " + x for x in t.splitlines() if x.startswith(("MU ", "PB")) or "type=" in x and "name=" in x or "PASS" in x or "FAIL" in x))
         if "Traceback" in t or "PASS" not in t: print("WIN END", t[t.find("Traceback"):][:900] if "Traceback" in t else t[-700:])
 shutil.copytree(W + "/.tmp/ui", OUT + "/ui", dirs_exist_ok=True)
