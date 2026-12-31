@@ -1290,6 +1290,7 @@ def _after_movie(jump: bool = False) -> None:
         if changed:
             with idmap.frame():
                 _commit("Change", None, True)       # what else waits is of the place shown
+                rt.multires.take_running(rt._ctx_active(bpy.context))       # #1144: so are a Multires visit's strokes
             for uid in filter(idmap.find, changed):
                 _state(uid).values[_SETTINGS] = _KEPT[uid][1]
             rt.goto._movie = True                   # the settings stay as they are on the way

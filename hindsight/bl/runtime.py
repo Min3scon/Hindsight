@@ -3036,6 +3036,7 @@ def show_recovered(seqs: set) -> None:
         try:
             bridge_paused([h for h in reg.all() if h.waits and h.enabled])  # a change made meanwhile, before the steps are counted
             commit_waiting()
+            multires.take_running(_ctx_active(context))     # #1144
         finally:
             for h in ahead():           # only these: another one can wait since the file was saved (#628)
                 h.waits = False         # from here on it is Hindsight's own playback, never a change (#572)

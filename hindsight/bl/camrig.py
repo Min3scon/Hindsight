@@ -1047,6 +1047,8 @@ def _at_every_step(measure) -> bool:
     ctx = bpy.context
     if getattr(ctx, "mode", "OBJECT").startswith("EDIT") or runtime.IN_HANDLER[0] or _render_running() or _playing():
         return False
+    if runtime.stroke_running() or not runtime.multires.take_running(ctx.view_layer.objects.active):
+        return False                    # #1144: the walk writes over a Multires visit's strokes: they are a step first
     vis = runtime._visible_uids()
     groups = runtime._groups(vis)
     if not groups:
