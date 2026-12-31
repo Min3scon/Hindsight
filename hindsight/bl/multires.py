@@ -299,7 +299,7 @@ def differs(obj, raw: bytes, base) -> bool:
 def visiting(obj) -> bool:
     from . import runtime
     return (obj is not None and obj.type == "MESH" and obj.mode == "SCULPT" and active(obj)
-            and runtime.obj_uid(obj) in _BASE and runtime.can_record(obj))    # Record off: its strokes become no step
+            and runtime.obj_uid(obj) in _BASE and not runtime.is_paused(runtime.obj_uid(obj)))
 
 
 def unrecorded(obj) -> bool:
@@ -359,8 +359,6 @@ def changed(obj) -> bool:
     if uid in _PLAIN and active(obj):
         return True                    # added while paused
     base = _BASE.get(uid)
-    if base is not None and obj.mode == "SCULPT" and active(obj) and not runtime.stroke_running():
-        runtime._flush_dyntopo(obj)    # #1144: strokes made with Record off are in the sculpt session alone until then
     return base is not None and hash_of(_mesh_bytes(obj)) != base[0]
 
 
