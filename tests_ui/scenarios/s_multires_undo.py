@@ -183,7 +183,7 @@ def run(d):
                 yield from key()
             say(case + " done")
             yield from is_at(case, (1, (4,)), (2, 2))
-        elif case == "rec_off":                      # Record off: the strokes become no step, and the slider moves all the same
+        elif case == "rec_off":                      # Record off: the slider's move takes the strokes as one step, as on a plain mesh
             with d.override():
                 bpy.ops.object.light_add(type="POINT", location=(5, 5, 5))
                 bpy.context.object.data.energy = 50
@@ -195,13 +195,13 @@ def run(d):
                 C.mod("runtime").turn_off(bpy.context, bpy.data.objects["Blob"])
             yield 0.5
             yield from strokes(4)
-            for p in (end - 1, end):
+            for p in (end - 1, end + 1):
                 with d.override():
                     bpy.ops.hindsight.goto(position=p)
                 yield 0.8
                 pos, n = say(case + " slider")
-                d.check(f"{case}: the slider moves to {p - first}", end > first + 3 and (pos, n) == (p, end), (pos - first, n - first))
-            yield from is_at(case, (3, (4,)), (end - first, end - first))
+                d.check(f"{case}: the slider moves to {p - first}", end > first + 3 and (pos, n) == (p, end + 1), (pos - first, n - first))
+            yield from is_at(case, (3, (4,)), (end + 1 - first, end + 1 - first))
         elif case in ("three", "three_redo"):
             yield from strokes(4, 5, 6)
             for _ in range(3):
