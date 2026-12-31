@@ -1116,6 +1116,8 @@ def _at_every_step(measure) -> bool:
             if ob is not None and ob.mode != mode:
                 try:
                     bpy.ops.object.mode_set(mode=mode)
+                    if ob.mode == "SCULPT" and runtime.multires.active(ob):
+                        runtime.multires.begin_visit(ob)     # #1144: compared with the old start it was a step nobody made
                 except RuntimeError as e:
                     log.error_once(("camrig_mode", str(e)), f"framing could not go back to {mode}: {e}", e)
     return True

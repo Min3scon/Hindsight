@@ -1286,11 +1286,12 @@ def _after_movie(jump: bool = False) -> None:
         now[uid] = new = gone if sc is None else adapters.scene_settings(sc)
         if new and all(_diff({_SETTINGS: _own(v, new)}, {_SETTINGS: new}) for v in (was, _state(uid).values.get(_SETTINGS)) if v):
             changed[uid] = new
+    if changed and not rt.multires.take_running(rt._ctx_active(bpy.context)):
+        return                      # #1144: the jump would write over a Multires visit's strokes: tried again later
     try:
         if changed:
             with idmap.frame():
                 _commit("Change", None, True)       # what else waits is of the place shown
-                rt.multires.take_running(rt._ctx_active(bpy.context))       # #1144: so are a Multires visit's strokes
             for uid in filter(idmap.find, changed):
                 _state(uid).values[_SETTINGS] = _KEPT[uid][1]
             rt.goto._movie = True                   # the settings stay as they are on the way
