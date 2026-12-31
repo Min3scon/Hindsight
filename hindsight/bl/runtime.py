@@ -3931,7 +3931,7 @@ def _commit_paused(h, label, always, waits) -> int:
     for m, o in found.items():
         s = None
         _NATIVE_PENDING.discard(m)     # a Ctrl+Z made while paused is part of what changed, never a move in the history
-        if o.type == "MESH" and (multires.active(o) or multires.changed(o)):   # changed: applied while paused
+        if o.type == "MESH" and (multires.changed(o) or multires.active(o)):   # changed first: it writes the sculpt session back
             n += multires.end_visit(o, label) is not None
         # #104: in Sculpt Mode the mesh is the sculpt history's even with Record everything
         elif m in _STATES and not (datarec.is_tracked(o) and o.mode == "OBJECT"):
