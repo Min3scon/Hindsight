@@ -359,6 +359,8 @@ def changed(obj) -> bool:
     if uid in _PLAIN and active(obj):
         return True                    # added while paused
     base = _BASE.get(uid)
+    if base is not None and obj.mode == "SCULPT" and active(obj) and not runtime.stroke_running():
+        runtime._flush_dyntopo(obj)    # #1144: strokes made with Record off are in the sculpt session alone until then
     return base is not None and hash_of(_mesh_bytes(obj)) != base[0]
 
 

@@ -322,6 +322,7 @@ class HINDSIGHT_OT_create_time_lapse(bpy.types.Operator):
         if not runtime.multires.take_running(runtime._ctx_active(context)):     # #1144: its strokes are in the movie too
             self.report({'WARNING'}, runtime.VISIT_NO_STEP_TEXT)
             return {'CANCELLED'}
+        runtime.bridge_shown(runtime._visible_uids())       # and those made with Record off
         info = runtime.scrub_info(context)
         n = int(info["len"]) if info is not None and info.get("global") else 0
         if n <= 0:
