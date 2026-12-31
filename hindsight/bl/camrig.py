@@ -1047,7 +1047,10 @@ def _at_every_step(measure) -> bool:
     ctx = bpy.context
     if getattr(ctx, "mode", "OBJECT").startswith("EDIT") or runtime.IN_HANDLER[0] or _render_running() or _playing():
         return False
+    if runtime.stroke_running() or not runtime.multires.take_running(ctx.view_layer.objects.active):
+        return False                    # #1144: the walk writes over a Multires visit's strokes: they are a step first
     vis = runtime._visible_uids()
+    runtime.bridge_shown(vis)           # Record off: a step too, before the places are counted, or the walk ends one before it
     groups = runtime._groups(vis)
     if not groups:
         return False
@@ -1114,6 +1117,8 @@ def _at_every_step(measure) -> bool:
             if ob is not None and ob.mode != mode:
                 try:
                     bpy.ops.object.mode_set(mode=mode)
+                    if ob.mode == "SCULPT" and runtime.multires.active(ob):
+                        runtime.multires.begin_visit(ob)     # #1144: compared with the old start it was a step nobody made
                 except RuntimeError as e:
                     log.error_once(("camrig_mode", str(e)), f"framing could not go back to {mode}: {e}", e)
     return True

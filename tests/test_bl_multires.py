@@ -111,6 +111,32 @@ def visit(ob, seed):
     return (top_hash(ob), mesh_hash(ob))
 
 
+def test_the_cameras_walk_keeps_the_strokes_and_makes_no_step():
+    """#1144: Movie Mode's camera is placed by a walk through every step, which writes over a running visit's strokes:
+    they are a step first. A second walk, with no stroke since, makes none."""
+    from hindsight.bl import camrig
+    ob = setup()
+    visit(ob, 1)
+    runtime.set_global(bpy.context, True)
+    try:
+        H.enter(ob, "SCULPT")
+        runtime._tick_once()
+        with runtime.suspended():
+            bpy.ops.object.mode_set(mode="OBJECT")
+            reshape(ob, 2)
+            now = top_hash(ob)
+            bpy.ops.object.mode_set(mode="SCULPT")
+        n = len(labels(ob))
+        for _ in range(2):
+            assert camrig._at_every_step(lambda: None), "no walk"
+            assert (len(labels(ob)), ob.mode) == (n + 1, "SCULPT"), (labels(ob), n, ob.mode)
+        H.enter(ob, "OBJECT")
+        runtime._tick_once()
+        assert len(labels(ob)) == n + 1 and top_hash(ob) == now, (labels(ob), n)
+    finally:
+        runtime.set_global(bpy.context, False)
+
+
 def three_visits():
     ob = setup()
     states = [(top_hash(ob), mesh_hash(ob))]
@@ -743,7 +769,8 @@ if __name__ == "__main__":
               test_record_everything_takes_no_mesh_step_after_a_visit, test_record_everything_keeps_an_object_mode_change,
               test_a_jump_ends_before_a_damaged_multires_step,
               test_a_long_jump_restores_one_snapshot, test_jumps_in_sculpt_mode_over_an_object_mode_change,
-              test_sculpt_mode_the_slider_entered_is_left, test_the_slider_changes_between_two_multires_objects):
+              test_sculpt_mode_the_slider_entered_is_left,
+              test_the_cameras_walk_keeps_the_strokes_and_makes_no_step, test_the_slider_changes_between_two_multires_objects):
         H.run(t)
     prefs.FORCE["record_multires"] = None
     H.finish()

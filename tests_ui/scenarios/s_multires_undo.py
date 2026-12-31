@@ -12,7 +12,7 @@ from mathutils import Vector
 
 import common as C
 
-CASES = ("iv", "iv_redo", "i", "row", "ii", "ii_redo", "iii", "three", "three_redo", "esc", "esc2", "menu")
+CASES = ("iv", "iv_redo", "i", "row", "ii", "ii_redo", "iii", "three", "three_redo", "esc", "esc2", "menu", "redo_wait", "undo_in", "jump_in", "rec_off")
 N = 4000
 _k = np.arange(N) + 0.5
 _z, _a = 1 - 2 * _k / N, np.pi * (1 + 5 ** 0.5) * _k
@@ -126,6 +126,8 @@ def run(d):
             d.check(f"{name}: place and number of steps", (pos - first, n - first) == places, (pos - first, n - first, "wanted", places))
 
     for case in cases:
+        if case == "rec_off" and not glob:       # needs a step of another object in the same list
+            continue
         yield from fresh()
         say(case + " starts")
         first = C.info(d)["len"] - 3
@@ -168,6 +170,38 @@ def run(d):
                 yield from is_at(case + " to the end", (3, ()), (3, 3))
             else:
                 yield from is_at(case, (1, (4, 5) if case == "ii_redo" else (4,)), (2, 2))
+        elif case in ("redo_wait", "undo_in", "jump_in"):
+            if case == "undo_in":                    # Blender's undo goes back into the visit just left
+                yield from key()
+            elif case == "jump_in":
+                yield from mode("SCULPT")
+            yield from goto(first + 1)
+            yield from strokes(*((4,) if case == "undo_in" else (4, 5)))
+            if case == "redo_wait":                  # nothing to redo after a new stroke: the key does nothing
+                yield from key(shift=True)
+            if case != "undo_in":
+                yield from key()
+            say(case + " done")
+            yield from is_at(case, (1, (4,)), (2, 2))
+        elif case == "rec_off":                      # Record off: the slider's move takes the strokes as one step, as on a plain mesh
+            with d.override():
+                bpy.ops.object.light_add(type="POINT", location=(5, 5, 5))
+                bpy.context.object.data.energy = 50
+                bpy.ops.ed.undo_push(message="light")
+            yield 1.5
+            end = C.info(d)["len"]
+            with d.override():
+                bpy.context.view_layer.objects.active = bpy.data.objects["Blob"]
+                C.mod("runtime").turn_off(bpy.context, bpy.data.objects["Blob"])
+            yield 0.5
+            yield from strokes(4)
+            for p in (end - 1, end + 1):
+                with d.override():
+                    bpy.ops.hindsight.goto(position=p)
+                yield 0.8
+                pos, n = say(case + " slider")
+                d.check(f"{case}: the slider moves to {p - first}", end > first + 3 and (pos, n) == (p, end + 1), (pos - first, n - first))
+            yield from is_at(case, (3, (4,)), (end + 1 - first, end + 1 - first))
         elif case in ("three", "three_redo"):
             yield from strokes(4, 5, 6)
             for _ in range(3):
@@ -202,7 +236,7 @@ def run(d):
             d.shot(kind + "_" + case)
             yield from key()
             say(case + " Ctrl+Z")
-            if case == "esc2" and bpy.app.version < (5, 0):     # 4.2 keeps an undo entry for the escaped stroke, also without the add-on
+            if case == "esc2" and bpy.app.version < (5, 1):     # 4.2 and 5.0 keep an undo entry for the escaped stroke, also without the add-on
                 yield from is_at(case, (3, (4,)), (4, 4))
             else:
                 yield from is_at(case, (3, ()) if case == "esc2" else (2, ()), (3 if case == "esc2" else 2, 3))

@@ -1198,7 +1198,7 @@ def commit(obj, label: str | None = None, mode: str | None = None, full: bool = 
                 _journal("CURSOR", {"hist": h.uid, "cursor": h.cursor})
                 tag_redraw_all()
                 return None
-        if uid in _WROTE and mode in RECORD_MODES:
+        if uid in _WROTE and mode in RECORD_MODES and _mr_step is None:     # a Multires visit's step holds the person's strokes
             # Blender's undo replayed stroke data recorded before a Hindsight jump: the result is
             # not a real state. Put the mesh back (never record it, never drop later steps).
             _put_back_after_native_undo(obj, st, step)
@@ -2437,7 +2437,7 @@ def global_goto(context, g: int, final: bool = True, compared: bool = False, fai
         datarec.keep_shown()                 # Movie Mode's frames too, as goto does
     vis = _visible_uids()
     if not compared:
-        bridge_paused([h for h in list(_REG.histories.values()) if not vis.isdisjoint(h.members)])
+        bridge_shown(vis)
     groups = _groups(vis)
     old = _gpos(vis, groups)
     acc = drag or {"hists": {}, "vb": {}, "va": {}, "meshes": {}, "wrote": False, "object_mode": True}
@@ -3036,6 +3036,9 @@ def show_recovered(seqs: set) -> None:
         try:
             bridge_paused([h for h in reg.all() if h.waits and h.enabled])  # a change made meanwhile, before the steps are counted
             commit_waiting()
+            if not multires.take_running(_ctx_active(context)):     # #1144: later() keeps the steps ahead, as after an error
+                tell(VISIT_NO_STEP_TEXT)
+                return
         finally:
             for h in ahead():           # only these: another one can wait since the file was saved (#628)
                 h.waits = False         # from here on it is Hindsight's own playback, never a change (#572)
@@ -3928,7 +3931,7 @@ def _commit_paused(h, label, always, waits) -> int:
     for m, o in found.items():
         s = None
         _NATIVE_PENDING.discard(m)     # a Ctrl+Z made while paused is part of what changed, never a move in the history
-        if o.type == "MESH" and (multires.active(o) or multires.changed(o)):   # changed: applied while paused
+        if o.type == "MESH" and (multires.changed(o) or multires.active(o)):   # changed first: it writes the sculpt session back
             n += multires.end_visit(o, label) is not None
         # #104: in Sculpt Mode the mesh is the sculpt history's even with Record everything
         elif m in _STATES and not (datarec.is_tracked(o) and o.mode == "OBJECT"):
@@ -3959,6 +3962,11 @@ def bridge_paused(hists) -> int:
         finally:
             h.enabled = False
     return n
+
+
+def bridge_shown(vis) -> int:
+    """bridge_paused for the objects of the scene's list."""
+    return bridge_paused([h for h in list(_REG.histories.values()) if not vis.isdisjoint(h.members)])
 
 
 _DRAG = [None, 0.0]     # what drag_goto moved last, and when that jump ended
