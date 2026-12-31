@@ -1050,6 +1050,7 @@ def _at_every_step(measure) -> bool:
     if runtime.stroke_running() or not runtime.multires.take_running(ctx.view_layer.objects.active):
         return False                    # #1144: the walk writes over a Multires visit's strokes: they are a step first
     vis = runtime._visible_uids()
+    runtime.bridge_shown(vis)           # Record off: a step too, before the places are counted, or the walk ends one before it
     groups = runtime._groups(vis)
     if not groups:
         return False

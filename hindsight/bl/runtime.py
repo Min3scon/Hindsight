@@ -2437,7 +2437,7 @@ def global_goto(context, g: int, final: bool = True, compared: bool = False, fai
         datarec.keep_shown()                 # Movie Mode's frames too, as goto does
     vis = _visible_uids()
     if not compared:
-        bridge_paused([h for h in list(_REG.histories.values()) if not vis.isdisjoint(h.members)])
+        bridge_shown(vis)
     groups = _groups(vis)
     old = _gpos(vis, groups)
     acc = drag or {"hists": {}, "vb": {}, "va": {}, "meshes": {}, "wrote": False, "object_mode": True}
@@ -3036,7 +3036,9 @@ def show_recovered(seqs: set) -> None:
         try:
             bridge_paused([h for h in reg.all() if h.waits and h.enabled])  # a change made meanwhile, before the steps are counted
             commit_waiting()
-            multires.take_running(_ctx_active(context))     # #1144
+            if not multires.take_running(_ctx_active(context)):     # #1144: later() keeps the steps ahead, as after an error
+                tell(VISIT_NO_STEP_TEXT)
+                return
         finally:
             for h in ahead():           # only these: another one can wait since the file was saved (#628)
                 h.waits = False         # from here on it is Hindsight's own playback, never a change (#572)
@@ -3960,6 +3962,11 @@ def bridge_paused(hists) -> int:
         finally:
             h.enabled = False
     return n
+
+
+def bridge_shown(vis) -> int:
+    """bridge_paused for the objects of the scene's list."""
+    return bridge_paused([h for h in list(_REG.histories.values()) if not vis.isdisjoint(h.members)])
 
 
 _DRAG = [None, 0.0]     # what drag_goto moved last, and when that jump ended
