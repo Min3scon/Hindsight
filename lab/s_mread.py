@@ -63,6 +63,10 @@ PLAYS = {
     "plainlapseO": "P",
     "recl": "l R E s1 g2 g4 g1 g9 O R",
     "plainrecl": "l R E s1 g2 g4 g1 g9 O R",
+    "recA": "l R e s4 g2 g4 g1 g9 O R",
+    "recB": "E s3 O l R E s4 g3 g5 g1 g9 O R",
+    "recC": "E s3 O l R e s4 g3 g5 g1 g9 O R",
+    "plainrecC": "E s3 O l R e s4 g3 g5 g1 g9 O R",
     "recM": "E R s1 M g1 g9 M O R g1 g9",
     "plainrecM": "E R s1 M g1 g9 M O R g1 g9",
     "recP": "E R s1 P g1 g9 O R g1 g9",
@@ -243,7 +247,9 @@ def run(d):
             line.append("(E)")
             mode("SCULPT")
             yield 0.9
-        if a in "EOT":
+        if a == "e":
+            C.set_mode(d, "SCULPT")
+        elif a in "EOT":
             m = {"E": "SCULPT", "O": "OBJECT", "T": "EDIT"}[a]
             if act_ob().mode != m:
                 mode(m)
